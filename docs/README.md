@@ -72,7 +72,8 @@
 - [远程任务（Worker）human-in-the-loop 设计与实现](<设计文档/远程任务（Worker）human-in-the-loop 设计与实现.md>) —— 把漫长任务交给受控 ACP worker 进程：单任务单进程 → 多任务 + 进程池 + 重启续跑；消息路由与状态机、会话恢复、配置与权限、进度反馈、双入口、边界
 - [Agent 接入：配置化与插件化设计与实现](设计文档/Agent-接入配置化与插件化设计与实现.md) —— 把「接入新 ACP Agent」从改 TS + 发版变成加一份定义（必要时加一个插件）：定义放 `~/.wemind/.agents/`、来源优先级、adapter hook 边界、探针与自助接入、`agent add/remove` 分发（**P0–P4 已实现**）
 - [远程任务（Worker）接收、发送非文本消息设计与实现](设计文档/远程任务（Worker）接收、发送非文本消息设计与实现.md) —— 两个方向：用户把图片/文件/视频/语音发给任务（收件人模式 + 待投递队列、共享入站媒体与 prompt 媒体层、路由与 TTL），任务结果把图片/文件/视频发回微信（出站语法、共用管线、额度、安全闸、可发现性）
-- [控制 MCP（本地控制面）设计与实现](设计文档/控制MCP-本地控制面设计与实现.md) —— daemon 托管 `127.0.0.1` HTTP MCP + `wemind control-mcp proxy`：7 个任务工具、Bearer/可关闭、runtime 0600、server/client/shared 目录边界与构建；brain 自动注入与任务确认卡尚未实现
+- [控制 MCP（本地控制面）设计与实现](设计文档/控制MCP-本地控制面设计与实现.md) —— daemon 托管 `127.0.0.1` HTTP MCP + `wemind control-mcp proxy`：7 个任务工具、Bearer/可关闭、runtime 0600、server/client/shared 目录边界与构建；brain 自动注入尚未实现
+- [brain 主动派活：后台任务与 10 秒拒绝窗设计与实现](设计文档/brain-控制MCP-主动派活设计与实现.md) —— brain 判断任务适合 worker 后直接派发，不再先确认；发一条短通知，留 10 秒「拒绝」窗，拒绝后 daemon 取消任务并让 brain 在当前对话继续；含状态机、消息文案、并发规则、测试与分阶段
 
 ### 历史归档（明确标注，不作为现行说明）
 

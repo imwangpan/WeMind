@@ -145,7 +145,7 @@ HTTP 直连仍然保留，适合明确支持 Streamable HTTP、且能接受 toke
 - `cwd` 必须是存在的绝对目录；拒绝 UNC / 网络路径；realpath 后再校验。
 - 返回值是 `content: [{ type: "text", text }]`；以 `❌` 开头视为失败，工具结果带 `isError: true`。
 - 工具 description 用英文（给模型看），返回文案用中文（给用户看）。
-- `wemind_task_dispatch` 直接派发，不经过确认；v1 的控制面是“用户显式让 Agent 派”的入口，确认卡属于 brain 接入的后续设计。
+- `wemind_task_dispatch` 直接派发，不经过确认；v1 的控制面是“用户显式让 Agent 派”的入口。brain 主动派活默认也走直接派发 + 10 秒拒绝窗，见 [`brain 主动派活设计`](brain-控制MCP-主动派活设计与实现.md)。
 
 ---
 
@@ -270,8 +270,8 @@ npm run verify
 
 ## 9. 已知限制
 
-1. **brain 尚未自动注入**：当前需要用户手动给 brain 配 `wemind_control`；自动注入与确认卡是后续设计。
-2. **没有 `task_propose`**：v1 的 `wemind_task_dispatch` 直接派发；brain 主动派活需要先加“提议 + 用户确认”。
+1. **brain 尚未自动注入**：当前需要用户手动给 brain 配 `wemind_control`；自动注入是后续设计。
+2. **brain 主动派活尚未实现**：后续方案是默认直接派发 + 10 秒「拒绝」窗，不再走“提议 + 确认卡”；详见 [`brain 主动派活设计`](brain-控制MCP-主动派活设计与实现.md)。
 3. **`mcpDelivery: "config"` 的 Agent 不能自动拿到工具**：例如 Copilot 只读自己的 `mcp-config.json`；v1 不写托管副本，只打 WARN。
 4. **旧会话**：升级前已经存在的 ACP 会话，`session/load` 是否接受新的 `mcpServers` 取决于 Agent；看不到工具时发一次「新会话」。
 5. **没有远程访问**：只绑 loopback；跨机访问需要另加 gateway/TLS/认证，不在本设计范围。
@@ -284,7 +284,7 @@ npm run verify
 
 优先级从高到低：
 
-1. **brain 自动注入 + `task_propose` + 确认卡**：让 brain 能主动提议派活，用户回「同意派发」后 daemon 才创建任务；每轮给 brain 任务 digest。
+1. **brain 自动注入 + 直接派发 + 10 秒拒绝窗**：brain 判断任务适合 worker 后直接创建后台任务，发一条通知；用户 10 秒内回「拒绝」则取消并由 brain 继续；每轮给 brain 任务 digest。详见 [`brain 主动派活设计`](brain-控制MCP-主动派活设计与实现.md)。
 2. **Agent 使用说明增强**：`instructions --for brain|external`，把“brain 用 propose、外部 Agent 用 dispatch”分开。
 3. **`wemind control-mcp status`**：显示端点、pid、协议、auth、任务数；方便排障。
 4. **config/session 工具**：复用 `daemon-control.ts` 的 `handleControlRequest()`，把 `config.reload`、`session.*` 暴露给本机 Agent。
