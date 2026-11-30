@@ -33,14 +33,14 @@ export const RULES = [
   },
   {
     id: "cli-command",
-    why: "命令是用户直接调用的接口；新增或改名后跑 npm run docs:tables 重新生成 README 的命令表。",
+    why: "命令是用户直接调用的接口；新增或改名后跑 npm run docs:tables 重新生成命令表。",
     trigger: (diffLines) =>
       diffLines.some(
         (line) =>
           /^\+packages\/wechat-daemon\/src\/(?:[\w-]+\/)*manage\.ts\t/.test(line) &&
           /case\s+["'][\w-]+["']/.test(line),
       ),
-    docs: ["README.md 命令一览"],
+    docs: ["docs/使用指南/命令一览.md 命令一览"],
   },
   {
     id: "new-doc",

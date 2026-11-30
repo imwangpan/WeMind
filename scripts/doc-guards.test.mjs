@@ -87,7 +87,7 @@ describe("doc-impact 解析", () => {
     expect(docPathOf("docs/repowiki/05-daemon.md（会话管理章节）")).toBe(
       "docs/repowiki/05-daemon.md",
     );
-    expect(docPathOf("README.md 命令一览")).toBe("README.md");
+    expect(docPathOf("docs/使用指南/命令一览.md 命令一览")).toBe("docs/使用指南/命令一览.md");
     expect(docPathOf("docs/使用指南/速查-数据目录与环境变量.md 环境变量表")).toBe(
       "docs/使用指南/速查-数据目录与环境变量.md",
     );
@@ -216,7 +216,7 @@ describe("doc-impact 规则匹配", () => {
     ]);
   });
 
-  it("CLI 分派文件里新增 case 触发 cli-command，要求改 README", () => {
+  it("CLI 分派文件里新增 case 触发 cli-command，要求改命令一览", () => {
     expect(ids(['+packages/wechat-daemon/src/cli/manage.ts\t    case "doctor":'])).toEqual([
       "cli-command",
     ]);
@@ -226,8 +226,8 @@ describe("doc-impact 规则匹配", () => {
       ids(['+packages/wechat-daemon/src/ipc/chat-command-specs.ts\t    id: "doctor"']),
     ).toEqual([]);
     const r = rule("cli-command");
-    expect(missingDocs(r, new Set())).toEqual(["README.md"]);
-    expect(missingDocs(r, new Set(["README.md"]))).toEqual([]);
+    expect(missingDocs(r, new Set())).toEqual(["docs/使用指南/命令一览.md"]);
+    expect(missingDocs(r, new Set(["docs/使用指南/命令一览.md"]))).toEqual([]);
   });
 
   it("新增 docs/ 下的 md 触发 new-doc，两个索引都要改", () => {

@@ -36,7 +36,7 @@ npx tsx packages/wechat-daemon/src/cli.ts <命令>  # 从源码跑 CLI
 wemind login|list|start|stop|log|brain|agent|task ...  # 常用子命令
 ```
 
-完整命令表见根 [`README.md`](README.md) 的「命令一览」。
+完整命令表见 [`docs/使用指南/命令一览.md`](docs/使用指南/命令一览.md)。
 
 ## 硬约束
 

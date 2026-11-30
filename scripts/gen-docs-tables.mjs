@@ -23,7 +23,7 @@ const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const TARGETS = {
   "env-vars": ["docs/repowiki/09-配置项与环境变量.md", "docs/使用指南/速查-数据目录与环境变量.md"],
   presets: ["docs/接入方案/接入其它-ACP-Agent.md"],
-  "cli-commands": ["README.md"],
+  "cli-commands": ["docs/使用指南/命令一览.md"],
 };
 
 function readText(rel) {

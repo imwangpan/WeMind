@@ -19,7 +19,7 @@
 - [docs/ai/已知坑.md](docs/ai/已知坑.md): 按主题检索的坑与各 agent 差异
 - [docs/ai/写作约定.md](docs/ai/写作约定.md): 文档、注释、用户文案的用词与写法
 - [docs/README.md](docs/README.md): 全部文档的索引
-- [README.md](README.md): 项目介绍、快速上手、自动生成的命令一览
+- [README.md](README.md): 项目介绍、两种形态、快速上手、文档导航
 
 ## 使用
 
