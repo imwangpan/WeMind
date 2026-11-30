@@ -216,7 +216,8 @@ describe("resolveAttachment（读取与安全闸）", () => {
   });
 
   it("isSensitiveFilePath 识别控制桥/任务目录与副本 settings", () => {
-    expect(isSensitiveFilePath(path.join(DATA_DIR, "control-in", "x.json"))).toBe(true);
+    expect(isSensitiveFilePath(path.join(DATA_DIR, "control-inbox", "x.json"))).toBe(true);
+    expect(isSensitiveFilePath(path.join(DATA_DIR, "allowFrom.json"))).toBe(true);
     expect(isSensitiveFilePath(path.join(DATA_DIR, "task-out", "x.json"))).toBe(true);
     expect(isSensitiveFilePath(path.join(DATA_DIR, "worker-home", "settings.json"))).toBe(true);
     expect(isSensitiveFilePath(path.join(DATA_DIR, "worker-home", "models-cache.json"))).toBe(true);

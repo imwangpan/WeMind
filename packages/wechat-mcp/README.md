@@ -47,6 +47,8 @@ OpenCode（`opencode.json`，server 定义在 `mcp.servers` 下）：
 | `send_text_message`   | 发文本；`state="generating"` 发进度，默认 `finish` 发最终答复 |
 | `send_typing`         | 显示 / 取消「对方正在输入…」                                  |
 
+`send_text_message` 遇到会话过期（`-14`）会暂停这个账号，提示重新登录。
+
 `get_messages` 对图片、视频、文件只返回**占位符**，语音带微信自带转写；需要真实媒体请用 daemon 形态。`timeout` 默认 10 秒、范围 1–60 秒，`wait=true` 时忽略。返回的 `message_id` 是 uint64 字符串，按不透明 ID 使用，不要转成 `Number`。同一批重复投递由 `state.json` 最近 200 条 `seenMessageIds` 去重。
 
 典型流程：`login_qrcode` → 扫码 → `check_qrcode_status` 到 `confirmed` → `get_messages(wait=true)` → `send_typing` → `send_text_message` → `send_typing` 取消。每次 `send_text_message` 就是一条独立微信消息（进度与最终答复分开算）。

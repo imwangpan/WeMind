@@ -59,6 +59,14 @@ describe("findViolations", () => {
     expect(hits.every((h) => h.hint.length > 0)).toBe(true);
   });
 
+  it("多行模板字符串的中间行也算文案", () => {
+    const src = ["const t = `第一行", "这里兜底一下", "最后`;"].join("\n");
+    const hits = findViolations(src, "x.ts");
+    expect(hits).toHaveLength(1);
+    expect(hits[0].line).toBe(2);
+    expect(hits[0].word).toBe("兜底");
+  });
+
   it("`copy-ok:` 可豁免，理由写在行尾", () => {
     const src = 'const a = "把任务拉起"; // copy-ok: 引用用户原话';
     expect(findViolations(src, "x.ts")).toEqual([]);

@@ -1,5 +1,6 @@
 import fs from "node:fs";
 import path from "node:path";
+import { randomUUID } from "node:crypto";
 
 /**
  * 同步的跨进程文件锁：保护「读-改-写」型 JSON 文件（账号注册表、登录者白名单）。
@@ -28,13 +29,25 @@ export function withFileLock<T>(lockFile: string, fn: () => T, opts: FileLockOpt
   const waitMs = opts.waitMs ?? 5000;
   const staleMs = opts.staleMs ?? 10_000;
   const subject = opts.subject ?? lockFile;
+  const token = randomUUID();
   fs.mkdirSync(path.dirname(lockFile), { recursive: true });
   const deadline = Date.now() + waitMs;
+  /** 只清理自己确认过期的锁：先改名，避免两个等待者同时 unlink 掉对方刚拿到的新锁。 */
+  const claimStale = (): boolean => {
+    const stale = `${lockFile}.stale-${process.pid}-${randomUUID().slice(0, 8)}`;
+    try {
+      fs.renameSync(lockFile, stale);
+      fs.unlinkSync(stale);
+      return true;
+    } catch {
+      return false;
+    }
+  };
   for (;;) {
     let fd: number | undefined;
     try {
       fd = fs.openSync(lockFile, "wx");
-      fs.writeSync(fd, JSON.stringify({ pid: process.pid, at: Date.now() }));
+      fs.writeSync(fd, JSON.stringify({ pid: process.pid, at: Date.now(), token }));
       fs.closeSync(fd);
       break;
     } catch (e) {
@@ -54,16 +67,13 @@ export function withFileLock<T>(lockFile: string, fn: () => T, opts: FileLockOpt
         throw e instanceof Error ? e : new Error(String(e));
       try {
         const st = fs.statSync(lockFile);
-        if (Date.now() - st.mtimeMs > staleMs) {
-          fs.unlinkSync(lockFile);
-          continue;
-        }
+        if (Date.now() - st.mtimeMs > staleMs && claimStale()) continue;
       } catch {
         continue; // 锁刚被释放：立即重试
       }
       if (Date.now() >= deadline)
         throw new Error(
-          `${subject}正被另一个 wimind 进程修改（锁文件 ${lockFile}）；请稍后重试。若确认没有其它 wimind 在跑，可删除该锁文件。`,
+          `${subject}正被另一个 wemind 进程修改（锁文件 ${lockFile}）；请稍后重试。若确认没有其它 wemind 在跑，可删除该锁文件。`,
         );
       sleepSync(50);
     }
@@ -72,9 +82,10 @@ export function withFileLock<T>(lockFile: string, fn: () => T, opts: FileLockOpt
     return fn();
   } finally {
     try {
-      fs.unlinkSync(lockFile);
+      const held = JSON.parse(fs.readFileSync(lockFile, "utf8")) as { token?: string };
+      if (held.token === token) fs.unlinkSync(lockFile);
     } catch {
-      /* 已被清理：忽略 */
+      /* 已被清理或已被别人接管：忽略 */
     }
   }
 }

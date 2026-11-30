@@ -450,7 +450,7 @@ async function runTask(
     ackIf(task.ackId, msg); // 本地命令要的是「到底派上了没有」——这里才是答案
     return;
   }
-  const conn = got.conn;
+  let conn = got.conn;
   task.conn = conn;
   conn.setCwd(task.cwd);
   if (!task.startedAt) task.startedAt = Date.now();
@@ -462,6 +462,22 @@ async function runTask(
 
   let payload: InjectPayload | null = { text: firstInstruction, images: firstImages };
   while (tasks.get(task.id) === task && payload) {
+    // 等用户回话时连接已经 release，续跑前重新取一条；取不到就如实转「已中断」。
+    if (!task.conn) {
+      const again = await acquire(ag, task.id, task.cwd);
+      if (!again.ok) {
+        task.status = "interrupted";
+        task.lastOutput = `⚠️ 任务 #${task.id} 续跑没起得来：${again.problem}`;
+        persist();
+        emitState();
+        push(task.userId, task.lastOutput + replyFooter(task, "interrupted"));
+        break;
+      }
+      conn = again.conn;
+      task.conn = conn;
+      conn.setCwd(task.cwd);
+    }
+    conn = task.conn;
     const { text: instruction, images } = payload;
     typing(task.userId); // 立即一次「正在输入」
     const ti = setInterval(() => typing(task.userId), 5000); // 每 5s 续命（客户端 typing 约 5–8s 过期；不占连发上限，请求量比 3s 少 40%）
@@ -501,6 +517,8 @@ async function runTask(
       }
       const label = labelOf(task);
       log.error(`task ${task.id} turn failed:`, why);
+      // 这一轮是「恢复旧会话」时失败：保持严格恢复，下次回「继续」不能静默换空会话。
+      if (wasResume) task.strictResume = true;
       const prov = providerIssue(e);
       if (prov) {
         // 模型/账号侧的问题（余额、密钥、计费、模型不存在）：重试也不会好，停在「等你回复」只会让用户以为还能接着干。转「已中断」——状态如实反映这轮没跑完，续跑要用户显式回「继续」/`#n 继续`。
@@ -526,6 +544,11 @@ async function runTask(
       task.status = "running";
       persist();
       emitState();
+    }
+    // 「等你回复」不占并发名额：把连接还回池里，下一轮再 acquire；会话由 worker-sessions.json 恢复。
+    if (task.conn) {
+      release(task.conn);
+      task.conn = undefined;
     }
   }
   // 收尾：连接还给进程池（活着才有复用价值；被 stop 时可能已经死了，release 会就地清掉空壳）。
@@ -817,7 +840,7 @@ export function resumeAllInterrupted(to: string): string {
   if (!started.length)
     return `这 ${stopped.length} 条都没能恢复运行。看看日志，或逐条用「#编号 继续」再试一次。`;
   const parts = [
-    `▶️ 已让 ${started.length} 条任务继续运行：${started.map((id) => `#${id}`).join("、")}`,
+    `▶️ 已提交 ${started.length} 条任务继续运行：${started.map((id) => `#${id}`).join("、")}（能不能起来看随后的推送）`,
   ];
   if (failed.length)
     parts.push(`#${failed.join("、#")} 没能恢复运行。可以逐条用「#编号 继续」再试一次。`);

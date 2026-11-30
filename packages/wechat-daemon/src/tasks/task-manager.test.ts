@@ -86,6 +86,7 @@ let states: TaskStateSnapshot[] = [];
 let acks: Array<{ id: string; text: string }> = [];
 /** 每次 dispatch 都换一条新连接（除非用例自己设置 acquire 的返回值）。 */
 let conns: ReturnType<typeof fakeConn>[] = [];
+let idleConns: ReturnType<typeof fakeConn>[] = [];
 let tmpDir = "";
 
 beforeEach(() => {
@@ -109,13 +110,20 @@ beforeEach(() => {
   states = [];
   acks = [];
   conns = [];
+  idleConns = [];
   setTaskPush((_to, t) => pushed.push(t));
   setTaskStateSink((s) => states.push(s));
   setTaskAckSink((id, text) => acks.push({ id, text }));
   acquire.mockReset();
   release.mockReset();
   drop.mockReset();
+  // 模拟进程池：release 后进入空闲，下一次 acquire 优先复用（R1：waiting 时释放连接）。
+  release.mockImplementation((c: ReturnType<typeof fakeConn>) => {
+    idleConns.push(c);
+  });
   acquire.mockImplementation(async () => {
+    const reused = idleConns.shift();
+    if (reused) return { ok: true, conn: reused };
     const c = fakeConn();
     conns.push(c);
     return { ok: true, conn: c };
@@ -222,10 +230,9 @@ describe("task-manager 状态机（单任务：行为与改造前一致）", () 
     // 显式「继续」→ 走续跑路径（strictResume），重新拉连接、带上「没跑完就中断了」的前缀
     const r = injectTask("u1", "继续");
     expect(r).toContain("正在按 #1 号任务续跑");
-    await vi.waitFor(() => expect(conns.length).toBe(2));
-    await vi.waitFor(() => expect(conns[1].ask).toHaveBeenCalledTimes(1));
-    expect(String(conns[1].ask.mock.calls[0][0])).toContain("上一轮没跑完就中断了");
-    expect(conns[1].ask.mock.calls[0][3]).toMatchObject({ strictResume: true });
+    await vi.waitFor(() => expect(conns[0].ask).toHaveBeenCalledTimes(2));
+    expect(String(conns[0].ask.mock.calls[1][0])).toContain("上一轮没跑完就中断了");
+    expect(conns[0].ask.mock.calls[1][3]).toMatchObject({ strictResume: true });
     await vi.waitFor(() => expect(hasActiveTask("u1")).toBe(true));
   });
 
@@ -668,7 +675,7 @@ describe("任务表写入磁盘与重启续跑", () => {
     });
     const r = resumeAllInterrupted("u1");
     await vi.waitFor(() => expect(conns.length).toBe(2));
-    expect(r).toContain("已让 2 条任务继续运行：#1、#2");
+    expect(r).toContain("已提交 2 条任务继续运行：#1、#2");
     expect(r).toContain("全部结束");
     expect(conns[0].ask.mock.calls[0][3]).toEqual({ strictResume: true });
     expect(listTasks("u1").filter((t) => t.status === "interrupted").length).toBe(0);

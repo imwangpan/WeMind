@@ -48,6 +48,7 @@ import {
   type AcpPending,
   type AcpProgressEvent,
 } from "../acp/protocol/acp-connection.js";
+import { writeAcpFrame } from "../acp/protocol/write-frame.js";
 import { LineDecoder } from "../shared/io/line-decoder.js";
 const log = createLogger("wechat-daemon/worker");
 
@@ -136,7 +137,6 @@ export class WorkerConn {
   private sessionPerf = new Map<string, { mcpCount: number; sessionNewMs: number }>();
   private turn = newTurnState(); // 当前回合的拼接缓冲与进度状态
   private rpcState = { lastFrameAt: 0, frameSeq: 0 }; // 最近收帧时间 + 累计序号
-  private stdoutLines = new LineDecoder();
   private host: AcpHost;
   private cwd?: string; // 本任务的工作目录（spawn 时生效；子进程 cwd 不可中途改）
   private spawnError?: Error; // spawn 失败的真实原因（cwd 不存在/权限），kill() 用它答复而不是笼统的 killed
@@ -154,7 +154,7 @@ export class WorkerConn {
       hasProcess: () => !!this.child,
       noProcessMessage: "no worker process",
       nextId: () => ++this.idCounter,
-      write: (payload) => this.write(JSON.stringify(payload)),
+      write: (payload) => this.write(payload),
       log: (message, level) => {
         const line = `${this.id}(${this.agent.name}) ${message}`;
         if (level === "error") log.error(line);
@@ -214,7 +214,6 @@ export class WorkerConn {
     this.sessions.clear();
     this.sessionPerf.clear();
     clearAcpTurn(this.turn);
-    this.stdoutLines.reset();
     log.info(`${this.id}(${this.agent.name}) killed`);
   }
 
@@ -252,8 +251,15 @@ export class WorkerConn {
     onProgress?: (ev: WorkerProgressEvent) => void,
     opts: { strictResume?: boolean; images?: PromptImage[] } = {},
   ): Promise<string> {
-    await this.ensureProcess();
-    const sid = await this.ensureSession(key, opts.strictResume === true);
+    let sid: string;
+    try {
+      await this.ensureProcess();
+      sid = await this.ensureSession(key, opts.strictResume === true);
+    } catch (e) {
+      // 起进程/建会话失败也要把这一条连接清掉：否则下次 ask 会继续用半死的 child。
+      this.kill();
+      throw e;
+    }
     beginAcpTurn(this.turn, sid, onProgress);
     const t0 = Date.now();
     const prompt: unknown[] = [];
@@ -309,8 +315,21 @@ export class WorkerConn {
     }
   }
 
-  private write(line: string): void {
-    this.child?.stdin.write(line + "\n");
+  private write(payload: Record<string, unknown>): void {
+    const c = this.child;
+    if (!c) return;
+    writeAcpFrame(c.stdin, payload, (error) => {
+      const id = (payload as { id?: unknown }).id;
+      if (typeof id !== "number") {
+        log.warn(`${this.id}(${this.agent.name}) 写入 ACP 帧失败：${error.message}`);
+        return;
+      }
+      const p = this.pending.get(id);
+      if (!p) return;
+      this.pending.delete(id);
+      p.clear();
+      p.reject(new Error(`写入 ACP 帧失败：${error.message}`));
+    });
   }
 
   private async ensureProcess(): Promise<void> {
@@ -345,13 +364,15 @@ export class WorkerConn {
       env,
     });
     this.child = proc;
+    const stdoutLines = new LineDecoder(); // 每个进程一份，避免旧进程残留数据污染新进程
     log.info(
       `${this.id} spawn ${this.agent.name} worker pid=${proc.pid} cwd=${cwd} home=${rt.home} task=${this.taskId ?? "-"}`,
     );
     this.onSpawn?.(this); // 立刻落 pid 身份记录（在握手之前，`wemind stop` 才来得及找到它）
-    proc.stdout.on("data", (d) =>
-      feedAcpStdout(this.stdoutLines, d, (f) => handleAcpFrame(f, this.host)),
-    );
+    proc.stdout.on("data", (d) => {
+      if (this.child !== proc) return;
+      feedAcpStdout(stdoutLines, d, (f) => handleAcpFrame(f, this.host));
+    });
     proc.stderr.on("data", () => {
       /* ignore */
     });

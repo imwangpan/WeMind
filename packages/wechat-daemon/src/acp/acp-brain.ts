@@ -48,6 +48,7 @@ import {
   type AcpPending,
   type AcpProgressEvent,
 } from "./protocol/acp-connection.js";
+import { writeAcpFrame } from "./protocol/write-frame.js";
 import { LineDecoder } from "../shared/io/line-decoder.js";
 const log = createLogger("wechat-daemon/acp");
 
@@ -94,7 +95,6 @@ const userSessions = new Map<string, string>(); // 本进程已建立的 session
 const sessionPerf = new Map<string, { mcpCount: number; sessionNewMs: number }>();
 const turn = newTurnState(); // 当前回合的拼接缓冲与进度状态
 const rpcState = { lastFrameAt: 0, frameSeq: 0 }; // 最近收帧时间 + 累计序号（首帧/回放判定）
-const stdoutLines = new LineDecoder();
 const hintedSessions = new Set<string>(); // 已带上「可发图」约定提示的 session（每会话首轮带上一次）
 type ProgressEvent = AcpProgressEvent;
 
@@ -106,7 +106,20 @@ const host: AcpHost = {
   noProcessMessage: "no acp process",
   nextId: () => ++idCounter,
   write: (payload) => {
-    child?.stdin.write(JSON.stringify(payload) + "\n");
+    const c = child;
+    if (!c) return;
+    writeAcpFrame(c.stdin, payload, (error) => {
+      const id = (payload as { id?: unknown }).id;
+      if (typeof id !== "number") {
+        log.warn(`写入 ACP 帧失败：${error.message}`);
+        return;
+      }
+      const p = pending.get(id);
+      if (!p) return;
+      pending.delete(id);
+      p.clear();
+      p.reject(new Error(`写入 ACP 帧失败：${error.message}`));
+    });
   },
   log: (message, level) =>
     level === "error"
@@ -177,10 +190,16 @@ export async function drainTurn(timeoutMs: number): Promise<boolean> {
 }
 
 /** 回合入口用：切换进行中就先等它完成（有界），再继续——避免与启动新大脑抢同一个 ACP 进程。 */
-async function waitWhileSwitching(): Promise<void> {
-  if (!switching) return;
+async function waitWhileSwitching(): Promise<boolean> {
+  if (!switching) return true;
   log.info("turn waits for in-flight brain switch…");
-  await drainSwitch(SWITCH_WAIT_MS);
+  return drainSwitch(SWITCH_WAIT_MS);
+}
+
+/** 切换期间到达的消息在门口等；等到上限仍未完成就如实报错，不能带着旧进程继续跑。 */
+async function waitForBrainSwitch(): Promise<void> {
+  if (await waitWhileSwitching()) return;
+  throw new Error("大脑切换还没完成（等了 120 秒），这条消息没有处理，请稍后再发。");
 }
 
 async function drainSwitch(timeoutMs: number): Promise<boolean> {
@@ -226,7 +245,6 @@ function reset(): void {
   userSessions.clear();
   sessionPerf.clear();
   clearAcpTurn(turn);
-  stdoutLines.reset();
 }
 
 // ---- 磁盘 session 映射（`<agent>:<userId>` -> sessionId），跨进程重建保上下文 ----
@@ -268,13 +286,17 @@ async function ensureProcess(ag: ResolvedAgent): Promise<void> {
   prepareAgent(ag); // 启动前落盘 agent 需要的派生配置（DSH 的 session-root patch）
   const fp = configFingerprint(ag, rt);
   const proc = spawnAgent(ag, { cwd: rt.cwd, env });
+  const stdoutLines = new LineDecoder(); // 每个进程一份，避免旧进程残留数据污染新进程
   child = proc;
   log.info(
     `spawn ${ag.name} acp pid=${proc.pid} cwd=${rt.cwd} home=${rt.home} bin=${ag.bin} args=[${ag.args.join(" ")}]`,
   );
   // 身份记录（JSON）：manage.ts 据此算进程特征串与展示 live 状态，不必猜「配置里的 agent 是不是正在跑的那个」
   writePidRecords(BRAIN_PID_FILE, [pidRecordOf(proc.pid!, ag)]);
-  proc.stdout.on("data", (d) => feedAcpStdout(stdoutLines, d, (f) => handleAcpFrame(f, host)));
+  proc.stdout.on("data", (d) => {
+    if (child !== proc) return;
+    feedAcpStdout(stdoutLines, d, (f) => handleAcpFrame(f, host));
+  });
   proc.stderr.on("data", () => {
     /* ignore */
   });
@@ -412,7 +434,7 @@ export async function askBrainTurn(
   images?: Array<{ data: string; mimeType: string }>,
   opts: { deadline?: number } = {},
 ): Promise<{ text: string; agent: string }> {
-  await waitWhileSwitching(); // 切换进行中就先在门口等（有界）：绝不在启动新大脑时双起进程
+  await waitForBrainSwitch(); // 切换进行中就先在门口等（有界）：绝不在启动新大脑时双起进程
   return withBrainOp(async () => {
     if (expired(opts.deadline)) throw new Error(EXPIRED_MSG);
     const ag = getAgent("brain"); // 排队期间可能刚切过脑——轮到本操作时才取槽位
@@ -480,7 +502,7 @@ async function runTurn(
 
 /** 用户主动开新会话：丢弃旧 session（含磁盘映射），重建一个全新 session。 */
 export async function newSession(userId: string, opts: { deadline?: number } = {}): Promise<void> {
-  await waitWhileSwitching();
+  await waitForBrainSwitch();
   await withBrainOp(async () => {
     if (expired(opts.deadline)) throw new Error(EXPIRED_MSG);
     const ag = getAgent("brain");
@@ -504,7 +526,7 @@ export async function resumeSession(
   sessionId: string,
   opts: { deadline?: number } = {},
 ): Promise<{ ok: true } | { ok: false; problem: string }> {
-  await waitWhileSwitching();
+  await waitForBrainSwitch();
   return withBrainOp(async () => {
     if (expired(opts.deadline)) throw new Error(EXPIRED_MSG);
     const ag = getAgent("brain");
@@ -554,9 +576,12 @@ export async function resumeSession(
  * `userId` 为空（CLI 触发、还不知道是谁在聊）时只验进程能握手。
  */
 export async function warmup(ag: ResolvedAgent, userId: string): Promise<string> {
-  await ensureProcess(ag);
-  if (!userId) return "";
-  return ensureSession(ag, userId);
+  // 切脑与回合共用同一条串行链：新大脑的 initialize/session 不会和正在退场的回合交错。
+  return withBrainOp(async () => {
+    await ensureProcess(ag);
+    if (!userId) return "";
+    return ensureSession(ag, userId);
+  });
 }
 
 /** MCP 激活集变更后调用：重启 acp 进程（重建后会 session/load 恢复上下文）。 */

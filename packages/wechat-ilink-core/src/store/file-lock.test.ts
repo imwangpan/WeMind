@@ -41,12 +41,20 @@ describe("withFileLock（跨进程读-改-写串行）", () => {
     expect(withFileLock(lock, () => "ok", { waitMs: 100, staleMs: 1000 })).toBe("ok");
   });
 
+  it("释放时只删自己的锁：锁已被别人接管就不动", () => {
+    const lock = path.join(tmpDir(), "x.json.lock");
+    withFileLock(lock, () => {
+      fs.writeFileSync(lock, JSON.stringify({ pid: process.pid, at: Date.now(), token: "other" }));
+    });
+    expect(fs.existsSync(lock)).toBe(true);
+  });
+
   it("未过期的锁等不到 → 明确报错，不退化成无锁写", () => {
     const lock = path.join(tmpDir(), "x.json.lock");
     fs.writeFileSync(lock, "held", "utf-8");
     expect(() =>
       withFileLock(lock, () => "never", { waitMs: 120, subject: "登录者白名单" }),
-    ).toThrow(/登录者白名单正被另一个 wimind 进程修改/);
+    ).toThrow(/登录者白名单正被另一个 wemind 进程修改/);
     expect(fs.existsSync(lock)).toBe(true); // 不是我们持有的锁，不能替别人删
   });
 });

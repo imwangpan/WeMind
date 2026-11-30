@@ -53,6 +53,15 @@ function listSourceFiles(dir) {
   });
 }
 
+/** 通过函数参数（而非 `process.env.X`）读取的配置项；自动扫描看不到，显式补进表里。 */
+const EXTRA_ENV_VARS = [
+  {
+    name: "WEMIND_MAX_WORKER_PROCS",
+    defaultValue: "6",
+    location: "packages/wechat-daemon/src/tasks/worker-pool.ts",
+  },
+];
+
 /** 运行环境自带、不是 WeMind 配置项的变量：不进文档表。 */
 const RUNTIME_ENV = new Set([
   "PATH",
@@ -111,6 +120,9 @@ export function collectEnvVars() {
         }
       });
     }
+  }
+  for (const item of EXTRA_ENV_VARS) {
+    if (!seen.has(item.name)) seen.set(item.name, item);
   }
   return [...seen.values()].sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
 }

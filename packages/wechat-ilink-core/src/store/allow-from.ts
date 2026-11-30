@@ -26,8 +26,9 @@ export function readAllowFrom(dir: string = DATA_DIR): string[] {
   let raw: string;
   try {
     raw = fs.readFileSync(filePath(dir), "utf-8");
-  } catch {
-    return []; // 不存在：正常（daemon 启动会种入本人）
+  } catch (e) {
+    if ((e as NodeJS.ErrnoException)?.code === "ENOENT") return []; // 不存在：正常（daemon 启动会种入本人）
+    throw e; // 其它读取错误不能当空清单：否则下一次 add/revoke 会把整张清单覆盖成一个人
   }
   try {
     const j = JSON.parse(raw) as AllowFromFile;
@@ -82,5 +83,11 @@ export function removeAllowFrom(userId: string, dir: string = DATA_DIR): string[
 
 /** 该 userId 是否在清单里。 */
 export function isAllowed(userId: string, dir: string = DATA_DIR): boolean {
-  return !!userId && readAllowFrom(dir).includes(userId);
+  try {
+    return !!userId && readAllowFrom(dir).includes(userId);
+  } catch (e) {
+    // 收消息时读不出来：只放行登录者（owner 判断在调用方），并告警，绝不把空清单当成配置。
+    log.warn(`${filePath(dir)} read failed: ${String(e)}`);
+    return false;
+  }
 }

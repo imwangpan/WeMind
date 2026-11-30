@@ -322,8 +322,8 @@ const isParamError = (e: unknown): boolean => e instanceof ILinkError && e.kind 
  */
 function createSendPipeline(account: AccountData): SendPipeline {
   return new SendPipeline({
-    sendText: (to, ctx, text, state, fallbackToken) =>
-      reply(account, to, ctx, text, state, fallbackToken, activeTurn?.runId),
+    sendText: (to, ctx, text, state, fallbackToken, runId) =>
+      reply(account, to, ctx, text, state, fallbackToken, runId ?? activeTurn?.runId),
     sendImage: (to, ctx, image) =>
       sendImage({
         baseUrl: account.baseUrl,
@@ -342,7 +342,7 @@ function createSendPipeline(account: AccountData): SendPipeline {
         kind,
         contextToken: ctx,
       }),
-    sendItem: async (to, ctx, item, state) => {
+    sendItem: async (to, ctx, item, state, runId) => {
       await sendMessageItem({
         baseUrl: account.baseUrl,
         token: account.botToken,
@@ -350,7 +350,7 @@ function createSendPipeline(account: AccountData): SendPipeline {
         item,
         contextToken: ctx,
         state,
-        runId: activeTurn?.runId,
+        runId: runId ?? activeTurn?.runId,
       });
     },
     sendFileMd: async (to, ctx, text) => {
@@ -400,7 +400,8 @@ async function handleMessage(
 ): Promise<boolean> {
   const msgAge = () => (createTimeMs ? `${Math.round((Date.now() - createTimeMs) / 1000)}s` : "?"); // 这条消息已存在多久（诊断用）
   // activeTurn 只存当前回合的 from/token；连续发送计数用按用户、跨回合的 budgetOf(to)（不在回合开始清零）。
-  activeTurn = { from: to, token: ctx, runId: randomUUID() };
+  const turn = { from: to, token: ctx, runId: randomUUID() };
+  activeTurn = turn;
   const cx = () => activeTurn?.token ?? ctx;
   await setTyping(account, to, cx(), 1);
   // 处理期间每 5s 续发"正在输入"（sendtyping 不计入连续消息上限），避免长任务时指示消失、用户以为卡了。
@@ -471,6 +472,9 @@ async function handleMessage(
           cx(),
           "⚠️ 接近微信连续消息上限，我先暂停进度提示、继续在后台处理；完成后会把结果直接发给你。想立刻恢复进度可回复「继续」。",
           MessageState.GENERATING,
+          undefined,
+          undefined,
+          turn.runId,
         ),
       );
       return false;
@@ -487,7 +491,11 @@ async function handleMessage(
     sends.budgetOf(to).count += 1;
   };
   const sendProgress = (msg: string, opts?: { ackOnly?: boolean }) =>
-    emitProgress(() => sends.sendOrdered(to, cx(), msg, MessageState.GENERATING), opts);
+    emitProgress(
+      () =>
+        sends.sendOrdered(to, cx(), msg, MessageState.GENERATING, undefined, undefined, turn.runId),
+      opts,
+    );
   // 第 5s 的即时确认：只在之前没有任何可见进度时发（工具/心跳/图片/附件提示都会顶替它）。
   if (attachments.length === 0) {
     const t = cx();
@@ -525,10 +533,21 @@ async function handleMessage(
   }, heartbeatMsValue);
 
   // 下载入站媒体：图片走 ACP image block；文件/视频/无转写语音落盘，把绝对路径交给大脑。brain 与 worker 共用同一实现。
-  const prepared = await prepareInboundMedia(attachments, {
-    messageId,
-    onHint: (t) => sendProgress(t),
-  });
+  let prepared: Awaited<ReturnType<typeof prepareInboundMedia>>;
+  try {
+    prepared = await prepareInboundMedia(attachments, {
+      messageId,
+      onHint: (t) => sendProgress(t),
+    });
+  } catch (e) {
+    // 下载/落盘抛错时，上面的 typing/心跳/5s/15s 定时器不能继续跑。
+    clearInterval(keepAlive);
+    clearInterval(heartbeat);
+    cancelAck();
+    cancelSecond();
+    activeTurn = null;
+    throw e;
+  }
   const images = prepared.images;
   const incomingNotes = prepared.notes;
   const incomingFailures = prepared.failures;
@@ -543,10 +562,18 @@ async function handleMessage(
     sends.budgetOf(to).count += 1;
     let sendFailed = false;
     try {
-      await sends.sendOrdered(to, cx(), msg, MessageState.FINISH, undefined, (e) => {
-        sendFailed = true;
-        sends.holdUndelivered(to, msg, e);
-      });
+      await sends.sendOrdered(
+        to,
+        cx(),
+        msg,
+        MessageState.FINISH,
+        undefined,
+        (e) => {
+          sendFailed = true;
+          sends.holdUndelivered(to, msg, e, true);
+        },
+        turn.runId,
+      );
       log.info(logMsg);
     } finally {
       sends.flushDeferredTaskPushes(to, latestToken ? latestToken() : cx(), sendFailed);
@@ -615,6 +642,7 @@ async function handleMessage(
                     },
                     text,
                     accountForFallback,
+                    turn.runId,
                   ),
                 { countBudget: false, visible: false },
               );
@@ -646,6 +674,7 @@ async function handleMessage(
                     },
                     text,
                     accountForFallback,
+                    turn.runId,
                   ),
                 { countBudget: false, visible: false },
               )
@@ -744,12 +773,12 @@ async function handleMessage(
     const ft = latestToken ? latestToken() : undefined;
     const onError = (e: unknown) => {
       finalSendFailed = true;
-      sends.holdUndelivered(to, finalText, e);
+      sends.holdUndelivered(to, finalText, e, true);
     };
     if (finalText.length > LONG_REPLY_THRESHOLD) {
-      await sends.sendMdOrdered(to, cx(), finalText, ft, onError); // 长回复 → .md 文件（一条消息）
+      await sends.sendMdOrdered(to, cx(), finalText, ft, onError, turn.runId); // 长回复 → .md 文件（一条消息）
     } else {
-      await sends.sendOrdered(to, cx(), finalText, MessageState.FINISH, ft, onError);
+      await sends.sendOrdered(to, cx(), finalText, MessageState.FINISH, ft, onError, turn.runId);
     }
   }
   log.info(`replied to ${to} (msgAge=${msgAge()}): ${(answer || "").slice(0, 60)}`);
@@ -1326,7 +1355,7 @@ async function handleFastItem(
         return notice(text);
       sends.budgetOf(from).count += 1; // .md 也是一条消息，占同一份额度
       return sends.sendMdOrdered(from, latestToken() ?? token, text, latestToken(), (e) =>
-        sends.holdUndelivered(from, text, e),
+        sends.holdUndelivered(from, text, e, true),
       );
     };
     let r: string;
@@ -1851,8 +1880,14 @@ export async function runDaemon(): Promise<void> {
   for (const role of ["worker"] as const) pruneInboundMediaIfDue(undefined, mediaInboxDir(role));
   if (pruned?.removed)
     log.info(`pruned inbound media: ${pruned.removed} files, ${pruned.bytes}B left`);
+  let allowCount = 0;
+  try {
+    allowCount = readAllowFrom(DATA_DIR).length;
+  } catch (e) {
+    log.warn(`allowFrom read failed: ${describeError(e, import.meta.url)}`);
+  }
   log.info(
-    `up. v${CLI_VERSION} bot=${account.botId} owner=${owner} allowFrom=${readAllowFrom(DATA_DIR).length} media-route: ttl=${MEDIA_RECIPIENT_TTL_MS}ms debounce=${MEDIA_FLUSH_DEBOUNCE_MS}ms(max ${MEDIA_FLUSH_DEBOUNCE_MAX_MS}ms)`,
+    `up. v${CLI_VERSION} bot=${account.botId} owner=${owner} allowFrom=${allowCount} media-route: ttl=${MEDIA_RECIPIENT_TTL_MS}ms debounce=${MEDIA_FLUSH_DEBOUNCE_MS}ms(max ${MEDIA_FLUSH_DEBOUNCE_MAX_MS}ms)`,
   );
   await notifyStart({ baseUrl: account.baseUrl, token: account.botToken }).catch(() => {});
 
@@ -1879,7 +1914,7 @@ export async function runDaemon(): Promise<void> {
     }
     b.count += 1;
     void sends.sendOrdered(to, tok(), finalText, MessageState.FINISH, tok(), (e) =>
-      sends.holdUndelivered(to, finalText, e),
+      sends.holdUndelivered(to, finalText, e, true),
     );
   };
   setTaskPush((to, text) => {

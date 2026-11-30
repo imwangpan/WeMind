@@ -8,7 +8,14 @@ class ParamError extends Error {}
 
 type Harness = {
   pipeline: SendPipeline;
-  sent: Array<{ to: string; text: string; state: number; ctx?: string; at: number }>;
+  sent: Array<{
+    to: string;
+    text: string;
+    state: number;
+    ctx?: string;
+    at: number;
+    runId?: string;
+  }>;
   files: Array<{ to: string; text: string }>;
   images: Array<{ to: string; bytes: Buffer }>;
   attachments: Array<{ to: string; fileName: string; kind: string; bytes: Buffer }>;
@@ -29,15 +36,22 @@ function harness(overrides: Partial<SendPipelineDeps> = {}): Harness {
   const items: Harness["items"] = [];
   const errors: unknown[] = [];
   const logs: string[] = [];
-  let sendText: SendPipelineDeps["sendText"] = async (to, ctx, text, state) => {
-    sent.push({ to, text, state, ctx, at: now });
+  let sendText: SendPipelineDeps["sendText"] = async (
+    to,
+    ctx,
+    text,
+    state,
+    _fallbackToken,
+    runId,
+  ) => {
+    sent.push({ to, text, state, ctx, at: now, runId });
   };
   let sendFileMd: SendPipelineDeps["sendFileMd"] = async (to, _ctx, text) => {
     files.push({ to, text });
   };
   const pipeline = new SendPipeline({
-    sendText: (to, ctx, text, state, fallbackToken) =>
-      sendText(to, ctx, text, state, fallbackToken),
+    sendText: (to, ctx, text, state, fallbackToken, runId) =>
+      sendText(to, ctx, text, state, fallbackToken, runId),
     sendImage: async (to, _ctx, bytes) => {
       images.push({ to, bytes });
     },
@@ -90,6 +104,20 @@ describe("SendPipeline：串行发送与节流", () => {
     expect(h.sent.map((s) => s.at)).toEqual([1000, 1100, 1200]);
   });
 
+  it("入队时带上的 runId 会原样传给发送函数", async () => {
+    const h = harness();
+    await h.pipeline.sendOrdered(
+      "u1",
+      "ctx",
+      "答案",
+      MessageState.FINISH,
+      undefined,
+      undefined,
+      "run-1",
+    );
+    expect(h.sent[0]?.runId).toBe("run-1");
+  });
+
   it("一次发送失败不会卡死后续消息", async () => {
     const h = harness();
     h.setSendText(async (to, ctx, text, state) => {
@@ -132,7 +160,7 @@ describe("SendPipeline：连发预算", () => {
 });
 
 describe("SendPipeline：旧 token 挂起与补发", () => {
-  it("未收到过该用户消息时的 -2 挂起；收到过之后不再挂起", async () => {
+  it("旧 token 和限流的 -2 都挂起；进度提示仍可丢", async () => {
     const h = harness();
     h.setSendText(async () => {
       throw new ParamError("ret=-2");
@@ -142,7 +170,12 @@ describe("SendPipeline：旧 token 挂起与补发", () => {
 
     h.pipeline.markFresh("new");
     await h.pipeline.sendNotice("new", "ctx", "限流");
-    expect(h.pipeline.pendingCount("new")).toBe(0);
+    expect(h.pipeline.pendingCount("new")).toBe(1);
+
+    await h.pipeline.sendOrdered("new", "ctx", "进度", MessageState.GENERATING, undefined, (e) =>
+      h.pipeline.holdUndelivered("new", "进度", e),
+    );
+    expect(h.pipeline.pendingCount("new")).toBe(1);
   });
 
   it("新 token 补发受单轮批量与额度双重限制，剩下的留给后续消息", async () => {

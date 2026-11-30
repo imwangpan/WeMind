@@ -3,6 +3,8 @@ import os from "node:os";
 import path from "node:path";
 
 import { parseJsonc } from "../agents/managed/agent-mcp.js";
+import { warnForbiddenNativeMcp } from "../agents/managed/mcp-brain.js";
+import { readHomeMode } from "../agents/config/home-mode.js";
 import { mcpAdapterFor } from "../agents/managed/mcp-adapters.js";
 import { agentEnv, authHint, prepareAgent, type ResolvedAgent } from "../agents/brain-agents.js";
 import { spawnAgent } from "../shared/process/spawn-agent.js";
@@ -22,11 +24,18 @@ export type CheckResult = { ok: boolean; detail: string; ms: number; reply?: str
 export async function checkAgent(
   ag: ResolvedAgent,
   timeoutMs = 60_000,
-  opts: { deep?: boolean; prompt?: string } = {},
+  opts: { deep?: boolean; prompt?: string; dir?: string } = {},
 ): Promise<CheckResult> {
   const started = Date.now();
   const home = fs.mkdtempSync(path.join(os.tmpdir(), "wemind-brain-check-"));
-  const env = agentEnv(ag, home); // 父进程 env → 临时副本目录 → 预设 env → 预设 envDefaults（与 daemon 的 spawn 口径一致）
+  // 自检必须按账号真实的 homeMode 起进程：direct 下 agent 读真实配置，不能再把 CLAUDE_CONFIG_DIR
+  // 指向临时副本（否则 claude-code 报 Authentication required，自检误报）。
+  const direct = readHomeMode(opts.dir) === "direct";
+  const env = agentEnv(ag, home, [], opts.dir, { direct }); // 父进程 env → 临时副本目录（direct 跳过）→ 预设 env → 预设 envDefaults
+  if (direct) warnForbiddenNativeMcp(ag); // 真实配置里的微信 MCP 会额外起一个收消息实例，必须提示
+  const envNote = direct
+    ? "；direct 模式，自检使用真实配置（若配置里有微信 MCP，自检会额外起一个收消息实例）"
+    : "";
 
   // 需要登录的 agent（DSH / Qoder）缺凭据会在 session/new 报认证失败——把凭据带进临时副本，否则自检会把「没登录」误报成「二进制不可用」。标识类文件（如 Qoder 的 machine_id）必须一致。
   const cfgDir = path.join(home, ag.configSubdir);
@@ -205,14 +214,14 @@ export async function checkAgent(
       const reply = answer.join("").trim();
       return {
         ok: true,
-        detail: `ACP 握手成功（initialize + session/new，sessionId=${s.sessionId}${modeNote}）；真实 prompt 成功（${Date.now() - promptStarted}ms）${reply ? `：${reply.slice(0, 160)}` : "（没有文本回复）"}`,
+        detail: `ACP 握手成功（initialize + session/new，sessionId=${s.sessionId}${modeNote}）${envNote}；真实 prompt 成功（${Date.now() - promptStarted}ms）${reply ? `：${reply.slice(0, 160)}` : "（没有文本回复）"}`,
         ms: Date.now() - started,
         reply,
       };
     }
     return {
       ok: true,
-      detail: `ACP 握手成功（initialize + session/new，sessionId=${s.sessionId}${modeNote}）`,
+      detail: `ACP 握手成功（initialize + session/new，sessionId=${s.sessionId}${modeNote}）${envNote}`,
       ms: Date.now() - started,
     };
   } catch (e) {

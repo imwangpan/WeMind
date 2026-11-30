@@ -153,7 +153,7 @@ export async function cmdTaskResumeAll(sel?: string): Promise<string> {
   const key = pickKey(sel);
   requireDaemonAlive(key);
   const ackId = writeTaskCmd(key, { kind: "resumeAll" });
-  return await taskOutcome(key, ackId, "已让「待继续」的任务全部继续运行。");
+  return await taskOutcome(key, ackId, "已提交「待继续」的全部任务，能不能起来看随后的推送。");
 }
 
 type WmTaskRow = {

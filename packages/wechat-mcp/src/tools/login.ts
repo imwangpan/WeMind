@@ -102,7 +102,7 @@ function qrHelpText(qrUrl: string, qrPath: string, txtPath: string): string {
   return [
     "WeChat login QR code generated. You MUST do ALL of the following:",
     "",
-    `1. Run \`cat ${txtPath}\` yourself to display the QR code in terminal for the user to scan.`,
+    `1. Run \`cat "${txtPath}"\` yourself to display the QR code in terminal for the user to scan.`,
     `2. Tell the user they can also open the image at: ${qrPath}`,
     `3. Tell the user they can also send this URL to WeChat and open it: ${qrUrl}`,
     "",
@@ -138,6 +138,12 @@ export async function loginQrcode(): Promise<ToolResult> {
   }
 
   const qrResponse = await fetchQRCode(DEFAULT_BASE_URL);
+  if (!qrResponse?.qrcode || !qrResponse.qrcode_img_content) {
+    throw new ProtocolError(
+      ProtocolErrorCode.InternalError,
+      "登录服务没有返回二维码（缺少 qrcode 或 qrcode_img_content），请稍后重试。",
+    );
+  }
   const createdAt = Date.now();
   saveQrState({
     qrcode: qrResponse.qrcode,

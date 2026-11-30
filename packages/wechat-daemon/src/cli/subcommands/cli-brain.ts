@@ -233,7 +233,7 @@ async function cmdBrainCheck(key: string): Promise<string> {
     process.exitCode = 1; // 自检失败必须让脚本/CI 看得见（以前只打印 ❌，退出码仍是 0）
     return `❌ ${key} 的大脑不可用：${problem}`;
   }
-  const r = await checkAgent(ag);
+  const r = await checkAgent(ag, undefined, { dir });
   if (!r.ok) process.exitCode = 1;
   return `${r.ok ? "✅" : "❌"} ${key} 大脑自检（${ag.name}，bin=${ag.bin}）：${r.detail}（${r.ms}ms）`;
 }

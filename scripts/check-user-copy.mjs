@@ -60,17 +60,39 @@ function hasStringLiteral(line) {
  * @param {string} [file] 仅用于报告
  * @returns {{ file?: string, line: number, word: string, hint: string, text: string }[]}
  */
+/** 当前行结束后是否还在多行模板字符串里（只数未转义的反引号；`${}` 里的嵌套反引号不展开）。 */
+function templateStateAfter(line, state) {
+  let open = state;
+  for (let i = 0; i < line.length; i += 1) {
+    if (line[i] !== "`") continue;
+    if (i > 0 && line[i - 1] === "\\") continue;
+    open = !open;
+  }
+  return open;
+}
+
 export function findViolations(text, file) {
   const out = [];
+  let inTemplate = false;
   text.split(/\r?\n/).forEach((raw, idx) => {
-    if (isDeveloperLine(raw)) return;
-    const code = stripTrailingComment(raw);
-    if (!hasStringLiteral(code)) return;
+    const insideTemplate = inTemplate;
+    // 模板里的注释（systemd 的 #、JSDoc 的 *）也不是微信文案，不检查。
+    if (/^\s*(?:\/\/|\*|\/\*|#)/.test(raw)) return;
+    if (!insideTemplate && isDeveloperLine(raw)) {
+      // 注释/日志行不参与模板状态：注释里的反引号（例如 `wemind daemon`）不能把后续代码误判成字符串。
+      return;
+    }
+    const code = insideTemplate ? raw : stripTrailingComment(raw);
+    if (!insideTemplate && !hasStringLiteral(code)) {
+      inTemplate = templateStateAfter(code, inTemplate);
+      return;
+    }
     for (const { word, hint } of BANNED) {
       if (!code.includes(word)) continue;
       out.push({ file, line: idx + 1, word, hint, text: raw.trim().slice(0, 120) });
       break;
     }
+    inTemplate = templateStateAfter(code, inTemplate);
   });
   return out;
 }

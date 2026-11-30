@@ -63,6 +63,28 @@ describe("handleReverseRequest（brain / worker / brain check 共用）", () => 
     expect(c.logs).toContain("permission allowed");
   });
 
+  it("同时有 allow_always 和 allow_once 时优先 allow_once", () => {
+    const c = capture();
+    handleReverseRequest(
+      {
+        id: 8,
+        method: "session/request_permission",
+        params: {
+          options: [
+            { kind: "allow_always", optionId: "always" },
+            { kind: "allow_once", optionId: "once" },
+          ],
+        },
+      },
+      c.write,
+      c.log,
+    );
+
+    expect(c.written[0].result).toEqual({
+      outcome: { outcome: "selected", optionId: "once" },
+    });
+  });
+
   it("WEMIND_ACP_AUTO_ALLOW=0 时恢复逐次拒绝", () => {
     vi.stubEnv("WEMIND_ACP_AUTO_ALLOW", "0");
     const c = capture();

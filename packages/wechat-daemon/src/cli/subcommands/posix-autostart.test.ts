@@ -50,8 +50,11 @@ describe("buildLaunchAgentPlist", () => {
     env,
   );
 
-  it("ProgramArguments 跑 daemon，不跑 start", () => {
-    expect(plist).toContain("<string>daemon</string>");
+  it("ProgramArguments 经 sh 跑 daemon，75/78 转 0 不重拉", () => {
+    expect(plist).toContain("<string>/bin/sh</string>");
+    expect(plist).toContain("<string>-c</string>");
+    expect(plist).toContain("daemon; code=$?; case");
+    expect(plist).toContain("75|78) exit 0");
     expect(plist).not.toContain("<string>start</string>");
   });
 

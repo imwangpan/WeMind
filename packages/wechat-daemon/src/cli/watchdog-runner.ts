@@ -10,7 +10,7 @@ import { BRAIN_CONFIG_EXIT_CODE } from "../agents/brain-agents.js";
 import { stripVscodeDebugEnv } from "../shared/debug-env.js";
 import { launcherEnv, stableExecPath } from "../shared/launcher-env.js";
 import { logLimitsFromEnv, RotatingLog } from "../shared/io/log-rotate.js";
-import { CLI_PID_MARKERS, findOtherOurProcess } from "../shared/process/proc-identity.js";
+import { CLI_PID_MARKERS, findOtherOurProcess, isAlive } from "../shared/process/proc-identity.js";
 
 const RESTART_DELAY_MS = 5000;
 /** 连续崩溃上限（与 pm2 的默认 max_restarts 对齐）：只统计「短暂运行就崩」的连续次数。 */
@@ -181,6 +181,7 @@ export async function runWatchdog(): Promise<void> {
 /** 从 manage 脱离式启动某账号的后台守护进程（方案 b：builtin runner）。 */
 export function watchdogStart(key: string, cliPath: string): { ok: boolean; msg: string } {
   // 先解析到稳定路径：fnm 的 fnm_multishells 联接会在 shell 退出后消失，之后 wrapper 重拉 daemon 就找不到 node 了。
+  let spawnError: Error | undefined;
   const child = spawn(stableExecPath(process.execPath), [stableExecPath(cliPath), "_watchdog"], {
     detached: true,
     stdio: "ignore",
@@ -189,7 +190,22 @@ export function watchdogStart(key: string, cliPath: string): { ok: boolean; msg:
     // 同时应用 launcherEnv()：丢弃 WECHAT_DATA_DIR 污染，强制按 key 寻址（P0 Bug Fix）
     env: stripVscodeDebugEnv(launcherEnv(key)),
   });
+  child.once("error", (e) => {
+    spawnError = e;
+  });
   child.unref();
+  // spawn 是异步的：给 wrapper 一点时间暴露「node 路径不对 / 没有权限」这类立即失败，别马上报成功。
+  try {
+    Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 300);
+  } catch {
+    /* ignore */
+  }
+  if (spawnError || !child.pid || !isAlive(child.pid)) {
+    return {
+      ok: false,
+      msg: `后台守护进程没有起来（账号 ${key}${spawnError ? `：${spawnError.message}` : ""}）。看日志：${path.join(accountDir(key), "daemon.log")}`,
+    };
+  }
   return {
     ok: true,
     msg: `已启动自带后台守护进程（账号 ${key}，pid ${child.pid}）。日志：${path.join(accountDir(key), "daemon.log")}`,

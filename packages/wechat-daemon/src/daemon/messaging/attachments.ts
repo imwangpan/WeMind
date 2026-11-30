@@ -32,7 +32,7 @@ const SENSITIVE_NAMES = new Set([
   "handoff.json",
   "tasks.json",
   "task-state.json",
-  "allow-from.json",
+  "allowfrom.json",
   "qr_login.json",
   "workers.pid.json",
   "daemon.pid",
@@ -138,7 +138,7 @@ export function isSensitiveFilePath(file: string): boolean {
     const rel = path.relative(realOrSelf(DATA_DIR), path.resolve(file));
     if (!rel.startsWith("..") && !path.isAbsolute(rel)) {
       const top = rel.split(path.sep)[0];
-      if (["control-in", "control-out", "task-inbox", "task-out"].includes(top)) return true;
+      if (["control-inbox", "control-out", "task-inbox", "task-out"].includes(top)) return true;
       if (rel === "daemon.log" || rel.endsWith(`${path.sep}daemon.log`)) return true;
     }
   } catch {
