@@ -178,6 +178,46 @@ brain 调 wemind_task_dispatch
 
 ## 5. 实现落点
 
+### 5.0 交接给 worker 的内容
+
+**worker 看不到 brain 的对话。** 当前 `dispatchTask(to, instruction)` 只把 `instruction` 交给 worker；worker 在 `worker-acp.ts` 里新建/恢复自己的任务会话，prompt 里只有任务说明和一条“你在后台任务里运行”的系统提示，不会自动带 brain 的聊天记录、当前打开的文件或上一轮讨论。
+
+因此 brain 派活时必须自己整理一份**自包含 brief**，至少包含：
+
+```text
+[目标] 要做什么
+[背景] 为什么要做、用户的原话/约束
+[已知信息] 相关文件绝对路径、接口、数据、已试过的方案
+[验收] 什么算完成、输出给谁
+```
+
+设计上给 `wemind_task_dispatch` 增加一个可选的 `context` 字段，和 `instruction` 分开：
+
+```ts
+wemind_task_dispatch({
+  instruction: string, // 目标 + 步骤 + 验收，≤4000 字
+  context?: string,    // 背景 + 文件 + 约束，≤4000 字
+  agent?: string,
+  cwd?: string,
+})
+```
+
+worker 收到的 prompt 是：
+
+```text
+[任务]
+{instruction}
+
+[背景]
+{context}
+```
+
+没有 `context` 时只发 `instruction`。**不自动把 brain 的完整聊天记录塞给 worker**：一是 worker 不需要、会浪费上下文；二是聊天记录里可能有用户不想让任务 Agent 看到的其它内容。brain 只传“这件事需要知道的”。
+
+工具 description 和 `CONTROL_MCP_GUIDE` 都要明确写：
+
+> The worker cannot see this conversation. Put the goal, constraints, relevant absolute paths, and acceptance criteria into `instruction` / `context`; do not say “as we discussed above”.
+
 ### 5.1 任务创建
 
 `packages/wechat-daemon/src/tasks/task-manager.ts`：
@@ -190,6 +230,7 @@ interface DispatchOptions {
   agentKey?: string;
   ackId?: string;
   images?: string[];
+  context?: string; // 可选：交给 worker 的背景/文件/约束
   origin?: TaskOrigin;
   graceMs?: number; // >0 时先进入 pending，不立即 runTask
   onTaskId?: (id: number) => void;
@@ -214,6 +255,7 @@ interface PendingDelegation {
   userId: string;
   taskId: number;
   instruction: string;
+  context?: string;
   agent?: string;
   cwd?: string;
   timer: NodeJS.Timeout;
@@ -246,7 +288,7 @@ class TaskDelegation {
 
 `packages/wechat-daemon/src/control-mcp/server/tools.ts` 的 `wemind_task_dispatch`：
 
-- 参数保持 `instruction` / `agent?` / `cwd?`。
+- 参数为 `instruction` / `context?` / `agent?` / `cwd?`；`instruction` 和 `context` 各限 4000 字。
 - 当调用发生在活跃 brain 回合中：
   - 走 `TaskDelegation.dispatch(..., { graceMs: 10_000, origin: "brain" })`；
   - 返回 `{ task_id, status: "pending", reject_deadline }`。
@@ -254,13 +296,15 @@ class TaskDelegation {
   - 走普通 `dispatchTask`，立即启动，不开拒绝窗（外部 Agent 自己负责交互）。
 - 工具 description 更新：
   - “在 brain 回合中调用时，任务会先进入 10 秒可拒绝窗口；用户拒绝后 brain 继续执行。”
+- 工具 description 要明确“worker 看不到当前对话，请把背景、文件、验收写进 `instruction` / `context`”。
 - 不新增 `wemind_task_propose`；原方案放弃。
 
 ### 5.4 微信快车道
 
 `packages/wechat-daemon/src/daemon/chat-command-specs.ts` 或 `index.ts` 的快车道判断：
 
-- 在收件人模式之前识别精确文本「拒绝」。
+- 在收件人模式之前识别精确文本「拒绝」；可选接受「别派了」「你来做」作为别名，统一按「拒绝」处理。
+- 去掉首尾标点/空格后再匹配，例如「拒绝。」「拒绝！」都算；只做整句匹配，不做子串匹配。
 - 有 `PendingDelegation` → 执行拒绝流程。
 - 没有 → 不拦截，按普通消息处理。
 - 「拒绝」不写入任务、不设置收件人、不触发普通 brain 回合（拒绝流程自己会触发继续回合）。
@@ -271,11 +315,13 @@ class TaskDelegation {
 
 ```ts
 await askBrain(owner, {
-  text: `用户拒绝了后台执行（任务 #${id} 已取消）。请你在当前对话里继续完成刚才交给后台的那件事。`,
+  text: `用户拒绝了后台执行（任务 #${id} 已取消，worker 还没启动，没有产生副作用）。请你在当前对话里直接完成，不要从头重做已经想好的部分。原任务摘要：${summary}`,
   synthetic: true,
 });
 ```
 
+- `summary` 取原 `instruction` 前 200 字，避免 brain 忘记派的是哪件事。
+- 任务还在 `pending`，worker 没启动，所以没有文件/接口副作用需要核对；brain 直接继续即可。
 - 复用原 brain 会话，保留上下文。
 - 这条 synthetic prompt 不显示成用户消息；brain 的回复正常发给用户。
 - 如果 brain 正忙，排队到当前回合结束（`withBrainOp` 的串行语义）。
@@ -289,6 +335,12 @@ brain 自动注入 `wemind_control` 的方案不变：
 - `direct` 只影响本次 ACP 会话；`managed` 仅 `mcpDelivery === "acp"`。
 - `mcpDelivery === "config"` v1 不支持，记 WARN。
 - `WEMIND_CONTROL_BRAIN=0` 关闭注入。
+
+**提示词不能让工具出现。** ACP 的 `mcpServers` 是在 `session/new` / `session/load` 时传给 Agent 的，不是运行时按需加载；在提示词里写“wemind 有这些能力”不会让 `wemind_task_dispatch` 自动出现。真正为零配置的做法是：daemon 在创建 brain 会话时自动注入一个轻量 `wemind_control` server，提示词只负责告诉 brain“什么时候用”。
+
+不建议让 brain 通过 shell 调 `wemind task ...` 来“按需加载”：那要求 Agent 有 shell 权限、能解析输出、能处理 Windows `.cmd`，还会绕过控制 MCP 的结构化参数与审计；只在没有 MCP 能力的 Agent 上作为最后退路。
+
+如果以后想减少工具曝光，可以注入一个只暴露 `wemind_help` + `wemind_task_dispatch` 的“精简 server”；但工具列表仍然要预先加载，不存在“提示词触发后再加载”的标准机制。
 
 digest 仍然每轮注入：
 
@@ -332,15 +384,17 @@ If you are the brain:
 ```
 
 - `auto`：默认；brain 可直接派发，10 秒拒绝窗。
-- `off`：brain 不自动派发；`wemind_task_dispatch` 在 brain 回合返回“当前关闭自动派发，请自己执行”。
+- `off`：brain 不自动派发；`wemind_task_dispatch` 在 brain 回合返回“当前关闭自动派发，请自己执行”。作用是给用户一个全局开关：不想让 brain 开后台任务时（排障、控成本、或这件事就想让 brain 自己做），不用每次在对话里说“这次你自己做”。它只影响 brain 的自动派发，不影响外部 MCP 直接派发，也不关闭控制 MCP 本身。
 - `confirm`：不纳入 v1；如果以后需要“先问再派”，再恢复提案模式。
 
 外部 MCP（brain 空闲时）不受 `delegation` 影响，仍可直接派发。
 
+建议 v1 保留 `auto|off` 两档：`off` 实现成本低，是排障和用户控制的逃生口；默认 `auto` 不变。
+
 ### 6.2 兼容
 
 - `tasks.json` 的 `origin` 字段可选；旧任务按 `user` 读。
-- `pending` 状态只存在于运行时；daemon 重启时，未到期的 pending 任务直接标记 `interrupted`（或直接取消），不恢复 10 秒窗。
+- `pending` 状态只存在于运行时；daemon 重启时，未到期的 pending 任务标记 `interrupted`，不恢复 10 秒窗；用户回「继续」时按普通中断任务续跑。
 - 旧 brain 会话没有注入 `wemind_control` 时，用户发一次「新会话」；不强制重建。
 - `WEMIND_CONTROL_AUTH=0`、`WEMIND_CONTROL_MCP=0` 的行为不变。
 - 10 秒窗口用常量 `DELEGATION_REJECT_WINDOW_MS = 10_000`；测试可用假定时器，不新增用户可调环境变量。
@@ -402,24 +456,32 @@ If you are the brain:
 
 ---
 
-## 9. 待评审
+## 9. 评审结论（2026-11-30）
 
-1. 10 秒窗口是否足够？微信消息延迟可能 1–3 秒，10 秒是“发出去还能反悔”的下限；要不要改成 15 秒？
-2. 派发通知用“后台任务”还是“后台 worker”？当前文案用“后台任务”，更像用户语言。
-3. 拒绝后 brain 继续的 synthetic prompt 是否会让 brain 重复整段工作？是否需要在 prompt 里带原 instruction 摘要？
-4. `delegation: off` 是否要在 v1 就做，还是先只做 `auto`？
-5. `pending` 任务在 daemon 重启时：直接取消，还是标 `interrupted` 让用户回「继续」？
+1. **10 秒窗口：确定 10 秒。** 微信消息延迟通常 1–3 秒，10 秒足够用户看见通知并回「拒绝」；再长会让后台任务迟迟不启动。
+2. **通知用词：确定「后台任务」。** 用户可见文案不写“worker”；“后台任务”更像用户语言，也不暴露内部角色。
+3. **拒绝后的 synthetic prompt：带原 instruction 摘要。** 任务还在 `pending`，worker 没启动、没有副作用；prompt 里带前 200 字摘要，并明确“不要从头重做已经想好的部分”，避免 brain 忘记派的是哪件事。
+4. **`delegation` 的作用：** `auto` 允许 brain 自动派发；`off` 关闭 brain 自动派发，让 brain 自己执行，但外部 MCP 仍可派发。保留 `auto|off`，默认 `auto`。
+5. **pending 重启：确定标 `interrupted`。** 不直接取消；用户回「继续」时按普通中断任务续跑，保留任务记录和编号。
+
+另外确认：
+
+- **上下文交接：** worker 看不到 brain 对话，brain 必须写自包含 brief；`wemind_task_dispatch` 增加可选 `context`，但不自动传完整聊天记录。
+- **工具加载：** 不靠提示词按需加载；ACP 会话创建时由 daemon 自动注入 `wemind_control`，提示词只负责“什么时候用”。
 
 ---
 
 ## 10. 关键决策记录
 
-| 决策               | 选择                   | 理由                                              |
-| ------------------ | ---------------------- | ------------------------------------------------- |
-| 默认派发还是先确认 | 默认直接派发           | 用户明确要求不阻塞对话；确认步骤太重              |
-| 反悔机制           | 10 秒「拒绝」窗口      | 给用户一个低成本叫停入口，不打断流程              |
-| 拒绝后谁做         | brain 接着做           | 用户拒绝的是“后台执行”，不是“这件事不做了”        |
-| 通知方式           | 单独一条短消息         | 用户要求明确告知；比附在最终回复更显眼            |
-| 提案工具           | 不新增 `task_propose`  | 默认直派后不再需要提案                            |
-| 多任务             | 单窗口，新派发提交旧的 | “拒绝”无歧义，避免用户不知道在拒绝哪一个          |
-| 外部 MCP           | 立即派发，无拒绝窗     | 外部 Agent 自己负责交互；10 秒窗只服务 brain 对话 |
+| 决策               | 选择                                  | 理由                                                   |
+| ------------------ | ------------------------------------- | ------------------------------------------------------ |
+| 默认派发还是先确认 | 默认直接派发                          | 用户明确要求不阻塞对话；确认步骤太重                   |
+| 反悔机制           | 10 秒「拒绝」窗口                     | 给用户一个低成本叫停入口，不打断流程                   |
+| 拒绝后谁做         | brain 接着做                          | 用户拒绝的是“后台执行”，不是“这件事不做了”             |
+| 通知方式           | 单独一条短消息                        | 用户要求明确告知；比附在最终回复更显眼                 |
+| 提案工具           | 不新增 `task_propose`                 | 默认直派后不再需要提案                                 |
+| 多任务             | 单窗口，新派发提交旧的                | “拒绝”无歧义，避免用户不知道在拒绝哪一个               |
+| 外部 MCP           | 立即派发，无拒绝窗                    | 外部 Agent 自己负责交互；10 秒窗只服务 brain 对话      |
+| 上下文交接         | brain 写自包含 brief + 可选 `context` | worker 看不到对话；不自动传完整聊天记录                |
+| brain 工具加载     | 会话创建时自动注入                    | ACP 没有标准的“提示词触发按需加载”；提示词不能变出工具 |
+| 拒绝词             | 「拒绝」为主，允许口语别名            | 两个字最快、语义准；别名降低生硬感                     |
