@@ -1,7 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
 
-import { DATA_DIR } from "@wemind/wechat-ilink-core";
+import { DATA_DIR, WEMIND_ROOT, accountDir, getDefaultKey } from "@wemind/wechat-ilink-core";
 
 export type ControlBackend = {
   url: string;
@@ -15,8 +15,32 @@ type RuntimeFile = {
   token?: string;
 };
 
-export function runtimeFilePath(dataDir: string = DATA_DIR): string {
-  return process.env.WEMIND_CONTROL_RUNTIME?.trim() || path.join(dataDir, "control-mcp.json");
+/** daemon 通常用账号 key 启动，`DATA_DIR` 的默认值 `default` 往往不是正在跑的那个账号。 */
+function defaultDataDir(env: NodeJS.ProcessEnv): string {
+  const explicit = env.WECHAT_DATA_DIR?.trim();
+  if (explicit) return explicit;
+  const key = env.WECHAT_ACCOUNT?.trim() || getDefaultKey();
+  if (key) return accountDir(key);
+  try {
+    const found = fs
+      .readdirSync(WEMIND_ROOT, { withFileTypes: true })
+      .filter(
+        (entry) =>
+          entry.isDirectory() &&
+          fs.existsSync(path.join(WEMIND_ROOT, entry.name, "control-mcp.json")),
+      )
+      .map((entry) => path.join(WEMIND_ROOT, entry.name));
+    if (found.length === 1) return found[0]!;
+  } catch {
+    /* registry 不存在或目录不可读时回落到 DATA_DIR，让错误信息至少指向一个具体路径 */
+  }
+  return DATA_DIR;
+}
+
+export function runtimeFilePath(dataDir?: string, env: NodeJS.ProcessEnv = process.env): string {
+  const override = env.WEMIND_CONTROL_RUNTIME?.trim();
+  if (override) return override;
+  return path.join(dataDir ?? defaultDataDir(env), "control-mcp.json");
 }
 
 function assertLocalUrl(raw: string): string {
@@ -26,8 +50,8 @@ function assertLocalUrl(raw: string): string {
   } catch {
     throw new Error(`控制 MCP 地址不是合法 URL：${raw}`);
   }
-  if (url.protocol !== "http:" && url.protocol !== "https:") {
-    throw new Error(`控制 MCP 地址必须是 http(s)：${raw}`);
+  if (url.protocol !== "http:") {
+    throw new Error(`控制 MCP 目前只支持本机 http 地址：${raw}`);
   }
   const host = url.hostname;
   if (host !== "127.0.0.1" && host !== "localhost" && host !== "[::1]") {
@@ -44,7 +68,7 @@ function assertLocalUrl(raw: string): string {
  */
 export function resolveBackend(
   env: NodeJS.ProcessEnv = process.env,
-  dataDir: string = DATA_DIR,
+  dataDir?: string,
 ): ControlBackend {
   const envUrl = env.WEMIND_CONTROL_URL?.trim();
   const envToken = env.WEMIND_CONTROL_TOKEN?.trim();
@@ -55,7 +79,7 @@ export function resolveBackend(
     return { url: assertLocalUrl(envUrl), token: envToken, source: "env" };
   }
 
-  const file = runtimeFilePath(dataDir);
+  const file = runtimeFilePath(dataDir, env);
   let raw: string;
   try {
     raw = fs.readFileSync(file, "utf-8");

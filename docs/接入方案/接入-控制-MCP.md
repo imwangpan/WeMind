@@ -36,7 +36,7 @@ daemon 启动后会在账号目录写：
 <账号目录>/control-mcp.json   # {protocol,pid,url,token,version,startedAt}，0600
 ```
 
-daemon 退出时删除。bridge 默认读这个文件；也可以手动指定 URL/token。
+daemon 退出时删除。bridge 默认读这个文件；也可以手动指定 URL/token。daemon 重启后 token 会变，bridge 在下一次调用时重新读取并重连；失败的那一次调用重试即可。
 
 ## 3. 接法一：stdio bridge（兼容性最好）
 
@@ -125,13 +125,13 @@ bridge 的环境变量（可选）：
 
 ## 7. 故障排查
 
-| 现象                                 | 处理                                                                   |
-| ------------------------------------ | ---------------------------------------------------------------------- |
-| bridge 提示找不到 `control-mcp.json` | 先 `wemind start`；确认 `WEMIND_CONTROL_MCP` 不是 `0`                  |
-| HTTP 401                             | token 不是当前 daemon 的；重启 daemon 后重新读 `control-mcp.json`      |
-| 连接被拒绝                           | daemon 已退出或端口已关；重启 daemon                                   |
-| 工具返回“没有 #N 号任务”             | 编号属于当前登录者；任务已结束或换了账号                               |
-| 工具列表为空 / 握手失败              | 先用 `wemind_daemon_status` 探活；确认 bridge 与 daemon 是同一账号目录 |
+| 现象                                 | 处理                                                                     |
+| ------------------------------------ | ------------------------------------------------------------------------ |
+| bridge 提示找不到 `control-mcp.json` | 先 `wemind start`；确认 `WEMIND_CONTROL_MCP` 不是 `0`                    |
+| HTTP 401                             | token 不是当前 daemon 的；bridge 会在下一次调用时重读 `control-mcp.json` |
+| 连接被拒绝                           | daemon 已退出或端口已关；启动 daemon 后重试，bridge 会自动重连           |
+| 工具返回“没有 #N 号任务”             | 编号属于当前登录者；任务已结束或换了账号                                 |
+| 工具列表为空 / 握手失败              | 先用 `wemind_daemon_status` 探活；确认 bridge 与 daemon 是同一账号目录   |
 
 ## 8. 与 `wemind-mcp` 的区别
 

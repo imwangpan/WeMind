@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 import { createLogger, describeError } from "@wemind/wechat-ilink-core";
 
-import { connectBackend, startProxy } from "./proxy.js";
+import { startProxy } from "./proxy.js";
 import { resolveBackend } from "./runtime.js";
 import { VERSION } from "./version.js";
 
@@ -13,11 +13,8 @@ const log = createLogger("control-mcp");
  * 输出纪律：stdout 只走 MCP 协议帧；所有日志走 createLogger（stderr），否则客户端会解析失败。
  */
 async function main(): Promise<void> {
-  const backend = resolveBackend();
-  log.info(`连接 WeMind daemon：${backend.url}（${backend.source}）`);
-  const client = await connectBackend(backend);
-  const server = await startProxy(client);
-  log.info(`桥接就绪 v${VERSION}`);
+  const server = await startProxy(() => resolveBackend());
+  log.info(`桥接就绪 v${VERSION}；daemon 地址在第一次调用时解析`);
 
   let closing = false;
   const shutdown = async (signal: string) => {
@@ -25,7 +22,6 @@ async function main(): Promise<void> {
     closing = true;
     log.info(`收到 ${signal}，关闭桥接`);
     await server.close().catch(() => undefined);
-    await client.close().catch(() => undefined);
     process.exit(0);
   };
   process.on("SIGINT", () => void shutdown("SIGINT"));

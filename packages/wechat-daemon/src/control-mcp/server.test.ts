@@ -1,4 +1,5 @@
 import fs from "node:fs";
+import http from "node:http";
 import os from "node:os";
 import path from "node:path";
 
@@ -46,6 +47,28 @@ afterEach(async () => {
   else process.env.WEMIND_CONTROL_MCP = oldEnabled;
 });
 
+function rawRequest(
+  port: number,
+  urlPath: string,
+  headers: Record<string, string>,
+): Promise<{ status: number; body: string }> {
+  return new Promise((resolve, reject) => {
+    const req = http.request(
+      { host: "127.0.0.1", port, path: urlPath, method: "GET", headers },
+      (res) => {
+        let body = "";
+        res.setEncoding("utf-8");
+        res.on("data", (chunk: string) => {
+          body += chunk;
+        });
+        res.on("end", () => resolve({ status: res.statusCode ?? 0, body }));
+      },
+    );
+    req.on("error", reject);
+    req.end();
+  });
+}
+
 async function start(): Promise<ControlMcpHandle> {
   const started = await startControlMcpServer({
     owner: "owner-1",
@@ -76,6 +99,49 @@ async function connect(runtime: ControlMcpHandle): Promise<Client> {
 }
 
 describe("控制 MCP HTTP 端点", () => {
+  it("拒绝非本机 Host 和畸形 URL", async () => {
+    const started = await start();
+    const badHost = await rawRequest(started.port, "/health", { host: "evil.example" });
+    expect(badHost.status).toBe(403);
+    const badUrl = await rawRequest(started.port, "//[", { host: "127.0.0.1" });
+    expect(badUrl.status).toBe(400);
+  });
+
+  it("stop 成功时 isError 为 false", async () => {
+    const started = await start();
+    fs.writeFileSync(
+      path.join(dir, "tasks.json"),
+      JSON.stringify({
+        version: 1,
+        tasks: [
+          {
+            id: 1,
+            userId: "owner-1",
+            agent: "worker",
+            key: "task-1@owner-1",
+            status: "interrupted",
+            turns: 0,
+            startedAt: 1,
+          },
+        ],
+        nextId: { "owner-1": 2 },
+      }),
+    );
+    resetTasksForTest(dir);
+    initTasks(dir);
+    const client = await connect(started);
+    try {
+      const result = await client.callTool({
+        name: "wemind_task_stop",
+        arguments: { task_id: 1 },
+      });
+      expect(result.isError).not.toBe(true);
+      expect(textOf(result)).toContain("🧹");
+    } finally {
+      await client.close();
+    }
+  });
+
   it("写 runtime 文件（权限 0600），健康检查不需要 token", async () => {
     const started = await start();
     const file = controlRuntimePath(dir);

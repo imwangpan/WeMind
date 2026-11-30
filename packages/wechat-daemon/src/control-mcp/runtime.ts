@@ -1,6 +1,8 @@
 import fs from "node:fs";
 import path from "node:path";
 
+import { writeJsonAtomic } from "../shared/io/atomic-json.js";
+
 /**
  * 控制 MCP 的运行时描述：daemon 监听成功后写到账号目录，stdio bridge / 其它本地客户端据此找到地址与令牌。
  *
@@ -34,22 +36,8 @@ export function controlMcpPort(): number {
   return raw;
 }
 
-function restrictPerms(filePath: string): void {
-  if (process.platform === "win32") return;
-  try {
-    fs.chmodSync(filePath, 0o600);
-  } catch {
-    /* best-effort */
-  }
-}
-
 export function writeControlRuntime(dataDir: string, runtime: ControlRuntime): void {
-  fs.mkdirSync(dataDir, { recursive: true });
-  const file = controlRuntimePath(dataDir);
-  const tmp = `${file}.tmp-${process.pid}-${Date.now()}`;
-  fs.writeFileSync(tmp, JSON.stringify(runtime, null, 2), "utf-8");
-  restrictPerms(tmp);
-  fs.renameSync(tmp, file);
+  writeJsonAtomic(controlRuntimePath(dataDir), runtime);
 }
 
 export function readControlRuntime(dataDir: string): ControlRuntime | null {

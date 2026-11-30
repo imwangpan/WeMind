@@ -60,7 +60,11 @@ function cwdProblem(cwd: string | undefined): string | null {
   if (cwd.startsWith("\\\\") || cwd.startsWith("//")) return "工作目录不能是网络路径（UNC）。";
   if (!path.isAbsolute(cwd)) return "工作目录必须是绝对路径。";
   try {
-    if (!fs.statSync(cwd).isDirectory()) return "工作目录不是文件夹。";
+    const real = fs.realpathSync(cwd);
+    if (real.startsWith("\\\\") || real.startsWith("//")) {
+      return "工作目录不能是网络路径（UNC）。";
+    }
+    if (!fs.statSync(real).isDirectory()) return "工作目录不是文件夹。";
   } catch {
     return "工作目录不存在。";
   }

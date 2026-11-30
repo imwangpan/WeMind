@@ -128,7 +128,13 @@ export async function startControlMcpServer(
   });
 
   const httpServer = http.createServer((req, res) => {
-    const url = new URL(req.url ?? "/", `http://${HOST}`);
+    let url: URL;
+    try {
+      url = new URL(req.url ?? "/", `http://${HOST}`);
+    } catch {
+      writeJson(res, 400, { error: "bad request" });
+      return;
+    }
     if (!allowedHost(req.headers.host)) {
       writeJson(res, 403, { error: "forbidden host" });
       return;
@@ -151,7 +157,7 @@ export async function startControlMcpServer(
     }
     void mcpNode(req, res).catch((e) => {
       opts.log("warn", "control MCP request failed:", String(e));
-      if (!res.headersSent) writeJson(res, 500, { error: "internal error" });
+      if (!res.headersSent && !res.destroyed) writeJson(res, 500, { error: "internal error" });
       else res.end();
     });
   });
@@ -174,9 +180,17 @@ export async function startControlMcpServer(
     httpServer.listen(controlMcpPort(), HOST);
   });
 
+  const closeHttp = async (): Promise<void> => {
+    await new Promise<void>((resolve) => {
+      httpServer.close(() => resolve());
+      httpServer.closeAllConnections?.();
+    });
+    await handler.close().catch(() => {});
+  };
+
   const address = httpServer.address() as AddressInfo | null;
   if (!address || typeof address === "string") {
-    httpServer.close();
+    await closeHttp();
     throw new Error("control MCP failed to bind a port");
   }
   const url = `http://${HOST}:${address.port}${MCP_PATH}`;
@@ -191,7 +205,7 @@ export async function startControlMcpServer(
   try {
     writeControlRuntime(opts.dataDir, runtime);
   } catch (e) {
-    httpServer.close();
+    await closeHttp();
     throw e;
   }
   opts.log("info", `control MCP listening on ${url} (runtime: control-mcp.json)`);
@@ -201,11 +215,7 @@ export async function startControlMcpServer(
     if (closed) return;
     closed = true;
     removeControlRuntime(opts.dataDir, runtime.token);
-    await new Promise<void>((resolve) => {
-      httpServer.close(() => resolve());
-      httpServer.closeAllConnections?.();
-    });
-    await handler.close().catch(() => {});
+    await closeHttp();
   };
 
   return { url, port: address.port, runtime, close };

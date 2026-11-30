@@ -2,7 +2,7 @@
 
 把运行中的 WeMind daemon 的任务能力暴露给本机 Agent 的 **stdio MCP bridge**。
 
-它不是微信接入端：不轮询微信、不持有 bot token，只连 daemon 在 `127.0.0.1` 上开的本地控制 MCP 端点。daemon 没在跑时，bridge 启动会打印“先运行 `wemind start`”并退出。
+它不是微信接入端：不轮询微信、不持有 bot token，只连 daemon 在 `127.0.0.1` 上开的本地控制 MCP 端点。daemon 没在跑时，bridge 仍会启动并完成 MCP 握手；第一次调用工具会提示“先运行 `wemind start`”。daemon 启动后，下一次调用会重新读取 `control-mcp.json` 并自动重连。
 
 > 实验包，尚未发布到 npm。下面的命令按源码构建后的产物写。
 
@@ -58,8 +58,8 @@ Windows 上让客户端用 `process.execPath` 或 `node.exe` 启动这个 JS 文
 ## 故障排查
 
 - **找不到控制端点**：先确认 daemon 在跑（`wemind list`），再看账号目录下有没有 `control-mcp.json`；如果设了 `WEMIND_CONTROL_MCP=0`，把它去掉。
-- **401**：token 过期或不是当前 daemon 进程写的；重启 daemon 后重新读取 `control-mcp.json`。
-- **连接被拒绝**：daemon 刚退出或端口已关闭；重新启动 daemon。
+- **401**：token 过期或不是当前 daemon 进程写的；bridge 会在下一次调用时重读 `control-mcp.json`，再试一次即可。
+- **连接被拒绝**：daemon 刚退出或端口已关闭；启动 daemon 后重试；bridge 不需要重启。
 - **工具返回“没有 #N 号任务”**：任务编号属于当前登录者，换账号或任务已被结束都会查不到。
 
 完整说明见 [`docs/接入方案/接入-控制-MCP.md`](../../docs/接入方案/接入-控制-MCP.md)。

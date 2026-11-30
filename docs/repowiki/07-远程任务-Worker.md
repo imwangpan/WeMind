@@ -169,6 +169,8 @@ worker 的微信侧路由在 `fastWorkerLoop` 的任务分支（详见 [5. daemo
 | `回到大脑` / `/to-brain`                                | 退出收件人模式，之后的文字和附件重新交给对话大脑                                                                                               |
 | 任何无前缀消息（含 worker 刚问你后）                    | **默认走对话大脑**——任务不接管（例外：设了收件人时交给它，裸「继续」类短句交给任务）                                                           |
 
+**结束任务的回执前缀**：真正结束/清掉记录的成功回执以 `🛑` 或 `🧹` 开头（`task-manager.ts` 的 `stopTask`），控制 MCP 的 `wemind_task_stop` 据此判断 `isError`；「没有可结束的任务」不算成功。
+
 行为约定：
 
 - **worker 不支持图片时的降级（2026-11-16）**：本轮随附件带上的图片由 `acp/prompt-media.ts` 的 `applyMediaToPrompt()` 统一组装——agent 定义里 `images: false`（当前内置的是 `deepseek`、`cline`）时不会推 ACP image 块，而是换成一句「这台 worker 不支持图片输入…」的说明，并在日志里留 `… 不支持图片输入，N 张图已改成文字说明（task=<key>）`；既不静默丢图，也能事后核对是降级还是下载失败。

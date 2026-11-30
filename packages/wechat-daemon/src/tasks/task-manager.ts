@@ -754,7 +754,7 @@ export function stopTask(to: string, id?: number | "all", ackId?: string): strin
       removeStoredTask(store, id);
       persist();
       emitState();
-      return done(`已清掉 #${id} 号任务的记录（它没有完成，之后不会再出现在任务列表里）。`);
+      return done(`🧹 已清掉 #${id} 号任务的记录（它没有完成，之后不会再出现在任务列表里）。`);
     }
     return done(`没有 #${id} 号正在运行的任务。发「任务列表」看现有编号。`);
   }

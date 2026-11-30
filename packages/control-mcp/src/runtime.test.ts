@@ -63,6 +63,13 @@ describe("control-mcp runtime", () => {
     });
   });
 
+  it("没有显式 dataDir 时优先 WECHAT_DATA_DIR", () => {
+    const dataDir = tempDir();
+    expect(runtimeFilePath(undefined, { WECHAT_DATA_DIR: dataDir })).toBe(
+      path.join(dataDir, CONTROL_RUNTIME_FILE),
+    );
+  });
+
   it("文件不存在时提示先启动 daemon", () => {
     expect(() => resolveBackend({}, tempDir())).toThrow(/没有在运行/);
     expect(runtimeFilePath(tempDir())).toContain(CONTROL_RUNTIME_FILE);

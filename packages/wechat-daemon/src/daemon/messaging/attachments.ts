@@ -38,6 +38,7 @@ const SENSITIVE_NAMES = new Set([
   "daemon.pid",
   "wrapper.pid",
   "brain.pid",
+  "control-mcp.json",
 ]);
 
 /**
