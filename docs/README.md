@@ -33,7 +33,7 @@
 ### 接入方案（面向想换大脑的用户 / 维护者）
 
 - [接入其它-ACP-Agent](接入方案/接入其它-ACP-Agent.md) —— **先读这篇**：判断某个 agent 能不能接、通用配置方式、10 个内置预设总表；另有 [Copilot CLI 专页](接入方案/接入-Copilot.md)
-- [接入控制 MCP](接入方案/接入-控制-MCP.md) —— 让 brain / Claude Desktop / Cursor 等本机 Agent 查询、派发、回复、结束 daemon 的任务；stdio 与 HTTP 两种接法
+- [接入控制 MCP](接入方案/接入-控制-MCP.md) —— 让 brain / Claude Desktop / Cursor 等本机 Agent 查询、派发、回复、结束 daemon 的任务；stdio 与 HTTP 两种接法（brain 需手动配置，自动注入未做）
 - 各 agent 实测： [Kiro](接入方案/接入-Kiro.md) · [OpenCode](接入方案/接入-OpenCode.md) · [DeepSeek](接入方案/接入-DeepSeek.md) · [Qoder](接入方案/接入-Qoder.md) · [Cline](接入方案/接入-Cline.md) · [Gemini](接入方案/接入-Gemini.md) · [Claude Code](接入方案/接入-ClaudeCode.md) · [Codex](接入方案/接入-Codex.md) · [pi](接入方案/接入-pi.md)
 
 ### RepoWiki（面向开发者的完整技术 wiki）

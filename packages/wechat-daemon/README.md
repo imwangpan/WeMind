@@ -103,7 +103,7 @@ wemind brain check                   # ③ 验证大脑能实现 ACP（initializ
 
 ### 本地控制 MCP（实验）
 
-daemon 默认在 `127.0.0.1` 上开一个 Streamable HTTP MCP 端点，把任务查询/派发/回复/结束暴露给 brain 或其它本机 Agent；地址与一次性 Bearer token 写在账号目录的 `control-mcp.json`（0600，退出删除）。`wemind control-mcp proxy` 是配套的 stdio bridge，不轮询微信、不持有 bot token。`WEMIND_CONTROL_MCP=0` 可关闭；`WEMIND_CONTROL_PORT` 可指定端口；`WEMIND_CONTROL_AUTH=0` 关闭 Bearer（只保留 Host/Origin，默认开启）。`wemind control-mcp print-config` 打印带 token 的 HTTP 配置或 stdio proxy 配置；`wemind control-mcp instructions` 打印给 Agent 的使用说明。详见 [`docs/接入方案/接入-控制-MCP.md`](../../docs/接入方案/接入-控制-MCP.md)。
+daemon 默认在 `127.0.0.1` 上开一个 Streamable HTTP MCP 端点，把任务查询/派发/回复/结束暴露给 brain 或其它本机 Agent（brain 目前需手动把 `wemind_control` 加进它的 MCP 配置，自动注入还没做）；地址与一次性 Bearer token 写在账号目录的 `control-mcp.json`（0600，退出删除）。`wemind control-mcp proxy` 是配套的 stdio bridge，不轮询微信、不持有 bot token。`WEMIND_CONTROL_MCP=0` 可关闭；`WEMIND_CONTROL_PORT` 可指定端口；`WEMIND_CONTROL_AUTH=0` 关闭 Bearer（只保留 Host/Origin，默认开启）。`wemind control-mcp print-config` 打印带 token 的 HTTP 配置或 stdio proxy 配置；`wemind control-mcp instructions` 打印给 Agent 的使用说明。详见 [`docs/接入方案/接入-控制-MCP.md`](../../docs/接入方案/接入-控制-MCP.md)。
 
 ## 环境变量（常用）
 

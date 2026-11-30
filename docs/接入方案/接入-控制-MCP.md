@@ -82,6 +82,17 @@ bridge 的环境变量（可选）：
 | `WEMIND_CONTROL_RUNTIME` | 直接指定 `control-mcp.json` 路径，优先于账号目录 |
 | `WECHAT_DATA_DIR`        | 账号数据目录；不设时按 `WECHAT_ACCOUNT` 推导     |
 
+### 3.1 让 brain 使用（当前需手动配置）
+
+brain 本身是 daemon 启动的 ACP Agent，它的 MCP 由它自己的配置（或 ACP 的 `mcpServers`）决定；WeMind 目前**不会自动**把 `wemind_control` 注入 brain。
+
+1. 用 `wemind control-mcp print-config --stdio` 生成配置条目。
+2. 按 brain 对应 Agent 的 MCP 配置方式加进去（例如 Claude Code 的 `~/.claude.json`、Codex 的 `~/.codex/config.toml`；各 Agent 见 [接入其它 ACP Agent](接入其它-ACP-Agent.md)）。
+3. 重开会话或让 brain 重新拉一次工具列表，应看到 7 个工具；让它先调 `wemind_help` 自检。
+4. 不要把 `wemind-mcp` 配给 brain——那是另一个微信 poller。
+
+自动注入是后续工作，不是当前版本的能力。
+
 ## 4. 接法二：HTTP 直连
 
 支持 Streamable HTTP 的客户端可以直接连：
