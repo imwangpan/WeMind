@@ -60,7 +60,7 @@ docs/
   接入方案/              9 篇各 agent 实测 + 1 篇通用接入指南（`接入其它-ACP-Agent.md`）
   使用指南/              新手教程、速查、远程任务使用指南
   部署与运维/            daemon 常驻原理、开机自启（现行）、跨平台常驻 pm2
-  设计文档/              历史：方案 C 总设计 / CLI 化设计；现行：文档守卫设计、源码目录分层设计、远程任务（Worker）human-in-the-loop 设计与实现、wemind 接入 Agent 工作模式设计与实现
+  设计文档/              历史：方案 C 总设计 / CLI 化设计；现行：文档守卫设计、源码目录分层设计、控制 MCP 本地控制面设计与实现、远程任务（Worker）human-in-the-loop 设计与实现、wemind 接入 Agent 工作模式设计与实现
   机制与协议说明/        本地双入口文件桥（现行机制 + 2026-06/2026-10 演进记录，正文标注现行口径）
   待办与后续计划/        暂缓项（非历史：描述的是当前行为与未做的改进）
   审查与质量记录/        历史：2026-11-02 全局审查快照、2026-11-04 归档清单、2026-11-05 审计经验
@@ -158,7 +158,7 @@ DOCS_BASE=/WeMind/ DOCS_CLEAN_URLS=false npm run build   # GitHub Pages 产物�
 - **AI 上下文**：[`docs/ai/README.md`](docs/ai/README.md) · [`代码地图`](docs/ai/代码地图.md) · [`已知坑`](docs/ai/已知坑.md) · [`验收清单`](docs/ai/验收清单.md) · [`术语表`](docs/ai/术语表.md) · [`recipes/`](docs/ai/recipes/)
 - **维护与发布**：[`如何发布新版本`](docs/发布与变更记录/如何发布新版本.md)（两个发布包，唯一发版手册）
 - **用户文档**：[新手教程](docs/使用指南/新手教程.md) · [数据目录与环境变量速查](docs/使用指南/速查-数据目录与环境变量.md)
-- **架构与接入**：[系统架构](docs/repowiki/02-系统架构.md) · [ACP 大脑与副本](docs/repowiki/06-ACP-大脑与副本.md) · [接入其它 ACP Agent](docs/接入方案/接入其它-ACP-Agent.md) · [接入控制 MCP](docs/接入方案/接入-控制-MCP.md) · [文档守卫设计](docs/设计文档/文档守卫设计.md)
+- **架构与接入**：[系统架构](docs/repowiki/02-系统架构.md) · [ACP 大脑与副本](docs/repowiki/06-ACP-大脑与副本.md) · [接入其它 ACP Agent](docs/接入方案/接入其它-ACP-Agent.md) · [接入控制 MCP](docs/接入方案/接入-控制-MCP.md) · [控制 MCP 设计](docs/设计文档/控制MCP-本地控制面设计与实现.md) · [文档守卫设计](docs/设计文档/文档守卫设计.md)
 - **机器可读索引**：[`llms.txt`](llms.txt)
 
 ---
