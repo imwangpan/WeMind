@@ -2,7 +2,7 @@
 
 把运行中的 WeMind daemon 的任务能力暴露给本机 Agent 的 **stdio MCP bridge**。
 
-它不是微信接入端：不轮询微信、不持有 bot token，只连 daemon 在 `127.0.0.1` 上开的本地控制 MCP 端点。daemon 没在跑时，bridge 仍会启动并完成 MCP 握手；第一次调用工具会提示“先运行 `wemind start`”。daemon 启动后，下一次调用会重新读取 `control-mcp.json` 并自动重连。
+它不是微信接入端：不轮询微信、不持有 bot token，只连 daemon 在 `127.0.0.1` 上开的本地控制 MCP 端点。daemon 没在跑时，bridge 会直接提示“先运行 `wemind start`”并退出；daemon 启动后重跑即可。daemon 重启后，下一次调用会重新读取 `control-mcp.json` 并自动重连。
 
 > 实验包，尚未发布到 npm。下面的命令按源码构建后的产物写。
 
@@ -54,6 +54,15 @@ Windows 上让客户端用 `process.execPath` 或 `node.exe` 启动这个 JS 文
 ## HTTP 直连
 
 支持 Streamable HTTP 的客户端可以跳过 bridge，直接连 `control-mcp.json` 里的 `url`，并带 `Authorization: Bearer <token>`。`/health` 不需要 token，可用于探活。
+
+也可以让 daemon 直接打印配置：
+
+```bash
+wemind control-mcp print-config          # HTTP，带 token
+wemind control-mcp print-config --stdio  # stdio bridge
+```
+
+daemon 侧设 `WEMIND_CONTROL_AUTH=0` 时关闭 Bearer（只保留 Host/Origin），`print-config` 会自动省略 `Authorization`。这是 daemon 的开关，不是 bridge 的环境变量。
 
 ## 故障排查
 

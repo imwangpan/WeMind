@@ -33,10 +33,22 @@ Claude Desktop / Cursor / brain
 daemon 启动后会在账号目录写：
 
 ```text
-<账号目录>/control-mcp.json   # {protocol,pid,url,token,version,startedAt}，0600
+<账号目录>/control-mcp.json   # {protocol,pid,url,token,auth,version,startedAt}，0600
 ```
 
 daemon 退出时删除。bridge 默认读这个文件；也可以手动指定 URL/token。daemon 重启后 token 会变，bridge 在下一次调用时重新读取并重连；失败的那一次调用重试即可。
+
+### 2.1 直接打印配置
+
+不想手抄 token 时，让 daemon 打印：
+
+```bash
+wemind control-mcp print-config          # HTTP 直连，带 Authorization
+wemind control-mcp print-config --stdio  # stdio bridge，不写 token
+wemind control-mcp print-config --key <key|label>  # 指定账号；省略用默认账号
+```
+
+输出可以直接贴进支持 `mcpServers` 的客户端配置。`WEMIND_CONTROL_AUTH=0` 时 HTTP 配置会自动省略 `Authorization`。
 
 ## 3. 接法一：stdio bridge（兼容性最好）
 
@@ -81,6 +93,7 @@ bridge 的环境变量（可选）：
 {
   "mcpServers": {
     "wemind_control": {
+      "type": "http",
       "url": "http://127.0.0.1:54321/mcp",
       "headers": {
         "Authorization": "Bearer <control-mcp.json 里的 token>"
@@ -118,6 +131,7 @@ bridge 的环境变量（可选）：
 ## 6. 安全边界（本地同用户，从简但不裸奔）
 
 - 只监听 `127.0.0.1`；Bearer token 每次 daemon 启动随机生成，写在 `0600` 的 `control-mcp.json`。
+- 本机同用户、只想省掉 token 时，给 **daemon** 设 `WEMIND_CONTROL_AUTH=0`（`false`/`off`/`no` 等价）：关闭 Bearer，只保留 Host/Origin 校验；`print-config` 不再输出 `Authorization`。bridge 仍然可以带 token，服务端会忽略。
 - 校验 Host 为 `127.0.0.1` / `localhost` / `[::1]`，Origin 为本地或 `null`；请求体上限 4 MiB。
 - 工具只接收纯数据：没有 `user` / `bin` / `args` / `shell` 参数；操作对象永远是 daemon 的 `owner`。
 - 不暴露微信收发工具，避免第二个 poller / 回环。
@@ -125,13 +139,13 @@ bridge 的环境变量（可选）：
 
 ## 7. 故障排查
 
-| 现象                                 | 处理                                                                     |
-| ------------------------------------ | ------------------------------------------------------------------------ |
-| bridge 提示找不到 `control-mcp.json` | 先 `wemind start`；确认 `WEMIND_CONTROL_MCP` 不是 `0`                    |
-| HTTP 401                             | token 不是当前 daemon 的；bridge 会在下一次调用时重读 `control-mcp.json` |
-| 连接被拒绝                           | daemon 已退出或端口已关；启动 daemon 后重试，bridge 会自动重连           |
-| 工具返回“没有 #N 号任务”             | 编号属于当前登录者；任务已结束或换了账号                                 |
-| 工具列表为空 / 握手失败              | 先用 `wemind_daemon_status` 探活；确认 bridge 与 daemon 是同一账号目录   |
+| 现象                                 | 处理                                                                                                                                                    |
+| ------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| bridge 提示找不到 `control-mcp.json` | 先 `wemind start`；确认 `WEMIND_CONTROL_MCP` 不是 `0`                                                                                                   |
+| HTTP 401                             | token 不是当前 daemon 的；bridge 会在下一次调用时重读 `control-mcp.json`；如果 daemon 设了 `WEMIND_CONTROL_AUTH=0`，不要再带 Authorization 或重启客户端 |
+| 连接被拒绝                           | daemon 已退出或端口已关；启动 daemon 后重试，bridge 会自动重连                                                                                          |
+| 工具返回“没有 #N 号任务”             | 编号属于当前登录者；任务已结束或换了账号                                                                                                                |
+| 工具列表为空 / 握手失败              | 先用 `wemind_daemon_status` 探活；确认 bridge 与 daemon 是同一账号目录                                                                                  |
 
 ## 8. 与 `wemind-mcp` 的区别
 

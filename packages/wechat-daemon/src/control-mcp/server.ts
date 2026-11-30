@@ -8,6 +8,7 @@ import { toNodeHandler } from "@modelcontextprotocol/node";
 import type { LeveledLog } from "../shared/io/leveled-log.js";
 import { registerControlTools } from "./tools.js";
 import {
+  controlMcpAuthEnabled,
   controlMcpEnabled,
   controlMcpPort,
   removeControlRuntime,
@@ -67,7 +68,7 @@ function hostnameOf(host: string | undefined): string | null {
 
 function allowedHost(host: string | undefined): boolean {
   const hostname = hostnameOf(host);
-  if (!hostname) return true; // HTTP/1.0 客户端可能没有 Host；本地端口仍受 token 保护。
+  if (!hostname) return true; // HTTP/1.0 客户端可能没有 Host；默认仍受 token 保护。
   return hostname === "127.0.0.1" || hostname === "localhost" || hostname === "[::1]";
 }
 
@@ -118,6 +119,7 @@ export async function startControlMcpServer(
     return null;
   }
   const token = randomBytes(32).toString("hex");
+  const auth = controlMcpAuthEnabled();
   const handler = createMcpHandler(() => createControlServer(opts), {
     responseMode: "auto",
     maxRequestBodySize: MAX_BODY_BYTES,
@@ -151,7 +153,7 @@ export async function startControlMcpServer(
       writeJson(res, 404, { error: "not found" });
       return;
     }
-    if (!tokenMatches(bearerToken(req), token)) {
+    if (auth && !tokenMatches(bearerToken(req), token)) {
       writeUnauthorized(res);
       return;
     }
@@ -199,6 +201,7 @@ export async function startControlMcpServer(
     pid: process.pid,
     url,
     token,
+    auth,
     version: opts.version,
     startedAt: Date.now(),
   };
@@ -208,7 +211,10 @@ export async function startControlMcpServer(
     await closeHttp();
     throw e;
   }
-  opts.log("info", `control MCP listening on ${url} (runtime: control-mcp.json)`);
+  opts.log(
+    "info",
+    `control MCP listening on ${url} (runtime: control-mcp.json${auth ? "" : ", auth off"})`,
+  );
 
   let closed = false;
   const close = async (): Promise<void> => {

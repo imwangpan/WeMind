@@ -93,6 +93,7 @@ wemind agent list / show <agent> [--explain] / spec / probe <bin> / check <agent
 wemind config show / home-mode / reload / agent / wechat / reply-style   # 模式、真实配置、微信独享 overlay、微信回复风格
 wemind config reload   # 重读 Agent 配置、重新 seed 槽位并三态重启大脑：applied 立即生效 / queued 排到回合结束且写 runtime.json 的 pendingReload / failed 切换中不重启
 wemind mcp list|enable|disable|add|remove   # 仅 managed 的 brain 激活集；direct 下聊天指令转给 Agent（CLI 只提示改 Agent 配置）
+wemind control-mcp print-config [--http|--stdio] [--key <key|label>]   # 打印控制 MCP 客户端配置（HTTP 带 token；stdio 用 bridge）
 wemind workspace show|set|reset [--role brain|worker]   # 默认工作区；新会话生效
 wemind env capture|show|clear   # 非敏感环境快照（PATH/代理/locale）
 wemind session list|new|resume|rename|delete / task-list|task-resume-all|task-reply|task-stop
@@ -145,7 +146,7 @@ DOCS_BASE=/WeMind/ DOCS_CLEAN_URLS=false npm run build   # GitHub Pages 产物�
 
 22. **不要假定运行时一定是 Node，但也不要把 Bun 当受支持运行时（2026-11-25）**：代码本身在 Bun 里能跑（无原生模块），但官方只支持 Node ≥ 24.11——别在文档/回执里承诺「支持 Bun」，也别给包加第二个 bin（npm 按包名推断可执行文件：`@wemind/cli` 多挂一个 bin，`npx -y @wemind/cli` 就会 `could not determine executable to run`），`bun x vitest` 的 worker 仍然是 Node、不能当 Bun 的回归。三处已知差异已各自兼容，改这几处时别退回去：① `process.versions.node` 在 Bun 下是**伪装值**（1.4.4 报 26.3.0），判断真实运行时看 `process.versions.bun`（`version.ts` 的 `runtimeLabel()`）；② `SourceMap.findOrigin()` 在 Node 返回 `lineNumber`/`columnNumber`、在 Bun 返回 `line`/`column`（`stack-map.ts` 的 `SourceOrigin` 两种都接）；③ pm2 的 `interpreter` 用 `stableExecPath(process.execPath)`，写死 `"node"` 会把从别的运行时起的 daemon 悄悄换回去。**守卫**：`stack-map.test.ts`、`version.test.ts`、`pm2-runner.test.ts`。
 
-23. **控制 MCP 是 daemon 的本地面，不是第二个 poller（2026-11-30）**：`packages/wechat-daemon/src/control-mcp/` 只在 `127.0.0.1` 上开 Streamable HTTP MCP，Bearer token 写 `<DATA_DIR>/control-mcp.json`（0600、退出删除）；`packages/control-mcp/` 只是 stdio bridge，不读微信、不写任务表。工具只能操作 `owner`（daemon 登录者）的任务，参数里没有 user/bin/args/shell；`wemind_task_dispatch` 的 `cwd` 必须是已存在的绝对目录，拒绝 UNC。`WEMIND_CONTROL_MCP=0` 关闭；`WEMIND_CONTROL_PORT` 指定端口。不要把 `wechat-mcp` 的 `get_messages`/`send_text_message` 搬进来，否则会和 daemon 抢消息。**守卫**：`packages/wechat-daemon/src/control-mcp/server.test.ts`、`packages/control-mcp/src/runtime.test.ts`。
+23. **控制 MCP 是 daemon 的本地面，不是第二个 poller（2026-11-30）**：`packages/wechat-daemon/src/control-mcp/` 只在 `127.0.0.1` 上开 Streamable HTTP MCP，Bearer token 写 `<DATA_DIR>/control-mcp.json`（0600、退出删除）；`packages/control-mcp/` 只是 stdio bridge，不读微信、不写任务表。工具只能操作 `owner`（daemon 登录者）的任务，参数里没有 user/bin/args/shell；`wemind_task_dispatch` 的 `cwd` 必须是已存在的绝对目录，拒绝 UNC。`WEMIND_CONTROL_MCP=0` 关闭；`WEMIND_CONTROL_PORT` 指定端口；`WEMIND_CONTROL_AUTH=0` 关闭 Bearer（只保留 Host/Origin，默认开启）。`wemind control-mcp print-config` 打印带 token 的 HTTP 配置（关认证时自动省略 Authorization）或 stdio bridge 配置。不要把 `wechat-mcp` 的 `get_messages`/`send_text_message` 搬进来，否则会和 daemon 抢消息。**守卫**：`packages/wechat-daemon/src/control-mcp/server.test.ts`、`packages/control-mcp/src/runtime.test.ts`。
 
 > **日志与错误定位的三个边界（2026-11-11 审查修复）**：① `stack-map.ts` 按**完整路径**认自己的产物——npm 全局安装 / npx 的路径含 `node_modules` 同样映射，同名的第三方文件不误伤；不要再用目录名启发式。② `run-daemon.ps1 -Mode shell` 直接写 `daemon.log` 的包装行也必须带 `[INFO]/[WARN]/[ERROR]`（否则 `--errors` 认不出「大脑配置错误」「连续崩溃」）。③ 回调式组件（`SendPipeline` / task 与 control 收件箱 / `AcpHost`）的日志第一参数是级别，不要整块绑成 `log.info`。守卫：`stack-map.test.ts`、`run-daemon-script.test.ts`、`leveled-log.test.ts`。
 

@@ -9,7 +9,7 @@ WeMind 让任何 AI Agent 都能通过「个人微信」收发消息。它把腾
 | **MCP Server**（`wemind-mcp`）   | `npm i -g @wemind/wechat-mcp` | 在 Claude Desktop / Cursor / OpenCode / Kiro 等已有客户端里让 AI 收发你的微信 |
 | **常驻 daemon**（命令 `wemind`） | `npm i -g @wemind/cli`        | 要一个自己常驻、7×24 自动回复、还能远程派任务的微信 AI 助手                   |
 
-> 另有一个**实验控制面** [`@wemind/control-mcp`](packages/control-mcp/README.md)：不自带微信连接，只把运行中的 daemon 的任务能力暴露成本地 MCP 工具，给 brain、Claude Desktop、Cursor 等 Agent 查询/派发/回复/结束任务。它不是第三种接微信形态；用法见 [接入控制 MCP](docs/接入方案/接入-控制-MCP.md)。
+> 另有一个**实验控制面** [`@wemind/control-mcp`](packages/control-mcp/README.md)：不自带微信连接，只把运行中的 daemon 的任务能力暴露成本地 MCP 工具，给 brain、Claude Desktop、Cursor 等 Agent 查询/派发/回复/结束任务。它不是第三种接微信形态；用法见 [接入控制 MCP](docs/接入方案/接入-控制-MCP.md)；用 `wemind control-mcp print-config` 可直接打印客户端配置。
 
 常驻形态装完只需两步：`npm i -g @wemind/cli` → `wemind login --label 工作号 --start`（扫码登录并顺带常驻），之后 `wemind list` 看运行状态。
 
@@ -305,6 +305,7 @@ npm run dev -w @wemind/wechat-mcp   # tsx 热重载开发 @wemind/wechat-mcp（�
 | `autostart`       |
 | `brain`           |
 | `config`          |
+| `control-mcp`     |
 | `delete`          |
 | `env`             |
 | `finalize`        |

@@ -103,7 +103,7 @@ wemind brain check                   # ③ 验证大脑能实现 ACP（initializ
 
 ### 本地控制 MCP（实验）
 
-daemon 默认在 `127.0.0.1` 上开一个 Streamable HTTP MCP 端点，把任务查询/派发/回复/结束暴露给 brain 或其它本机 Agent；地址与一次性 Bearer token 写在账号目录的 `control-mcp.json`（0600，退出删除）。`packages/control-mcp` 是配套的 stdio bridge，不轮询微信、不持有 bot token。`WEMIND_CONTROL_MCP=0` 可关闭；`WEMIND_CONTROL_PORT` 可指定端口。详见 [`docs/接入方案/接入-控制-MCP.md`](../../docs/接入方案/接入-控制-MCP.md)。
+daemon 默认在 `127.0.0.1` 上开一个 Streamable HTTP MCP 端点，把任务查询/派发/回复/结束暴露给 brain 或其它本机 Agent；地址与一次性 Bearer token 写在账号目录的 `control-mcp.json`（0600，退出删除）。`packages/control-mcp` 是配套的 stdio bridge，不轮询微信、不持有 bot token。`WEMIND_CONTROL_MCP=0` 可关闭；`WEMIND_CONTROL_PORT` 可指定端口；`WEMIND_CONTROL_AUTH=0` 关闭 Bearer（只保留 Host/Origin，默认开启）。`wemind control-mcp print-config` 打印带 token 的 HTTP 配置或 stdio bridge 配置。详见 [`docs/接入方案/接入-控制-MCP.md`](../../docs/接入方案/接入-控制-MCP.md)。
 
 ## 环境变量（常用）
 
@@ -125,6 +125,7 @@ daemon 默认在 `127.0.0.1` 上开一个 Streamable HTTP MCP 端点，把任务
 | `WEMIND_ACP_SESSION_MODE`                                                             | 覆盖/关闭预设的会话模式（`session/set_mode`）：`0`/`false`/`off`/`no` 关闭，其它值 = 该 modeId                                                                                                                                              |
 | `WEMIND_CONTROL_MCP`                                                                  | `0` = 关闭 daemon 的本地控制 MCP；默认开启（只绑 `127.0.0.1`）                                                                                                                                                                              |
 | `WEMIND_CONTROL_PORT`                                                                 | 本地控制 MCP 的固定端口（默认 0，由系统分配）                                                                                                                                                                                               |
+| `WEMIND_CONTROL_AUTH`                                                                 | `0`/`false`/`off`/`no` = 关闭 Bearer 校验（只保留 Host/Origin；默认开启）；关闭后 `print-config` 不输出 Authorization                                                                                                                       |
 | `WEMIND_LOG_MAX_MB` / `WEMIND_LOG_KEEP`                                               | `daemon.log` 轮转：单文件上限（默认 10）/ 保留份数（默认 3，`0` = 不留历史）；builtin 运行中轮转，pm2 用 `pm2-logrotate`                                                                                                                    |
 | `WEMIND_LOG_LEVEL`                                                                    | 设为 `debug` 才输出 DEBUG 级别（预留级别，当前没有 debug 调用点）；INFO/WARN/ERROR 始终输出                                                                                                                                                 |
 | `WECHAT_INBOUND_MEDIA_MAX_MB` / `WECHAT_OUTBOUND_FILE_MAX_MB`                         | 入站文件/视频/语音单文件上限（默认 100）/ 出站附件单文件上限（默认 25）                                                                                                                                                                     |

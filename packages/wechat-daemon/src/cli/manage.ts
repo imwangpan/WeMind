@@ -17,6 +17,7 @@ import { cmdSession, cmdSessionCurrent } from "./subcommands/cli-session.js";
 import { cmdAutostart } from "./subcommands/autostart.js";
 import { cmdLog, LOG_USAGE, parseLogArgs } from "./subcommands/cli-log.js";
 import { cmdConfig, cmdEnv, cmdMcp, cmdWorkspace } from "./subcommands/cli-config.js";
+import { cmdControlMcp } from "./subcommands/cli-control-mcp.js";
 import { pickKey, resolveKey } from "./cli-context.js";
 import {
   cmdTask,
@@ -124,6 +125,9 @@ export async function runManage(argv: string[]): Promise<void> {
       break;
     case "mcp":
       print(cmdMcp(rest));
+      break;
+    case "control-mcp":
+      print(cmdControlMcp(rest));
       break;
     case "workspace":
       print(cmdWorkspace(rest));
@@ -272,6 +276,8 @@ export function helpText(): string {
                                  只改微信独享 overlay（mcp.disable / mcp.extra，不改真实配置）
   mcp list|enable|disable|add|remove [--key <key|label>]
                                  管理 brain MCP 激活集 / overlay disable / extra
+  control-mcp print-config [--http|--stdio] [--key <key|label>]
+                                 打印控制 MCP 客户端配置（HTTP 带 token；stdio 用 bridge）
   workspace show|set <绝对路径>|reset [--role brain|worker]
                                  查看/设置默认工作区；已有会话不变，新会话生效
   env capture|show|clear [--dry-run]   非敏感环境快照（PATH/代理/locale；不含密钥）
