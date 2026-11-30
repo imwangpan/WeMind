@@ -17,12 +17,14 @@ export type TaskRow = {
 
 /** 任务列表里的状态图标：手机上一眼能分出「在跑 / 等你 / 停住」。 */
 export const STATUS_ICON: Record<string, string> = {
+  pending: "⏳",
   running: "▶️",
   waiting: "💬",
   interrupted: "⏸️",
 };
 
 export const STATUS_LABEL: Record<string, string> = {
+  pending: "待开始",
   running: "运行中",
   waiting: "等你回复",
   interrupted: "待继续",

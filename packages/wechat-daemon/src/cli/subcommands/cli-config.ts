@@ -32,7 +32,9 @@ import {
 } from "../../agents/config/home-mode.js";
 import { overlayPath, readOverlay, writeOverlay } from "../../agents/config/overlay.js";
 import {
+  DELEGATION_VALUES,
   REPLY_STYLE_VALUES,
+  normalizeDelegation,
   normalizeReplyStyle,
   readWechatSettings,
   saveWechatSettings,
@@ -126,6 +128,7 @@ function showConfig(dir: string, key: string): string {
     `env.json：${Object.keys(env).length ? Object.keys(env).join(", ") : "（未捕获，继承 daemon 环境）"}`,
     `brain MCP 激活集：${path.join(dir, "brain-mcps.json")}`,
     `微信回复风格：${wx.settings.replyStyle ?? "off（与终端一致）"}${wx.problem ? `（${wx.problem}）` : ""}（${wechatSettingsPath(dir)}）`,
+    `brain 主动派活：${wx.settings.delegation}（auto＝允许，off＝关闭）`,
   ];
   return lines.join("\n");
 }
@@ -231,6 +234,22 @@ export async function cmdConfig(rest: string[]): Promise<string> {
   if (sub === "mcp") {
     return cmdMcp(rest, key);
   }
+  if (sub === "delegation") {
+    const raw = rest.shift();
+    const cur = readWechatSettings(dir);
+    if (!raw)
+      return [
+        `账号 ${key} 的 brain 主动派活：${cur.settings.delegation}`,
+        `可选值：${DELEGATION_VALUES.join(" / ")}（写 ${wechatSettingsPath(dir)}）`,
+        "auto：允许 brain 在合适时把复杂任务交给后台 worker；off：只关闭 brain 自动派活，外部 MCP 仍可直派。",
+        "每轮现读，改完下一条消息即生效；默认 auto。",
+      ].join("\n");
+    const delegation = normalizeDelegation(raw);
+    if (delegation === undefined)
+      throw new Error(`delegation 只能是 ${DELEGATION_VALUES.join(" / ")}`);
+    saveWechatSettings({ version: 1, replyStyle: cur.settings.replyStyle, delegation }, dir);
+    return `账号 ${key} 的 brain 主动派活已设为 ${delegation}；下一条消息即生效（不需要 reload / 新会话）。`;
+  }
   if (sub === "reply-style") {
     const raw = rest.shift();
     const cur = readWechatSettings(dir);
@@ -243,10 +262,10 @@ export async function cmdConfig(rest: string[]): Promise<string> {
     const style = normalizeReplyStyle(raw);
     if (style === undefined)
       throw new Error(`replyStyle 只能是 ${REPLY_STYLE_VALUES.join(" / ")} 或 off`);
-    saveWechatSettings({ version: 1, replyStyle: style }, dir);
+    saveWechatSettings({ version: 1, replyStyle: style, delegation: cur.settings.delegation }, dir);
     return `账号 ${key} 的微信回复风格已设为 ${style ?? "off"}；下一条消息即生效（不需要 reload / 新会话）。`;
   }
-  throw new Error("用法：config show|home-mode|reload|agent|wechat|reply-style|mcp");
+  throw new Error("用法：config show|home-mode|reload|agent|wechat|reply-style|delegation|mcp");
 }
 
 export function cmdWorkspace(rest: string[]): string {

@@ -175,7 +175,7 @@ MCP **文件格式**知识集中在 `agents/managed/mcp-adapters.ts` 的 `McpAda
 `direct`（默认）下 MCP 完全由 Agent 自己的真实配置决定：
 
 - 文件式 Agent（kiro / opencode / qoder / cline / gemini / pi / Copilot）由 Agent 启动时读自己的配置文件，WeMind 不写、不删、不注入。
-- `acpMcpServers` 的 Agent（DSH / Claude Code / Codex）同样由自己读真实配置：DSH 读 profile YAML、Claude Code 读 `~/.claude.json`、Codex 读 `config.toml`（同名时原生优先）。WeMind **不重发 catalog**，只把微信侧 overlay 的 `mcp.extra` 补进会话、减去 `mcp.disable`。Copilot 归文件式不是因为「只支持 http/sse」，而是 1.0.108 实测 `session/new.mcpServers` 的 stdio 条目根本不加载（两种写法都 `toolCalls: 0`）；预设据此设 `acpMcpServers: false` + `mcpDelivery: "config"`，`managed` 下写副本 `mcp-config.json`。
+- `acpMcpServers` 的 Agent（DSH / Claude Code / Codex）同样由自己读真实配置：DSH 读 profile YAML、Claude Code 读 `~/.claude.json`、Codex 读 `config.toml`（同名时原生优先）。WeMind **不重发 catalog**，只把微信侧 overlay 的 `mcp.extra` 补进会话、减去 `mcp.disable`；brain 默认还会额外注入 `wemind_control` 这个本地控制 MCP 的 stdio proxy（`WEMIND_CONTROL_BRAIN=0` 关）。Copilot 归文件式不是因为「只支持 http/sse」，而是 1.0.108 实测 `session/new.mcpServers` 的 stdio 条目根本不加载（两种写法都 `toolCalls: 0`）；预设据此设 `acpMcpServers: false` + `mcpDelivery: "config"`，`managed` 下写副本 `mcp-config.json`。
 - 微信里的 `加载 / 卸载 MCP` 在 direct 下**原样转给 Agent**（按普通消息进大脑），由 Agent 自己决定是否/如何改配置。WeMind 不维护 direct 的激活集。
 - Agent 真实配置里出现微信 MCP 时**只告警、不阻止启动**（`warnForbiddenNativeMcp`）：WeMind 不替用户剥离，风险由用户判断。WeMind 自己生成的集合（managed / ACP 下发）仍永久排除 `wechat`。
 
@@ -201,7 +201,7 @@ MCP **文件格式**知识集中在 `agents/managed/mcp-adapters.ts` 的 `McpAda
 
 ### settings 处理
 
-`direct` 下 WeMind **不碰任何 settings 文件**：Agent 用自己完整的真实设置。只有为「微信侧免逐次审批」下发的 `envDefaults`（如 `DSH_PERMISSION_MODE=danger-full-access`）和从 Agent 凭据文件派生的凭证环境变量仍会注入；父进程显式设置的同名变量优先。MCP 也完全由 Agent 自己加载（DSH 读 profile YAML、Claude Code 读 `~/.claude.json`、Copilot 读 `mcp-config.json`、Codex 读 `config.toml`）；`activeMcpServers(ag, rt)` 在 direct 只返回 `overlay.mcp.extra`（且仅 `acpMcpServers` 的 Agent），**不会重发真实 catalog**。managed 下文件式 Agent 写副本配置，`mcpDelivery: "acp"` 的 Agent 才按 brain 激活集下发——**必须传正在启动的那个 agent 与 runtime**。
+`direct` 下 WeMind **不碰任何 settings 文件**：Agent 用自己完整的真实设置。只有为「微信侧免逐次审批」下发的 `envDefaults`（如 `DSH_PERMISSION_MODE=danger-full-access`）和从 Agent 凭据文件派生的凭证环境变量仍会注入；父进程显式设置的同名变量优先。MCP 也完全由 Agent 自己加载（DSH 读 profile YAML、Claude Code 读 `~/.claude.json`、Copilot 读 `mcp-config.json`、Codex 读 `config.toml`）；`activeMcpServers(ag, rt)` 在 direct 返回 `overlay.mcp.extra`（且仅 `acpMcpServers` 的 Agent）并追加 `wemind_control`，**不会重发真实 catalog**；`managed` 只有在 `mcpDelivery: "acp"` 时才拿到这个条目。managed 下文件式 Agent 写副本配置，`mcpDelivery: "acp"` 的 Agent 才按 brain 激活集下发——**必须传正在启动的那个 agent 与 runtime**。
 
 `managed` 才生成副本：`settingsBase` 型 Agent（如 gemini）把真实设置文件**整份**复制进副本——adapter 的 `stripSettings()` 只剥掉该格式的 MCP 段（`mcpServers` / `mcp`），并强制 `general.enableAutoUpdate=false`；`model` / `providers` / `security` 等其余键一律原样保留（**刻意的**：按 agent 维护剥离清单等于替用户改配置，上游一改键名就静默剥错）。MCP 由 adapter 的 `writeCatalog()` 权威覆盖同一文件里的 MCP 段。
 

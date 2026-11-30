@@ -99,7 +99,8 @@ describe("brain 副本（Claude Code）", () => {
     expect(added).toMatchObject({ ok: true, changed: true });
     expect(addMcp("demo")).toMatchObject({ ok: true, changed: false }); // 已在激活集：不必重启
 
-    // 激活集 → ACP 声明（不落盘）
+    // 激活集 → ACP 声明（不落盘）；本用例只关心 catalog，关掉 brain 控制 MCP 自动注入。
+    process.env.WEMIND_CONTROL_BRAIN = "0";
     expect(activeMcpServers()).toEqual([
       {
         name: "demo",
@@ -127,6 +128,7 @@ describe("brain 副本（Claude Code）", () => {
     expect(activeMcpServers(other)).toEqual([
       { name: "demo", command: "other-server", args: [], env: [] },
     ]);
+    delete process.env.WEMIND_CONTROL_BRAIN;
   });
 });
 

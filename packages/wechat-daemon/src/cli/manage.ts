@@ -270,6 +270,8 @@ export function helpText(): string {
                                  查看/设置 homeMode（direct/managed）与运行时路径
   config reply-style [concise|off] [--key <key|label>]
                                  微信侧回复风格（写 <账号>/wechat-settings.json；只影响措辞，不改 Agent 配置）
+  config delegation [auto|off] [--key <key|label>]
+                                 brain 主动派活开关（默认 auto；off 只关自动派发，外部 MCP 不受影响）
   config agent show|get|set|unset|edit <agent> [<file#键路径>] [值] [--file <相对路径>]
                                  默认改**真实 Agent 配置**（JSON/JSONC；写前备份）
   config wechat show|edit <agent>

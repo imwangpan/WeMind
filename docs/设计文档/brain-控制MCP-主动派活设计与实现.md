@@ -1,6 +1,6 @@
 # brain 主动派活：后台任务与 10 秒拒绝窗设计与实现
 
-> **状态**：设计稿（待评审，未实施） ｜ **最后核对**：2026-11-30
+> **状态**：已实施（阶段 1–2 + `delegation` 配置，2026-11-30；阶段 3 的 `instructions --for` 与真机验收未做） ｜ **最后核对**：2026-11-30
 >
 > **一句话**：brain 判断一件事该交给 worker 后，默认直接创建后台任务，不再先问“要不要派”；创建后发一条短消息告诉用户，并留 10 秒“拒绝”窗口。用户拒绝，daemon 取消任务，brain 在当前对话里继续做。
 >
@@ -394,7 +394,7 @@ If you are the brain:
 ### 6.2 兼容
 
 - `tasks.json` 的 `origin` 字段可选；旧任务按 `user` 读。
-- `pending` 状态只存在于运行时；daemon 重启时，未到期的 pending 任务标记 `interrupted`，不恢复 10 秒窗；用户回「继续」时按普通中断任务续跑。
+- `pending` 状态只存在于运行时；daemon 重启时，未到期的 pending 任务**直接丢弃**（它从未启动、没有 worker 会话，也没有可续的 instruction；标成 `interrupted` 只会让用户对一条不存在的工作回「继续」）。
 - 旧 brain 会话没有注入 `wemind_control` 时，用户发一次「新会话」；不强制重建。
 - `WEMIND_CONTROL_AUTH=0`、`WEMIND_CONTROL_MCP=0` 的行为不变。
 - 10 秒窗口用常量 `DELEGATION_REJECT_WINDOW_MS = 10_000`；测试可用假定时器，不新增用户可调环境变量。
@@ -462,7 +462,7 @@ If you are the brain:
 2. **通知用词：确定「后台任务」。** 用户可见文案不写“worker”；“后台任务”更像用户语言，也不暴露内部角色。
 3. **拒绝后的 synthetic prompt：带原 instruction 摘要。** 任务还在 `pending`，worker 没启动、没有副作用；prompt 里带前 200 字摘要，并明确“不要从头重做已经想好的部分”，避免 brain 忘记派的是哪件事。
 4. **`delegation` 的作用：** `auto` 允许 brain 自动派发；`off` 关闭 brain 自动派发，让 brain 自己执行，但外部 MCP 仍可派发。保留 `auto|off`，默认 `auto`。
-5. **pending 重启：确定标 `interrupted`。** 不直接取消；用户回「继续」时按普通中断任务续跑，保留任务记录和编号。
+5. **pending 重启：直接丢弃。** 它从未启动、没有会话可续；保留记录会让用户对一条空任务回「继续」。编号已发出去，不回收。
 
 另外确认：
 
@@ -485,3 +485,15 @@ If you are the brain:
 | 上下文交接         | brain 写自包含 brief + 可选 `context` | worker 看不到对话；不自动传完整聊天记录                |
 | brain 工具加载     | 会话创建时自动注入                    | ACP 没有标准的“提示词触发按需加载”；提示词不能变出工具 |
 | 拒绝词             | 「拒绝」为主，允许口语别名            | 两个字最快、语义准；别名降低生硬感                     |
+
+---
+
+## 11. 实现记录（2026-11-30）
+
+- 任务层：`task-store.ts` 的 `pending`/`origin`，`task-manager.ts` 的 `dispatchTask({ graceMs, origin, context })`、`beginTask()` / `cancelPendingTask()` / `taskDigest()` / `composeTaskPrompt()`。
+- 拒绝窗：`daemon/task-delegation.ts` 的 `TaskDelegation`；快车道 `isDelegationReject()` 在收件人模式之前处理。
+- brain 接入：`agents/managed/mcp-brain.ts` 的 `controlBrainServer()` / `withControlBrain()`；`acp-brain.ts` 的 `BRAIN_SYSTEM_HINT` 加派活规则。
+- 控制 MCP：`wemind_task_dispatch` 增加 `context`，brain 回合内走 `TaskDelegation`，`delegation: off` 时拒绝 brain 派发。
+- 配置：`wechat-settings.json` 的 `delegation: "auto"|"off"`；`wemind config delegation [auto|off]`。
+- 测试：`task-manager.test.ts`、`task-delegation.test.ts`、`task-store.test.ts`、`task-table.test.ts`、`daemon-routing.test.ts`、`control-mcp/server/server.test.ts`、`agents/managed/mcp-brain-control.test.ts`、`cli-config.test.ts`、`wechat-settings.test.ts`。
+- 未做：`instructions --for brain|external`；`mcpDelivery: "config"` 的 Agent 自动注入；真机 Claude Desktop / Cursor 验收。

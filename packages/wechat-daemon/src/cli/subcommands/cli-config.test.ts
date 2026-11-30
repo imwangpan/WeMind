@@ -159,3 +159,36 @@ describe("config mcp disable：direct 下不写 overlay（不允许假成功）"
     expect(fs.existsSync(path.join(dir, "agent-overrides", "kiro.json"))).toBe(false);
   });
 });
+
+describe("config delegation / reply-style 互不覆盖", () => {
+  it("delegation off 后 reply-style 仍保留 off，反过来也一样", async () => {
+    const file = path.join(dir, "wechat-settings.json");
+    const setDelegation = await cmdConfig(["delegation", "off", "--key", KEY]);
+    expect(setDelegation).toContain("已设为 off");
+    expect(JSON.parse(fs.readFileSync(file, "utf-8"))).toMatchObject({
+      version: 1,
+      replyStyle: null,
+      delegation: "off",
+    });
+
+    const setStyle = await cmdConfig(["reply-style", "concise", "--key", KEY]);
+    expect(setStyle).toContain("已设为 concise");
+    expect(JSON.parse(fs.readFileSync(file, "utf-8"))).toMatchObject({
+      replyStyle: "concise",
+      delegation: "off",
+    });
+
+    const setAuto = await cmdConfig(["delegation", "auto", "--key", KEY]);
+    expect(setAuto).toContain("已设为 auto");
+    expect(JSON.parse(fs.readFileSync(file, "utf-8"))).toMatchObject({
+      replyStyle: "concise",
+      delegation: "auto",
+    });
+  });
+
+  it("delegation 值非法时报可读错误", async () => {
+    await expect(cmdConfig(["delegation", "maybe", "--key", KEY])).rejects.toThrow(
+      /delegation 只能是/,
+    );
+  });
+});

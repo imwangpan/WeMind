@@ -20,17 +20,22 @@ export type ReplyStyle = "concise";
 export type WechatSettings = {
   version: 1;
   replyStyle: ReplyStyle | null;
+  /** brain 主动派活：auto＝允许（默认），off＝只关自动派发，不影响外部 MCP。 */
+  delegation: DelegationMode;
 };
+
+export type DelegationMode = "auto" | "off";
 
 /** 合法取值（CLI 用法文案与测试共用）。 */
 export const REPLY_STYLE_VALUES: readonly ReplyStyle[] = ["concise"];
+export const DELEGATION_VALUES: readonly DelegationMode[] = ["auto", "off"];
 
 export function wechatSettingsPath(dir: string = DATA_DIR): string {
   return path.join(dir, "wechat-settings.json");
 }
 
 export function defaultWechatSettings(): WechatSettings {
-  return { version: 1, replyStyle: null };
+  return { version: 1, replyStyle: null, delegation: "auto" };
 }
 
 /**
@@ -43,6 +48,16 @@ export function normalizeReplyStyle(raw: unknown): ReplyStyle | null | undefined
   const v = raw.trim().toLowerCase();
   if (v === "" || v === "off" || v === "none" || v === "default") return null;
   if (v === "concise") return "concise";
+  return undefined;
+}
+
+/** 规范化 `delegation`：缺省/auto/on → auto；off/manual → off；其余 undefined。 */
+export function normalizeDelegation(raw: unknown): DelegationMode | undefined {
+  if (raw === null || raw === undefined) return "auto";
+  if (typeof raw !== "string") return undefined;
+  const v = raw.trim().toLowerCase();
+  if (v === "" || v === "auto" || v === "on") return "auto";
+  if (v === "off" || v === "manual") return "off";
   return undefined;
 }
 
@@ -74,18 +89,37 @@ export function readWechatSettings(dir: string = DATA_DIR): {
       problem: "wechat-settings.json 不是对象，已按「不注入回复风格」处理",
     };
   }
-  const style = normalizeReplyStyle((raw as Record<string, unknown>).replyStyle);
-  if (style === undefined) {
-    return {
-      settings: defaultWechatSettings(),
-      problem: `wechat-settings.json 的 replyStyle 取值无效（只支持 ${REPLY_STYLE_VALUES.join(" / ")} 或 off/null），已按「不注入回复风格」处理`,
-    };
-  }
-  return { settings: { version: 1, replyStyle: style } };
+  const rec = raw as Record<string, unknown>;
+  const style = normalizeReplyStyle(rec.replyStyle);
+  const delegation = normalizeDelegation(rec.delegation);
+  const problems: string[] = [];
+  if (style === undefined)
+    problems.push(
+      `replyStyle 取值无效（只支持 ${REPLY_STYLE_VALUES.join(" / ")} 或 off/null），已按「不注入回复风格」处理`,
+    );
+  if (delegation === undefined)
+    problems.push(`delegation 取值无效（只支持 ${DELEGATION_VALUES.join(" / ")}），已按 auto 处理`);
+  return {
+    settings: {
+      version: 1,
+      replyStyle: style === undefined ? null : style,
+      delegation: delegation === undefined ? "auto" : delegation,
+    },
+    ...(problems.length ? { problem: `wechat-settings.json 的 ${problems.join("；")}` } : {}),
+  };
 }
 
 export function saveWechatSettings(settings: WechatSettings, dir: string = DATA_DIR): void {
-  writeJsonAtomic(wechatSettingsPath(dir), settings);
+  // 只覆盖已知字段，保留未来版本/用户手写的其它键，避免一次 CLI 保存把文件截断。
+  let base: Record<string, unknown> = {};
+  try {
+    const raw: unknown = JSON.parse(fs.readFileSync(wechatSettingsPath(dir), "utf-8"));
+    if (raw && typeof raw === "object" && !Array.isArray(raw))
+      base = raw as Record<string, unknown>;
+  } catch {
+    /* 坏文件按空对象重写 */
+  }
+  writeJsonAtomic(wechatSettingsPath(dir), { ...base, ...settings });
 }
 
 /** 新账号骨架：文件不存在才创建空设置，已存在绝不覆盖用户的选择。 */

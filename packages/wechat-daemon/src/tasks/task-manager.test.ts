@@ -47,6 +47,9 @@ const {
 } = await import("../agents/agent-slot.js");
 const {
   dispatchTask,
+  beginTask,
+  pendingTasks,
+  taskDigest,
   injectTask,
   stopTask,
   findRecipientTask,
@@ -1172,5 +1175,54 @@ describe("媒体：图片随指令进入任务回合（收件人模式）", () =
     injectTask("u1", "补充一句", 1, undefined, { onOutcome: (ok) => outcomes.push(ok) });
     expect(outcomes).toEqual([false, true]);
     a1.resolve("甲完成");
+  });
+});
+
+describe("pending / grace / context（brain 主动派活）", () => {
+  it("graceMs 只建 pending，不立刻占 worker；beginTask 才启动", async () => {
+    const a = deferred();
+    acquire.mockImplementationOnce(async () => {
+      const c = fakeConn();
+      conns.push(c);
+      c.ask.mockReturnValueOnce(a.promise);
+      return { ok: true, conn: c };
+    });
+    const ack = dispatchTask("u1", "做X", { graceMs: 10_000, origin: "brain" });
+    expect(ack).toContain("⏳");
+    expect(pendingTasks("u1").map((t) => t.id)).toEqual([1]);
+    expect(acquire).not.toHaveBeenCalled();
+
+    expect(beginTask(1)).toBe(true);
+    await vi.waitFor(() => expect(acquire).toHaveBeenCalledTimes(1));
+    a.resolve("完成");
+  });
+
+  it("stopTask 能取消尚未开始的 pending，不占 worker", async () => {
+    dispatchTask("u1", "做X", { graceMs: 10_000 });
+    expect(stopTask("u1", 1)).toContain("🧹");
+    expect(pendingTasks("u1")).toEqual([]);
+    expect(acquire).not.toHaveBeenCalled();
+  });
+
+  it("context 会拼进 worker 的第一条指令，而不是丢给用户", async () => {
+    const a = deferred();
+    const c = fakeConn();
+    conns.push(c);
+    c.ask.mockReturnValueOnce(a.promise);
+    acquire.mockImplementationOnce(async () => ({ ok: true, conn: c }));
+    dispatchTask("u1", "做X", { context: "用户明天要看", graceMs: 1 });
+    beginTask(1);
+    await vi.waitFor(() => expect(c.ask).toHaveBeenCalled());
+    expect(c.ask.mock.calls[0]?.[0]).toContain("[任务]\n做X");
+    expect(c.ask.mock.calls[0]?.[0]).toContain("[背景]\n用户明天要看");
+    a.resolve("完成");
+  });
+
+  it("taskDigest 只列未完成，pending 优先且总长受限", () => {
+    dispatchTask("u1", "任务一", { graceMs: 10_000, origin: "brain" });
+    const d = taskDigest("u1", Date.now(), 120);
+    expect(d).toContain("#1");
+    expect(d).toContain("10s 内可拒绝");
+    expect(d.length).toBeLessThanOrEqual(120);
   });
 });

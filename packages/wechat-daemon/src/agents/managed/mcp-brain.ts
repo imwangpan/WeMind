@@ -1,5 +1,6 @@
 import path from "node:path";
 import fs from "node:fs";
+import { fileURLToPath } from "node:url";
 
 import { createLogger, DATA_DIR } from "@wemind/wechat-ilink-core";
 import { prepareManagedAgent, type ResolvedAgent } from "../brain-agents.js";
@@ -10,6 +11,8 @@ import {
   isForbiddenMcpName,
   normalizeMcpName,
   parseJsonc,
+  type AcpMcpHttpServer,
+  type AcpMcpServer,
 } from "./agent-mcp.js";
 import { mcpAdapterFor, mcpAdapterForFile, mcpCatalogPath, mcpConfigPath } from "./mcp-adapters.js";
 import { parseTomlMcpServers } from "./toml-mcp.js";
@@ -301,10 +304,71 @@ export function overlayExtraAcpServers(
   return servers;
 }
 
+/** brain 自动注入控制 MCP 的开关：`WEMIND_CONTROL_BRAIN=0` 或控制面本身关闭。 */
+export function controlBrainEnabled(env: NodeJS.ProcessEnv = process.env): boolean {
+  const off = (v: string | undefined): boolean => /^(?:0|false|off|no)$/i.test((v ?? "").trim());
+  const brain = env.WEMIND_CONTROL_BRAIN ?? process.env.WEMIND_CONTROL_BRAIN;
+  return !off(brain) && !off(env.WEMIND_CONTROL_MCP);
+}
+
+/**
+ * brain 的 `wemind_control` stdio 条目：daemon 起 `node dist/cli.js control-mcp proxy`。
+ * 不把 token 写进 env：proxy 读 `control-mcp.json`，daemon 重启后会自动重连。
+ * 开发态（entry 是 .ts）没有可执行的 CLI 文件，返回空数组并提示用构建后的 CLI。
+ */
+function defaultControlEntry(): string | undefined {
+  const self = fileURLToPath(import.meta.url);
+  // 构建产物里 import.meta.url 就是 dist/cli.js；源码/测试里是 .ts，退回 argv 让测试能模拟。
+  return /.(?:js|mjs|cjs)$/i.test(self) ? self : process.argv[1];
+}
+
+export function controlBrainServer(
+  cliEntry: string | undefined = defaultControlEntry(),
+  env: NodeJS.ProcessEnv = process.env,
+  accountKey?: string,
+): AcpMcpServer[] {
+  if (!controlBrainEnabled(env)) return [];
+  if (!cliEntry || !/\.(?:js|mjs|cjs)$/i.test(cliEntry)) {
+    log.warn(
+      "brain 控制 MCP 未注入：当前 CLI 入口不是构建后的 .js（用 npm run build 后的 wemind 启动）",
+    );
+    return [];
+  }
+  return [
+    {
+      name: "wemind_control",
+      command: process.execPath,
+      args: [
+        path.resolve(cliEntry),
+        "control-mcp",
+        "proxy",
+        ...(accountKey ? ["--key", accountKey] : []),
+      ],
+      env: [],
+    },
+  ];
+}
+
+type BrainMcpServers = Array<AcpMcpServer | AcpMcpHttpServer>;
+
+function withControlBrain(
+  servers: BrainMcpServers,
+  ag: ResolvedAgent,
+  accountKey?: string,
+): BrainMcpServers {
+  if (!controlBrainEnabled()) return servers;
+  if (!ag.acpMcpServers) return servers;
+  if (servers.some((s) => normalizeMcpName(s.name) === "wemind_control")) return servers;
+  return [...servers, ...controlBrainServer(undefined, process.env, accountKey)];
+}
+
+let warnedControlDelivery = false;
+
 /**
  * brain 当前应挂载的 ACP mcpServers。
  * - `direct`：**不重发** Agent 已经原生加载的 catalog，只下发 overlay.mcp.extra（微信独享项）；
  * - `managed`：curated 激活集（默认空），并排除微信 MCP。
+ * 两种模式都追加 `wemind_control`（可用 WEMIND_CONTROL_BRAIN=0 关闭）。
  * 跳过不可转换的坏条目并记日志——官方 DSH 的 session/new 遇到起不来的 MCP 会回滚整个会话。
  */
 export function activeMcpServers(
@@ -312,8 +376,16 @@ export function activeMcpServers(
   rt?: AgentRuntime,
   dir: string = DATA_DIR,
 ) {
-  if (rt?.mode === "direct") return overlayExtraAcpServers(ag, dir);
-  if (ag.mcpDelivery !== "acp") return [];
+  const accountKey = process.env.WECHAT_ACCOUNT?.trim() || undefined;
+  if (rt?.mode === "direct")
+    return withControlBrain(overlayExtraAcpServers(ag, dir), ag, accountKey);
+  if (ag.mcpDelivery !== "acp") {
+    if (controlBrainEnabled() && !warnedControlDelivery) {
+      warnedControlDelivery = true;
+      log.warn("brain 控制 MCP 未注入：该 agent 的 mcpDelivery 不是 acp（managed 副本配置不追加）");
+    }
+    return [];
+  }
   const cat = loadCatalog(ag, dir);
   const disabled = overlayDisableSet(readOverlay(ag.name, dir).overlay);
   const picked: Record<string, unknown> = {};
@@ -324,7 +396,7 @@ export function activeMcpServers(
   }
   const { servers, skipped } = mcpAdapterFor(ag).toAcp(picked);
   if (skipped.length) log.warn(`跳过无法转换的 MCP：${skipped.join(", ")}`);
-  return servers;
+  return withControlBrain(servers, ag, accountKey);
 }
 
 /** 按适配器继承该 Agent 的「非 MCP」设置（kiro 的 settings/*；opencode 的 model 等同文件设置）。 */

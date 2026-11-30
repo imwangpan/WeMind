@@ -273,3 +273,62 @@ describe("控制 MCP HTTP 端点", () => {
     expect(fs.existsSync(controlRuntimePath(dir))).toBe(false);
   });
 });
+
+describe("brain 回合的派发", () => {
+  it("delegation 开启时走 TaskDelegation 并返回 pending", async () => {
+    const calls: unknown[] = [];
+    const started = await startControlMcpServer({
+      owner: "owner-1",
+      dataDir: dir,
+      version: "0.0.0-test",
+      log,
+      delegation: {
+        dispatch: async (_owner: string, input: unknown) => {
+          calls.push(input);
+          return { ok: true, text: "⏳ 已安排后台任务 #7", taskId: 7 };
+        },
+      } as never,
+      isBrainTurn: () => true,
+      delegationEnabled: () => true,
+    });
+    handle = started;
+    const client = await connect(started!);
+    const result = await client.callTool({
+      name: "wemind_task_dispatch",
+      arguments: { instruction: "写一份报告", context: "用户想明天看" },
+    });
+    expect(result.isError).not.toBe(true);
+    expect(textOf(result)).toContain("已安排后台任务 #7");
+    expect(textOf(result)).toContain('"status": "pending"');
+    expect(calls).toEqual([
+      {
+        instruction: "写一份报告",
+        context: "用户想明天看",
+        agentKey: undefined,
+        cwd: undefined,
+      },
+    ]);
+    await client.close();
+  });
+
+  it("delegation: off 时 brain 不能派发", async () => {
+    const started = await startControlMcpServer({
+      owner: "owner-1",
+      dataDir: dir,
+      version: "0.0.0-test",
+      log,
+      delegation: { dispatch: async () => ({ ok: true, text: "", taskId: 1 }) } as never,
+      isBrainTurn: () => true,
+      delegationEnabled: () => false,
+    });
+    handle = started;
+    const client = await connect(started!);
+    const result = await client.callTool({
+      name: "wemind_task_dispatch",
+      arguments: { instruction: "写一份报告" },
+    });
+    expect(result.isError).toBe(true);
+    expect(textOf(result)).toContain("delegation: off");
+    await client.close();
+  });
+});

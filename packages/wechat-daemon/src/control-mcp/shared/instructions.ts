@@ -17,16 +17,22 @@ Tools
 - \`wemind_daemon_status\`: check whether the daemon is reachable and see task counts.
 - \`wemind_task_list\`: list tasks owned by the daemon account.
 - \`wemind_task_status\`: read one task by id.
-- \`wemind_task_dispatch\`: start a background worker task and return its task id immediately.
+- \`wemind_task_dispatch\`: start a background worker task and return its task id. A \`context\` field can pass the part of the chat the worker needs; the worker never sees the full conversation.
 - \`wemind_task_inject\`: reply to a task that is waiting for input.
 - \`wemind_task_stop\`: stop one task, or all tasks with \`task_id: "all"\`.
 - \`wemind_help\`: print this guide again.
 
 How to delegate
 1. Call \`wemind_daemon_status\` first.
-2. Write a self-contained instruction for \`wemind_task_dispatch\`. The worker cannot see this conversation, so include the goal, constraints, files, and expected output.
+2. Write a self-contained instruction for \`wemind_task_dispatch\`. Put the goal, constraints, files, and expected output in \`instruction\`; put a short chat summary in \`context\` only when the worker needs it. The worker cannot see the full conversation.
 3. Tell the user the returned task id and that they can keep chatting; the worker reports in WeChat.
-4. Use \`wemind_task_list\` / \`wemind_task_status\` to check progress, \`wemind_task_inject\` to answer a waiting task, and \`wemind_task_stop\` to stop one.
+4. In a brain turn the task starts as \`pending\` for 10 seconds; the user can reply 「拒绝」 to cancel it, then you continue in the chat. Outside a brain turn it starts immediately. Use \`wemind_task_list\` / \`wemind_task_status\` to check progress, \`wemind_task_inject\` to answer a waiting task, and \`wemind_task_stop\` to stop one.
+
+Brain turn rules
+- If you are the WeMind chat brain and decide a task is complex enough to run in the background, dispatch it instead of doing it inline; keep the conversation responsive.
+- Always pass a short \`context\` when the worker needs facts from this chat; never assume it can see the conversation.
+- After dispatch, tell the user the task id briefly; if they reply 「拒绝」 within 10 seconds the task is cancelled and you should continue inline.
+- \`delegation: off\` means the user turned off brain auto-dispatch; do not dispatch from a brain turn then.
 
 Do not use this server for trivial chat, for reading WeChat messages, or for tasks that depend on the current conversation. Use \`@wemind/wechat-mcp\` only when you want to be the WeChat bot itself; it cannot run while the daemon is running.
 

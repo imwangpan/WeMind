@@ -49,7 +49,7 @@ wechat-ilink-core  ◄──  wechat-mcp      （tsdown 内联 core，发布单�
 
 依赖方向单向；两个发布包只依赖 core，mcp 与 daemon 互不耦合。**包名与命令名分离**：装 `@wemind/cli`，敲 `wemind`（`npx` 必须写全包名）。
 
-> **控制 MCP 不是第三种接微信形态**：daemon 在 `127.0.0.1` 上开一个本地 MCP 端点，`wemind control-mcp proxy` 是随 CLI 提供的 stdio bridge；它不轮询微信、不持有 bot token，只操作 daemon 登录者的任务。详见 [`接入-控制-MCP.md`](../接入方案/接入-控制-MCP.md)。
+> **控制 MCP 不是第三种接微信形态**：daemon 在 `127.0.0.1` 上开一个本地 MCP 端点，`wemind control-mcp proxy` 是随 CLI 提供的 stdio bridge；它不轮询微信、不持有 bot token，只操作 daemon 登录者的任务；brain 默认自动注入 `wemind_control`（`WEMIND_CONTROL_BRAIN=0` 关），回合内派活先进入 10 秒可拒绝的 `pending`。详见 [`接入-控制-MCP.md`](../接入方案/接入-控制-MCP.md)。
 
 > **官网不是 packages 下的包**：`apps/website` 是独立 app，有自己的 `package.json`/`package-lock.json`，不加入根 `workspaces`，Node 要求 >=24.11。它只消费 Markdown 和公开命令，不 import `packages/*` 的运行时代码（core 有 Node API，浏览器不能直接跑）。站点命令是 `cd apps/website && npm run dev|build|preview|check|test`；GitHub Pages 构建用 `DOCS_BASE=/WeMind/ DOCS_CLEAN_URLS=false`，设计见 [`设计文档/WeMind-官网设计方案.md`](../设计文档/WeMind-官网设计方案.md)。
 

@@ -17,6 +17,7 @@ import {
   type StoredTask,
   type TaskStore,
   type StoredTaskStatus,
+  type TaskOrigin,
 } from "./task-store.js";
 const log = createLogger("wechat-daemon/task");
 
@@ -34,6 +35,7 @@ const log = createLogger("wechat-daemon/task");
  */
 
 export type TaskStatus = StoredTaskStatus;
+export type { TaskOrigin };
 
 /**
  * 一次「送进任务回合」的内容：文字 + 随本轮一起到达的图片。
@@ -65,6 +67,14 @@ export type Task = {
   strictResume?: boolean;
   pendingInjects?: InjectPayload[];
   injectResolver?: (payload: InjectPayload | null) => void;
+  /** 来源：brain 主动派发 / 用户指令 / 外部 MCP；旧数据缺省按 user。 */
+  origin?: TaskOrigin;
+  /** pending 窗口的截止时间；只有 `status === "pending"` 时有意义。 */
+  rejectUntil?: number;
+  /** pending 窗口结束后真正启动（TaskDelegation 负责设置/触发）。 */
+  heldStart?: () => void;
+  /** 被 stopTask 取消 pending 时清掉调度器里的定时器（避免它稍后又 begin）。 */
+  onHeldCancel?: () => void;
 };
 
 /** 依赖注入：把「推送文本给用户」交给 index 提供（内部走 sendOrdered + 最新 token）。 */
@@ -148,6 +158,7 @@ function persist(): void {
     };
     if (t.lastOutput !== undefined) s.lastOutput = t.lastOutput;
     if (t.cwd) s.cwd = t.cwd;
+    if (t.origin) s.origin = t.origin;
     return s;
   });
   saveTaskStore(store, storeDir);
@@ -208,8 +219,13 @@ export function initTasks(dir: string = DATA_DIR): { interrupted: number[] } {
 
 // ---- 查询 ----
 const isLive = (t: Task): boolean => t.status === "running" || t.status === "waiting";
+const isPending = (t: Task): boolean => t.status === "pending";
 export const liveTasks = (userId: string): Task[] =>
   [...tasks.values()].filter((t) => t.userId === userId && isLive(t)).sort((a, b) => a.id - b.id);
+export const pendingTasks = (userId: string): Task[] =>
+  [...tasks.values()]
+    .filter((t) => t.userId === userId && isPending(t))
+    .sort((a, b) => a.id - b.id);
 export const awaitingTasks = (userId: string): Task[] =>
   liveTasks(userId).filter((t) => t.status === "waiting");
 export const interruptedTasks = (userId: string): Task[] =>
@@ -338,10 +354,87 @@ function resolveTaskAgent(
   return r.ok ? { ok: true, ag: r.agent } : { ok: false, problem: r.problem };
 }
 
+/** 把任务说明和可选背景拼成 worker 的首轮 prompt；背景截断，避免把整段聊天塞给 worker。 */
+export function composeTaskPrompt(instruction: string, context?: string): string {
+  const body = (instruction ?? "").trim();
+  const bg = (context ?? "").trim();
+  if (!bg) return body;
+  const clipped = bg.length > 4000 ? `${bg.slice(0, 4000)}…` : bg;
+  return `[任务]\n${body}\n\n[背景]\n${clipped}`;
+}
+
+/** 一句话摘要：确认文案和拒绝后的 brain 提示都用它，避免把整段任务再复述一遍。 */
+export function taskSummary(instruction: string, max = 40): string {
+  const one = (instruction ?? "").replace(/\s+/g, " ").trim();
+  return one.length > max ? `${one.slice(0, max)}…` : one;
+}
+
+function pendingAck(task: Task): string {
+  return `⏳ 已安排后台任务 #${task.id}（${task.agent}）；10 秒内回「拒绝」可取消，之后自动开始。`;
+}
+
+/** pending 窗口结束：把任务真正送进 worker 循环（TaskDelegation 的定时器调用）。 */
+export function beginTask(id: number): boolean {
+  const task = tasks.get(id);
+  if (!task || task.status !== "pending" || !task.heldStart) return false;
+  const start = task.heldStart;
+  task.heldStart = undefined;
+  task.rejectUntil = undefined;
+  task.startedAt = 0;
+  task.status = "running";
+  persist();
+  emitState();
+  start();
+  return true;
+}
+
+/** 取消尚未开始的 pending 任务；已开始/不存在返回 false。 */
+export function cancelPendingTask(id: number): boolean {
+  const task = tasks.get(id);
+  if (!task || task.status !== "pending") return false;
+  task.onHeldCancel?.();
+  task.heldStart = undefined;
+  task.rejectUntil = undefined;
+  tasks.delete(id);
+  removeStoredTask(store, id);
+  persist();
+  emitState();
+  return true;
+}
+
+/** 给 brain 的短摘要：只读，按 pending → waiting → running → interrupted 排，最多 3 条/总 500 字。 */
+export function taskDigest(userId: string, now = Date.now(), maxChars = 500): string {
+  const rank: Record<TaskStatus, number> = { pending: 0, waiting: 1, running: 2, interrupted: 3 };
+  const picked = listTasks(userId)
+    .sort((a, b) => rank[a.status] - rank[b.status] || a.id - b.id)
+    .slice(0, 3);
+  if (!picked.length) return "";
+  const lines: string[] = [];
+  for (const t of picked) {
+    let extra = "";
+    if (t.status === "pending") {
+      const left = Math.max(0, Math.ceil(((t.rejectUntil ?? now) - now) / 1000));
+      extra = `${left}s 内可拒绝`;
+    } else if (t.status === "waiting") extra = "等你回复";
+    else if (t.status === "running")
+      extra = t.startedAt ? `已跑 ${since(now - t.startedAt)}` : "正在启动";
+    else extra = "待继续";
+    lines.push(`#${t.id} ${extra}（${t.agent}）`);
+  }
+  const head = "【后台任务摘要】";
+  let out = head;
+  for (const line of lines) {
+    if (out.length + line.length + 1 > maxChars) break;
+    out += `\n${line}`;
+  }
+  return out === head ? "" : out;
+}
+
 /**
  * 派发新任务（后台异步执行，立即返回答复文案，不阻塞调用方）。
  * `agentKey`：`任务 <agent 名>：正文` 指定的 agent；`cwd`：本地派发指定的任务工作目录。
- * `ackId` 给了就等起进程有结果再答复（成功＝真答复文案，达上限/起不来＝那句警告）。
+ * `graceMs`：>0 时先建 `pending` 任务，窗口内可取消；窗口结束由 TaskDelegation 调 `beginTask()`。
+ * `context`：可选的背景说明，拼在 worker 首轮 prompt 里（最多 4000 字）。
  */
 export function dispatchTask(
   to: string,
@@ -354,6 +447,12 @@ export function dispatchTask(
     images?: PromptImage[];
     /** 任务建好后回调其编号（收件人模式据此把指针指向这条任务）。 */
     onTaskId?: (id: number) => void;
+    /** 来源：brain / user / mcp。 */
+    origin?: TaskOrigin;
+    /** worker 首轮 prompt 的背景；不传就只发任务说明。 */
+    context?: string;
+    /** 大于 0 时先进入 pending，给用户一个拒绝窗口。 */
+    graceMs?: number;
   } = {},
 ): string {
   const text = (instruction ?? "").trim();
@@ -369,23 +468,31 @@ export function dispatchTask(
     return r;
   }
   const id = takeNextId(store, to);
+  const grace = Math.max(0, opts.graceMs ?? 0);
   const task: Task = {
     id,
     userId: to,
     agent: got.ag.name,
     key: taskKeyOf(id, to),
-    status: "running",
+    status: grace > 0 ? "pending" : "running",
     turns: 0,
-    startedAt: 0, // 真正起进程时再定（起进程可能失败）
+    startedAt: 0, // 真正起进程时再定（pending 还没开始，别伪造时长）
     ag: got.ag,
+    origin: opts.origin ?? "user",
   };
   if (opts.cwd) task.cwd = opts.cwd;
   if (opts.ackId) task.ackId = opts.ackId;
+  const prompt = composeTaskPrompt(text, opts.context);
+  if (grace > 0) {
+    task.rejectUntil = Date.now() + grace;
+    task.heldStart = () => void runTask(task, prompt, opts.images);
+  }
   tasks.set(id, task);
   opts.onTaskId?.(id);
   persist();
   emitState();
-  void runTask(task, text, opts.images);
+  if (grace > 0) return pendingAck(task);
+  void runTask(task, prompt, opts.images);
   return ackFor(task);
 }
 
@@ -720,7 +827,8 @@ export function stopTask(to: string, id?: number | "all", ackId?: string): strin
   };
   const live = liveTasks(to);
   const intr = interruptedTasks(to);
-  if (id === undefined && live.length === 0) {
+  const pending = pendingTasks(to);
+  if (id === undefined && live.length === 0 && pending.length === 0) {
     // daemon 重启后内存无任务，但 task-state.json 可能残留 active/waiting（幽灵任务）→ 仍要写入磁盘 idle
     persist();
     emitState();
@@ -735,10 +843,23 @@ export function stopTask(to: string, id?: number | "all", ackId?: string): strin
       `有 ${live.length} 条任务正在运行，请指明编号（「结束任务 <编号>」），或「结束全部任务」。\n${rows}`,
     );
   }
+  if (id === undefined && live.length === 0 && pending.length > 1) {
+    const rows = pending.map((t) => `#${t.id} [${t.agent}] 待开始`).join("  ");
+    return done(
+      `有 ${pending.length} 条任务还没开始，请指明编号（「结束任务 <编号>」）。\n${rows}`,
+    );
+  }
 
+  const pendingTargets =
+    id === "all" ? pending : id === undefined ? pending : pending.filter((t) => t.id === id);
   const targets =
     id === "all" ? live : id === undefined ? live.slice(0, 1) : live.filter((t) => t.id === id);
-  if (!targets.length) {
+  for (const t of pendingTargets) {
+    t.onHeldCancel?.();
+    tasks.delete(t.id);
+    removeStoredTask(store, t.id);
+  }
+  if (!targets.length && !pendingTargets.length) {
     if (id === undefined) return done("当前没有正在运行的任务。");
     if (id === "all") {
       // 「结束全部任务」要连「待继续」的记录一起清：否则用户以为收完了，列表里还挂着一串
@@ -781,12 +902,33 @@ export function stopTask(to: string, id?: number | "all", ackId?: string): strin
   }
   persist();
   emitState();
+  if (!targets.length) {
+    if (id === "all") {
+      const purged = purgeInterrupted(intr);
+      if (purged.length) {
+        persist();
+        emitState();
+      }
+      const extra = purged.length ? ` 另清掉 ${purged.length} 条待继续的记录。` : "";
+      return done(
+        `🛑 已取消 ${pendingTargets.length} 条还没开始的任务，当前没有正在运行的任务。${extra}`,
+      );
+    }
+    return done(
+      pendingTargets.length === 1
+        ? `🧹 已取消 #${pendingTargets[0].id} 号任务（还没开始）。`
+        : `🧹 已取消 ${pendingTargets.length} 条还没开始的任务。`,
+    );
+  }
   if (id === "all") {
     const purged = purgeInterrupted(intr);
     const extra = purged.length
       ? `\n🧹 另清掉 ${purged.length} 条待继续的记录（${listIds(purged)}）。`
       : "";
-    return done(`🛑 已结束全部任务（${targets.length} 条），当前没有正在运行的任务。${extra}`);
+    const held = pendingTargets.length ? `，并取消 ${pendingTargets.length} 条还没开始的任务` : "";
+    return done(
+      `🛑 已结束全部任务（${targets.length} 条${held}），当前没有正在运行的任务。${extra}`,
+    );
   }
   const one = targets[0];
   return done(targets.length === 1 ? `🛑 任务 #${one.id} 已结束。` : "🛑 任务已结束。");

@@ -237,6 +237,10 @@ describe("decideInboundRoute（poller 分拣）", () => {
     expect(decide({ recipientTaskId: 5 })).toEqual({ kind: "recipient", recipientTaskId: 5 });
   });
 
+  it("「拒绝」优先于收件人：仍走快车道取消 pending", () => {
+    expect(decide({ recipientTaskId: 5, delegationReject: true })).toEqual({ kind: "fast" });
+  });
+
   it("命令/逃逸优先：带附件的命令不会被吞成待投递附件", () => {
     // `结束任务` + 附件：仍走原路径（附件不进快车道 → 大脑），命令不丢
     expect(decide({ recipientTaskId: 5, attachmentCount: 1, hasCommand: true })).toEqual({

@@ -222,14 +222,25 @@ export function decideInboundRoute(input: {
   attachmentCount: number;
   hasText: boolean;
   hasCommand: boolean;
+  /** 这条消息是「拒绝」：即使收件人指针已设，也要走快车道取消 pending。 */
+  delegationReject?: boolean;
   fastLane: boolean;
   mcpToBrain: boolean;
 }): InboundRoute {
-  const { recipientTaskId, attachmentCount, hasText, hasCommand, fastLane, mcpToBrain } = input;
-  if (recipientTaskId !== null && !hasCommand) {
+  const {
+    recipientTaskId,
+    attachmentCount,
+    hasText,
+    hasCommand,
+    delegationReject,
+    fastLane,
+    mcpToBrain,
+  } = input;
+  if (recipientTaskId !== null && !hasCommand && !delegationReject) {
     if (attachmentCount > 0) return { kind: "buffer", recipientTaskId };
     if (hasText) return { kind: "recipient", recipientTaskId };
   }
+  if (delegationReject) return { kind: "fast" };
   if (!mcpToBrain && fastLane) return { kind: "fast" };
   return { kind: "brain" };
 }

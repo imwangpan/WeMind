@@ -15,6 +15,7 @@ import {
 } from "../../tasks/task-manager.js";
 import { statusLabel } from "../../tasks/task-table.js";
 import type { LeveledLog } from "../../shared/io/leveled-log.js";
+import type { TaskDelegation } from "../../daemon/task-delegation.js";
 import { CONTROL_MCP_GUIDE } from "../shared/instructions.js";
 
 export type ControlToolDeps = {
@@ -22,6 +23,12 @@ export type ControlToolDeps = {
   dataDir: string;
   version: string;
   log: LeveledLog;
+  /** 当前 brain 回合里的 brain 主动派活（10 秒拒绝窗）；外部 MCP 不传。 */
+  delegation?: TaskDelegation;
+  /** 工具调用是否发生在 brain 的当前回合；是则把 dispatch 转成 pending。 */
+  isBrainTurn?: () => boolean;
+  /** 账号设置是否允许 brain 自动派活（delegation: auto）。 */
+  delegationEnabled?: () => boolean;
 };
 
 const INSTRUCTION_MAX = 4_000;
@@ -52,6 +59,7 @@ function taskView(t: Task) {
     turns: t.turns,
     started_at: t.startedAt || null,
     cwd: t.cwd ?? null,
+    origin: t.origin ?? null,
     last_output: clip(t.lastOutput),
   };
 }
@@ -97,6 +105,7 @@ export function registerControlTools(server: McpServer, deps: ControlToolDeps): 
     async () => {
       const tasks = listTasks(owner);
       const counts = {
+        pending: tasks.filter((t) => t.status === "pending").length,
         running: tasks.filter((t) => t.status === "running").length,
         waiting: tasks.filter((t) => t.status === "waiting").length,
         interrupted: tasks.filter((t) => t.status === "interrupted").length,
@@ -151,7 +160,7 @@ export function registerControlTools(server: McpServer, deps: ControlToolDeps): 
     {
       title: "Dispatch a WeMind task",
       description:
-        "Start a background task with the worker agent. The task runs asynchronously and reports its result in WeChat; this call returns immediately with the new task id. Write a self-contained instruction: the worker does not see the current chat.",
+        "Start a background task with the worker agent. Write a self-contained instruction: the worker does not see the current chat; pass context for the part it needs. In a brain turn this becomes a 10-second pending task that the user can reject; outside a brain turn it starts immediately.",
       inputSchema: z.object({
         instruction: z
           .string()
@@ -159,6 +168,12 @@ export function registerControlTools(server: McpServer, deps: ControlToolDeps): 
           .min(1)
           .max(INSTRUCTION_MAX)
           .describe("Self-contained task instruction for the worker agent."),
+        context: z
+          .string()
+          .trim()
+          .max(INSTRUCTION_MAX)
+          .optional()
+          .describe("Optional background the worker needs from this chat; keep it short."),
         agent: z
           .string()
           .trim()
@@ -173,14 +188,34 @@ export function registerControlTools(server: McpServer, deps: ControlToolDeps): 
           .describe("Optional absolute working directory. Must already exist."),
       }),
     },
-    async ({ instruction, agent, cwd }) => {
+    async ({ instruction, context, agent, cwd }) => {
       const badCwd = cwdProblem(cwd);
       if (badCwd) return textResult(badCwd, true);
+      if (deps.delegation && deps.isBrainTurn?.() && deps.delegationEnabled?.() === false) {
+        return textResult(
+          "当前关闭了自动派发（delegation: off），请你在当前对话里直接完成。",
+          true,
+        );
+      }
+      if (deps.delegation && deps.isBrainTurn?.() && deps.delegationEnabled?.()) {
+        const result = await deps.delegation.dispatch(owner, {
+          instruction,
+          context,
+          agentKey: agent,
+          cwd,
+        });
+        return textResult(
+          `${result.text}\n\n${jsonText({ ok: result.ok, task_id: result.taskId ?? null, status: result.ok ? "pending" : "none" })}`,
+          !result.ok,
+        );
+      }
       let created: number | undefined;
       try {
         const text = dispatchTask(owner, instruction, {
           agentKey: agent,
           cwd,
+          context,
+          origin: "mcp",
           onTaskId: (id) => {
             created = id;
           },
@@ -188,7 +223,7 @@ export function registerControlTools(server: McpServer, deps: ControlToolDeps): 
         const ok = !text.startsWith("❌");
         return textResult(
           ok && created
-            ? `${text}\n\n${jsonText({ ok: true, task_id: created })}`
+            ? `${text}\n\n${jsonText({ ok: true, task_id: created, status: "running" })}`
             : `${text}\n\n${jsonText({ ok: false, task_id: created ?? null })}`,
           !ok,
         );
@@ -246,6 +281,9 @@ export function registerControlTools(server: McpServer, deps: ControlToolDeps): 
     },
     async ({ task_id }) => {
       try {
+        if (typeof task_id === "number" && deps.delegation?.cancelForTask(owner, task_id)) {
+          return textResult(`🧹 已取消 #${task_id} 号任务（还没开始）。`);
+        }
         const result = stopTask(owner, task_id);
         const ok = result.startsWith("🛑") || result.startsWith("🧹");
         return textResult(result, !ok);

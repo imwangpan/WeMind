@@ -9,14 +9,17 @@ import { DATA_DIR } from "@wemind/wechat-ilink-core";
  *
  * 三条设计约束：
  *  - **编号跨重启不归零**：`nextId` 按用户单调递增、只增不减，重启后接着排（否则「任务2」在对话里会指代变化）；
- *  - **不自动恢复**：重启后未完成的任务一律标 `interrupted`，只在 `任务列表` 可见；用户回「继续」/`#n 继续` 才拉进程续跑
- *    （3 个 agent 一起冷启动既重、也可能正好复现刚崩的原因）；
+ *  - **不自动恢复**：重启后 `running`/`waiting` 一律标 `interrupted`，只在 `任务列表` 可见；用户回「继续」/`#n 继续` 才拉进程续跑
+ *    （3 个 agent 一起冷启动既重、也可能正好复现刚崩的原因）；`pending` 从未启动、没有会话可续，重启时直接丢弃；
  *  - **损坏不阻塞启动**：读失败降级为空表（只记日志）——任务表坏了顶多「列表空」，绝不能让 daemon 起不来。
  */
 
 export const TASK_STORE_VERSION = 1;
 
-export type StoredTaskStatus = "running" | "waiting" | "interrupted";
+export type StoredTaskStatus = "pending" | "running" | "waiting" | "interrupted";
+
+/** 任务来源：brain 主动派发、用户微信指令、外部 MCP；旧数据按 user 读。 */
+export type TaskOrigin = "brain" | "user" | "mcp";
 
 export type StoredTask = {
   id: number;
@@ -30,6 +33,8 @@ export type StoredTask = {
   lastOutput?: string;
   /** 任务工作目录（本地派发可指定；续跑要还原成同一个 cwd）。 */
   cwd?: string;
+  /** 任务来源；旧数据缺省按 user。 */
+  origin?: TaskOrigin;
 };
 
 export type TaskStore = {
@@ -64,7 +69,9 @@ export function loadTaskStore(dir: string = DATA_DIR): TaskStore {
       const userId = typeof e?.userId === "string" ? e.userId : "";
       if (!Number.isInteger(id) || id <= 0 || !userId) continue;
       const status: StoredTaskStatus =
-        e.status === "running" || e.status === "waiting" ? e.status : "interrupted";
+        e.status === "pending" || e.status === "running" || e.status === "waiting"
+          ? e.status
+          : "interrupted";
       const t: StoredTask = {
         id,
         userId,
@@ -76,6 +83,7 @@ export function loadTaskStore(dir: string = DATA_DIR): TaskStore {
       };
       if (typeof e.lastOutput === "string") t.lastOutput = e.lastOutput;
       if (typeof e.cwd === "string" && e.cwd) t.cwd = e.cwd;
+      if (e.origin === "brain" || e.origin === "user" || e.origin === "mcp") t.origin = e.origin;
       tasks.push(t);
     }
   }
@@ -105,15 +113,21 @@ export function saveTaskStore(store: TaskStore, dir: string = DATA_DIR): void {
   }
 }
 
-/** 重启后：未完成的任务一律标「已中断」（返回被标的那些，调用方据此记日志/展示）。 */
+/** 重启后：未完成的任务一律标「已中断」；`pending` 从未启动、没有会话可续，直接丢弃。 */
 export function markInterrupted(store: TaskStore): StoredTask[] {
   const hit: StoredTask[] = [];
+  const kept: StoredTask[] = [];
   for (const t of store.tasks) {
+    // pending 只存在 10 秒窗口内；重启时它既没有 worker 会话，也没有可续的上下文，
+    // 标成 interrupted 只会让用户对一条从未开始的任务回「继续」。
+    if (t.status === "pending") continue;
+    kept.push(t);
     if (t.status === "running" || t.status === "waiting") {
       t.status = "interrupted";
       hit.push(t);
     }
   }
+  store.tasks = kept;
   return hit;
 }
 

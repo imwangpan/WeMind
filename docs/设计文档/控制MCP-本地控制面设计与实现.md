@@ -270,8 +270,8 @@ npm run verify
 
 ## 9. 已知限制
 
-1. **brain 尚未自动注入**：当前需要用户手动给 brain 配 `wemind_control`；自动注入是后续设计。
-2. **brain 主动派活尚未实现**：后续方案是默认直接派发 + 10 秒「拒绝」窗，不再走“提议 + 确认卡”；详见 [`brain 主动派活设计`](brain-控制MCP-主动派活设计与实现.md)。
+1. **brain 自动注入已实现，但有边界**：`direct` 与 `managed + mcpDelivery:"acp"` 会自动注入；`mcpDelivery:"config"` 的 Agent 仍需手动配置；旧会话可能要发一次「新会话」。
+2. **brain 主动派活已实现**：默认直接派发 + 10 秒「拒绝」窗；详见 [`brain 主动派活设计`](brain-控制MCP-主动派活设计与实现.md)。
 3. **`mcpDelivery: "config"` 的 Agent 不能自动拿到工具**：例如 Copilot 只读自己的 `mcp-config.json`；v1 不写托管副本，只打 WARN。
 4. **旧会话**：升级前已经存在的 ACP 会话，`session/load` 是否接受新的 `mcpServers` 取决于 Agent；看不到工具时发一次「新会话」。
 5. **没有远程访问**：只绑 loopback；跨机访问需要另加 gateway/TLS/认证，不在本设计范围。
@@ -284,7 +284,7 @@ npm run verify
 
 优先级从高到低：
 
-1. **brain 自动注入 + 直接派发 + 10 秒拒绝窗**：brain 判断任务适合 worker 后直接创建后台任务，发一条通知；用户 10 秒内回「拒绝」则取消并由 brain 继续；每轮给 brain 任务 digest。详见 [`brain 主动派活设计`](brain-控制MCP-主动派活设计与实现.md)。
+1. ~~brain 自动注入 + 直接派发 + 10 秒拒绝窗~~（2026-11-30 已完成，见 [`brain 主动派活设计`](brain-控制MCP-主动派活设计与实现.md)）。
 2. **Agent 使用说明增强**：`instructions --for brain|external`，把“brain 用 propose、外部 Agent 用 dispatch”分开。
 3. **`wemind control-mcp status`**：显示端点、pid、协议、auth、任务数；方便排障。
 4. **config/session 工具**：复用 `daemon-control.ts` 的 `handleControlRequest()`，把 `config.reload`、`session.*` 暴露给本机 Agent。
@@ -294,15 +294,15 @@ npm run verify
 
 ## 11. 关键决策记录
 
-| 决策               | 选择                       | 理由                                                           |
-| ------------------ | -------------------------- | -------------------------------------------------------------- |
-| 独立包还是折进 CLI | 折进 `@wemind/cli`         | proxy 与 daemon 协议强绑定；CLI 不能加第二个 bin；少一个发布包 |
-| HTTP 还是 stdio    | 两者都支持                 | HTTP 适合常驻/多客户端；stdio proxy 兼容只支持 stdio 的客户端  |
-| 默认认证           | Bearer 默认开              | 成本低，挡误调和跨用户 loopback；本地同用户不是强边界          |
-| 默认绑定           | `127.0.0.1`                | 不暴露到局域网；远程以后再说                                   |
-| 工具面             | 任务读写都开               | 用户明确要求；先不做 config/session                            |
-| brain 注入         | 暂不自动                   | 先让控制面稳定；自动注入涉及 ACP 会话与确认流程，单独设计      |
-| 独立包命名         | `wemind control-mcp proxy` | `control-mcp` 是命名空间，`proxy` 是动作；避免默认命令挂住     |
+| 决策               | 选择                       | 理由                                                                       |
+| ------------------ | -------------------------- | -------------------------------------------------------------------------- |
+| 独立包还是折进 CLI | 折进 `@wemind/cli`         | proxy 与 daemon 协议强绑定；CLI 不能加第二个 bin；少一个发布包             |
+| HTTP 还是 stdio    | 两者都支持                 | HTTP 适合常驻/多客户端；stdio proxy 兼容只支持 stdio 的客户端              |
+| 默认认证           | Bearer 默认开              | 成本低，挡误调和跨用户 loopback；本地同用户不是强边界                      |
+| 默认绑定           | `127.0.0.1`                | 不暴露到局域网；远程以后再说                                               |
+| 工具面             | 任务读写都开               | 用户明确要求；先不做 config/session                                        |
+| brain 注入         | 默认自动，可关             | 会话创建时注入最省事；`WEMIND_CONTROL_BRAIN=0` 关闭；`config` 投递暂不支持 |
+| 独立包命名         | `wemind control-mcp proxy` | `control-mcp` 是命名空间，`proxy` 是动作；避免默认命令挂住                 |
 
 ---
 

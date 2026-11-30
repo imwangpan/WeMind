@@ -125,6 +125,7 @@ describe("direct（默认）", () => {
     const { overlayPath, writeOverlay } = await import("../config/overlay.js");
     const ag = await agentOf("claude-code", { realHome: copilotHome });
     const rt = agentRuntime("brain", ag, account);
+    process.env.WEMIND_CONTROL_BRAIN = "0";
     expect(activeMcpServers(ag, rt, account)).toEqual([]); // 用户自己的 MCP 由 Agent 原生加载
 
     try {
@@ -141,6 +142,7 @@ describe("direct（默认）", () => {
       ]);
     } finally {
       fs.rmSync(overlayPath("claude-code", account), { force: true });
+      delete process.env.WEMIND_CONTROL_BRAIN;
     }
   });
 });

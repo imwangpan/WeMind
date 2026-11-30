@@ -104,6 +104,7 @@ import { LONG_REPLY_THRESHOLD, buildMdReply } from "./daemon/messaging/md-reply.
 import { isAuthorizedSender } from "./daemon/access.js";
 import { handleControl, handleControlRequest } from "./daemon/daemon-control.js";
 import { shouldDeferTaskPush } from "./daemon/messaging/pending-push.js";
+import { TaskDelegation } from "./daemon/task-delegation.js";
 import { SendPipeline } from "./daemon/messaging/send-pipeline.js";
 import { finishPollBatch } from "./daemon/messaging/poller-batch.js";
 import {
@@ -118,6 +119,7 @@ import {
   shouldResumeTask,
   renderTaskList,
   resumeAllInterrupted,
+  taskDigest,
   taskKeyOf,
   initTasks,
   setTaskPush,
@@ -143,6 +145,7 @@ import {
   extractInbound,
   formatQuote,
   isFastLane,
+  isDelegationReject,
   passMcpToggleToBrain,
   parseBrainEscape,
   parseControl,
@@ -708,6 +711,7 @@ async function handleMessage(
   const promptText = [
     text.trim(),
     incomingNotes.join("\n"),
+    taskDigest(to),
     replyStyleHint(wxSettings.settings.replyStyle),
   ]
     .filter(Boolean)
@@ -1051,6 +1055,7 @@ async function pollerLoop(
           attachmentCount: parts.attachments.length,
           hasText: !!text.trim(),
           hasCommand: !!(ctrl || tctrl || brainEscape),
+          delegationReject: isDelegationReject(text),
           fastLane: isFastLane(text, facts, parts.attachments.length),
           mcpToBrain: passMcpToggleToBrain(ctrl, homeModeAtBoot === "direct"),
         });
@@ -1193,6 +1198,7 @@ async function handleFastItem(
   state: ServerState,
   owner: string,
   item: QueuedMsg,
+  delegation: TaskDelegation,
 ): Promise<void> {
   const from = item.from;
   const token = item.contextToken;
@@ -1219,6 +1225,16 @@ async function handleFastItem(
     active: hasActiveTask(from),
     interrupted: interruptedTasks(from).length,
   };
+
+  // 「拒绝」必须排在收件人模式之前：它是 brain 派活窗口的取消词，不是回给某个 worker 的正文。
+  if (item.text && isDelegationReject(item.text)) {
+    const r = await delegation.rejectLatest(from);
+    if (r.handled) return; // 回执已由 TaskDelegation 发出，这里不能再发一次
+    // 没有 pending/刚启动的任务：按普通消息交给大脑（“拒绝”也可能只是聊天里的一个词）。
+    msgQueue.push(item);
+    notifyWorker();
+    return;
+  }
 
   // ── 收件人模式：无前缀文字与已攒附件一起提交给收件人 ──
   if (item.toRecipientTaskId !== undefined) {
@@ -1452,6 +1468,7 @@ async function fastWorkerLoop(
   sends: SendPipeline,
   state: ServerState,
   owner: string,
+  delegation: TaskDelegation,
 ): Promise<void> {
   while (true) {
     if (isSessionPaused(account.botId)) {
@@ -1470,7 +1487,7 @@ async function fastWorkerLoop(
     }
     const item = fastQueue.shift() as QueuedMsg;
     try {
-      await handleFastItem(account, sends, state, owner, item);
+      await handleFastItem(account, sends, state, owner, item, delegation);
     } catch (e) {
       log.error("fast command error:", describeError(e, import.meta.url));
       await sends
@@ -1865,7 +1882,11 @@ export async function runDaemon(): Promise<void> {
   // worker 任务推送：先按与 brain 相同的口子解析出站图片/文件/视频，再发正文；
   // 按用户串行（媒体要下载/读盘，若并发解析，后到的短回复可能抢先发出）。
   const taskReplyChains = new Map<string, Promise<void>>();
-  const sendTaskReply = async (to: string, rawText: string): Promise<void> => {
+  const sendTaskReply = async (
+    to: string,
+    rawText: string,
+    opts: { immediate?: boolean } = {},
+  ): Promise<void> => {
     // 每次发送时现取 token：大文件下载可能耗时几十秒，期间用户又发过消息，旧 token 可能已失效。
     const tok = (): string | undefined => state.contextTokens[`${account.botId}:${to}`];
     const { text, mediaCount } = await sendReplyMedia(to, rawText, sends, tok);
@@ -1876,15 +1897,20 @@ export async function runDaemon(): Promise<void> {
     // 注：task 推送是「本轮结果」（必须送达），故只累加计数、不被 awaiting 暂停（暂停只作用于可丢弃的 brain 进度提示）。
     const b = sends.budgetOf(to);
     // 但大脑回合已接近上限时，最后一条额度要留给最终答案：先延后，回合结束后再发（见 flushDeferredTaskPushes）。
-    if (shouldDeferTaskPush(activeTurn?.from, to, b.count, CONSEC_SEND_LIMIT)) {
+    if (!opts.immediate && shouldDeferTaskPush(activeTurn?.from, to, b.count, CONSEC_SEND_LIMIT)) {
       const n = sends.deferTaskPush(to, finalText);
       log.info(`任务推送遇大脑回合额度将满 → 延后到回合结束（累计 ${n} 条，${to}）`);
       return;
     }
     b.count += 1;
-    void sends.sendOrdered(to, tok(), finalText, MessageState.FINISH, tok(), (e) =>
-      sends.holdUndelivered(to, finalText, e),
-    );
+    let failure: unknown;
+    await sends.sendOrdered(to, tok(), finalText, MessageState.FINISH, tok(), (e) => {
+      failure = e;
+      // 普通任务结果仍按旧行为挂起，等用户下一条消息补发；派活通知不能挂起——
+      // 它失败要立刻取消 pending，否则用户先收到「已派发」、再收到「已取消」会更乱。
+      if (!opts.immediate) sends.holdUndelivered(to, finalText, e);
+    });
+    if (failure && opts.immediate) throw failure;
   };
   setTaskPush((to, text) => {
     const prev = taskReplyChains.get(to) ?? Promise.resolve();
@@ -1913,7 +1939,24 @@ export async function runDaemon(): Promise<void> {
     }
   });
   setTaskAckSink((id, text) => writeTaskAck(DATA_DIR, id, text)); // 本地命令的回结果通道（`wemind task` 等着的「到底派上了没有」）
-  // 本地命令入口：启动清空收件箱与答复目录（作废重启前残留命令、防重放），再起独立定时器扫描分发（不挂 poller，避免被 25s 长轮询阻塞）
+  // brain 主动派活的 10 秒拒绝窗：通知走任务推送串行链；拒绝后让 brain 在当前对话继续。
+  const taskDelegation = new TaskDelegation({
+    notify: async (to, text) => {
+      await sendTaskReply(to, text, { immediate: true });
+    },
+    resumeBrain: (to, prompt) => {
+      // 不能直接调 handleMessage：会覆盖 activeTurn，并与正在跑的回合抢 token/runId。
+      // 放回同一条队列，由 workerLoop 串行处理。
+      msgQueue.push({
+        from: to,
+        text: prompt,
+        attachments: [],
+        unsupportedTypes: [],
+        messageId: "",
+      });
+      notifyWorker();
+    },
+  });
   clearTaskDirs(DATA_DIR);
   const taskInboxOps = {
     dispatch: dispatchTask,
@@ -1966,6 +2009,9 @@ export async function runDaemon(): Promise<void> {
       dataDir: DATA_DIR,
       version: CLI_VERSION,
       log: leveledLog,
+      delegation: taskDelegation,
+      isBrainTurn: () => activeTurn?.from === owner,
+      delegationEnabled: () => readWechatSettings(DATA_DIR).settings.delegation === "auto",
     });
   } catch (e) {
     log.warn("控制 MCP 启动失败（不影响微信）:", describeError(e, import.meta.url));
@@ -1990,7 +2036,7 @@ export async function runDaemon(): Promise<void> {
     process.exit(1);
   };
   void pollerLoop(account, owner, state, sends).catch(fatalLoop("poller"));
-  void fastWorkerLoop(account, sends, state, owner).catch(fatalLoop("fast worker"));
+  void fastWorkerLoop(account, sends, state, owner, taskDelegation).catch(fatalLoop("fast worker"));
   await workerLoop(account, sends, state);
 }
 

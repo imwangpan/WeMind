@@ -93,6 +93,14 @@ describe("重启语义", () => {
     expect(s.tasks.map((t) => t.status)).toEqual(["interrupted", "interrupted", "interrupted"]);
   });
 
+  it("pending 从未启动、没有会话可续：重启时直接丢弃", () => {
+    const s = emptyTaskStore();
+    s.tasks = [task({ id: 1, status: "pending" }), task({ id: 2, status: "running" })];
+    const hit = markInterrupted(s);
+    expect(hit.map((t) => t.id)).toEqual([2]);
+    expect(s.tasks.map((t) => t.id)).toEqual([2]);
+  });
+
   it("编号按用户单调递增、不复用；表里的编号也计入 nextId（半截文件/手改不发号撞车）", () => {
     const s = emptyTaskStore();
     expect(takeNextId(s, "u1")).toBe(1);

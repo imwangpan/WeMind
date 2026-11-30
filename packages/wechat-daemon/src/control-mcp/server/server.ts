@@ -16,12 +16,17 @@ import {
   writeControlRuntime,
 } from "./runtime.js";
 import type { ControlRuntime } from "../shared/protocol.js";
+import type { TaskDelegation } from "../../daemon/task-delegation.js";
 
 export type ControlMcpOptions = {
   owner: string;
   dataDir: string;
   version: string;
   log: LeveledLog;
+  /** 当前 daemon 的 brain 主动派活器；不传则 dispatch 直接启动。 */
+  delegation?: TaskDelegation;
+  isBrainTurn?: () => boolean;
+  delegationEnabled?: () => boolean;
 };
 
 export type ControlMcpHandle = {
@@ -46,6 +51,9 @@ function createControlServer(opts: ControlMcpOptions): McpServer {
     dataDir: opts.dataDir,
     version: opts.version,
     log: opts.log,
+    delegation: opts.delegation,
+    isBrainTurn: opts.isBrainTurn,
+    delegationEnabled: opts.delegationEnabled,
   });
   return server;
 }

@@ -334,6 +334,19 @@ export function parseBrainEscape(text: string): string | null {
 export type TaskFacts = { awaiting: number; active: boolean; interrupted: number };
 
 /**
+ * 「拒绝」类短句：只认整句，避免把普通聊天里的“拒绝”误当取消指令。
+ * 去掉首尾引号/空白和句末标点后比较；这是 brain 派活 10 秒窗口的唯一取消词。
+ */
+export function isDelegationReject(text: string | undefined): boolean {
+  const t = (text ?? "")
+    .trim()
+    .replace(/^[\s"'“”‘’]+|[\s"'“”‘’]+$/g, "")
+    .replace(/[。.!！?？]+$/g, "")
+    .trim();
+  return t === "拒绝" || t === "别派了" || t === "你来做";
+}
+
+/**
  * 这条消息是否走**快车道**：控制指令与任务指令不经过大脑，不该排在一条十几分钟的大脑回合后面。
  * 「继续」类短句在确实有可续跑任务时也走快车道；问大脑/大脑/brain 逃逸前缀永远走大脑。
  * 带附件的消息一律走大脑：控制/任务指令目前不处理附件，放快车道会静默丢掉用户发来的文件。
@@ -344,6 +357,7 @@ export function isFastLane(text: string, tasks: TaskFacts, attachmentCount = 0):
   const t = (text ?? "").trim();
   if (!t || parseBrainEscape(t)) return false;
   if (parseControl(t) || parseTaskControl(t)) return true;
+  if (isDelegationReject(t)) return true;
   return shouldResumeTask(t, tasks);
 }
 

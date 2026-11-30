@@ -7,6 +7,7 @@ import { ensureParityAccountDirs } from "./account-bootstrap.js";
 import {
   defaultWechatSettings,
   ensureWechatSettings,
+  normalizeDelegation,
   normalizeReplyStyle,
   readWechatSettings,
   replyStyleHint,
@@ -45,6 +46,22 @@ describe("normalizeReplyStyle", () => {
   });
 });
 
+describe("normalizeDelegation", () => {
+  it("认 auto/off，缺省与旧值按 auto", () => {
+    expect(normalizeDelegation("auto")).toBe("auto");
+    expect(normalizeDelegation("off")).toBe("off");
+    expect(normalizeDelegation(null)).toBe("auto");
+    expect(normalizeDelegation(undefined)).toBe("auto");
+    expect(normalizeDelegation("on")).toBe("auto");
+    expect(normalizeDelegation("manual")).toBe("off");
+  });
+
+  it("无法识别的值返回 undefined", () => {
+    expect(normalizeDelegation("maybe")).toBeUndefined();
+    expect(normalizeDelegation(1)).toBeUndefined();
+  });
+});
+
 describe("readWechatSettings", () => {
   it("缺文件回落默认（不注入），不报错", () => {
     const dir = tmp();
@@ -73,7 +90,11 @@ describe("readWechatSettings", () => {
   it("读到 concise 时原样返回，不因缺 version 字段失败", () => {
     const dir = tmp();
     fs.writeFileSync(wechatSettingsPath(dir), JSON.stringify({ replyStyle: "concise" }));
-    expect(readWechatSettings(dir).settings).toEqual({ version: 1, replyStyle: "concise" });
+    expect(readWechatSettings(dir).settings).toEqual({
+      version: 1,
+      replyStyle: "concise",
+      delegation: "auto",
+    });
   });
 });
 
@@ -84,9 +105,10 @@ describe("账户骨架与写入", () => {
     expect(JSON.parse(fs.readFileSync(wechatSettingsPath(dir), "utf-8"))).toEqual({
       version: 1,
       replyStyle: null,
+      delegation: "auto",
     });
 
-    saveWechatSettings({ version: 1, replyStyle: "concise" }, dir);
+    saveWechatSettings({ version: 1, replyStyle: "concise", delegation: "auto" }, dir);
     ensureWechatSettings(dir);
     ensureParityAccountDirs(dir);
     expect(readWechatSettings(dir).settings.replyStyle).toBe("concise");
@@ -94,8 +116,8 @@ describe("账户骨架与写入", () => {
 
   it("save 后可原样读回 off", () => {
     const dir = tmp();
-    saveWechatSettings({ version: 1, replyStyle: "concise" }, dir);
-    saveWechatSettings({ version: 1, replyStyle: null }, dir);
+    saveWechatSettings({ version: 1, replyStyle: "concise", delegation: "auto" }, dir);
+    saveWechatSettings({ version: 1, replyStyle: null, delegation: "auto" }, dir);
     expect(readWechatSettings(dir).settings.replyStyle).toBeNull();
   });
 });
