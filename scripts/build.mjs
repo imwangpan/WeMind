@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /**
- * 构建两个发布包：先并行检查三个包的类型，再并行 tsdown。
+ * 构建三个发布包：先并行检查四个包的类型，再并行 tsdown。
  *
  * 类型检查放在 build 里，是为了让「能出包」等价于「类型干净」：
  * tsdown（rolldown/oxc）只剥类型、不做类型检查，以前 `build` 只 tsc 了 core，
@@ -39,10 +39,11 @@ if (!(await typecheckAll())) process.exit(1);
 const builds = await Promise.all([
   run([tsdown, "-c", "tsdown.config.ts"], path.join(root, "packages/wechat-daemon")),
   run([tsdown, "-c", "tsdown.config.ts"], path.join(root, "packages/wechat-mcp")),
+  run([tsdown, "-c", "tsdown.config.ts"], path.join(root, "packages/control-mcp")),
 ]);
 
 let failed = false;
-for (const [index, name] of ["wechat-daemon", "wechat-mcp"].entries()) {
+for (const [index, name] of ["wechat-daemon", "wechat-mcp", "control-mcp"].entries()) {
   const result = builds[index];
   if (result.code === 0) {
     process.stdout.write(result.out.trim() ? `${result.out.trim()}\n` : `${name} built\n`);

@@ -38,21 +38,24 @@ describe("core 是 JIT 源码包（source-first）", () => {
   it("发布包 typecheck 不 emit", () => {
     expect(readJson("packages/wechat-daemon/tsconfig.json").compilerOptions.noEmit).toBe(true);
     expect(readJson("packages/wechat-mcp/tsconfig.json").compilerOptions.noEmit).toBe(true);
+    expect(readJson("packages/control-mcp/tsconfig.json").compilerOptions.noEmit).toBe(true);
   });
 
-  it("两个发布包都把 core 内联", () => {
+  it("三个发布包都把 core 内联", () => {
     for (const rel of [
       "packages/wechat-daemon/tsdown.config.ts",
       "packages/wechat-mcp/tsdown.config.ts",
+      "packages/control-mcp/tsdown.config.ts",
     ]) {
       expect(readText(rel)).toMatch(/alwaysBundle:\s*\[[^\]]*["']@wemind\/wechat-ilink-core["']/s);
     }
   });
 
-  it("两个发布包都开 sourcemap（.map 随包由 prepack 守卫检查）", () => {
+  it("三个发布包都开 sourcemap（.map 随包由 prepack 守卫检查）", () => {
     for (const rel of [
       "packages/wechat-daemon/tsdown.config.ts",
       "packages/wechat-mcp/tsdown.config.ts",
+      "packages/control-mcp/tsdown.config.ts",
     ]) {
       expect(readText(rel)).toMatch(/sourcemap:\s*true/);
     }
@@ -73,6 +76,7 @@ describe("core 是 JIT 源码包（source-first）", () => {
     );
     expect(readText("packages/wechat-daemon/src/index.ts")).toContain("describeError(");
     expect(readText("packages/wechat-mcp/src/index.ts")).toContain("describeError(");
+    expect(readText("packages/control-mcp/src/index.ts")).toContain("describeError(");
   });
 
   it("daemon 业务循环与 MCP 全局兜底也用 describeError（日志行号可读）", () => {

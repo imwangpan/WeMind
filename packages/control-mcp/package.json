@@ -1,0 +1,53 @@
+{
+  "name": "@wemind/control-mcp",
+  "version": "0.1.0",
+  "description": "WeMind control MCP bridge — lets local agents inspect and dispatch WeMind tasks over stdio, backed by the running daemon.",
+  "keywords": [
+    "acp",
+    "agent",
+    "ai",
+    "assistant",
+    "mcp",
+    "wechat",
+    "wemind"
+  ],
+  "homepage": "https://github.com/imwangpan/WeMind/tree/main/packages/control-mcp#readme",
+  "bugs": {
+    "url": "https://github.com/imwangpan/WeMind/issues"
+  },
+  "license": "MIT",
+  "author": "imwangpan",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/imwangpan/WeMind.git",
+    "directory": "packages/control-mcp"
+  },
+  "bin": {
+    "wemind-control-mcp": "dist/index.js"
+  },
+  "files": [
+    "dist"
+  ],
+  "type": "module",
+  "publishConfig": {
+    "access": "public"
+  },
+  "scripts": {
+    "build": "tsdown",
+    "typecheck": "tsc -p tsconfig.json",
+    "test": "vitest run --root ../.. --config ../../vitest.config.ts packages/control-mcp",
+    "test:watch": "vitest --root ../.. --config ../../vitest.config.ts packages/control-mcp",
+    "prepack": "node ../../scripts/prepack-guard.mjs ."
+  },
+  "dependencies": {
+    "@modelcontextprotocol/client": "^2.4.0",
+    "@modelcontextprotocol/server": "^2.4.0"
+  },
+  "devDependencies": {
+    "@wemind/wechat-ilink-core": "*",
+    "tsdown": "^0.23.7"
+  },
+  "engines": {
+    "node": ">=24.11.0"
+  }
+}

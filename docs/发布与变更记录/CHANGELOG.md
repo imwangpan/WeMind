@@ -8,6 +8,8 @@
 
 ### Added
 
+- **本地控制 MCP（实验，2026-11-30）**：daemon 默认在 `127.0.0.1` 上开一个 Streamable HTTP MCP 端点，把任务查询/派发/回复/结束暴露给 brain 或本机其它 Agent；新增 `packages/control-mcp` 作为 stdio bridge，读 `<账号>/control-mcp.json`（0600，退出删除）或用 `WEMIND_CONTROL_URL`/`WEMIND_CONTROL_TOKEN`。工具：`wemind_daemon_status`、`wemind_task_list`、`wemind_task_status`、`wemind_task_dispatch`、`wemind_task_inject`、`wemind_task_stop`；不暴露微信收发，避免第二个 poller。`WEMIND_CONTROL_MCP=0` 可关闭，`WEMIND_CONTROL_PORT` 可指定端口。`@wemind/control-mcp` 暂未发布，发版手册已标注为实验包。
+
 - **新增 `wemind task-resume-all`（2026-11-19）**：微信侧早就有「全部继续」，CLI 却只能逐条 `task-reply <编号> "继续"`。这次补上对应入口，经任务收件箱交给 daemon，与微信「全部继续」走**同一个** `resumeAllInterrupted()`；`wemind help` 里也能看到它（此前 `task.resumeAll` 的 `cli` 字段指向一条不存在的命令，属「幽灵命令」，已改成真实现）。
 - **CLI `task-list` 改成终端里对齐的表格（2026-11-19）**：微信侧能渲染 markdown 表格，终端不能——原来直接打出来的是一堆管道符。新增 `tasks/task-table.ts` 的 `renderTaskTable()`，按**显示宽度**（中文/emoji 算 2 列、变体选择符不占列）算好每列，用 `│` 分隔、`─`/`┼` 画表头线，最近输出按宽度截断加 `…`。微信与 CLI 共用同一份状态文案、时长格式与截断逻辑。
 

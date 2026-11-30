@@ -63,6 +63,7 @@ import { readWechatSettings, replyStyleHint } from "./agents/config/wechat-setti
 import { syncFromPointerMap } from "./sessions/session-registry.js";
 import { clearControlDirs, markBridgeReady } from "./ipc/control-bridge.js";
 import { ControlInboxRunner } from "./daemon/control-inbox-runner.js";
+import { startControlMcpServer, type ControlMcpHandle } from "./control-mcp/server.js";
 import { clearHandoff, handoffPrefix, loadHandoff, takeHandoffFor } from "./sessions/handoff.js";
 import {
   canSendMedia,
@@ -1806,9 +1807,12 @@ export async function runDaemon(): Promise<void> {
   };
   // 退出时连带收掉池里的全部 worker：Windows 上子进程不会随父进程退出，漏掉就是一堆孤儿 agent 进程。
   // （任务表不在这里改状态：下次启动统一标「已中断」——那才是它真实的处境。）
+  let controlMcp: ControlMcpHandle | null = null;
   const cleanupAll = () => {
     cleanupPid();
     killWorkerPool();
+    // close() 先同步删掉 runtime 文件，再异步关端口；进程退出时端口由 OS 回收。
+    void controlMcp?.close();
   };
   process.on("exit", cleanupAll);
   process.on("SIGINT", () => {
@@ -1954,6 +1958,18 @@ export async function runDaemon(): Promise<void> {
   const restored = initTasks(DATA_DIR);
   if (restored.interrupted.length)
     log.info(`restored tasks: interrupted=[${restored.interrupted.join(",")}]（回「继续」可续跑）`);
+  // 控制 MCP：daemon 内托管本地 HTTP 端点，stdio bridge / HTTP 客户端据此调用任务能力。
+  // 启动失败只告警：微信收发不依赖它；用户仍可用微信指令完成任务操作。
+  try {
+    controlMcp = await startControlMcpServer({
+      owner,
+      dataDir: DATA_DIR,
+      version: CLI_VERSION,
+      log: leveledLog,
+    });
+  } catch (e) {
+    log.warn("控制 MCP 启动失败（不影响微信）:", describeError(e, import.meta.url));
+  }
   // 会话登记表：把当前会话表里有、登记表里还没有的旧会话补进去（功能上线前的老账号，一次性、幂等）
   const backfilled = syncFromPointerMap(DATA_DIR);
   if (backfilled) log.info(`session registry backfilled: ${backfilled} 条（来自当前会话表）`);

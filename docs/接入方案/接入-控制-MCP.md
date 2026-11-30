@@ -1,0 +1,146 @@
+# 接入控制 MCP（本机 Agent 管理 WeMind 任务）
+
+> 最后核对：2026-11-30
+>
+> 适用：WeMind daemon（`wemind`）正在运行，你想让 brain 之外的 Agent——Claude Desktop、Cursor、OpenCode、自己的脚本——查询/派发/回复/结束这台机器上的 WeMind 任务。
+>
+> 不适用：让 Agent 直接收发微信。那种场景用 [`@wemind/wechat-mcp`](接入其它-ACP-Agent.md) 的 `wemind-mcp`，它自己长轮询微信，不需要 daemon。两种形态共用同一个 bot token 时**只能二选一**。
+
+## 1. 它是什么
+
+```text
+Claude Desktop / Cursor / brain
+        │  stdio（bridge）或 HTTP（直连）
+        ▼
+@wemind/control-mcp  ── 127.0.0.1 + Bearer ──►  daemon 内的控制 MCP 端点
+                                                    │
+                                                    ├─ 任务表（tasks.json）
+                                                    ├─ worker 进程池
+                                                    └─ 微信发送通道（结果仍推给登录者）
+```
+
+- **daemon 是唯一持有微信连接、任务表、worker 池和发送通道的进程**；控制 MCP 只是它的本地面。
+- `packages/control-mcp` 是 **stdio bridge**：读 daemon 写的 `control-mcp.json`，把 `tools/list` / `tools/call` 原样转发。
+- 支持 Streamable HTTP 的客户端可以跳过 bridge，直接连本地端点。
+- 它**不**轮询微信、不持有 bot token、不暴露 `get_messages` / `send_text_message`，所以不会和 daemon 抢消息。
+
+## 2. 前提
+
+1. daemon 已启动：`wemind start`（或 `wemind login --start`）。
+2. 控制端点默认开启；如果设过 `WEMIND_CONTROL_MCP=0`，先去掉。
+3. 需要访问**登录者自己的任务**：工具只操作当前 daemon 的 `owner`，不能跨账号。
+
+daemon 启动后会在账号目录写：
+
+```text
+<账号目录>/control-mcp.json   # {protocol,pid,url,token,version,startedAt}，0600
+```
+
+daemon 退出时删除。bridge 默认读这个文件；也可以手动指定 URL/token。
+
+## 3. 接法一：stdio bridge（兼容性最好）
+
+适合 Claude Desktop、Cursor 等“客户端拉起子进程”的 MCP 配置。
+
+从源码构建：
+
+```bash
+npm install
+npm run build
+```
+
+客户端配置（把路径换成你的绝对路径）：
+
+```json
+{
+  "mcpServers": {
+    "wemind_control": {
+      "command": "node",
+      "args": ["/绝对路径/WeMind/packages/control-mcp/dist/index.js"]
+    }
+  }
+}
+```
+
+Windows 上让客户端启动 `node.exe` + JS 文件，不要直接启动 `.cmd` / `.bat`。
+
+bridge 的环境变量（可选）：
+
+| 变量                     | 说明                                             |
+| ------------------------ | ------------------------------------------------ |
+| `WEMIND_CONTROL_URL`     | 完整 MCP 地址，如 `http://127.0.0.1:54321/mcp`   |
+| `WEMIND_CONTROL_TOKEN`   | 与 URL 配套的 Bearer token；**两个必须同时设置** |
+| `WEMIND_CONTROL_RUNTIME` | 直接指定 `control-mcp.json` 路径，优先于账号目录 |
+| `WECHAT_DATA_DIR`        | 账号数据目录；不设时按 `WECHAT_ACCOUNT` 推导     |
+
+## 4. 接法二：HTTP 直连
+
+支持 Streamable HTTP 的客户端可以直接连：
+
+```json
+{
+  "mcpServers": {
+    "wemind_control": {
+      "url": "http://127.0.0.1:54321/mcp",
+      "headers": {
+        "Authorization": "Bearer <control-mcp.json 里的 token>"
+      }
+    }
+  }
+}
+```
+
+- 只绑 `127.0.0.1`，不要改写成 `0.0.0.0`。
+- `/health`（GET/HEAD）不需要 token，返回 `{ok,protocol,version,pid}`，可用于探活。
+- 远程访问当前**不做**；以后要远程再上 gateway/TLS，不要直接把端口暴露到公网。
+
+## 5. 工具
+
+| 工具                   | 参数                                | 返回 / 行为                                                 |
+| ---------------------- | ----------------------------------- | ----------------------------------------------------------- |
+| `wemind_daemon_status` | 无                                  | daemon 版本、pid、登录者、数据目录、任务计数                |
+| `wemind_task_list`     | 无                                  | 文本任务表 + JSON；含编号、agent、状态、轮次、cwd、最近输出 |
+| `wemind_task_status`   | `task_id`                           | 单条任务详情                                                |
+| `wemind_task_dispatch` | `instruction`，可选 `agent` / `cwd` | 立即返回 `task_id`；worker 异步执行，结果仍推给微信登录者   |
+| `wemind_task_inject`   | `task_id` + `text`                  | 给“等你回复”的任务补一句话                                  |
+| `wemind_task_stop`     | 可选 `task_id`（数字或 `"all"`）    | 结束一条/全部；正在跑的任务会被杀，等回复的任务保留给池复用 |
+
+`instruction` 上限 4000 字。worker **看不到当前对话**，所以指令要自包含：目标、输入、输出位置、验收标准。`cwd` 必须是已存在的绝对目录；UNC/网络路径会被拒绝。
+
+示例（Agent 侧调用意图）：
+
+```text
+先调 wemind_task_list 看有没有在跑的任务；
+再调 wemind_task_dispatch，instruction = "把 docs/ 下所有断链修掉，输出修改清单到 /tmp/links.md"；
+拿到 task_id 后告诉用户“已派发 #7，结果会发到微信”。
+```
+
+## 6. 安全边界（本地同用户，从简但不裸奔）
+
+- 只监听 `127.0.0.1`；Bearer token 每次 daemon 启动随机生成，写在 `0600` 的 `control-mcp.json`。
+- 校验 Host 为 `127.0.0.1` / `localhost` / `[::1]`，Origin 为本地或 `null`；请求体上限 4 MiB。
+- 工具只接收纯数据：没有 `user` / `bin` / `args` / `shell` 参数；操作对象永远是 daemon 的 `owner`。
+- 不暴露微信收发工具，避免第二个 poller / 回环。
+- 本机同用户的其它进程本来就能读账号目录；token 主要防误连和跨机访问，不是强隔离。
+
+## 7. 故障排查
+
+| 现象                                 | 处理                                                                   |
+| ------------------------------------ | ---------------------------------------------------------------------- |
+| bridge 提示找不到 `control-mcp.json` | 先 `wemind start`；确认 `WEMIND_CONTROL_MCP` 不是 `0`                  |
+| HTTP 401                             | token 不是当前 daemon 的；重启 daemon 后重新读 `control-mcp.json`      |
+| 连接被拒绝                           | daemon 已退出或端口已关；重启 daemon                                   |
+| 工具返回“没有 #N 号任务”             | 编号属于当前登录者；任务已结束或换了账号                               |
+| 工具列表为空 / 握手失败              | 先用 `wemind_daemon_status` 探活；确认 bridge 与 daemon 是同一账号目录 |
+
+## 8. 与 `wemind-mcp` 的区别
+
+|             | `wemind-mcp`（`@wemind/wechat-mcp`） | `wemind-control-mcp`（`@wemind/control-mcp`） |
+| ----------- | ------------------------------------ | --------------------------------------------- |
+| 谁连微信    | 它自己长轮询                         | daemon                                        |
+| 需要 daemon | 不需要（且不能同时跑）               | 必须                                          |
+| 主要能力    | 收消息 / 发消息 / 媒体               | 查任务 / 派任务 / 回复任务 / 结束任务         |
+| 谁生成回复  | 客户端 Agent                         | daemon 的 brain 或 worker                     |
+| 典型客户端  | 任意 MCP 客户端                      | brain、Claude Desktop、Cursor、本机脚本       |
+
+控制 MCP 是 daemon 的“管理插座”，不是第三种接微信形态。

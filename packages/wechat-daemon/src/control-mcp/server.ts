@@ -1,0 +1,212 @@
+import http from "node:http";
+import { randomBytes, timingSafeEqual } from "node:crypto";
+import type { AddressInfo } from "node:net";
+
+import { McpServer, createMcpHandler } from "@modelcontextprotocol/server";
+import { toNodeHandler } from "@modelcontextprotocol/node";
+
+import type { LeveledLog } from "../shared/io/leveled-log.js";
+import { registerControlTools } from "./tools.js";
+import {
+  controlMcpEnabled,
+  controlMcpPort,
+  removeControlRuntime,
+  writeControlRuntime,
+  type ControlRuntime,
+} from "./runtime.js";
+
+export type ControlMcpOptions = {
+  owner: string;
+  dataDir: string;
+  version: string;
+  log: LeveledLog;
+};
+
+export type ControlMcpHandle = {
+  url: string;
+  port: number;
+  runtime: ControlRuntime;
+  close: () => Promise<void>;
+};
+
+const HOST = "127.0.0.1";
+const MCP_PATH = "/mcp";
+const HEALTH_PATH = "/health";
+const MAX_BODY_BYTES = 4 * 1024 * 1024;
+
+function createControlServer(opts: ControlMcpOptions): McpServer {
+  const server = new McpServer({ name: "wemind_control", version: opts.version });
+  registerControlTools(server, {
+    owner: opts.owner,
+    dataDir: opts.dataDir,
+    version: opts.version,
+    log: opts.log,
+  });
+  return server;
+}
+
+function bearerToken(req: http.IncomingMessage): string | null {
+  const raw = req.headers.authorization;
+  if (!raw) return null;
+  const match = /^Bearer\s+(.+)$/i.exec(raw);
+  return match?.[1]?.trim() || null;
+}
+
+function tokenMatches(given: string | null, expected: string): boolean {
+  if (!given) return false;
+  const a = Buffer.from(given, "utf-8");
+  const b = Buffer.from(expected, "utf-8");
+  return a.length === b.length && timingSafeEqual(a, b);
+}
+
+function hostnameOf(host: string | undefined): string | null {
+  if (!host) return null;
+  if (host.startsWith("[")) return host.slice(0, host.indexOf("]") + 1).toLowerCase();
+  return host.split(":")[0]?.toLowerCase() || null;
+}
+
+function allowedHost(host: string | undefined): boolean {
+  const hostname = hostnameOf(host);
+  if (!hostname) return true; // HTTP/1.0 客户端可能没有 Host；本地端口仍受 token 保护。
+  return hostname === "127.0.0.1" || hostname === "localhost" || hostname === "[::1]";
+}
+
+function allowedOrigin(origin: string | undefined): boolean {
+  if (!origin) return true;
+  if (origin === "null") return true; // file:// 页面等本地客户端
+  try {
+    const url = new URL(origin);
+    return (
+      (url.protocol === "http:" || url.protocol === "https:") &&
+      (url.hostname === "127.0.0.1" || url.hostname === "localhost" || url.hostname === "[::1]")
+    );
+  } catch {
+    return false;
+  }
+}
+
+function writeJson(res: http.ServerResponse, status: number, body: unknown): void {
+  const text = JSON.stringify(body);
+  res.writeHead(status, {
+    "content-type": "application/json; charset=utf-8",
+    "cache-control": "no-store",
+    "content-length": Buffer.byteLength(text),
+  });
+  res.end(text);
+}
+
+function writeUnauthorized(res: http.ServerResponse): void {
+  res.writeHead(401, {
+    "content-type": "application/json; charset=utf-8",
+    "www-authenticate": 'Bearer realm="wemind-control"',
+    "cache-control": "no-store",
+  });
+  res.end(JSON.stringify({ error: "unauthorized" }));
+}
+
+/**
+ * 启动 daemon 内的本地控制 MCP 端点。
+ *
+ * 只绑 127.0.0.1；地址与一次性令牌写进账号目录的 `control-mcp.json`，stdio bridge 据此连接。
+ * 返回 null 表示被 `WEMIND_CONTROL_MCP=0` 显式关闭。
+ */
+export async function startControlMcpServer(
+  opts: ControlMcpOptions,
+): Promise<ControlMcpHandle | null> {
+  if (!controlMcpEnabled()) {
+    opts.log("info", "control MCP disabled by WEMIND_CONTROL_MCP=0");
+    return null;
+  }
+  const token = randomBytes(32).toString("hex");
+  const handler = createMcpHandler(() => createControlServer(opts), {
+    responseMode: "auto",
+    maxRequestBodySize: MAX_BODY_BYTES,
+  });
+  const mcpNode = toNodeHandler(handler, {
+    maxRequestBodySize: MAX_BODY_BYTES,
+    onerror: (e) => opts.log("warn", "control MCP adapter error:", String(e)),
+  });
+
+  const httpServer = http.createServer((req, res) => {
+    const url = new URL(req.url ?? "/", `http://${HOST}`);
+    if (!allowedHost(req.headers.host)) {
+      writeJson(res, 403, { error: "forbidden host" });
+      return;
+    }
+    if (!allowedOrigin(req.headers.origin)) {
+      writeJson(res, 403, { error: "forbidden origin" });
+      return;
+    }
+    if (url.pathname === HEALTH_PATH && (req.method === "GET" || req.method === "HEAD")) {
+      writeJson(res, 200, { ok: true, protocol: 1, version: opts.version, pid: process.pid });
+      return;
+    }
+    if (url.pathname !== MCP_PATH) {
+      writeJson(res, 404, { error: "not found" });
+      return;
+    }
+    if (!tokenMatches(bearerToken(req), token)) {
+      writeUnauthorized(res);
+      return;
+    }
+    void mcpNode(req, res).catch((e) => {
+      opts.log("warn", "control MCP request failed:", String(e));
+      if (!res.headersSent) writeJson(res, 500, { error: "internal error" });
+      else res.end();
+    });
+  });
+
+  httpServer.on("clientError", (_err, socket) => {
+    socket.end("HTTP/1.1 400 Bad Request\r\n\r\n");
+  });
+
+  await new Promise<void>((resolve, reject) => {
+    const onError = (e: Error): void => {
+      httpServer.off("listening", onListening);
+      reject(e);
+    };
+    const onListening = (): void => {
+      httpServer.off("error", onError);
+      resolve();
+    };
+    httpServer.once("error", onError);
+    httpServer.once("listening", onListening);
+    httpServer.listen(controlMcpPort(), HOST);
+  });
+
+  const address = httpServer.address() as AddressInfo | null;
+  if (!address || typeof address === "string") {
+    httpServer.close();
+    throw new Error("control MCP failed to bind a port");
+  }
+  const url = `http://${HOST}:${address.port}${MCP_PATH}`;
+  const runtime: ControlRuntime = {
+    protocol: 1,
+    pid: process.pid,
+    url,
+    token,
+    version: opts.version,
+    startedAt: Date.now(),
+  };
+  try {
+    writeControlRuntime(opts.dataDir, runtime);
+  } catch (e) {
+    httpServer.close();
+    throw e;
+  }
+  opts.log("info", `control MCP listening on ${url} (runtime: control-mcp.json)`);
+
+  let closed = false;
+  const close = async (): Promise<void> => {
+    if (closed) return;
+    closed = true;
+    removeControlRuntime(opts.dataDir, runtime.token);
+    await new Promise<void>((resolve) => {
+      httpServer.close(() => resolve());
+      httpServer.closeAllConnections?.();
+    });
+    await handler.close().catch(() => {});
+  };
+
+  return { url, port: address.port, runtime, close };
+}

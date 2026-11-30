@@ -1,6 +1,6 @@
 # AGENTS.md — WeMind 的 AI 协作者入口
 
-> **最后核对**：2026-11-25 ｜ 本文档及全库文档描述当前分支的最新代码，不绑定已发布版本号 ｜ **维护约定**：改代码时同步本文件、全部相关文档与测试用例（硬性要求，见 §4.15）；不确定的结论标注「假设/待实测」。
+> **最后核对**：2026-11-30 ｜ 本文档及全库文档描述当前分支的最新代码，不绑定已发布版本号 ｜ **维护约定**：改代码时同步本文件、全部相关文档与测试用例（硬性要求，见 §4.15）；不确定的结论标注「假设/待实测」。
 >
 > 这份文件写给 AI agent，也写给人。**首轮读 §0–§4**；已知坑、验收清单、单文件职责都按需查（链接在 §5）。不要一上来通读 `docs/repowiki/`。
 
@@ -10,12 +10,14 @@
 
 WeMind 把**个人微信**变成 AI agent 的输入输出通道，对外有两种形态（**两个包都已发布到 npm**）：
 
+> 另有一个**实验控制面** `@wemind/control-mcp`：不自带微信连接，只把运行中的 daemon 的任务能力暴露成本地 MCP 工具，给 brain 或其它本机 Agent 用。它不是第三种接微信形态；详见 [`docs/接入方案/接入-控制-MCP.md`](docs/接入方案/接入-控制-MCP.md)。
+
 | 形态         | 入口                                                                        | 谁长轮询                                                 | 谁生成回复                          | 协议           |
 | ------------ | --------------------------------------------------------------------------- | -------------------------------------------------------- | ----------------------------------- | -------------- |
 | ① MCP Server | `npx -y @wemind/wechat-mcp`（bin `wemind-mcp`）                             | MCP 客户端（Claude Desktop / Cursor / OpenCode / kiro…） | 客户端 agent                        | MCP over stdio |
 | ② daemon     | `npm i -g @wemind/cli` → 命令 **`wemind`**（源码 `packages/wechat-daemon`） | daemon 自己                                              | daemon 调常驻 **ACP agent**（大脑） | ACP over stdio |
 
-两种形态共享 `@wemind/wechat-ilink-core`（iLink 协议内核，`private`，**JIT 源码包**：入口直接指向 `src/*.ts`，工作区内无需预构建；发布时由 tsdown 内联进两个发布包）。
+两种形态共享 `@wemind/wechat-ilink-core`（iLink 协议内核，`private`，**JIT 源码包**：入口直接指向 `src/*.ts`，工作区内无需预构建；发布时由 tsdown 内联进两个正式发布包；实验控制包 `control-mcp` 也内联 core）。
 
 > **硬约束（单实例收消息）**：同一个 bot token 同时只能有**一个程序收消息**（同一份登录凭证不能同时被两个程序长轮询）；形态①和②不能同时跑，否则互相抢消息/回环。
 >
@@ -27,7 +29,7 @@ WeMind 把**个人微信**变成 AI agent 的输入输出通道，对外有两�
 
 1. 本文 §0–§4。
 2. [`docs/ai/README.md`](docs/ai/README.md) — 术语、数据流、事实状态表、**按任务的源码地图**。
-3. [`docs/repowiki/02-系统架构.md`](docs/repowiki/02-系统架构.md) — 三包协作与进程模型。
+3. [`docs/repowiki/02-系统架构.md`](docs/repowiki/02-系统架构.md) — 四包协作与进程模型。
 4. 需要时：[`docs/ai/代码地图.md`](docs/ai/代码地图.md)（单文件职责）、[`已知坑`](docs/ai/已知坑.md)、[`验收清单`](docs/ai/验收清单.md)、[`recipes/`](docs/ai/recipes/)。
 
 ---
@@ -38,8 +40,10 @@ WeMind 把**个人微信**变成 AI agent 的输入输出通道，对外有两�
 packages/
   wechat-ilink-core/    iLink HTTP 客户端、类型、错误码、会话守卫、账号/状态、收发图加解密、登录二维码渲染（私有，JIT 源码包，无 dist；不发布）
   wechat-mcp/           MCP server，6 个工具（已发布到 npm，bin: wemind-mcp）
+  control-mcp/          本地控制 MCP 的 stdio bridge（实验包；读 daemon 的 control-mcp.json，转发任务工具）
   wechat-daemon/        常驻 daemon + ACP 大脑 + worker + CLI（发布包 @wemind/cli，命令 wemind）
-    src/                入口 cli.ts / index.ts + 8 个一级目录（按需再分二级）
+    src/                入口 cli.ts / index.ts + 9 个一级目录（按需再分二级）
+      control-mcp/      daemon 内托管的本地 HTTP MCP 控制面（任务查询/派发/回复/结束）
       daemon/           消息路由（收件人 media-route）、控制指令、收件箱；messaging/ 入站/出站媒体管线与回复
       acp/              常驻大脑、热切换、自检；protocol/ 连接层与反向请求
       agents/           预设/配置/状态/槽位；config/ 账号级 direct/managed、overlay/工作区；managed/ MCP 策略与副本
@@ -73,7 +77,7 @@ scripts/                常驻外壳（run-daemon.ps1 默认薄壳 / -Mode shell
 ## 3. 常用命令
 
 ```powershell
-npm run build / typecheck / test / lint   # build = 三包 typecheck（并行）+ 两个发布包 tsdown；core 无 build/dist
+npm run build / typecheck / test / lint   # build = 四包 typecheck（并行）+ 三个发布包 tsdown（daemon / wechat-mcp / control-mcp）；core 无 build/dist
                                           # 实现都在 scripts/{build,typecheck}.mjs，直接调 tsc/tsdown（不经过 npm 嵌套）
 npm run verify       # 提交前统一自检（CI 同口径）：verify:publish（build+版本+打包）→ verify:code（lint/格式/测试）→ verify:docs（六个文档守卫）
 npm run check:version / check:user-copy / check:agent-docs / check:tables / check:impact / check:links   # 只读守卫，一条检查一个入口；生成器用 docs:tables / doc-impact
@@ -128,7 +132,7 @@ DOCS_BASE=/WeMind/ DOCS_CLEAN_URLS=false npm run build   # GitHub Pages 产物�
 15. **改代码必须同一次改完三件套：代码 + 测试 + 文档**。任何行为/接口/命令/参数/环境变量/配置字段/数据文件结构/日志文案的变化都在**同一个提交**里补齐：
     - **测试**：正常路径 + 失败/边界路径；改既有语义就同步改断言；至少 `npm test` 全绿。
     - **文档**：用户向（`README.md`、`docs/使用指南/*`、`packages/*/README.md`——随包发布，改 CLI/环境变量必须同步）；技术向（`docs/repowiki/*`、`docs/接入方案/接入-*.md`）；AI 向（本文件、`docs/ai/README.md`、已知坑、验收清单、`recipes/`、术语表、`docs/README.md`、`llms.txt`）。命令/参数/环境变量/数据文件/目录结构/新增模块/新增文档的变化，**本文件与 `docs/ai/README.md` 必须同步**（两者标注的「最后核对」也要改）；新增/移动文档必须同步 `docs/README.md` 与 `llms.txt`。
-    - **自检**：`npm run verify`（与 CI 同口径，三组 `verify:publish` / `verify:code` / `verify:docs` 可单跑；`build` 已内含三包 typecheck）。`npm install` 会启用 `.githooks/pre-commit`，钩子只调 `hook:check`。**脚本命令的唯一权威是 `package.json`**：CI 与两个发布工作流都调 `verify`，不要在 YAML 里逐条抄检查项；不变量由 `scripts/npm-scripts.test.mjs` 守着。
+    - **自检**：`npm run verify`（与 CI 同口径，三组 `verify:publish` / `verify:code` / `verify:docs` 可单跑；`build` 已内含四包 typecheck）。`npm install` 会启用 `.githooks/pre-commit`，钩子只调 `hook:check`。**脚本命令的唯一权威是 `package.json`**：CI 与两个发布工作流都调 `verify`，不要在 YAML 里逐条抄检查项；不变量由 `scripts/npm-scripts.test.mjs` 守着。
     - 反例（按缺陷处理）：改参数没更新 `--help`/README；新环境变量只写在代码注释；改了行为却没有覆盖它的测试；只跑 lint/test 漏 `format:check`。
     - **守卫**：`npm run check:impact`（路径规则 + 内容级校验）；守卫自身解析口径：C-quoted git 路径还原（`unquoteGitPath` / `parseLsFiles`）、`--staged` 读 index blob、内容扫描跳过代码围栏、`testRe()` 每次重置 `lastIndex`、dirty diff 不算未跟踪文件、`1\.0\.107(?!\d)` 不误报 `1.0.1070`，用例在 `scripts/doc-guards.test.mjs`；`scripts/check-agent-docs.mjs`、`scripts/gen-docs-tables.mjs --check`（自身用例在 `scripts/doc-guards.test.mjs`）；已推翻的旧结论登记在 `scripts/doc-impact.rules.mjs` 的 `STALE_FACTS`，`Docs-Impact: none` 只放行路径规则、不放行内容层；「有没有为这次行为写测试」没有自动检查，靠评审。
 16. **worktree 一律放仓库根 `.worktrees/`**：每个分支一个子目录（如 `.worktrees/gemini`），不要建在其它位置；合并或放弃后 `git worktree remove <路径>` + `git branch -d <分支>`，不留残留。**守卫**：未覆盖。
@@ -141,6 +145,8 @@ DOCS_BASE=/WeMind/ DOCS_CLEAN_URLS=false npm run build   # GitHub Pages 产物�
 
 22. **不要假定运行时一定是 Node，但也不要把 Bun 当受支持运行时（2026-11-25）**：代码本身在 Bun 里能跑（无原生模块），但官方只支持 Node ≥ 24.11——别在文档/回执里承诺「支持 Bun」，也别给包加第二个 bin（npm 按包名推断可执行文件：`@wemind/cli` 多挂一个 bin，`npx -y @wemind/cli` 就会 `could not determine executable to run`），`bun x vitest` 的 worker 仍然是 Node、不能当 Bun 的回归。三处已知差异已各自兼容，改这几处时别退回去：① `process.versions.node` 在 Bun 下是**伪装值**（1.4.4 报 26.3.0），判断真实运行时看 `process.versions.bun`（`version.ts` 的 `runtimeLabel()`）；② `SourceMap.findOrigin()` 在 Node 返回 `lineNumber`/`columnNumber`、在 Bun 返回 `line`/`column`（`stack-map.ts` 的 `SourceOrigin` 两种都接）；③ pm2 的 `interpreter` 用 `stableExecPath(process.execPath)`，写死 `"node"` 会把从别的运行时起的 daemon 悄悄换回去。**守卫**：`stack-map.test.ts`、`version.test.ts`、`pm2-runner.test.ts`。
 
+23. **控制 MCP 是 daemon 的本地面，不是第二个 poller（2026-11-30）**：`packages/wechat-daemon/src/control-mcp/` 只在 `127.0.0.1` 上开 Streamable HTTP MCP，Bearer token 写 `<DATA_DIR>/control-mcp.json`（0600、退出删除）；`packages/control-mcp/` 只是 stdio bridge，不读微信、不写任务表。工具只能操作 `owner`（daemon 登录者）的任务，参数里没有 user/bin/args/shell；`wemind_task_dispatch` 的 `cwd` 必须是已存在的绝对目录，拒绝 UNC。`WEMIND_CONTROL_MCP=0` 关闭；`WEMIND_CONTROL_PORT` 指定端口。不要把 `wechat-mcp` 的 `get_messages`/`send_text_message` 搬进来，否则会和 daemon 抢消息。**守卫**：`packages/wechat-daemon/src/control-mcp/server.test.ts`、`packages/control-mcp/src/runtime.test.ts`。
+
 > **日志与错误定位的三个边界（2026-11-11 审查修复）**：① `stack-map.ts` 按**完整路径**认自己的产物——npm 全局安装 / npx 的路径含 `node_modules` 同样映射，同名的第三方文件不误伤；不要再用目录名启发式。② `run-daemon.ps1 -Mode shell` 直接写 `daemon.log` 的包装行也必须带 `[INFO]/[WARN]/[ERROR]`（否则 `--errors` 认不出「大脑配置错误」「连续崩溃」）。③ 回调式组件（`SendPipeline` / task 与 control 收件箱 / `AcpHost`）的日志第一参数是级别，不要整块绑成 `log.info`。守卫：`stack-map.test.ts`、`run-daemon-script.test.ts`、`leveled-log.test.ts`。
 
 ---
@@ -149,9 +155,9 @@ DOCS_BASE=/WeMind/ DOCS_CLEAN_URLS=false npm run build   # GitHub Pages 产物�
 
 - **全库总索引**：[`docs/README.md`](docs/README.md)（找不着某篇先看这里）
 - **AI 上下文**：[`docs/ai/README.md`](docs/ai/README.md) · [`代码地图`](docs/ai/代码地图.md) · [`已知坑`](docs/ai/已知坑.md) · [`验收清单`](docs/ai/验收清单.md) · [`术语表`](docs/ai/术语表.md) · [`recipes/`](docs/ai/recipes/)
-- **维护与发布**：[`如何发布新版本`](docs/发布与变更记录/如何发布新版本.md)（两个包，唯一发版手册）
+- **维护与发布**：[`如何发布新版本`](docs/发布与变更记录/如何发布新版本.md)（两个正式发布包 + 实验控制包，唯一发版手册）
 - **用户文档**：[新手教程](docs/使用指南/新手教程.md) · [数据目录与环境变量速查](docs/使用指南/速查-数据目录与环境变量.md)
-- **架构与接入**：[系统架构](docs/repowiki/02-系统架构.md) · [ACP 大脑与副本](docs/repowiki/06-ACP-大脑与副本.md) · [接入其它 ACP Agent](docs/接入方案/接入其它-ACP-Agent.md) · [文档守卫设计](docs/设计文档/文档守卫设计.md)
+- **架构与接入**：[系统架构](docs/repowiki/02-系统架构.md) · [ACP 大脑与副本](docs/repowiki/06-ACP-大脑与副本.md) · [接入其它 ACP Agent](docs/接入方案/接入其它-ACP-Agent.md) · [接入控制 MCP](docs/接入方案/接入-控制-MCP.md) · [文档守卫设计](docs/设计文档/文档守卫设计.md)
 - **机器可读索引**：[`llms.txt`](llms.txt)
 
 ---
