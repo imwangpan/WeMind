@@ -1,0 +1,129 @@
+import { Client, StreamableHTTPClientTransport } from "@modelcontextprotocol/client";
+import { Server } from "@modelcontextprotocol/server";
+import { StdioServerTransport } from "@modelcontextprotocol/server/stdio";
+import { createLogger } from "@wemind/wechat-ilink-core";
+
+import { CLI_VERSION } from "../shared/version.js";
+import { resolveProxyBackend, type ControlBackend } from "./proxy-backend.js";
+
+const log = createLogger("control-mcp");
+
+/**
+ * 连接 daemon 的本地 HTTP MCP。只支持本机地址（proxy-backend.ts 已校验），令牌走 Bearer。
+ */
+export async function connectBackend(backend: ControlBackend): Promise<Client> {
+  if (backend.protocol !== 1) {
+    throw new Error(`控制 MCP 协议不匹配：daemon 是 ${backend.protocol}，本 CLI 只支持 1。`);
+  }
+  const transport = new StreamableHTTPClientTransport(new URL(backend.url), {
+    requestInit: {
+      headers: { authorization: `Bearer ${backend.token}` },
+    },
+  });
+  const client = new Client(
+    { name: "wemind-control-mcp", version: CLI_VERSION },
+    { capabilities: {} },
+  );
+  await client.connect(transport);
+  return client;
+}
+
+export type ControlProxy = {
+  server: Server;
+  close: () => Promise<void>;
+};
+
+/**
+ * 对 stdio 客户端暴露的代理：tools/list 与 tools/call 原样转发给 daemon。
+ *
+ * 不做本地工具缓存/改写：daemon 是唯一权威，工具集合随 daemon 版本变化而变化。
+ *
+ * 懒连接：daemon 重启后 token 会变，下一次请求重新读 runtime 文件并重连；tools/list 可安全重试一次，
+ * tools/call 失败只重置连接、由调用方重试，避免网络中断后自动重放导致重复派发任务。
+ */
+export async function startProxy(loadBackend: () => ControlBackend): Promise<ControlProxy> {
+  const server = new Server(
+    { name: "wemind_control_proxy", version: CLI_VERSION },
+    { capabilities: { tools: {} } },
+  );
+
+  let client: Client | null = null;
+  let connecting: Promise<Client> | null = null;
+
+  const drop = async (): Promise<void> => {
+    const old = client;
+    client = null;
+    await old?.close().catch(() => undefined);
+  };
+
+  const current = async (): Promise<Client> => {
+    if (client) return client;
+    if (!connecting) {
+      connecting = connectBackend(loadBackend())
+        .then((next) => {
+          client = next;
+          return next;
+        })
+        .finally(() => {
+          connecting = null;
+        });
+    }
+    return connecting;
+  };
+
+  const forward = async <T>(fn: (c: Client) => Promise<T>, retry: boolean): Promise<T> => {
+    try {
+      return await fn(await current());
+    } catch (err) {
+      await drop();
+      if (!retry) throw err;
+      return fn(await current());
+    }
+  };
+
+  // 启动时先连一次：daemon 没跑就立刻报错退出，而不是等客户端发 tools/list 才失败。
+  await current();
+
+  server.setRequestHandler("tools/list", async (request) =>
+    forward((c) => c.listTools(request.params), true),
+  );
+  server.setRequestHandler("tools/call", async (request) =>
+    forward((c) => c.callTool(request.params), false),
+  );
+  await server.connect(new StdioServerTransport());
+
+  let closed = false;
+  const close = async (): Promise<void> => {
+    if (closed) return;
+    closed = true;
+    await server.close().catch(() => undefined);
+    await drop();
+  };
+
+  return { server, close };
+}
+
+/**
+ * `wemind control-mcp proxy` 的入口：一直转到客户端关闭 stdin 或收到 SIGINT/SIGTERM。
+ *
+ * stdout 只走 MCP 协议帧；日志走 createLogger（stderr）。
+ */
+export async function runControlProxy(dataDir?: string): Promise<void> {
+  const proxy = await startProxy(() => resolveProxyBackend(process.env, dataDir));
+  log.info(`桥接就绪 v${CLI_VERSION}；等待 MCP 客户端请求`);
+
+  let closing = false;
+  await new Promise<void>((resolve) => {
+    const shutdown = (signal: string): void => {
+      if (closing) return;
+      closing = true;
+      log.info(`收到 ${signal}，关闭桥接`);
+      resolve();
+    };
+    process.once("SIGINT", () => shutdown("SIGINT"));
+    process.once("SIGTERM", () => shutdown("SIGTERM"));
+    process.stdin.once("end", () => shutdown("stdin end"));
+    process.stdin.once("close", () => shutdown("stdin close"));
+  });
+  await proxy.close();
+}

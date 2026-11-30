@@ -127,7 +127,7 @@ export async function runManage(argv: string[]): Promise<void> {
       print(cmdMcp(rest));
       break;
     case "control-mcp":
-      print(cmdControlMcp(rest));
+      print(await cmdControlMcp(rest));
       break;
     case "workspace":
       print(cmdWorkspace(rest));
@@ -277,7 +277,10 @@ export function helpText(): string {
   mcp list|enable|disable|add|remove [--key <key|label>]
                                  管理 brain MCP 激活集 / overlay disable / extra
   control-mcp print-config [--http|--stdio] [--key <key|label>]
-                                 打印控制 MCP 客户端配置（HTTP 带 token；stdio 用 bridge）
+                                 打印控制 MCP 客户端配置（HTTP 带 token；stdio 用 wemind control-mcp proxy）
+  control-mcp proxy [--key <key|label>]
+                                 stdio 代理：供 MCP 客户端拉起，把请求转给运行中的 daemon
+  control-mcp instructions     打印给 Agent 看的使用/配置说明
   workspace show|set <绝对路径>|reset [--role brain|worker]
                                  查看/设置默认工作区；已有会话不变，新会话生效
   env capture|show|clear [--dry-run]   非敏感环境快照（PATH/代理/locale；不含密钥）

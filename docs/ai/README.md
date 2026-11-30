@@ -33,31 +33,27 @@ WeMind 只做一件事：**把个人微信的消息，变成某个 AI agent 的�
 
 ---
 
-## 2. 四个 package，一条依赖方向
+## 2. 三个 package，一条依赖方向
 
 ```text
 wechat-ilink-core  ◄──  wechat-mcp      （tsdown 内联 core，发布单包）
         ▲
         └──────────────  wechat-daemon（发布为 @wemind/cli，命令 wemind；core 是 JIT 源码包，发布时内联）
-                                  ▲
-                                  │ HTTP + Bearer（运行期，不是代码依赖）
-                         control-mcp（stdio bridge；实验包，未发布）
 ```
 
 | 包                          | 路径                         | 职责                                                                                   | 发布                                                                                                         |
 | --------------------------- | ---------------------------- | -------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------ |
 | `@wemind/wechat-ilink-core` | `packages/wechat-ilink-core` | iLink HTTP、类型、错误码、会话守卫、账号/状态、收发图加解密、登录二维码渲染（`qr.ts`） | 私有（JIT 源码包，入口 `src/index.ts`、无 dist；发布时 tsdown 内联进 `@wemind/wechat-mcp` 与 `@wemind/cli`） |
 | `@wemind/wechat-mcp`        | `packages/wechat-mcp`        | 6 个 MCP 工具                                                                          | 已发布（bin `wemind-mcp`）                                                                                   |
-| `@wemind/control-mcp`       | `packages/control-mcp`       | 本地控制 MCP 的 stdio bridge：把 daemon 任务能力转给 brain / 本机 Agent                | 实验（未发布；依赖 daemon 运行）                                                                             |
 | `@wemind/cli`               | `packages/wechat-daemon`     | daemon + ACP 大脑 + worker + CLI                                                       | 已发布（命令 `wemind`）                                                                                      |
 
-依赖方向单向；两个正式发布包只依赖 core，mcp 与 daemon 互不耦合；`control-mcp` 运行期只通过 HTTP 找 daemon，不 import daemon 代码。**包名与命令名分离**：装 `@wemind/cli`，敲 `wemind`（`npx` 必须写全包名）。
+依赖方向单向；两个发布包只依赖 core，mcp 与 daemon 互不耦合。**包名与命令名分离**：装 `@wemind/cli`，敲 `wemind`（`npx` 必须写全包名）。
 
-> **控制 MCP 不是第三种接微信形态**：daemon 在 `127.0.0.1` 上开一个本地 MCP 端点，`control-mcp` 是 stdio bridge；它不轮询微信、不持有 bot token，只操作 daemon 登录者的任务。详见 [`接入-控制-MCP.md`](../接入方案/接入-控制-MCP.md)。
+> **控制 MCP 不是第三种接微信形态**：daemon 在 `127.0.0.1` 上开一个本地 MCP 端点，`wemind control-mcp proxy` 是随 CLI 提供的 stdio bridge；它不轮询微信、不持有 bot token，只操作 daemon 登录者的任务。详见 [`接入-控制-MCP.md`](../接入方案/接入-控制-MCP.md)。
 
 > **官网不是 packages 下的包**：`apps/website` 是独立 app，有自己的 `package.json`/`package-lock.json`，不加入根 `workspaces`，Node 要求 >=24.11。它只消费 Markdown 和公开命令，不 import `packages/*` 的运行时代码（core 有 Node API，浏览器不能直接跑）。站点命令是 `cd apps/website && npm run dev|build|preview|check|test`；GitHub Pages 构建用 `DOCS_BASE=/WeMind/ DOCS_CLEAN_URLS=false`，设计见 [`设计文档/WeMind-官网设计方案.md`](../设计文档/WeMind-官网设计方案.md)。
 
-两个正式发布包和实验控制包都是单文件 ESM 产物且都带 `dist/*.js.map`（`tsdown` 的 `sourcemap: true`）。**Node 默认不应用 sourcemap、运行时调 `setSourceMapsEnabled` 也无效**（实测），所以不靠 Node：core 的 `describeError()` 在 CLI 三个 fatal 出口、daemon 的 `uncaughtException`/`unhandledRejection` 与业务循环四处打印 stack 的 catch、MCP 的 `main().catch` 与两个全局钩子自己读同目录的 map，把 `cli.js:NNNN` 改写成 `src/xxx.ts:NN`。map 与产物同一次构建、同一目录，**版本天然配对，不用问用户版本、不用设环境变量**；任何一步失败都原样返回，不影响主流程。管理命令的 fatal 输出用 `log.child("cli")` 打印 `[wemind/wechat-daemon/cli][ERROR] Error: …`（级别已在 `[ERROR]`，不再重复 `error:` 字面量；与 `[wemind/wechat-daemon]` / `…/watchdog` 同构，标明同一产物的第三个入口分支；打到终端、不进 `daemon.log`）；前缀由 logger 生成，调用点不自带。守卫：`stack-map.test.ts`、`scripts/core-entry.test.mjs`。
+两个发布包都是单文件 ESM 产物且都带 `dist/*.js.map`（`tsdown` 的 `sourcemap: true`）。**Node 默认不应用 sourcemap、运行时调 `setSourceMapsEnabled` 也无效**（实测），所以不靠 Node：core 的 `describeError()` 在 CLI 三个 fatal 出口、daemon 的 `uncaughtException`/`unhandledRejection` 与业务循环四处打印 stack 的 catch、MCP 的 `main().catch` 与两个全局钩子自己读同目录的 map，把 `cli.js:NNNN` 改写成 `src/xxx.ts:NN`。map 与产物同一次构建、同一目录，**版本天然配对，不用问用户版本、不用设环境变量**；任何一步失败都原样返回，不影响主流程。管理命令的 fatal 输出用 `log.child("cli")` 打印 `[wemind/wechat-daemon/cli][ERROR] Error: …`（级别已在 `[ERROR]`，不再重复 `error:` 字面量；与 `[wemind/wechat-daemon]` / `…/watchdog` 同构，标明同一产物的第三个入口分支；打到终端、不进 `daemon.log`）；前缀由 logger 生成，调用点不自带。守卫：`stack-map.test.ts`、`scripts/core-entry.test.mjs`。
 
 安装路径含 `node_modules`（npm 全局安装 / npx）同样映射：`stack-map.ts` 按完整路径与 `import.meta.url` 比较，不再靠目录名启发式。`run-daemon.ps1 -Mode shell` 自己写进 `daemon.log` 的包装行也必须带 `[INFO]/[WARN]/[ERROR]`，否则 `--errors` 认不出「大脑配置错误」「连续崩溃」。
 

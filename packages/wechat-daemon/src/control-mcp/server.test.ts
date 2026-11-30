@@ -14,6 +14,7 @@ import { startControlMcpServer, type ControlMcpHandle } from "./server.js";
 
 const log = bindLogger(createLogger("control-mcp-test"));
 const TOOLS = [
+  "wemind_help",
   "wemind_daemon_status",
   "wemind_task_list",
   "wemind_task_status",
@@ -195,11 +196,15 @@ describe("控制 MCP HTTP 端点", () => {
     expect(res.status).toBe(403);
   });
 
-  it("列出 6 个工具，并能读取 daemon/任务状态", async () => {
+  it("列出 7 个工具，并能读取 daemon/任务状态", async () => {
     const started = await start();
     const client = await connect(started);
     const tools = await client.listTools();
     expect(tools.tools.map((t) => t.name).sort()).toEqual([...TOOLS].sort());
+
+    const help = await client.callTool({ name: "wemind_help", arguments: {} });
+    expect(help.isError).not.toBe(true);
+    expect(textOf(help)).toContain("wemind_task_dispatch");
 
     const daemon = await client.callTool({ name: "wemind_daemon_status", arguments: {} });
     expect(daemon.isError).not.toBe(true);

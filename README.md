@@ -9,7 +9,7 @@ WeMind 让任何 AI Agent 都能通过「个人微信」收发消息。它把腾
 | **MCP Server**（`wemind-mcp`）   | `npm i -g @wemind/wechat-mcp` | 在 Claude Desktop / Cursor / OpenCode / Kiro 等已有客户端里让 AI 收发你的微信 |
 | **常驻 daemon**（命令 `wemind`） | `npm i -g @wemind/cli`        | 要一个自己常驻、7×24 自动回复、还能远程派任务的微信 AI 助手                   |
 
-> 另有一个**实验控制面** [`@wemind/control-mcp`](packages/control-mcp/README.md)：不自带微信连接，只把运行中的 daemon 的任务能力暴露成本地 MCP 工具，给 brain、Claude Desktop、Cursor 等 Agent 查询/派发/回复/结束任务。它不是第三种接微信形态；用法见 [接入控制 MCP](docs/接入方案/接入-控制-MCP.md)；用 `wemind control-mcp print-config` 可直接打印客户端配置。
+> 另有一个**实验控制面**（`wemind control-mcp`）：不自带微信连接，只把运行中的 daemon 的任务能力暴露成本地 MCP 工具，给 brain、Claude Desktop、Cursor 等 Agent 查询/派发/回复/结束任务。它不是第三种接微信形态；用法见 [接入控制 MCP](docs/接入方案/接入-控制-MCP.md)；用 `wemind control-mcp print-config` 可直接打印客户端配置。
 
 常驻形态装完只需两步：`npm i -g @wemind/cli` → `wemind login --label 工作号 --start`（扫码登录并顺带常驻），之后 `wemind list` 看运行状态。
 
@@ -57,7 +57,7 @@ wemind session list          # 会话列表（新会话 / 恢复会话 / 重命�
 | [docs/ai/README.md](docs/ai/README.md)                   | AI 上下文包：数据流、事实状态表、任务配方               |
 | [docs/ai/术语表.md](docs/ai/术语表.md)                   | 术语含义与中英写作口径                                  |
 | [RepoWiki 首页](docs/repowiki/README.md)                 | 按角色的阅读导航 + 章节目录                             |
-| [系统架构](docs/repowiki/02-系统架构.md)                 | 四包协作、两种接入形态、poller/worker 解耦、双 ACP 进程 |
+| [系统架构](docs/repowiki/02-系统架构.md)                 | 三包协作、两种接入形态、poller/worker 解耦、双 ACP 进程 |
 | [iLink 协议内核](docs/repowiki/03-iLink-协议内核.md)     | HTTP 客户端、协议类型、错误码、收发图加解密             |
 | [daemon](docs/repowiki/05-daemon.md)                     | 消息路由、回合编排、连续发送上限管理                    |
 | [ACP 大脑与副本](docs/repowiki/06-ACP-大脑与副本.md)     | 常驻 ACP 进程、MCP 副本、记忆继承、换大脑               |
@@ -80,20 +80,19 @@ wemind session list          # 会话列表（新会话 / 恢复会话 / 重命�
 
 - [Node.js](https://nodejs.org/) >= 24.11（发布包 `engines` 的下限；CI 在 Node 24.11 与 24 上验证）。**从源码构建**同样需要 Node >= 24.11（`tsdown` 的 engines 是 `^22.18.0 || >=24.11.0`；Node 20 已于 2026-04 EOL，不再支持）
 
-## 项目结构（npm workspaces 四包）
+## 项目结构（npm workspaces 三包）
 
-本仓库是一个 monorepo，按职责拆为四个包，共享同一套 iLink 协议内核：
+本仓库是一个 monorepo，按职责拆为三个包，共享同一套 iLink 协议内核：
 
 | 包                          | 路径                         | 说明                                                                                         | 发布                                                                   |
 | --------------------------- | ---------------------------- | -------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------- |
 | `@wemind/wechat-ilink-core` | `packages/wechat-ilink-core` | iLink 协议内核：HTTP 客户端、类型、会话守卫、账号/状态持久化、收图解密。不依赖任何使用它的包 | 私有（JIT 源码包；发布时内联进 `@wemind/cli` 与 `@wemind/wechat-mcp`） |
 | `@wemind/wechat-mcp`        | `packages/wechat-mcp`        | MCP server：把内核能力暴露为 MCP 工具，供任意 MCP 客户端接入                                 | **已发布**（bin: `wemind-mcp`）                                        |
-| `@wemind/control-mcp`       | `packages/control-mcp`       | 本地控制 MCP 的 stdio bridge：把 daemon 的任务能力转给 brain / 本机 Agent                    | 实验（尚未发布；依赖 daemon 运行）                                     |
 | `@wemind/cli`               | `packages/wechat-daemon`     | 独立常驻 daemon：长轮询 + 常驻 ACP 大脑自动收发                                              | **已发布**（命令 `wemind`）                                            |
 
-> 📌 上表「发布」列指的是**该子包**是否发布到 npm：对外发布的是 `@wemind/wechat-mcp`（MCP 形态）与 `@wemind/cli`（完整应用 CLI，命令 `wemind`）两个入口；`@wemind/control-mcp` 是实验控制包，目前从源码构建使用。`@wemind/wechat-mcp` 与 daemon 共用同一个 bot token 时**只能二选一**。
+> 📌 上表「发布」列指的是**该子包**是否发布到 npm：对外发布的是 `@wemind/wechat-mcp`（MCP 形态）与 `@wemind/cli`（完整应用 CLI，命令 `wemind`）两个入口；控制面随 `@wemind/cli` 一起提供，不是单独发布的包。`@wemind/wechat-mcp` 与 daemon 共用同一个 bot token 时**只能二选一**。
 
-`@wemind/wechat-mcp`、`@wemind/cli` 与实验包 `@wemind/control-mcp` 发布/构建时都用 [tsdown](https://tsdown.dev/)（rolldown + oxc）把 `core` **内联**进单一产物，**各包自包含**；`core` 本身 `private: true`，永不单独发布。开发时 `core` 是 **JIT 源码包**（入口直接指向 `src/index.ts`，没有构建步骤与 `dist/`），`npm test` / `npm run typecheck` 不需要先构建它。两个包都带 `dist/*.js.map`：Node 默认不应用 sourcemap，所以 WeMind 在打印错误时**自己读同目录的 map** 改写堆栈（`core/stack-map.ts` 的 `describeError()`），`daemon.log` 与 CLI/MCP 的报错直接显示 `src/xxx.ts:12` 这样的源码位置。map 与产物同一次构建、同一目录，版本天然配对；用户零配置，所有启动方式（watchdog / pm2 / 开机自启 / 前台直跑）通用。想让 Node 连我们没打印的栈也映射，可另加 `NODE_OPTIONS=--enable-source-maps`（可选）。发布流程见 [`.github/workflows/wemind-publish.yml`](.github/workflows/wemind-publish.yml) 与 [`docs/发布与变更记录/如何发布新版本.md`](docs/发布与变更记录/如何发布新版本.md)。
+`@wemind/wechat-mcp` 与 `@wemind/cli` 发布/构建时都用 [tsdown](https://tsdown.dev/)（rolldown + oxc）把 `core` **内联**进单一产物，**各包自包含**；`core` 本身 `private: true`，永不单独发布。开发时 `core` 是 **JIT 源码包**（入口直接指向 `src/index.ts`，没有构建步骤与 `dist/`），`npm test` / `npm run typecheck` 不需要先构建它。两个包都带 `dist/*.js.map`：Node 默认不应用 sourcemap，所以 WeMind 在打印错误时**自己读同目录的 map** 改写堆栈（`core/stack-map.ts` 的 `describeError()`），`daemon.log` 与 CLI/MCP 的报错直接显示 `src/xxx.ts:12` 这样的源码位置。map 与产物同一次构建、同一目录，版本天然配对；用户零配置，所有启动方式（watchdog / pm2 / 开机自启 / 前台直跑）通用。想让 Node 连我们没打印的栈也映射，可另加 `NODE_OPTIONS=--enable-source-maps`（可选）。发布流程见 [`.github/workflows/wemind-publish.yml`](.github/workflows/wemind-publish.yml) 与 [`docs/发布与变更记录/如何发布新版本.md`](docs/发布与变更记录/如何发布新版本.md)。
 
 ## 安装（两种形态，二选一）
 
@@ -263,7 +262,7 @@ Agent 调用 `check_qrcode_status` 确认登录状态。
 git clone https://github.com/imwangpan/WeMind.git
 cd WeMind
 npm install
-npm run build      # 四包类型检查 + 打三个发布包；core 是 JIT 源码包，无需预构建
+npm run build      # 三包类型检查 + 打两个发布包；core 是 JIT 源码包，无需预构建
 npm start          # 运行 node packages/wechat-mcp/dist/index.js
 npm test           # 运行单元测试
 npm run dev -w @wemind/wechat-mcp   # tsx 热重载开发 @wemind/wechat-mcp（可选）
@@ -376,7 +375,7 @@ wemind list                          # 账号与运行状态
 wemind brain check                   # 验证大脑能实现 ACP（真起一次握手）
 
 # 方式二：从源码跑（开发者）
-npm run build       # 四包类型检查 + 打三个发布包（core 是 JIT 源码包，内联进产物）
+npm run build       # 三包类型检查 + 打两个发布包（core 是 JIT 源码包，内联进产物）
 npm run daemon      # 前台运行；需先完成扫码登录（见上文）
 ```
 

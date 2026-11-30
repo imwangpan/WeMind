@@ -15,6 +15,7 @@ import {
 } from "../tasks/task-manager.js";
 import { statusLabel } from "../tasks/task-table.js";
 import type { LeveledLog } from "../shared/io/leveled-log.js";
+import { CONTROL_MCP_GUIDE } from "./instructions.js";
 
 export type ControlToolDeps = {
   owner: string;
@@ -73,6 +74,17 @@ function cwdProblem(cwd: string | undefined): string | null {
 
 export function registerControlTools(server: McpServer, deps: ControlToolDeps): void {
   const { owner } = deps;
+
+  server.registerTool(
+    "wemind_help",
+    {
+      title: "WeMind control MCP help",
+      description:
+        "Show how to use and configure this WeMind control MCP server: prerequisites, tool list, delegation workflow, and client configuration.",
+      inputSchema: z.object({}),
+    },
+    async () => textResult(CONTROL_MCP_GUIDE),
+  );
 
   server.registerTool(
     "wemind_daemon_status",

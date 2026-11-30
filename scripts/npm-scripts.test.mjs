@@ -75,8 +75,8 @@ describe("npm 脚本：一个入口一个职责", () => {
     expect(scripts["format:check"]).toBe(`${scripts.format} --check`);
   });
 
-  it("四个子包的 typecheck 只有一种写法，core 的测试参与类型检查", () => {
-    for (const name of ["wechat-ilink-core", "wechat-daemon", "wechat-mcp", "control-mcp"]) {
+  it("三个子包的 typecheck 只有一种写法，core 的测试参与类型检查", () => {
+    for (const name of ["wechat-ilink-core", "wechat-daemon", "wechat-mcp"]) {
       const sub = JSON.parse(read("packages", name, "package.json"));
       expect(sub.scripts.typecheck, name).toBe("tsc -p tsconfig.json");
     }
@@ -87,10 +87,10 @@ describe("npm 脚本：一个入口一个职责", () => {
 });
 
 describe("子包命令", () => {
-  const packages = ["wechat-ilink-core", "wechat-daemon", "wechat-mcp", "control-mcp"];
+  const packages = ["wechat-ilink-core", "wechat-daemon", "wechat-mcp"];
   const sub = (name) => JSON.parse(read("packages", name, "package.json")).scripts;
 
-  it("四个包的 test 各指向自己，并带回仓库根需要的 --root / --config", () => {
+  it("三个包的 test 各指向自己，并带回仓库根需要的 --root / --config", () => {
     for (const name of packages) {
       // 两个旗标缺一不可：vitest 把 cwd 当 root，include/setupFiles 都相对 root 解析。
       expect(sub(name).test, name).toBe(

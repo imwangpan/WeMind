@@ -1,6 +1,6 @@
 # WeMind
 
-> WeMind turns a personal WeChat account into an I/O channel for AI agents. It ships two mutually exclusive forms: an MCP server (`@wemind/wechat-mcp`) that any MCP client can drive, and a daemon CLI (**`@wemind/cli`**, command `wemind`) that long-polls WeChat itself, calls a resident ACP agent as its "brain", and replies automatically. Same bot token = one consumer only. A separate experimental control plane (`@wemind/control-mcp`) lets local agents query/dispatch/reply/stop daemon tasks; it never polls WeChat.
+> WeMind turns a personal WeChat account into an I/O channel for AI agents. It ships two mutually exclusive forms: an MCP server (`@wemind/wechat-mcp`) that any MCP client can drive, and a daemon CLI (**`@wemind/cli`**, command `wemind`) that long-polls WeChat itself, calls a resident ACP agent as its "brain", and replies automatically. Same bot token = one consumer only. A separate experimental control plane (`wemind control-mcp`) lets local agents query/dispatch/reply/stop daemon tasks; it never polls WeChat.
 
 ## Start here
 
@@ -86,7 +86,7 @@
 
 - `npm i -g @wemind/cli` → command `wemind` (package name ≠ command name).
 - `npx -y @wemind/wechat-mcp` → MCP server (binary `wemind-mcp`); the usual MCP setup, the client launches it on demand. Alternatively `npm i -g @wemind/wechat-mcp` and use the global `wemind-mcp` binary.
-- `npx -y @wemind/control-mcp` → experimental stdio bridge to a running daemon (binary `wemind-control-mcp`); it reads `<DATA_DIR>/control-mcp.json` or `WEMIND_CONTROL_URL`/`WEMIND_CONTROL_TOKEN`. The daemon must already be running; it never polls WeChat.
+- `wemind control-mcp proxy` → experimental stdio bridge to a running daemon; it reads `<DATA_DIR>/control-mcp.json` or `WEMIND_CONTROL_URL`/`WEMIND_CONTROL_TOKEN`. The daemon must already be running; it never polls WeChat.
 - `npx -y @wemind/cli <cmd>` runs the CLI once without installing (without a version pin it resolves `latest`); plain `npx wemind` does NOT (name mismatch).
 - Release process: [docs/发布与变更记录/如何发布新版本.md](docs/发布与变更记录/如何发布新版本.md) (the runbook, including first-release history and invariants).
 
@@ -95,7 +95,7 @@
 - `packages/wechat-ilink-core/`: iLink HTTP client, types, errors, session guard, account/state, image crypto. Private JIT source package (entry points to `src/index.ts`, no build step or `dist/`), bundled into the published packages at publish time.
 - `packages/wechat-mcp/`: MCP server with 6 tools. Published as `@wemind/wechat-mcp` (bin `wemind-mcp`).
 - `packages/wechat-daemon/`: daemon, ACP brain, worker, CLI. Published as `@wemind/cli` (bin `wemind`).
-- `packages/control-mcp/`: experimental stdio bridge to the running daemon's local control MCP endpoint; not published yet. Tools: `wemind_daemon_status`, `wemind_task_list`, `wemind_task_status`, `wemind_task_dispatch`, `wemind_task_inject`, `wemind_task_stop`.
+- `packages/wechat-daemon/src/control-mcp/`: local HTTP control MCP endpoint plus `wemind control-mcp proxy`; not a separate package. Tools: `wemind_help`, `wemind_daemon_status`, `wemind_task_list`, `wemind_task_status`, `wemind_task_dispatch`, `wemind_task_inject`, `wemind_task_stop`.
 - `packages/wechat-daemon/src/agents/definitions/*.json`: the 10 built-in agent definitions (pure data); `agents/agent-registry.ts` validates and loads them.
 - `packages/wechat-daemon/src/agents/brain-agents.ts`: `resolveAgent()`, `agentProblem()`.
 - `packages/wechat-daemon/src/acp/acp-brain.ts`: resident ACP client (brain).
@@ -119,7 +119,7 @@
 
 ## Hard facts (2026-11-30)
 
-- Published: `@wemind/wechat-mcp` and `@wemind/cli`; `@wemind/control-mcp` is experimental and not published yet. Never publish `@wemind/wechat-ilink-core` (private, inlined).
+- Published: `@wemind/wechat-mcp` and `@wemind/cli`. Never publish `@wemind/wechat-ilink-core` (private, inlined).
 - Package name ≠ command name: `@wemind/cli` installs the `wemind` binary. `npx` must use the package name.
 - Two output channels (`core/logging.ts`): `createLogger(scope).info/warn/error/debug` writes `[wemind/<scope>][LEVEL] ...` to stderr (DEBUG reserved, enabled by `WEMIND_LOG_LEVEL=debug`); `print()` writes plain CLI user output to stdout with no prefix. Levels are embedded in the text, not split across stdout/stderr, because the watchdog merges both into one `daemon.log` and MCP stdout carries JSON-RPC. `wemind log --errors` matches `[ERROR]`/`[WARN]` markers (legacy lines fall back to keywords).
 - Error stacks: `core/stack-map.ts` reads the colocated `.js.map` in `describeError()` and matches stack frames to the bundle by **full path**, so npm-global / `npx` installs under `node_modules` map too. Callback-based components (`SendPipeline`, task/control inbox runners, `AcpHost`) take the level as the first log argument. `scripts/run-daemon.ps1 -Mode shell` writes `[INFO]`/`[WARN]`/`[ERROR]` wrapper lines as well.

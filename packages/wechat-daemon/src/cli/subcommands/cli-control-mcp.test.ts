@@ -1,3 +1,5 @@
+import path from "node:path";
+
 import { describe, expect, it } from "vitest";
 
 import { renderControlConfig } from "./cli-control-mcp.js";
@@ -28,11 +30,38 @@ describe("control-mcp print-config", () => {
     expect(cfg.mcpServers.wemind_control.headers).toBeUndefined();
   });
 
-  it("stdio 配置用 bridge，不写 token", () => {
-    const cfg = JSON.parse(renderControlConfig(runtime, "stdio"));
+  it("stdio 配置用 node + CLI 入口，不写 token", () => {
+    const cliEntry = "C:/wemind/packages/wechat-daemon/dist/cli.js";
+    const cfg = JSON.parse(
+      renderControlConfig(runtime, "stdio", {
+        nodePath: "C:/Program Files/nodejs/node.exe",
+        cliEntry,
+      }),
+    );
     expect(cfg.mcpServers.wemind_control).toEqual({
-      command: "npx",
-      args: ["-y", "@wemind/control-mcp"],
+      command: "C:/Program Files/nodejs/node.exe",
+      args: [path.resolve(cliEntry), "control-mcp", "proxy"],
+    });
+  });
+
+  it("stdio 配置不需要 runtime（daemon 没跑也能打印）", () => {
+    const cfg = JSON.parse(
+      renderControlConfig(null, "stdio", { cliEntry: "C:/wemind/dist/cli.js" }),
+    );
+    expect(cfg.mcpServers.wemind_control.args).toEqual([
+      path.resolve("C:/wemind/dist/cli.js"),
+      "control-mcp",
+      "proxy",
+    ]);
+  });
+
+  it("拿不到 JS 入口时回落到 wemind 命令", () => {
+    const cfg = JSON.parse(
+      renderControlConfig(runtime, "stdio", { cliEntry: "C:/wemind/src/cli.ts" }),
+    );
+    expect(cfg.mcpServers.wemind_control).toEqual({
+      command: "wemind",
+      args: ["control-mcp", "proxy"],
     });
   });
 });

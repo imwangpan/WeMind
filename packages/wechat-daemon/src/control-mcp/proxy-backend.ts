@@ -4,6 +4,7 @@ import path from "node:path";
 import { DATA_DIR, WEMIND_ROOT, accountDir, getDefaultKey } from "@wemind/wechat-ilink-core";
 
 export type ControlBackend = {
+  protocol: 1;
   url: string;
   token: string;
   source: "env" | "runtime";
@@ -15,7 +16,12 @@ type RuntimeFile = {
   token?: string;
 };
 
-/** daemon 通常用账号 key 启动，`DATA_DIR` 的默认值 `default` 往往不是正在跑的那个账号。 */
+/**
+ * daemon 通常用账号 key 启动，`DATA_DIR` 的默认值 `default` 往往不是正在跑的那个账号。
+ *
+ * 查找顺序：显式 WECHAT_DATA_DIR → WECHAT_ACCOUNT / accounts.json 的默认账号 →
+ * 唯一一个写了 control-mcp.json 的账号目录 → DATA_DIR（最后只用于给出可读错误）。
+ */
 function defaultDataDir(env: NodeJS.ProcessEnv): string {
   const explicit = env.WECHAT_DATA_DIR?.trim();
   if (explicit) return explicit;
@@ -37,7 +43,8 @@ function defaultDataDir(env: NodeJS.ProcessEnv): string {
   return DATA_DIR;
 }
 
-export function runtimeFilePath(dataDir?: string, env: NodeJS.ProcessEnv = process.env): string {
+/** `WEMIND_CONTROL_RUNTIME` 优先；否则读账号目录下的 `control-mcp.json`。 */
+export function proxyRuntimePath(dataDir?: string, env: NodeJS.ProcessEnv = process.env): string {
   const override = env.WEMIND_CONTROL_RUNTIME?.trim();
   if (override) return override;
   return path.join(dataDir ?? defaultDataDir(env), "control-mcp.json");
@@ -66,7 +73,7 @@ function assertLocalUrl(raw: string): string {
  * 优先 `WEMIND_CONTROL_URL` + `WEMIND_CONTROL_TOKEN`（测试/固定端口用），否则读 daemon 写的
  * `control-mcp.json`。文件不存在说明 daemon 没在跑，直接给出可操作的提示。
  */
-export function resolveBackend(
+export function resolveProxyBackend(
   env: NodeJS.ProcessEnv = process.env,
   dataDir?: string,
 ): ControlBackend {
@@ -76,10 +83,10 @@ export function resolveBackend(
     if (!envUrl || !envToken) {
       throw new Error("WEMIND_CONTROL_URL 和 WEMIND_CONTROL_TOKEN 必须同时设置。");
     }
-    return { url: assertLocalUrl(envUrl), token: envToken, source: "env" };
+    return { protocol: 1, url: assertLocalUrl(envUrl), token: envToken, source: "env" };
   }
 
-  const file = runtimeFilePath(dataDir, env);
+  const file = proxyRuntimePath(dataDir, env);
   let raw: string;
   try {
     raw = fs.readFileSync(file, "utf-8");
@@ -97,5 +104,10 @@ export function resolveBackend(
   if (parsed.protocol !== 1 || !parsed.url || !parsed.token) {
     throw new Error(`${file} 缺少 url/token/protocol；等 daemon 重新启动后会重写。`);
   }
-  return { url: assertLocalUrl(parsed.url), token: parsed.token, source: "runtime" };
+  return {
+    protocol: 1,
+    url: assertLocalUrl(parsed.url),
+    token: parsed.token,
+    source: "runtime",
+  };
 }

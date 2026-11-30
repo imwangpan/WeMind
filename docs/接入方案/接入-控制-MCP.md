@@ -12,7 +12,7 @@
 Claude Desktop / Cursor / brain
         │  stdio（bridge）或 HTTP（直连）
         ▼
-@wemind/control-mcp  ── 127.0.0.1 + Bearer ──►  daemon 内的控制 MCP 端点
+wemind control-mcp proxy  ── 127.0.0.1 + Bearer ──►  daemon 内的控制 MCP 端点
                                                     │
                                                     ├─ 任务表（tasks.json）
                                                     ├─ worker 进程池
@@ -20,7 +20,7 @@ Claude Desktop / Cursor / brain
 ```
 
 - **daemon 是唯一持有微信连接、任务表、worker 池和发送通道的进程**；控制 MCP 只是它的本地面。
-- `packages/control-mcp` 是 **stdio bridge**：读 daemon 写的 `control-mcp.json`，把 `tools/list` / `tools/call` 原样转发。
+- `wemind control-mcp proxy` 是随 CLI 提供的 **stdio bridge**：读 daemon 写的 `control-mcp.json`，把 `tools/list` / `tools/call` 原样转发。
 - 支持 Streamable HTTP 的客户端可以跳过 bridge，直接连本地端点。
 - 它**不**轮询微信、不持有 bot token、不暴露 `get_messages` / `send_text_message`，所以不会和 daemon 抢消息。
 
@@ -29,6 +29,8 @@ Claude Desktop / Cursor / brain
 1. daemon 已启动：`wemind start`（或 `wemind login --start`）。
 2. 控制端点默认开启；如果设过 `WEMIND_CONTROL_MCP=0`，先去掉。
 3. 需要访问**登录者自己的任务**：工具只操作当前 daemon 的 `owner`，不能跨账号。
+
+`print-config --stdio` 只生成配置，不需要 daemon 在跑；真正启动 proxy 时才需要。
 
 daemon 启动后会在账号目录写：
 
@@ -40,41 +42,36 @@ daemon 退出时删除。bridge 默认读这个文件；也可以手动指定 UR
 
 ### 2.1 直接打印配置
 
-不想手抄 token 时，让 daemon 打印：
+打印现成配置：
 
 ```bash
 wemind control-mcp print-config          # HTTP 直连，带 Authorization
-wemind control-mcp print-config --stdio  # stdio bridge，不写 token
+wemind control-mcp print-config --stdio  # stdio proxy 配置，不写 token
+wemind control-mcp proxy                 # 启动 stdio proxy（由客户端拉起）
+wemind control-mcp instructions          # 打印给 Agent 看的说明
 wemind control-mcp print-config --key <key|label>  # 指定账号；省略用默认账号
 ```
 
 输出可以直接贴进支持 `mcpServers` 的客户端配置。`WEMIND_CONTROL_AUTH=0` 时 HTTP 配置会自动省略 `Authorization`。
 
-## 3. 接法一：stdio bridge（兼容性最好）
+## 3. 接法一：stdio proxy（兼容性最好）
 
-适合 Claude Desktop、Cursor 等“客户端拉起子进程”的 MCP 配置。
-
-从源码构建：
-
-```bash
-npm install
-npm run build
-```
-
-客户端配置（把路径换成你的绝对路径）：
+适合 Claude Desktop、Cursor 等“客户端拉起子进程”的 MCP 配置。先安装 CLI（`npm i -g @wemind/cli`），确保 `wemind` 在 PATH 上；然后让 `wemind control-mcp print-config --stdio` 打印配置。
 
 ```json
 {
   "mcpServers": {
     "wemind_control": {
       "command": "node",
-      "args": ["/绝对路径/WeMind/packages/control-mcp/dist/index.js"]
+      "args": ["<wemind 安装目录>/dist/cli.js", "control-mcp", "proxy"]
     }
   }
 }
 ```
 
-Windows 上让客户端启动 `node.exe` + JS 文件，不要直接启动 `.cmd` / `.bat`。
+也可以直接写 `command: "wemind", args: ["control-mcp", "proxy"]`。Windows 上让客户端启动 `node.exe` + JS 文件，不要直接启动 `.cmd` / `.bat`；`print-config --stdio` 会优先打印 `process.execPath` + 当前 CLI 的 JS 入口。
+
+proxy 只在客户端启动时连一次 daemon；daemon 重启后下一次 `tools/list` 会自动重读 `control-mcp.json` 并重连。
 
 bridge 的环境变量（可选）：
 
@@ -111,6 +108,7 @@ bridge 的环境变量（可选）：
 
 | 工具                   | 参数                                | 返回 / 行为                                                 |
 | ---------------------- | ----------------------------------- | ----------------------------------------------------------- |
+| `wemind_help`          | 无                                  | 返回本页的使用说明（前提、接法、工具、委派流程）            |
 | `wemind_daemon_status` | 无                                  | daemon 版本、pid、登录者、数据目录、任务计数                |
 | `wemind_task_list`     | 无                                  | 文本任务表 + JSON；含编号、agent、状态、轮次、cwd、最近输出 |
 | `wemind_task_status`   | `task_id`                           | 单条任务详情                                                |
@@ -139,22 +137,22 @@ bridge 的环境变量（可选）：
 
 ## 7. 故障排查
 
-| 现象                                 | 处理                                                                                                                                                    |
-| ------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| bridge 提示找不到 `control-mcp.json` | 先 `wemind start`；确认 `WEMIND_CONTROL_MCP` 不是 `0`                                                                                                   |
-| HTTP 401                             | token 不是当前 daemon 的；bridge 会在下一次调用时重读 `control-mcp.json`；如果 daemon 设了 `WEMIND_CONTROL_AUTH=0`，不要再带 Authorization 或重启客户端 |
-| 连接被拒绝                           | daemon 已退出或端口已关；启动 daemon 后重试，bridge 会自动重连                                                                                          |
-| 工具返回“没有 #N 号任务”             | 编号属于当前登录者；任务已结束或换了账号                                                                                                                |
-| 工具列表为空 / 握手失败              | 先用 `wemind_daemon_status` 探活；确认 bridge 与 daemon 是同一账号目录                                                                                  |
+| 现象                                                     | 处理                                                                                                                                                    |
+| -------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `wemind control-mcp proxy` 提示找不到 `control-mcp.json` | 先 `wemind start`；确认 `WEMIND_CONTROL_MCP` 不是 `0`                                                                                                   |
+| HTTP 401                                                 | token 不是当前 daemon 的；bridge 会在下一次调用时重读 `control-mcp.json`；如果 daemon 设了 `WEMIND_CONTROL_AUTH=0`，不要再带 Authorization 或重启客户端 |
+| 连接被拒绝                                               | daemon 已退出或端口已关；启动 daemon 后重试，bridge 会自动重连                                                                                          |
+| 工具返回“没有 #N 号任务”                                 | 编号属于当前登录者；任务已结束或换了账号                                                                                                                |
+| 工具列表为空 / 握手失败                                  | 先用 `wemind_daemon_status` 探活；确认 bridge 与 daemon 是同一账号目录                                                                                  |
 
 ## 8. 与 `wemind-mcp` 的区别
 
-|             | `wemind-mcp`（`@wemind/wechat-mcp`） | `wemind-control-mcp`（`@wemind/control-mcp`） |
-| ----------- | ------------------------------------ | --------------------------------------------- |
-| 谁连微信    | 它自己长轮询                         | daemon                                        |
-| 需要 daemon | 不需要（且不能同时跑）               | 必须                                          |
-| 主要能力    | 收消息 / 发消息 / 媒体               | 查任务 / 派任务 / 回复任务 / 结束任务         |
-| 谁生成回复  | 客户端 Agent                         | daemon 的 brain 或 worker                     |
-| 典型客户端  | 任意 MCP 客户端                      | brain、Claude Desktop、Cursor、本机脚本       |
+|             | `wemind-mcp`（`@wemind/wechat-mcp`） | `wemind control-mcp proxy`（随 `@wemind/cli`） |
+| ----------- | ------------------------------------ | ---------------------------------------------- |
+| 谁连微信    | 它自己长轮询                         | daemon                                         |
+| 需要 daemon | 不需要（且不能同时跑）               | 必须                                           |
+| 主要能力    | 收消息 / 发消息 / 媒体               | 查任务 / 派任务 / 回复任务 / 结束任务          |
+| 谁生成回复  | 客户端 Agent                         | daemon 的 brain 或 worker                      |
+| 典型客户端  | 任意 MCP 客户端                      | brain、Claude Desktop、Cursor、本机脚本        |
 
 控制 MCP 是 daemon 的“管理插座”，不是第三种接微信形态。
