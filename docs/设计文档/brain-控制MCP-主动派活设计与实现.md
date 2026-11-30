@@ -493,6 +493,7 @@ If you are the brain:
 - 任务层：`task-store.ts` 的 `pending`/`origin`，`task-manager.ts` 的 `dispatchTask({ graceMs, origin, context })`、`beginTask()` / `cancelPendingTask()` / `taskDigest()` / `composeTaskPrompt()`。
 - 拒绝窗：`daemon/task-delegation.ts` 的 `TaskDelegation`；快车道 `isDelegationReject()` 在收件人模式之前处理。
 - brain 接入：`agents/managed/mcp-brain.ts` 的 `controlBrainServer()` / `withControlBrain()`；`acp-brain.ts` 的 `BRAIN_SYSTEM_HINT` 加派活规则。
+- 真机修正：worker 结果头部固定为 `🤖【任务 #N】` 并另起一行，避免 worker 正文的 Markdown `#` 被误认成任务编号；brain 只回“已经交给后台”时由 `isDelegationAckOnly()` 吞掉，避免与 daemon 派发通知重复；pi worker 的 `## Skills` / `## Extensions` 前缀由 `stripWorkerContextEcho()` 剥掉。
 - 控制 MCP：`wemind_task_dispatch` 增加 `context`，brain 回合内走 `TaskDelegation`，`delegation: off` 时拒绝 brain 派发。
 - 配置：`wechat-settings.json` 的 `delegation: "auto"|"off"`；`wemind config delegation [auto|off]`。
 - 测试：`task-manager.test.ts`、`task-delegation.test.ts`、`task-store.test.ts`、`task-table.test.ts`、`daemon-routing.test.ts`、`control-mcp/server/server.test.ts`、`agents/managed/mcp-brain-control.test.ts`、`cli-config.test.ts`、`wechat-settings.test.ts`。

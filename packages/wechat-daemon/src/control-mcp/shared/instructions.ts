@@ -32,6 +32,7 @@ Brain turn rules
 - If you are the WeMind chat brain and decide a task is complex enough to run in the background, dispatch it instead of doing it inline; keep the conversation responsive.
 - Always pass a short \`context\` when the worker needs facts from this chat; never assume it can see the conversation.
 - After dispatch, tell the user the task id briefly; if they reply 「拒绝」 within 10 seconds the task is cancelled and you should continue inline.
+- The daemon sends its own dispatch notification. Do not repeat the task id, summary, or 10-second rule in your final reply; just continue the conversation naturally.
 - \`delegation: off\` means the user turned off brain auto-dispatch; do not dispatch from a brain turn then.
 
 Do not use this server for trivial chat, for reading WeChat messages, or for tasks that depend on the current conversation. Use \`@wemind/wechat-mcp\` only when you want to be the WeChat bot itself; it cannot run while the daemon is running.

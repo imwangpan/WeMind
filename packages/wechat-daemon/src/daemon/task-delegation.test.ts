@@ -132,3 +132,18 @@ describe("TaskDelegation", () => {
     expect(d.pendingTaskId("u1")).toBeUndefined();
   });
 });
+
+describe("isDelegationAckOnly", () => {
+  it("吞掉纯派发确认", async () => {
+    const { isDelegationAckOnly } = await import("./task-delegation.js");
+    expect(isDelegationAckOnly("已经交给后台去写了，等它写完你这边会直接收到全文。")).toBe(true);
+    expect(isDelegationAckOnly("好，已安排给后台任务处理。")).toBe(true);
+  });
+
+  it("不吞带问句、长文或无关内容", async () => {
+    const { isDelegationAckOnly } = await import("./task-delegation.js");
+    expect(isDelegationAckOnly("已经交给后台了，你希望它重点写哪部分？")).toBe(false);
+    expect(isDelegationAckOnly("后台任务是什么？")).toBe(false);
+    expect(isDelegationAckOnly("普通回复，不涉及派发。")).toBe(false);
+  });
+});

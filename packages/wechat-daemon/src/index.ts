@@ -104,7 +104,7 @@ import { LONG_REPLY_THRESHOLD, buildMdReply } from "./daemon/messaging/md-reply.
 import { isAuthorizedSender } from "./daemon/access.js";
 import { handleControl, handleControlRequest } from "./daemon/daemon-control.js";
 import { shouldDeferTaskPush } from "./daemon/messaging/pending-push.js";
-import { TaskDelegation } from "./daemon/task-delegation.js";
+import { TaskDelegation, isDelegationAckOnly } from "./daemon/task-delegation.js";
 import { SendPipeline } from "./daemon/messaging/send-pipeline.js";
 import { finishPollBatch } from "./daemon/messaging/poller-batch.js";
 import {
@@ -387,6 +387,8 @@ let warnedWechatSettingsProblem = "";
 // `wemind config home-mode` 的回执明确要求重启 daemon，运行期覆盖不属于受支持的用法。
 let homeModeAtBoot: HomeMode = "direct";
 
+// brain 派发后台任务后，daemon 已经发过带 #编号和 10 秒规则的单独通知；
+// 如果 brain 最终回复只是一句“已经交给后台”，不要再补一条，否则用户会收到两遍。
 /**
  * 处理一条发给大脑的消息。返回**是否真的答成了**（`brainErrorMessage` 兜底算没答成）——
  * 交接摘要的清除就靠这个返回值：只有答成了才把摘要删掉（失败留着，下次还能用）。
@@ -401,8 +403,10 @@ async function handleMessage(
   messageId: string,
   createTimeMs?: number,
   latestToken?: () => string | undefined,
+  delegation?: TaskDelegation,
 ): Promise<boolean> {
   const msgAge = () => (createTimeMs ? `${Math.round((Date.now() - createTimeMs) / 1000)}s` : "?"); // 这条消息已存在多久（诊断用）
+  const turnStartedAt = Date.now();
   // activeTurn 只存当前回合的 from/token；连续发送计数用按用户、跨回合的 budgetOf(to)（不在回合开始清零）。
   activeTurn = { from: to, token: ctx, runId: randomUUID() };
   const cx = () => activeTurn?.token ?? ctx;
@@ -731,6 +735,11 @@ async function handleMessage(
     cancelSecond();
   }
   await setTyping(account, to, cx(), 2);
+  // 本回合派过后台任务时，brain 的“已交给后台”确认由 daemon 通知替代；
+  // 只吞纯确认，若它还回答了别的问题（长文/问句）则照常发送。
+  const delegationSilent =
+    delegation?.dispatchedSince(turnStartedAt) === true && isDelegationAckOnly(answer);
+  if (delegationSilent) answer = "";
   // 发图 / 发文件：先各自作为独立消息发出，余下正文再发（与 worker 任务推送共用同一套口子）
   const { text: cleanedText, mediaCount } = await sendReplyMedia(to, answer || "", sends, cx);
   let finalText = cleanedText;
@@ -739,7 +748,7 @@ async function handleMessage(
     ? `（有 ${incomingFailures.length} 个入站附件没能下载：${incomingFailures.join("、")}）`
     : "";
   if (inboundNote) finalText = [finalText, inboundNote].filter(Boolean).join("\n\n");
-  if (!finalText && mediaCount === 0) finalText = "（没有内容）";
+  if (!finalText && mediaCount === 0 && !delegationSilent) finalText = "（没有内容）";
   let finalSendFailed = false;
   if (finalText) {
     sends.budgetOf(to).count += 1; // 最终答案占一条额度（等待段预留的最后一条）
@@ -1506,6 +1515,7 @@ async function workerLoop(
   account: AccountData,
   sends: SendPipeline,
   state: ServerState,
+  delegation: TaskDelegation,
 ): Promise<void> {
   while (true) {
     if (isSessionPaused(account.botId)) {
@@ -1588,6 +1598,7 @@ async function workerLoop(
         item.messageId,
         item.createTimeMs,
         latestToken,
+        delegation,
       );
       // 答成才清除：失败/被图片挡下就留着，下次还能用。
       // 切回来答话（回滚到来源大脑，或切换目标就是它）也不清除——那是它自己写的摘要，留着下次切走时用。
@@ -1896,6 +1907,12 @@ export async function runDaemon(): Promise<void> {
     // task 推送也占用连续发送额度（与 brain 回合共用 budgetOf）：task 在后台运行，可能与 brain 回合并发，若不计数，本地 budget 会低估服务端真实连续发送数 → brain 的 sendProgress 误判「还能发」→ 撞 ret=-2 限流、结果丢失。
     // 注：task 推送是「本轮结果」（必须送达），故只累加计数、不被 awaiting 暂停（暂停只作用于可丢弃的 brain 进度提示）。
     const b = sends.budgetOf(to);
+    // 任务结果不在 brain 回合中间插队：等这一轮最终答案发完再推，避免「通知 / 最终答案 / 任务结果」交错。
+    if (!opts.immediate && activeTurn?.from === to) {
+      const n = sends.deferTaskPush(to, finalText);
+      log.info(`任务推送遇大脑回合进行中 → 延后到回合结束（累计 ${n} 条，${to}）`);
+      return;
+    }
     // 但大脑回合已接近上限时，最后一条额度要留给最终答案：先延后，回合结束后再发（见 flushDeferredTaskPushes）。
     if (!opts.immediate && shouldDeferTaskPush(activeTurn?.from, to, b.count, CONSEC_SEND_LIMIT)) {
       const n = sends.deferTaskPush(to, finalText);
@@ -2037,7 +2054,7 @@ export async function runDaemon(): Promise<void> {
   };
   void pollerLoop(account, owner, state, sends).catch(fatalLoop("poller"));
   void fastWorkerLoop(account, sends, state, owner, taskDelegation).catch(fatalLoop("fast worker"));
-  await workerLoop(account, sends, state);
+  await workerLoop(account, sends, state, taskDelegation);
 }
 
 // daemon 本体由 cli.ts 的 `wemind daemon` 调用 runDaemon() 启动，此处不再顶层自启。

@@ -321,6 +321,8 @@ MCP
 4. **重启丢弃 pending**：派发后 10 秒内 `wemind stop <key>`，再 `wemind start <key>`。期望：`任务列表` 里没有这条任务，也不会出现「待继续」；编号不回退。
 5. **关闭自动派发**：`wemind config delegation off` 后让 brain 做复杂任务。期望：brain 在当前对话里自己做，不出现 pending 通知；`config delegation` 显示 `off`。测完改回 `auto`。
 6. **外部 MCP 不受影响**：`delegation: off` 时用 `wemind control-mcp print-config` 配一个 HTTP 客户端，调 `wemind_task_dispatch`。期望：仍能直接派发（`origin: mcp`），不经过 10 秒窗口。
+7. **只收到一条派发通知**：让 brain 派发后观察微信；期望只有 daemon 的「#N + 10 秒拒绝」那条，没有 brain 再补的「已经交给后台」。如果 brain 还回答了别的问题，可以多一条正文，但不应复述 #N/摘要/10 秒规则。
+8. **任务结果标题带编号**：worker 完成后看结果第一条；期望是 `🤖【任务 #N】`，第二行才是 worker 正文。worker 正文即使以 Markdown `#` 开头，也不能被误读成任务编号。
 
 ### 7.2 历史待实测清单（结论见 7.3）
 

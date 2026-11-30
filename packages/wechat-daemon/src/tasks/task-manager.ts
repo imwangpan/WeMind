@@ -282,6 +282,31 @@ function labelOf(task: Task): string {
 }
 
 /**
+ * pi worker 在 RPC 模式会把技能/扩展清单当成回复前缀（`## Skills` / `## Extensions`）。
+ * 这不是任务内容，发送前剥掉；只认这种精确前缀，避免误删用户真正要的清单。
+ */
+export function stripWorkerContextEcho(text: string): string {
+  const trimmed = text.trimStart();
+  if (!trimmed.startsWith("## Skills")) return text;
+  const ext = trimmed.indexOf("\n## Extensions");
+  if (ext < 0) return text;
+  const rest = trimmed.slice(ext);
+  const lines = rest.split("\n");
+  let i = 1;
+  if (lines[i]?.trim() === "## Extensions") i += 1;
+  while (i < lines.length) {
+    const line = lines[i] ?? "";
+    if (line.trim() === "" || /^\s*-\s/.test(line)) {
+      i += 1;
+      continue;
+    }
+    break;
+  }
+  if (i >= lines.length) return text;
+  return lines.slice(i).join("\n").trim();
+}
+
+/**
  * 任务回合结束时附带的「怎么回这条任务」提示。
  * 2026-11-02 起不带前缀的消息一律交给大脑，任务必须显式寻址，所以每条需要用户接话的推送都要把当前编号的写法带上；
  * 只拼在发送文本上，不写进 `lastOutput`（任务列表里不需要重复这段）。
@@ -587,10 +612,10 @@ async function runTask(
         images,
       });
       if (tasks.get(task.id) !== task) break; // 期间被 stop
-      const label = labelOf(task);
-      const body = out || "（本轮无输出）";
+      const label = `任务 #${task.id}`;
+      const body = stripWorkerContextEcho(out || "（本轮无输出）");
       task.turns += 1;
-      task.lastOutput = `🤖【${label}】${body}`;
+      task.lastOutput = `🤖【${label}】\n${body}`;
       push(task.userId, task.lastOutput + replyFooter(task, "result"));
     } catch (e) {
       if (tasks.get(task.id) !== task) break; // 被 stop 导致的 reject，不算中断

@@ -204,8 +204,11 @@ export function registerControlTools(server: McpServer, deps: ControlToolDeps): 
           agentKey: agent,
           cwd,
         });
+        const head = result.ok
+          ? `已安排后台任务 #${result.taskId ?? "?"}。用户已经收到单独的派发通知；请自然继续对话，不要重复任务摘要、编号或 10 秒规则。`
+          : result.text;
         return textResult(
-          `${result.text}\n\n${jsonText({ ok: result.ok, task_id: result.taskId ?? null, status: result.ok ? "pending" : "none" })}`,
+          `${head}\n\n${jsonText({ ok: result.ok, task_id: result.taskId ?? null, status: result.ok ? "pending" : "none" })}`,
           !result.ok,
         );
       }

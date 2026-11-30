@@ -68,6 +68,7 @@ const {
   setTaskPush,
   setTaskStateSink,
   setTaskAckSink,
+  stripWorkerContextEcho,
 } = await import("./task-manager.js");
 import type { TaskStateSnapshot } from "./task-manager.js";
 
@@ -156,7 +157,7 @@ describe("task-manager 状态机（单任务：行为与改造前一致）", () 
 
     r1.resolve("方案 A 还是 B？");
     await vi.waitFor(() => expect(has(pushed, "方案 A 还是 B？")).toBe(true));
-    expect(has(pushed, "🤖【任务】")).toBe(true); // 来源标记
+    expect(has(pushed, "🤖【任务 #1】")).toBe(true); // 来源标记
     // 每条结果都带「怎么回这条任务」的提示（无前缀的消息已改为走大脑）
     expect(has(pushed, "#1 正文")).toBe(true);
     expect(has(pushed, "不带前缀的消息默认交给大脑")).toBe(true);
@@ -348,8 +349,8 @@ describe("多任务与编号", () => {
     a1.resolve("甲第一轮");
     a2.resolve("乙第一轮");
     await vi.waitFor(() => expect(has(pushed, "乙第一轮")).toBe(true));
-    expect(has(pushed, "🤖【任务1】")).toBe(true); // 多条任务时带编号
-    expect(has(pushed, "🤖【任务2】")).toBe(true);
+    expect(has(pushed, "🤖【任务 #1】")).toBe(true); // 多条任务时带编号
+    expect(has(pushed, "🤖【任务 #2】")).toBe(true);
 
     await vi.waitFor(() => expect(awaitingTasks("u1").length).toBe(2));
     // 两条都在等 → 无编号时必须回编号提示（不猜）
@@ -1224,5 +1225,21 @@ describe("pending / grace / context（brain 主动派活）", () => {
     expect(d).toContain("#1");
     expect(d).toContain("10s 内可拒绝");
     expect(d.length).toBeLessThanOrEqual(120);
+  });
+
+  it("剥掉 pi 的技能/扩展清单前缀，保留正文", () => {
+    const raw = [
+      "## Skills",
+      "- C:\\Users\\x\\.pi\\agent\\skills\\a\\SKILL.md",
+      "## Extensions",
+      "- C:\\Users\\x\\.pi\\agent\\extensions\\kero.ts",
+      "- npm:billion-context",
+      "  - index.ts",
+      "**正文开始**",
+      "这里是任务结果。",
+    ].join("\n");
+    const cleaned = stripWorkerContextEcho(raw);
+    expect(cleaned).toBe("**正文开始**\n这里是任务结果。");
+    expect(stripWorkerContextEcho("普通结果")).toBe("普通结果");
   });
 });

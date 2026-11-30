@@ -60,6 +60,7 @@ export type TaskDelegationOptions = {
 export class TaskDelegation {
   private readonly pending = new Map<string, Pending>();
   private readonly recent = new Map<string, Recent>();
+  private lastDispatchAt = 0;
   private readonly now: () => number;
   private readonly windowMs: number;
   private readonly recentMs: number;
@@ -73,6 +74,11 @@ export class TaskDelegation {
   /** 当前用户的 pending 编号（测试/状态展示用）。 */
   pendingTaskId(owner: string): number | undefined {
     return this.pending.get(owner)?.taskId;
+  }
+
+  /** 本回合是否派过任务：用于抑制 brain 的重复确认。 */
+  dispatchedSince(at: number): boolean {
+    return this.lastDispatchAt >= at;
   }
 
   /** 派一条后台任务；窗口内发通知，窗口结束自动启动。 */
@@ -98,6 +104,7 @@ export class TaskDelegation {
       return { ok: false, text: `后台任务没派出去：#${taskId} 没有进入待开始状态。` };
     }
     const deadline = task.rejectUntil ?? this.now() + this.windowMs;
+    this.lastDispatchAt = this.now();
     const wait = Math.max(0, deadline - this.now());
     const timer = setTimeout(() => this.commit(owner), wait);
     // stopTask 直接删 pending 时，清掉这里的定时器，避免它稍后又 beginTask。
@@ -196,4 +203,12 @@ export class TaskDelegation {
   private syntheticPrompt(taskId: number, instruction: string): string {
     return `用户拒绝了后台执行（任务 #${taskId} 已取消，后台任务还没启动，没有产生副作用）。请你在当前对话里直接完成，不要从头重做已经想好的部分。原任务摘要：${taskSummary(instruction, 200)}`;
   }
+}
+
+/** brain 派发后的确认话术：系统通知已经发过，不要再补一条。 */
+export function isDelegationAckOnly(text: string): boolean {
+  const s = text.trim();
+  if (!s || s.length > 280) return false;
+  if (/[?？]/.test(s)) return false;
+  return /(交给|派给|安排给|发给)[^。！？\n]{0,30}(后台|worker|任务)|后台任务|等它写完/.test(s);
 }
