@@ -133,6 +133,27 @@ afterEach(() => {
 });
 
 describe("task-manager 状态机（单任务：行为与改造前一致）", () => {
+  it("dispatchTask 用 onOutcome 表示已接收，不依赖回执文案", async () => {
+    const r = deferred();
+    acquire.mockImplementationOnce(async () => {
+      const c = fakeConn();
+      c.ask.mockReturnValueOnce(r.promise);
+      conns.push(c);
+      return { ok: true, conn: c };
+    });
+    let ok: boolean | undefined;
+    const ack = dispatchTask("u1", "做X", {
+      onOutcome: (value) => {
+        ok = value;
+      },
+    });
+    expect(ok).toBe(true);
+    expect(ack).toContain("#1");
+    await vi.waitFor(() => expect(conns[0]?.ask).toHaveBeenCalled());
+    r.resolve("已完成");
+    await vi.waitFor(() => expect(has(pushed, "已完成")).toBe(true));
+  });
+
   it("派发 → 一轮推送【任务】→ waiting → 回话续跑 → stop", async () => {
     const r1 = deferred();
     const r2 = deferred();

@@ -1,9 +1,11 @@
 import fs from "node:fs";
+import http from "node:http";
 import path from "node:path";
 
-import { DATA_DIR, WEMIND_ROOT, accountDir, getDefaultKey } from "@wemind/wechat-ilink-core";
+import { DATA_DIR, WEMIND_ROOT } from "@wemind/wechat-ilink-core";
 
-import type { ControlRuntime } from "../shared/protocol.js";
+import { CONTROL_RUNTIME_FILE, type ControlRuntime } from "../shared/protocol.js";
+import { readControlRuntimeFile } from "../shared/runtime.js";
 
 export type ControlBackend = {
   protocol: 1;
@@ -12,40 +14,90 @@ export type ControlBackend = {
   source: "env" | "runtime";
 };
 
-type RuntimeFile = Partial<ControlRuntime>;
+type RuntimeCandidate = {
+  dir: string;
+  runtime: ControlRuntime;
+};
 
 /**
- * daemon 通常用账号 key 启动，`DATA_DIR` 的默认值 `default` 往往不是正在跑的那个账号。
+ * 账号发现不能先猜默认账号：默认账号存在但没有 runtime 时，真正在跑的常常是另一个账号。
  *
- * 查找顺序：显式 WECHAT_DATA_DIR → WECHAT_ACCOUNT / accounts.json 的默认账号 →
- * 唯一一个写了 control-mcp.json 的账号目录 → DATA_DIR（最后只用于给出可读错误）。
+ * 顺序：显式 WECHAT_DATA_DIR → WECHAT_ACCOUNT → 扫描各账号的 control-mcp.json，
+ * 用 pid 存活情况筛掉明显过期的文件；只有一个活着就用它，多个活着要求显式 `--key`。
+ * 完全不猜「多个同时运行」的 winner，避免把请求发给错误账号。
  */
-function defaultDataDir(env: NodeJS.ProcessEnv): string {
+function defaultKeyIn(root: string): string | undefined {
+  try {
+    const reg = JSON.parse(fs.readFileSync(path.join(root, "accounts.json"), "utf-8")) as {
+      default?: string;
+      accounts?: Record<string, unknown>;
+    };
+    if (reg.default && reg.accounts?.[reg.default]) return reg.default;
+    return Object.keys(reg.accounts ?? {})[0];
+  } catch {
+    return undefined;
+  }
+}
+
+function runtimePidAlive(runtime: ControlRuntime): boolean {
+  if (!Number.isInteger(runtime.pid) || runtime.pid <= 0) return false;
+  try {
+    process.kill(runtime.pid, 0);
+    return true;
+  } catch (e) {
+    return (e as NodeJS.ErrnoException).code === "EPERM";
+  }
+}
+
+function runtimeCandidates(root: string): RuntimeCandidate[] {
+  try {
+    return fs
+      .readdirSync(root, { withFileTypes: true })
+      .filter((entry) => entry.isDirectory())
+      .flatMap((entry) => {
+        const dir = path.join(root, entry.name);
+        const runtime = readControlRuntimeFile(path.join(dir, CONTROL_RUNTIME_FILE));
+        return runtime ? [{ dir, runtime }] : [];
+      });
+  } catch {
+    return [];
+  }
+}
+
+export function resolveAccountDataDir(
+  env: NodeJS.ProcessEnv = process.env,
+  root: string = WEMIND_ROOT,
+): string {
   const explicit = env.WECHAT_DATA_DIR?.trim();
   if (explicit) return explicit;
-  const key = env.WECHAT_ACCOUNT?.trim() || getDefaultKey();
-  if (key) return accountDir(key);
-  try {
-    const found = fs
-      .readdirSync(WEMIND_ROOT, { withFileTypes: true })
-      .filter(
-        (entry) =>
-          entry.isDirectory() &&
-          fs.existsSync(path.join(WEMIND_ROOT, entry.name, "control-mcp.json")),
-      )
-      .map((entry) => path.join(WEMIND_ROOT, entry.name));
-    if (found.length === 1) return found[0]!;
-  } catch {
-    /* registry 不存在或目录不可读时回落到 DATA_DIR，让错误信息至少指向一个具体路径 */
+  const key = env.WECHAT_ACCOUNT?.trim();
+  if (key) return path.join(root, key);
+
+  const candidates = runtimeCandidates(root);
+  const live = candidates.filter((candidate) => runtimePidAlive(candidate.runtime));
+  const names = (list: RuntimeCandidate[]): string =>
+    list.map((candidate) => path.basename(candidate.dir)).join("、");
+  if (live.length === 1) return live[0]!.dir;
+  if (live.length > 1) {
+    throw new Error(
+      `发现多个账号的控制 MCP 正在运行：${names(live)}。请用 --key <key|label> 指定账号，或设置 WECHAT_ACCOUNT/WECHAT_DATA_DIR。`,
+    );
   }
-  return DATA_DIR;
+  if (candidates.length === 1) return candidates[0]!.dir;
+  if (candidates.length > 1) {
+    throw new Error(
+      `发现 ${candidates.length} 个 control-mcp.json（${names(candidates)}），但对应 daemon 都没有在运行。请先 wemind start <key>，或用 --key 指定账号。`,
+    );
+  }
+  const fallback = defaultKeyIn(root);
+  return fallback ? path.join(root, fallback) : DATA_DIR;
 }
 
 /** `WEMIND_CONTROL_RUNTIME` 优先；否则读账号目录下的 `control-mcp.json`。 */
 export function proxyRuntimePath(dataDir?: string, env: NodeJS.ProcessEnv = process.env): string {
   const override = env.WEMIND_CONTROL_RUNTIME?.trim();
   if (override) return override;
-  return path.join(dataDir ?? defaultDataDir(env), "control-mcp.json");
+  return path.join(dataDir ?? resolveAccountDataDir(env), CONTROL_RUNTIME_FILE);
 }
 
 function assertLocalUrl(raw: string): string {
@@ -63,6 +115,54 @@ function assertLocalUrl(raw: string): string {
     throw new Error(`控制 MCP 目前只允许本机地址，收到：${host}`);
   }
   return url.toString();
+}
+
+/**
+ * 探活 daemon：`/health` 不要求 token，但必须返回同一 pid，避免端口复用或旧文件误判。
+ * 只给 print-config 的 HTTP 路径使用；proxy 自己会在首次工具调用时连接并报错。
+ */
+export async function probeControlRuntime(
+  runtime: ControlRuntime,
+  timeoutMs = 1_500,
+): Promise<boolean> {
+  let health: URL;
+  try {
+    health = new URL(assertLocalUrl(runtime.url));
+  } catch {
+    return false;
+  }
+  health.pathname = "/health";
+  health.search = "";
+  health.hash = "";
+  return new Promise((resolve) => {
+    const req = http.get(health, { headers: { accept: "application/json" } }, (res) => {
+      if (res.statusCode !== 200) {
+        res.resume();
+        resolve(false);
+        return;
+      }
+      let raw = "";
+      res.setEncoding("utf-8");
+      res.on("data", (chunk: string) => {
+        raw += chunk;
+        if (raw.length > 64 * 1024) {
+          req.destroy();
+          resolve(false);
+        }
+      });
+      res.on("end", () => {
+        try {
+          const body = JSON.parse(raw) as { ok?: unknown; protocol?: unknown; pid?: unknown };
+          resolve(body.ok === true && body.protocol === 1 && body.pid === runtime.pid);
+        } catch {
+          resolve(false);
+        }
+      });
+      res.on("error", () => resolve(false));
+    });
+    req.setTimeout(timeoutMs, () => req.destroy());
+    req.on("error", () => resolve(false));
+  });
 }
 
 /**
@@ -85,22 +185,16 @@ export function resolveProxyBackend(
   }
 
   const file = proxyRuntimePath(dataDir, env);
-  let raw: string;
-  try {
-    raw = fs.readFileSync(file, "utf-8");
-  } catch {
+  const parsed = readControlRuntimeFile(file);
+  if (!parsed) {
     throw new Error(
-      `找不到 ${file}：WeMind daemon 没有在运行，或这个账号还没启动。先运行 "wemind start"，再启动本 MCP server。`,
+      `找不到或无法读取 ${file}：WeMind daemon 没有在运行，或这个账号还没启动。先运行 "wemind start"，再启动本 MCP server。`,
     );
   }
-  let parsed: RuntimeFile;
-  try {
-    parsed = JSON.parse(raw) as RuntimeFile;
-  } catch {
-    throw new Error(`${file} 内容不是合法 JSON；等 daemon 重新启动后会重写。`);
-  }
-  if (parsed.protocol !== 1 || !parsed.url || !parsed.token) {
-    throw new Error(`${file} 缺少 url/token/protocol；等 daemon 重新启动后会重写。`);
+  if (parsed.pid > 0 && !runtimePidAlive(parsed)) {
+    throw new Error(
+      `${file} 记录的 daemon 进程 ${parsed.pid} 已不在：先运行 "wemind start"，再重试本次工具调用。`,
+    );
   }
   return {
     protocol: 1,

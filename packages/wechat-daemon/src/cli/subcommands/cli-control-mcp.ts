@@ -2,9 +2,9 @@ import path from "node:path";
 
 import { accountDir } from "@wemind/wechat-ilink-core";
 
-import { readControlRuntime } from "../../control-mcp/server/runtime.js";
 import type { ControlRuntime } from "../../control-mcp/shared/protocol.js";
 import { CONTROL_MCP_GUIDE } from "../../control-mcp/shared/instructions.js";
+import { readControlRuntimeFile } from "../../control-mcp/shared/runtime.js";
 import { pickKey } from "../cli-context.js";
 import { stableExecPath } from "../../shared/launcher-env.js";
 
@@ -24,6 +24,10 @@ export type ControlTransport = "http" | "stdio";
 export type ControlRenderOptions = {
   nodePath?: string;
   cliEntry?: string;
+  /** stdio 配置要显式带上账号，否则 MCP 客户端启动 proxy 时会退回默认账号。 */
+  accountKey?: string;
+  /** 自定义数据目录/固定 runtime 路径必须随配置带过去，客户端不会继承当前 shell 的环境。 */
+  env?: Record<string, string>;
 };
 
 /**
@@ -39,15 +43,22 @@ export function renderControlConfig(
     const nodePath = stableExecPath(opts.nodePath ?? process.execPath);
     const cliEntry = opts.cliEntry ?? process.argv[1];
     const runnable = cliEntry && /\.[cm]?js$/i.test(cliEntry);
+    const proxyArgs = [
+      "control-mcp",
+      "proxy",
+      ...(opts.accountKey ? ["--key", opts.accountKey] : []),
+    ];
+    const server: Record<string, unknown> = runnable
+      ? {
+          command: nodePath,
+          args: [stableExecPath(path.resolve(cliEntry)), ...proxyArgs],
+        }
+      : { command: "wemind", args: proxyArgs };
+    if (opts.env && Object.keys(opts.env).length) server.env = opts.env;
     return JSON.stringify(
       {
         mcpServers: {
-          wemind_control: runnable
-            ? {
-                command: nodePath,
-                args: [stableExecPath(path.resolve(cliEntry)), "control-mcp", "proxy"],
-              }
-            : { command: "wemind", args: ["control-mcp", "proxy"] },
+          wemind_control: server,
         },
       },
       null,
@@ -61,6 +72,16 @@ export function renderControlConfig(
   };
   if (runtime.auth) server.headers = { Authorization: `Bearer ${runtime.token}` };
   return JSON.stringify({ mcpServers: { wemind_control: server } }, null, 2);
+}
+
+/** 数据目录优先级与 runtime 发现一致：显式目录最高，其次才是 `--key`/账号目录。 */
+export function controlDataDir(
+  key?: string,
+  env: NodeJS.ProcessEnv = process.env,
+): string | undefined {
+  const explicit = env.WECHAT_DATA_DIR?.trim();
+  if (explicit) return explicit;
+  return key ? accountDir(key) : undefined;
 }
 
 function takeKey(rest: string[]): string | undefined {
@@ -85,8 +106,9 @@ export async function cmdControlMcp(rest: string[]): Promise<string> {
   }
   if (sub === "proxy") {
     const keySel = takeKey(rest);
+    const key = keySel ? pickKey(keySel) : undefined;
     const { runControlProxy } = await import("../../control-mcp/client/proxy.js");
-    await runControlProxy(keySel ? accountDir(pickKey(keySel)) : undefined);
+    await runControlProxy(controlDataDir(key));
     return "";
   }
   if (sub !== "print-config") throw new Error(`未知子命令：${sub}\n${USAGE}`);
@@ -104,14 +126,43 @@ export async function cmdControlMcp(rest: string[]): Promise<string> {
     } else throw new Error(`未知参数：${arg}\n${USAGE}`);
   }
 
-  if (transport === "stdio") return renderControlConfig(null, transport);
+  if (transport === "stdio") {
+    const accountKey = keySel ? pickKey(keySel) : process.env.WECHAT_ACCOUNT?.trim() || undefined;
+    return renderControlConfig(null, transport, {
+      accountKey,
+      env: controlProxyEnv(),
+    });
+  }
 
-  const key = pickKey(keySel);
-  const runtime = readControlRuntime(accountDir(key));
+  const key = keySel ? pickKey(keySel) : undefined;
+  const { proxyRuntimePath, probeControlRuntime } =
+    await import("../../control-mcp/client/proxy-backend.js");
+  const file = proxyRuntimePath(controlDataDir(key), process.env);
+  const runtime = readControlRuntimeFile(file);
   if (!runtime) {
+    const who = key ?? (path.basename(path.dirname(file)) || file);
     throw new Error(
-      `账号 ${key} 的控制 MCP 没在运行：先 wemind start ${key}，并确认没有设 WEMIND_CONTROL_MCP=0。`,
+      `账号 ${who} 的控制 MCP 没在运行：先 wemind start ${who}，并确认没有设 WEMIND_CONTROL_MCP=0。`,
+    );
+  }
+  if (!(await probeControlRuntime(runtime))) {
+    const who = key ?? (path.basename(path.dirname(file)) || file);
+    throw new Error(
+      `账号 ${who} 的 control-mcp.json 还在，但 daemon 已不响应（可能已退出）。先 wemind start ${who}；不要使用这个旧 token。`,
     );
   }
   return renderControlConfig(runtime, transport);
+}
+
+export function controlProxyEnv(
+  source: NodeJS.ProcessEnv = process.env,
+): Record<string, string> | undefined {
+  const env: Record<string, string> = {};
+  const home = source.WEMIND_HOME?.trim();
+  if (home) env.WEMIND_HOME = home;
+  const dataDir = source.WECHAT_DATA_DIR?.trim();
+  if (dataDir) env.WECHAT_DATA_DIR = dataDir;
+  const runtime = source.WEMIND_CONTROL_RUNTIME?.trim();
+  if (runtime) env.WEMIND_CONTROL_RUNTIME = runtime;
+  return Object.keys(env).length ? env : undefined;
 }

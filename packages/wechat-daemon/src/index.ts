@@ -63,7 +63,7 @@ import { readWechatSettings, replyStyleHint } from "./agents/config/wechat-setti
 import { syncFromPointerMap } from "./sessions/session-registry.js";
 import { clearControlDirs, markBridgeReady } from "./ipc/control-bridge.js";
 import { ControlInboxRunner } from "./daemon/control-inbox-runner.js";
-import { startControlMcpServer, type ControlMcpHandle } from "./control-mcp/server/server.js";
+import type { ControlMcpHandle } from "./control-mcp/server/server.js";
 import { clearHandoff, handoffPrefix, loadHandoff, takeHandoffFor } from "./sessions/handoff.js";
 import {
   canSendMedia,
@@ -1961,11 +1961,13 @@ export async function runDaemon(): Promise<void> {
   // 控制 MCP：daemon 内托管本地 HTTP 端点，stdio bridge / HTTP 客户端据此调用任务能力。
   // 启动失败只告警：微信收发不依赖它；用户仍可用微信指令完成任务操作。
   try {
+    const { startControlMcpServer } = await import("./control-mcp/server/server.js");
     controlMcp = await startControlMcpServer({
       owner,
       dataDir: DATA_DIR,
       version: CLI_VERSION,
       log: leveledLog,
+      onTaskStopped: (id) => purgeMediaRouteForStopped(owner, id),
     });
   } catch (e) {
     log.warn("控制 MCP 启动失败（不影响微信）:", describeError(e, import.meta.url));

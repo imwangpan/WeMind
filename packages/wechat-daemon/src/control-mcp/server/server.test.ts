@@ -22,16 +22,25 @@ const TOOLS = [
   "wemind_task_inject",
   "wemind_task_stop",
 ];
+const FETCH_BAD_PORTS = new Set([
+  1, 7, 9, 11, 13, 15, 17, 19, 20, 21, 22, 23, 25, 37, 42, 43, 53, 69, 77, 79, 87, 95, 101, 102,
+  103, 104, 109, 110, 111, 113, 115, 117, 119, 123, 135, 137, 139, 143, 161, 179, 389, 427, 465,
+  512, 513, 514, 515, 526, 530, 531, 532, 540, 548, 554, 556, 563, 587, 601, 636, 989, 990, 993,
+  995, 1719, 1720, 1723, 2049, 3659, 4045, 4190, 5060, 5061, 6000, 6566, 6665, 6666, 6667, 6668,
+  6669, 6679, 6697, 10080,
+]);
 
 let dir: string;
 let handle: ControlMcpHandle | null;
 const oldPort = process.env.WEMIND_CONTROL_PORT;
 const oldEnabled = process.env.WEMIND_CONTROL_MCP;
+const oldAuth = process.env.WEMIND_CONTROL_AUTH;
 
 beforeEach(() => {
   dir = fs.mkdtempSync(path.join(os.tmpdir(), "wemind-control-mcp-"));
   process.env.WEMIND_CONTROL_MCP = "1";
   process.env.WEMIND_CONTROL_PORT = "0";
+  delete process.env.WEMIND_CONTROL_AUTH;
   resetTasksForTest(dir);
   initTasks(dir);
   handle = null;
@@ -46,6 +55,8 @@ afterEach(async () => {
   else process.env.WEMIND_CONTROL_PORT = oldPort;
   if (oldEnabled === undefined) delete process.env.WEMIND_CONTROL_MCP;
   else process.env.WEMIND_CONTROL_MCP = oldEnabled;
+  if (oldAuth === undefined) delete process.env.WEMIND_CONTROL_AUTH;
+  else process.env.WEMIND_CONTROL_AUTH = oldAuth;
 });
 
 function rawRequest(
@@ -70,16 +81,27 @@ function rawRequest(
   });
 }
 
-async function start(): Promise<ControlMcpHandle> {
-  const started = await startControlMcpServer({
-    owner: "owner-1",
-    dataDir: dir,
-    version: "0.0.0-test",
-    log,
-  });
-  expect(started).not.toBeNull();
-  handle = started;
-  return started!;
+async function start(
+  extra: Partial<Parameters<typeof startControlMcpServer>[0]> = {},
+): Promise<ControlMcpHandle> {
+  for (let attempt = 0; attempt < 8; attempt += 1) {
+    const started = await startControlMcpServer({
+      owner: "owner-1",
+      dataDir: dir,
+      version: "0.0.0-test",
+      log,
+      ...extra,
+    });
+    expect(started).not.toBeNull();
+    if (!started) break;
+    if (!FETCH_BAD_PORTS.has(started.port)) {
+      handle = started;
+      return started;
+    }
+    // Node fetch 会拒绝 5060/5061 等协议端口；listen(0) 偶尔会分到这些端口。
+    await started.close();
+  }
+  throw new Error("控制 MCP 测试没有拿到 fetch 可访问的端口");
 }
 
 function textOf(result: Awaited<ReturnType<Client["callTool"]>>): string {
@@ -143,7 +165,49 @@ describe("控制 MCP HTTP 端点", () => {
     }
   });
 
-  it("写 runtime 文件（权限 0600），健康检查不需要 token", async () => {
+  it("stop 后调用媒体收件人清理，并把丢弃的附件数写进回执", async () => {
+    const seen: Array<number | "all" | undefined> = [];
+    const started = await start({
+      onTaskStopped: (id) => {
+        seen.push(id);
+        return 2;
+      },
+    });
+    fs.writeFileSync(
+      path.join(dir, "tasks.json"),
+      JSON.stringify({
+        version: 1,
+        tasks: [
+          {
+            id: 1,
+            userId: "owner-1",
+            agent: "worker",
+            key: "task-1@owner-1",
+            status: "interrupted",
+            turns: 0,
+            startedAt: 1,
+          },
+        ],
+        nextId: { "owner-1": 2 },
+      }),
+    );
+    resetTasksForTest(dir);
+    initTasks(dir);
+    const client = await connect(started);
+    try {
+      const result = await client.callTool({
+        name: "wemind_task_stop",
+        arguments: { task_id: 1 },
+      });
+      expect(result.isError).not.toBe(true);
+      expect(seen).toEqual([1]);
+      expect(textOf(result)).toContain("2 个暂存的附件");
+    } finally {
+      await client.close();
+    }
+  });
+
+  it("写 runtime 文件（POSIX 0600），健康检查不需要 token", async () => {
     const started = await start();
     const file = controlRuntimePath(dir);
     expect(fs.existsSync(file)).toBe(true);
@@ -181,6 +245,23 @@ describe("控制 MCP HTTP 端点", () => {
     expect(badToken.status).toBe(401);
   });
 
+  it("WEMIND_CONTROL_AUTH=0 时可以无 token 连接", async () => {
+    process.env.WEMIND_CONTROL_AUTH = "0";
+    const started = await start();
+    const transport = new StreamableHTTPClientTransport(new URL(started.url));
+    const client = new Client(
+      { name: "control-mcp-no-auth", version: "0.0.0-test" },
+      { capabilities: {} },
+    );
+    await client.connect(transport);
+    try {
+      const tools = await client.listTools();
+      expect(tools.tools.map((t) => t.name).sort()).toEqual([...TOOLS].sort());
+    } finally {
+      await client.close();
+    }
+  });
+
   it("拒绝非本机 Origin", async () => {
     const started = await start();
     const res = await fetch(started.url, {
@@ -201,6 +282,7 @@ describe("控制 MCP HTTP 端点", () => {
     const client = await connect(started);
     const tools = await client.listTools();
     expect(tools.tools.map((t) => t.name).sort()).toEqual([...TOOLS].sort());
+    expect(client.getInstructions()).toContain("wemind_task_dispatch");
 
     const help = await client.callTool({ name: "wemind_help", arguments: {} });
     expect(help.isError).not.toBe(true);

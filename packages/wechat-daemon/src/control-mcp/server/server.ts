@@ -22,6 +22,7 @@ export type ControlMcpOptions = {
   dataDir: string;
   version: string;
   log: LeveledLog;
+  onTaskStopped?: (id: number | "all" | undefined) => number;
 };
 
 export type ControlMcpHandle = {
@@ -46,6 +47,7 @@ function createControlServer(opts: ControlMcpOptions): McpServer {
     dataDir: opts.dataDir,
     version: opts.version,
     log: opts.log,
+    onTaskStopped: opts.onTaskStopped,
   });
   return server;
 }

@@ -23,7 +23,7 @@
 
 - [docs/repowiki/README.md](docs/repowiki/README.md): wiki index with reading paths.
 - [docs/repowiki/01-项目概览.md](docs/repowiki/01-项目概览.md): project overview, fork history, packages.
-- [docs/repowiki/02-系统架构.md](docs/repowiki/02-系统架构.md): four packages, two forms, process model; the experimental control plane is documented in [docs/接入方案/接入-控制-MCP.md](docs/接入方案/接入-控制-MCP.md).
+- [docs/repowiki/02-系统架构.md](docs/repowiki/02-系统架构.md): three packages, two forms, process model; the experimental control plane is documented in [docs/接入方案/接入-控制-MCP.md](docs/接入方案/接入-控制-MCP.md).
 - [docs/repowiki/03-iLink-协议内核.md](docs/repowiki/03-iLink-协议内核.md): iLink protocol core — HTTP client, types, error codes, storage, media crypto.
 - [docs/repowiki/04-MCP-Server.md](docs/repowiki/04-MCP-Server.md): the MCP form — 6 tools, input/return shapes, packaging.
 - [docs/repowiki/05-daemon.md](docs/repowiki/05-daemon.md): poller/worker, turn orchestration, send limits.
