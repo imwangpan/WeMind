@@ -512,7 +512,7 @@ MCP 数量会同时影响：
 | `agent-sessions/`                                                      | 仅 `managed`     | DSH 等 Agent 的派生会话配置；`direct` 用 Agent 真实会话库                              |
 | `brain-sessions.json`、`worker-sessions.json`、`session-registry.json` | 全部             | 会话指针与展示元数据，语义不变                                                         |
 
-`direct` 的新入站媒体统一写到 `<账号>/media/inbound/`；迁移时把旧 `brain-home/media/inbound/` 整体搬到新位置，失败则保留备份并告警。`managed` 模式保持现有 `<managed>/media/inbound/`，避免一次改动同时动两套路径。该路径变化必须同步更新 `AGENTS.md` §4.19、`media-store` 测试与数据目录速查。其余账号数据（token、state、tasks、control-inbox/out、日志）保持现状，详见 [速查：数据目录与环境变量](../使用指南/速查-数据目录与环境变量.md)。
+`direct` 的新入站媒体统一写到 `<账号>/media/inbound/`；迁移时把旧 `brain-home/media/inbound/` 整体搬到新位置，失败则保留备份并告警。`managed` 模式保持现有 `<managed>/media/inbound/`，避免一次改动同时动两套路径。该路径变化必须同步更新 `AGENTS.md`「收发文件和图片」、`media-store` 测试与数据目录速查。其余账号数据（token、state、tasks、control-inbox/out、日志）保持现状，详见 [速查：数据目录与环境变量](../使用指南/速查-数据目录与环境变量.md)。
 
 ### 9.3 会话绑定
 
@@ -580,7 +580,7 @@ wemind env capture [--key <key>] [--dry-run]
 不假设用户使用 fnm，也不假设 PATH 一定来自 shell profile。Agent 可执行文件的解析顺序：
 
 1. **显式覆盖**：`--bin` / `WEMIND_BRAIN_BIN` / 预设的 `fallbackBinPaths`（仅限已知安装器的固定位置，必须逐 Agent 记录）。
-2. **最终 PATH**：daemon 继承的 PATH + `env.json` 快照覆盖后的结果。
+2. **最终 PATH**：daemon 自己继承的 PATH。`env.json` 快照只补 daemon 环境里**没有**的键（`mergeEnvSnapshot()` 是「当前环境优先」），后台进程几乎总有 PATH，所以快照里的 PATH 目前用不上；这和本节的设计目标不符，已登记为审查报告的 R20，修法待定。
 3. **失败要可操作**：找不到时明确提示“在能运行 `<agent> --version` 的终端执行 `wemind env capture`”，而不是让用户去猜 fnm/nvm 配置。
 
 当前 `scripts/doctor.ps1` 会打印各 Agent 的 bin 路径与 `--version` 是否成功；逐 Agent 打印“解析来源（显式 / 快照 / 继承 PATH / fallback）”的 `wemind doctor` **已取消**（2026-11-14，见 §17「已取消」），不再实现。无论用户用 fnm、nvm、Volta、asdf、mise、corepack、conda 还是手工 PATH，都走同一套 PATH / `wemind env capture` 诊断，不需要在代码里枚举。

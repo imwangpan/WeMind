@@ -12,7 +12,7 @@ import { writeAcpFrame } from "./protocol/write-frame.js";
 import { LineDecoder } from "../shared/io/line-decoder.js";
 
 /**
- * 「大脑连通性自检」：真正起一个 ACP agent 进程并跑完 initialize / session/new 握手，用来证明「这个大脑不只是找得到，而且能说 ACP」——比单纯「文件存在」更硬的证据。
+ * 「大脑连通性自检」：真正起一个 ACP agent 进程并跑完 initialize / session/new 握手，用来证明「这个大脑不只是找得到，而且能跑通 ACP 握手」——比单纯「文件存在」更硬的证据。
  *
  * 用**临时副本目录**（避免污染真实配置与账号副本），结束后杀进程、删临时目录。
  * 供 `wemind brain check` 使用；不影响正在运行的 daemon（各起各的进程）。

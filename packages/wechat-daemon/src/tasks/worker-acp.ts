@@ -219,7 +219,7 @@ export class WorkerConn {
   }
 
   /** 丢弃某个会话（内存 + 磁盘上的当前会话记录）：任务结束用，下个任务全新开始。
-   * 磁盘写入失败只记日志、绝不抛：调用方要无条件把连接还给进程池（AGENTS.md §4.13）。 */
+   * 磁盘写入失败只记日志、绝不抛：调用方要无条件把连接还给进程池。 */
   dropSession(key: string): void {
     this.sessions.delete(key);
     try {

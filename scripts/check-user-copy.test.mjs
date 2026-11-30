@@ -38,6 +38,27 @@ describe("findViolations", () => {
     expect(findViolations(src, "x.ts")).toEqual([]);
   });
 
+  it("拦住账号与 consumer 类措辞", () => {
+    const src = [
+      'const a = "消费者";',
+      'const b = "消费方";',
+      'const c = "主号";',
+      'const d = "主账号";',
+      'const e = "账号本人";',
+      'const f = "授权用户";',
+    ].join("\n");
+    const hits = findViolations(src, "x.ts");
+    expect(hits.map((h) => h.word)).toEqual([
+      "消费者",
+      "消费方",
+      "主号",
+      "主账号",
+      "账号本人",
+      "授权用户",
+    ]);
+    expect(hits.every((h) => h.hint.length > 0)).toBe(true);
+  });
+
   it("`copy-ok:` 可豁免，理由写在行尾", () => {
     const src = 'const a = "把任务拉起"; // copy-ok: 引用用户原话';
     expect(findViolations(src, "x.ts")).toEqual([]);

@@ -5,7 +5,7 @@
 > **状态**：M0–M4 全部完成 ✅（`qoder` 是内置预设；M2 按 M0 结果为空）。
 > **实测范围**：Qoder CLI 1.1.78（M0 探针 + M3 真机 E2E，见 §2 / §2.1）｜ **最后核对**：2026-11-14
 > **实测环境**：Windows 11 / Node 24 / Qoder CLI 1.1.78（官方原生安装）。结论**仅适用于 qodercli 1.1.78**。
-> **相关文档**：[接入其它-ACP-Agent.md](接入其它-ACP-Agent.md) · [ai/recipes/add-acp-agent.md](../ai/recipes/add-acp-agent.md) · [接入-OpenCode.md](接入-OpenCode.md)（文件式 MCP 样板）· [接入-DeepSeek.md](接入-DeepSeek.md)（凭据同步样板）
+> **相关文档**：[接入其它-ACP-Agent.md](接入其它-ACP-Agent.md) · [内置定义的探针与产出物](接入其它-ACP-Agent.md) · [接入-OpenCode.md](接入-OpenCode.md)（文件式 MCP 样板）· [接入-DeepSeek.md](接入-DeepSeek.md)（凭据同步样板）
 
 ---
 

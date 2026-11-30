@@ -212,7 +212,7 @@
 
 ## 5. 实施阶段
 
-每一阶段都必须齐**代码 + 测试 + 文档**三件套，并过 `npm run verify`（硬性要求，见 [`AGENTS.md`](../../AGENTS.md) §4.15）。
+每一阶段都必须齐**代码 + 测试 + 文档**三件套，并过 `npm run verify`（硬性要求，见 [`AGENTS.md`](../../AGENTS.md) 的「改代码的流程」）。
 
 ### P0 契约
 
@@ -237,7 +237,7 @@
 
 - **改动面**：`agent spec` / `probe --draft` / `agent check`（握手复用 `brain check` 的自检副本机制）；`scripts/acp-probe.mjs` 改成薄壳；一次性提示注入。
 - **验收**：让一个真实 agent 走完"读 spec → 产草稿 → check → 落盘 → 热切换"闭环（真机）；`--deep` 与不带的差异有测试；提示只注入一次。
-- **文档**：`docs/接入方案/接入其它-ACP-Agent.md` 新增"用户自助接入"章节；[`docs/ai/recipes/add-acp-agent.md`](../ai/recipes/add-acp-agent.md) 拆成"官方内置定义"与"用户自定义"两条路。
+- **文档**：`docs/接入方案/接入其它-ACP-Agent.md` 新增"用户自助接入"章节；接入流程拆成"官方内置定义"与"用户自定义"两条路（现并入 [`接入其它-ACP-Agent.md`](../接入方案/接入其它-ACP-Agent.md) §4）。
 
 **P2 已实现（2026-11-16）**：见上方 P2 段；`agent spec/probe/check --schema/--deep`、薄壳脚本、字段说明守卫、一次性提示与 fake ACP 用例均已落地。真实 agent 的「spec → probe → check → 落盘 → 热切换」闭环已于同日用本机 `pi-acp` 和真实微信账号跑通。
 
@@ -276,8 +276,8 @@
 
 ## 8. 参考
 
-- [`docs/ai/recipes/add-acp-agent.md`](../ai/recipes/add-acp-agent.md) —— 今天的接入清单（本文的替代目标）
+- [`接入其它-ACP-Agent.md`](../接入方案/接入其它-ACP-Agent.md) §4 —— 现行的接入流程
 - [`docs/接入方案/接入其它-ACP-Agent.md`](../接入方案/接入其它-ACP-Agent.md) —— 通用 ACP 接入指南 + agent 表（由 `gen-docs-tables.mjs` 生成）
 - [`docs/repowiki/06-ACP-大脑与副本.md`](../repowiki/06-ACP-大脑与副本.md)、[`docs/repowiki/07-远程任务-Worker.md`](../repowiki/07-远程任务-Worker.md)
-- [`docs/设计文档/文档守卫设计.md`](文档守卫设计.md) —— 三个守卫脚本的设计与维护指南
+- [`docs/设计文档/文档守卫设计.md`](文档守卫设计.md) —— 文档守卫脚本的设计与维护指南
 - [`scripts/acp-probe.mjs`](../../scripts/acp-probe.mjs) —— 能力探针的兼容薄壳（实现与唯一事实源是 `wemind agent probe`）

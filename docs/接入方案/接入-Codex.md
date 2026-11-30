@@ -5,7 +5,7 @@
 > **最后核对**：2026-11-14 ｜ **状态**：✅ 已内置预设、**探针级实测**（ACP 握手 / 一轮 prompt / `session/load` 恢复 / 图片 / `set_mode` / `set_config_option(model)` / stdio MCP）；**真机 E2E 已通过**（2026-11-01：worker 通道任务 #21 + brain 通道微信单轮，回复均送达）；**适配器 2.6.0 探针复测通过**（2026-11-12，见 §2.1）。
 >
 > 实测环境：Windows 11、Node 24.21.0、`@agentclientprotocol/codex-acp` **2.6.0**（**ACP 项目维护，非 OpenAI 官方**）、Codex CLI 0.167.2。2.5.0 的结论仍保留在 §2，2.6.0 的复测见 §2.1；升级后请按 §2 重新跑探针。
-> **相关文档**：[接入其它-ACP-Agent.md](接入其它-ACP-Agent.md) · [ai/recipes/add-acp-agent.md](../ai/recipes/add-acp-agent.md) · [接入-Qoder.md](接入-Qoder.md)（原生 ACP 样板）
+> **相关文档**：[接入其它-ACP-Agent.md](接入其它-ACP-Agent.md) · [内置定义的探针与产出物](接入其它-ACP-Agent.md) · [接入-Qoder.md](接入-Qoder.md)（原生 ACP 样板）
 
 ---
 
@@ -15,7 +15,7 @@
 - **能力完整，协议层零改动**：`initialize` 报 `loadSession:true`、`promptCapabilities.image:true`、`sessionCapabilities` 含 `resume/close/fork/list/delete/additionalDirectories/subagents/systemPrompt`；`session/load`、`session/set_mode`、`session/set_config_option(model)` 全部实测通过；图片能进模型；工具调用**不发反向请求**。
 - **MCP（2026-11-12 复测修正，2.5.0 与 2.6.0 均通过）**：`mcpCapabilities: { acp:false, http:true, sse:false }` 里的 `acp` 指 **MCP-over-ACP 传输**，**不表示 stdio 不支持**。实测 `codex-acp 2.5.0` / `2.6.0` 都能接收 `session/new` 的 stdio `mcpServers`：模型实际调用了探针的 `fake_ping` 并返回 `FAKE_PONG`。因此 WeMind 的 `codex` 预设标注 `acpMcpServers: true`，并在 managed 托管 MCP 时用 `mcpDelivery: "acp"`。Codex 自己的 `~/.codex/config.toml` 始终由 Codex 原生加载；`direct` 下 WeMind 不重发 catalog，同名 server 由 Codex 条目优先。
 - 免审批：预设注入 `INITIAL_AGENT_MODE=agent-full-access`，并在会话建立/恢复后调 `session/set_mode {modeId:"agent-full-access"}`（适配器的 mode = 审批策略 + 文件副本的合成档；`agent-full-access` = 全放行）。
-- **模型不预设**：适配器把 Codex 自己的 `model` 作为 `configOption` 暴露（`session/set_config_option` 可用），但 WeMind **不下发**——让微信大脑跟着用户 `~/.codex` 的日常配置走（§4.14「用 agent，不改造它」）。要固定就用 `wemind brain set codex --model "<modelId>"`。
+- **模型不预设**：适配器把 Codex 自己的 `model` 作为 `configOption` 暴露（`session/set_config_option` 可用），但 WeMind **不下发**——让微信大脑跟着用户 `~/.codex` 的日常配置走（`AGENTS.md` 的「先用 agent 自己的能力，不替它发明」）。要固定就用 `wemind brain set codex --model "<modelId>"`。
 
 ---
 
@@ -34,7 +34,7 @@ codex-acp --version     # → @agentclientprotocol/codex-acp 2.6.0
 
 **Windows 注意**：
 
-- npm 全局安装产出的是 **`codex-acp.cmd`**（不是 `.exe`）→ 预设的 `binWin` 必须是 `codex-acp.cmd`，且 `shell: true`（`.cmd` 必须经 shell，见 AGENTS.md §4.6）。`onPath()` 按精确文件名判定，写成 `codex-acp.exe` **永远解析不到**（2026-10-30 已在 main 修正）。
+- npm 全局安装产出的是 **`codex-acp.cmd`**（不是 `.exe`）→ 预设的 `binWin` 必须是 `codex-acp.cmd`，且 `shell: true`（`.cmd` 必须经 shell，见 AGENTS.md「起子进程用 spawnAgent()」）。`onPath()` 按精确文件名判定，写成 `codex-acp.exe` **永远解析不到**（2026-10-30 已在 main 修正）。
 - 想让 `codex-acp` 在 PATH 上稳定可见：**装进一个固定目录并把该目录加进用户 PATH**。用 fnm 时注意 `npm prefix -g` 会指向**当前 shell 的 multishell 临时目录**（换终端就变），应当用 `npm i -g --prefix "<fnm 常驻安装目录>"` 装，再把那个目录写进用户 PATH。
 - 适配器默认**自带** `@openai/codex` 依赖。若想复用本机已装的 Codex（省 100 MB 下载），装适配器时加 `--omit=optional`，并设 `CODEX_PATH=<codex.exe 的绝对路径>`（适配器官方支持的环境变量）。**这个变量要设在 daemon 进程的环境里**（`wemind start` 前在同一个 shell 里设，或写进服务定义），设完要重启 daemon——`agentEnv()` 是从 `process.env` 起底再叠加预设值的，所以在别的窗口里 `$env:CODEX_PATH=…` 只对那个窗口里的进程有效。§2 探针块里的 `CODEX_PATH` 同理只作用于探针进程本身。
 
@@ -98,7 +98,7 @@ codex: {
   bin: "codex-acp",
   binWin: "codex-acp.cmd",     // npm 全局安装产出的是 .cmd，不是 .exe
   args: [],
-  shell: true,                 // .cmd 必须经 shell（AGENTS.md §4.6）
+  shell: true,                 // .cmd 必须经 shell（AGENTS.md「起子进程用 spawnAgent()」）
   envDefaults: { INITIAL_AGENT_MODE: "agent-full-access" }, // 适配器自己的环境变量（免审批兜底；父进程已设则以其为准）
   sessionMode: "agent-full-access",                // 会话建立/恢复后 session/set_mode
   heartbeatMs: 60_000,         // 回合可能几十秒；少占微信连发额度
@@ -112,7 +112,7 @@ codex: {
 ```
 
 - **不在 `AUTO_PROBE_ORDER`**：适配器类一律不参与自动探测（独立安装、各有认证；「装了但没登录」的机器被自动选中会静默换脑）。要用得显式：`wemind brain set|switch codex`、一次性 `WEMIND_BRAIN=codex`，或微信「切换大脑 codex」。
-- 配置目录：适配器不读 `KIRO_HOME`/`CLAUDE_CONFIG_DIR` 之类，故无 `homeEnvVar`；WeMind 只控制 **cwd**（始终是 `<账号>/workspace/brain|worker`），Codex 自己的 `~/.codex` 照常使用（用户日常配置原样生效）。**凭据不同步**——Codex 的登录态在 `~/.codex`，适配器直接用（§4.9 的密钥纪律：WeMind 不碰用户的 auth.json）。
+- 配置目录：适配器不读 `KIRO_HOME`/`CLAUDE_CONFIG_DIR` 之类，故无 `homeEnvVar`；WeMind 只控制 **cwd**（始终是 `<账号>/workspace/brain|worker`），Codex 自己的 `~/.codex` 照常使用（用户日常配置原样生效）。**凭据不同步**——Codex 的登录态在 `~/.codex`，适配器直接用（`AGENTS.md` 的「密钥不进代码和 agent 定义」：WeMind 不碰用户的 auth.json）。
 - **免审批的两道保险**：`envDefaults.INITIAL_AGENT_MODE`（适配器建会话时的初始模式）与 `session/set_mode {modeId:"agent-full-access"}`（会话建立/恢复后补切）。`applyAcpSessionMode` 会核对会话回包的 `modes.availableModes`——codex 的回包含 `agent-full-access`（实测），所以会真的切；想关掉设 `WEMIND_ACP_SESSION_MODE=0/false/off/no`。
 
 ---
@@ -124,7 +124,7 @@ codex: {
    - **WeMind 动态 MCP**：`managed` 下 `mcpDelivery: "acp"` 时，微信侧 `加载/卸载` 通过 ACP `session/new|load|resume` 的 `mcpServers` 下发给 codex；`direct` 下 WeMind 不重发 catalog，`加载/卸载` 原样转给 Codex 自己处理。原生 config.toml 里的名字不会出现在 `加载` 的候选列表里。
    - **同名冲突**：Codex 原生条目优先，适配器会跳过同名的客户端条目（并记日志）；不会出现两个同名 server。
    - **`managed` 下 brain 默认空** 只控制 WeMind 下发的 ACP 集合；`direct` 下 WeMind 不重发 catalog（只补 `overlay.mcp.extra`）。两种模式下 Codex 原生 `config.toml` 的 MCP 都仍会被 Codex 加载。这是 codex 没有独立配置目录带来的边界，不是 WeMind 静默忽略。
-2. **不走 WeMind 的凭据副本**：Codex 的登录态在 `~/.codex`，适配器直接用；WeMind 不同步、不改写（§4.14）。
+2. **不走 WeMind 的凭据副本**：Codex 的登录态在 `~/.codex`，适配器直接用；WeMind 不同步、不改写（`AGENTS.md` 的「先用 agent 自己的能力，不替它发明」）。
 3. **模型/推理档位由 Codex 决定**：WeMind 默认不下发；需要固定时 `wemind brain set codex --model "<modelId>"`（`session/set_config_option`，幂等）。
 4. **真机 E2E 已过一轮**（2026-11-01）：**worker 通道**——`wemind brain switch codex --worker` 后 `wemind task "…"` 由 codex 执行，`prompt ok 4436ms`，回话「2」正常产出（`set_mode agent-full-access` 生效，0 反向请求）；**brain 通道**——微信发「你好，自我介绍一句」，`turn start` → `session/prompt` → `prompt ok 2962ms` → `final send`（3 段），回复送达。**发图 / 冷重启 `session/load` 待复测**；切脑回切已随 pi↔codex 双向热切换验证（2026-11-01，见 `docs/接入方案/接入-pi.md`）。
 5. **没有独立配置目录**：codex 适配器不认 `KIRO_HOME`/`CLAUDE_CONFIG_DIR` 之类，WeMind 只能把 **cwd** 指到角色默认工作区（`<账号>/workspace/{brain,worker}`，`managed` 模式也不改 cwd）。所以微信里 codex 看到的「当前目录」是工作区，**不一定是你正在开发的项目**；要它处理某个项目请在消息里点明路径，或把工作区切到该项目（worker 侧也可用 `wemind task --cwd`）。

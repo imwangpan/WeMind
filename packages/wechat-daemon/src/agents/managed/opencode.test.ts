@@ -6,7 +6,7 @@ import path from "node:path";
 /**
  * opencode 副本的免审批默认：`opencode acp` 不接受 `--auto`（官方 issue #52216），
  * 免审批只能写进 opencode.json 的 permission。默认值只补「用户没写」的情况：用户自己配的
- * permission（含 deny）必须原样保留，否则就是 WeMind 越权改用户配置（§4.14）。
+ * permission（含 deny）必须原样保留，否则就是 WeMind 越权改用户配置。
  */
 
 const root = fs.mkdtempSync(path.join(os.tmpdir(), "wemind-managed-opencode-"));

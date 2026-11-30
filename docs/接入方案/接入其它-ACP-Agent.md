@@ -23,7 +23,7 @@
 
 > 「支持 ACP」这四个字**不足以**说明可用：同一**协议**（protocol）的不同**实现**（implementation），能力差别很大。第 3 项才是真正决定能不能接入的那一步。
 >
-> **术语约定**：本文一律用「**实现/支持 ACP**」——ACP 是协议（规范），实现才是一个程序；完整中英对照见 [`docs/ai/术语表.md`](../ai/术语表.md)。
+> **术语约定**：本文一律用「**实现/支持 ACP**」——ACP 是协议（规范），实现才是一个程序；其它术语见 [`docs/ai/术语表.md`](../ai/术语表.md)。
 
 ---
 
@@ -259,6 +259,77 @@ wemind brain set acme --restart          # 写入 brain.json 并重启 daemon
 # 或一次性覆盖（仅对本次启动的 daemon 生效）：$env:WEMIND_BRAIN = "acme"
 ```
 
+#### 4.2.1 先跑探针，再决定写哪些字段
+
+用 `wemind agent probe <bin> --args … --deep` 真起一个进程（`--image` 测带图 prompt，`--mcp '<JSON>'` 测 ACP 传入的 mcpServers，`--tool` 测工具调用是否触发权限请求，`--hard-kill` 测强杀后能否恢复），回答 6 个问题：
+
+1. `initialize` 报了哪些能力（`loadSession`、`resume`、`image`、`mcp`）？
+2. `session/new` 能否成功、返回哪些 `configOptions`？
+3. `session/prompt` 首帧多久、出现哪些 `session/update` 类型？
+4. 有没有 `session/request_permission` 之类的反向请求？
+5. 强杀后 `session/load` / `session/resume` 能否接回上下文？
+6. 非空 `mcpServers`、带图 prompt 能否被接受？
+
+| 探针结果                                     | 定义里怎么写                                                                                                                                                    |
+| -------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 全部符合默认假设                             | 只写启动字段                                                                                                                                                    |
+| 没有 `session/load`、有 `resume`             | `restore: "resume"`                                                                                                                                             |
+| 带图 prompt 被拒（`-32602`）或图片被静默丢掉 | `images: false`                                                                                                                                                 |
+| 正文不是逐段推送，或首帧很慢                 | `firstFrameMs`、`heartbeatMs`                                                                                                                                   |
+| ACP 传入的 stdio mcpServers 真的被加载       | `acpMcpServers: true`；managed 下要 WeMind 经 ACP 下发时再加 `mcpDelivery: "acp"`                                                                               |
+| 恢复会话后还在异步回放历史                   | `replayOnLoad: true`                                                                                                                                            |
+| 不支持 `session/set_config_option`           | `modelArg: "--model"`（模型改用启动参数）                                                                                                                       |
+| `session/new` 要求认证                       | 先试 `credentialFiles` 同步登录态；不行就用 adapter 的 `env.derive` 从 agent 自己的配置派生环境变量，并在 `hints.auth` 写清提示。不要在 daemon 里实现交互式认证 |
+| 适配器还依赖另一个运行时                     | `requiresBins`                                                                                                                                                  |
+
+`initialize` 声明的能力不可信（Cline 声明支持图片但会丢掉，Claude Code / Copilot 只声明 http/sse 的 MCP），结论以实际调用的结果为准。每条结论在接入文档里标明来源：探针观测、源码核实还是上游文档转述。
+
+探针参数（完整用法见 `wemind agent probe` 不带参数时打印的说明，源码 `cli/subcommands/cli-agent.ts`）：
+
+| 参数                          | 作用                                                                                                                         |
+| ----------------------------- | ---------------------------------------------------------------------------------------------------------------------------- |
+| `--args <JSON数组或空格分隔>` | 启动参数（让它进入 ACP 模式的那些）                                                                                          |
+| `--shell`                     | 经 shell 启动；Windows 的 `.cmd` / `.bat` 自动经 shell                                                                       |
+| `--home <目录>`               | 把 `HOME`（Windows 还有 `USERPROFILE`）指到这个目录；配合 `--home-env` 时改为设置那个变量                                    |
+| `--home-env <变量名>`         | 把这个环境变量指到 `--home`，没给 `--home` 时指到临时目录下的 `home/`，用来测 agent 的配置目录变量（如 `CLAUDE_CONFIG_DIR`） |
+| `--cwd <目录>`                | 会话工作目录，默认临时目录下的 `cwd/`。目前会被全局的 `--cwd` 开关先取走而不生效（审查报告 R11）                             |
+| `--timeout <毫秒>`            | 每个 ACP 请求（含 prompt）的超时，默认 180000                                                                                |
+| `--keep`                      | 结束后保留临时目录，方便看 agent 写了什么                                                                                    |
+| `--hard-kill`                 | 第一个进程直接强杀，不走正常关闭，再用第二个进程恢复会话                                                                     |
+| `--name <定义名>`             | `--draft` 输出的定义草稿用这个名字                                                                                           |
+| `--deep`                      | 发真实 prompt（会花钱，也会写进 agent 的会话历史）；`--image`、`--tool`、`--prompt`、`--second`、`--tool-prompt` 都要配它    |
+| `--prompt` / `--second`       | 第一轮的问题 / 恢复会话后第二轮的问题；默认先让它记住一个词，恢复后再问这个词，用来判断上下文是否接上                        |
+| `--image`                     | 再发一个带 1×1 PNG 的 prompt                                                                                                 |
+| `--tool` / `--tool-prompt`    | 让它用工具在工作目录里写 `drift-check.txt`；可以换成自己的指令                                                               |
+| `--model` / `--reasoning`     | 建会话后用 `session/set_config_option` 设置 `model` / `reasoning_effort`                                                     |
+| `--session-meta <JSON>`       | 作为 `_meta` 附在 `session/new`、`session/load`、`session/resume` 上                                                         |
+| `--mcp <JSON数组>`            | 用这组 mcpServers 建会话；不给时默认传一个探针自带的假 stdio MCP                                                             |
+| `--no-mcp-test`               | 不传任何 mcpServers                                                                                                          |
+| `--reject-permissions`        | 对权限请求回拒绝，而不是默认的自动放行                                                                                       |
+| `--draft` / `--json`          | 输出定义草稿 / 完整结果                                                                                                      |
+
+几点注意：
+
+- 探针每次在系统临时目录建 `wemind-agent-probe-*`，结束后删除，加 `--keep` 才保留。`--home` 指向临时目录下的路径时也会被删。
+- 不要把真实的 `~/.dsh`、`~/.claude` 等目录直接交给 `--home`，agent 可能在里面写会话和缓存。需要登录态时，把凭据文件复制到一个临时目录，再用 `--home` 指过去。
+- `--tool` 通过的标准是：`session/request_permission` 出现 0 次，并且 `drift-check.txt` 真的写出来了。只看 stopReason 分不出「被拒绝」和「没执行」。上游改成逐次审批时，这一项会先失败，而不是等到微信里第一条消息卡住。
+- `mcpServers.accepted` 只说明带 MCP 的 `session/new` 没报错，不说明 MCP 真的被加载了。默认的假 MCP 提供一个 `probe_ping` 工具，调用后返回 `probe-ok`。要确认，用 `--deep --json --prompt "调用 probe_ping 工具，把它返回的文字原样回复"`，回答里出现 `probe-ok` 才算加载了。
+
+#### 4.2.2 内置定义的产出物
+
+| 产出物               | 位置                                                                 |
+| -------------------- | -------------------------------------------------------------------- |
+| 定义                 | `agents/definitions/<name>.json`                                     |
+| 预设单测             | `brain-agents.test.ts`；涉及副本时加 `agents/managed/<name>.test.ts` |
+| 接入文档             | `docs/接入方案/接入-<Name>.md`（`check-agent-docs` 检查它存在）      |
+| 内置 agent 表        | 本文 §5 的自动表格（`npm run docs:tables`）                          |
+| 安装提示（适配器类） | `agents/adapters/builtin.ts` 的 `hints.install`                      |
+| 文档索引             | `docs/README.md`、`llms.txt`                                         |
+| 内置 agent 速查表    | `docs/ai/README.md` §5（手工维护，不在自动表格里）                   |
+| 影响代码或排障的差异 | `docs/ai/已知坑.md`「各 agent 的差异」                               |
+
+适配器类 agent 一律要求全局安装，不要把 `npx -y <包>` 写进定义：daemon 每次拉起进程都要问 registry，离线不可用，版本也会漂移。
+
 ### 4.3 字段说明（本机与内置共用）
 
 `AgentDefinition` 字段：
@@ -466,6 +537,16 @@ WeMind 侧的落点：找不到适配器二进制时，`agentProblem()` 会**直
    npx tsx -e "import { resolveAgent } from './packages/wechat-daemon/src/agents/brain-agents.ts'; console.log(resolveAgent())"
    ```
 
+4. 真机验收（新接入或改了定义后逐项过）：
+   - 发一条消息，日志依次出现 `spawn → initialized → session/new|load|resume → prompt ok`，微信收到回复；
+   - 停掉 daemon 再启动，追问上一轮的内容，上下文还在；
+   - 跑一个 30 秒以上的长任务，不会因首帧或空闲超时被误杀，进度不刷屏；
+   - 发图，按定义的 `images` 正确处理（支持就描述，不支持就明确说明）；
+   - 让它写一个文件，不会卡在权限请求上；
+   - `wemind brain switch <name>` 热切换成功，再切回原大脑能接回旧会话；
+   - `wemind task "…" --agent <name>` 能跑通，结束后进程留在池里复用，空闲 5 分钟后回收；
+   - 如果要支持 managed：两个账号都切到 managed 各发一条消息，各自的 `~/.wemind/<key>/brain-home/` 下都生成了副本；在一个账号里「加载 <MCP>」后，另一个账号的 `brain-mcps.json` 不变。
+
 ---
 
 ## 9. 适用范围与限制
@@ -473,7 +554,7 @@ WeMind 侧的落点：找不到适配器二进制时，`agentProblem()` 会**直
 - 本指南覆盖「**实现 ACP 的 agent CLI**」。这是接入成本最低的一档，但**不等于零适配**：先跑能力探针，再决定是否需要改 `acp-brain.ts` / `worker-acp.ts`。
 - **能力差异清单**（接入前逐条确认）：
   - **会话恢复**：有 `session/load`？只有 `session/resume`？都没有？当前客户端会按配置里的 `restore` 选 `load`/`resume`；DSH 走 `resume`，其余 agent 先 `load`，失败再试 `resume`/`new`。会话映射按 agent 分开存（`brain-sessions.json` 键 `<agent>:<userId>`，`worker-sessions.json` 键 `<agent>:task-<编号>@<userId>`），切换大脑互不覆盖，切回原大脑仍能恢复；
-  - **图片**：探针看 `initialize.promptCapabilities.image` 是否为 true？false 时带图 `session/prompt` 会报 `-32602`。**结论要写进定义里的 `images` 字段**——WeMind 运行时不读这个回包（见 §4 与 [AGENTS.md §4.2](../../AGENTS.md)），不写就等于默认支持；
+  - **图片**：探针看 `initialize.promptCapabilities.image` 是否为 true？false 时带图 `session/prompt` 会报 `-32602`。**结论要写进定义里的 `images` 字段**——WeMind 运行时不读这个回包（见 §4 与 [AGENTS.md「能力以 agent 定义为准」](../../AGENTS.md)），不写就等于默认支持；
   - **MCP**：走 agent 配置文件，还是 ACP `session/new` 的 `mcpServers`？支持 stdio/HTTP 哪些传输？
   - **反向请求**：是否会发 `session/request_permission` / `fs/*` / `terminal/*`？brain、worker、`brain check` 三处共用 `acp-reverse.ts` 的应答器（唯一实现）：权限请求默认 yolo 放行（`WEMIND_ACP_AUTO_ALLOW=0` 恢复逐次拒绝），未知 method 回 `-32601`，不会挂起；
   - **进度**：是否逐 token 发 `agent_message_chunk`？committed-only 时 15s 心跳会烧连发额度；

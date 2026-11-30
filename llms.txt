@@ -1,147 +1,70 @@
 # WeMind
 
-> WeMind turns a personal WeChat account into an I/O channel for AI agents. It ships two mutually exclusive forms: an MCP server (`@wemind/wechat-mcp`) that any MCP client can drive, and a daemon CLI (**`@wemind/cli`**, command `wemind`) that long-polls WeChat itself, calls a resident ACP agent as its "brain", and replies automatically. Same bot token = one consumer only.
+> 把个人微信接到本机 AI agent（Claude Code、Codex、Kiro、OpenCode、Gemini 等）。两种用法：MCP server `@wemind/wechat-mcp`（命令 `wemind-mcp`，由 MCP 客户端拉消息），以及常驻 daemon `@wemind/cli`（命令 `wemind`：一个常驻的对话 agent + 按需拉起的任务进程池，通过 ACP 驱动 agent 子进程）。TypeScript monorepo，Node ≥ 24.11，文档为中文。
 
-## Start here
+要点：
 
-- [docs/README.md](docs/README.md): documentation index, grouped by reader and topic.
-- [AGENTS.md](AGENTS.md): first-entry map for AI agents — invariants, commands, known traps.
-- [docs/ai/README.md](docs/ai/README.md): compressed context pack, data flows, verified-vs-assumed facts, task-to-source map.
-- [docs/ai/代码地图.md](docs/ai/代码地图.md): per-file responsibilities for ~35 key modules (split out of AGENTS.md §2).
-- [docs/ai/已知坑.md](docs/ai/已知坑.md): known pitfalls and doc/code mismatches (split out of AGENTS.md §6; search, do not read top-to-bottom).
-- [docs/ai/验收清单.md](docs/ai/验收清单.md): acceptance checklist by change type (split out of AGENTS.md §7).
-- [docs/ai/术语表.md](docs/ai/术语表.md): glossary and Chinese/English writing conventions.
-- [docs/ai/recipes/](docs/ai/recipes/): task recipes.
+- daemon 把 agent 定义里的 `bin + args` 作为子进程拉起，在 stdin/stdout 上用 ACP 通信；agent 必须是能启动的命令行程序并以 ACP 模式运行。Claude Code / Codex 本身没有实现 ACP，经适配器 `claude-agent-acp` / `codex-acp` 接入。
+- 包名不等于命令名：`npm i -g @wemind/cli` 后用 `wemind`；临时运行只能 `npx -y @wemind/cli`。`@wemind/wechat-ilink-core` 是私有源码包，构建时内联，不发布。
+- 同一个微信 bot token 同一时间只能有一个程序收消息：MCP 形态与 daemon 形态二选一。
+- 改代码前先读 AGENTS.md 的硬约束。
 
-## User guides
+## 入口
 
-- [docs/使用指南/新手教程.md](docs/使用指南/新手教程.md): step-by-step first-run tutorial.
-- [docs/使用指南/使用指南-远程任务（worker）.md](docs/使用指南/使用指南-远程任务（worker）.md): remote tasks — multi-task, per-task agent, resume.
-- [docs/使用指南/速查-数据目录与环境变量.md](docs/使用指南/速查-数据目录与环境变量.md): data-dir and env-var cheat sheet.
+- [AGENTS.md](AGENTS.md): 给 AI 协作者的入口——项目是什么、硬约束速查、改代码的流程
+- [docs/ai/README.md](docs/ai/README.md): 数据流、内置 agent、默认参数速查
+- [docs/ai/术语表.md](docs/ai/术语表.md): 术语含义、中英对照、写作口径；§0 是带代码位置的速查表
+- [docs/ai/代码地图.md](docs/ai/代码地图.md): 按任务找代码、支撑模块职责
+- [docs/ai/硬约束.md](docs/ai/硬约束.md): 17 条硬约束与 4 条流程规则的完整说明、边界和测试
+- [docs/ai/已知坑.md](docs/ai/已知坑.md): 按主题检索的坑与各 agent 差异
+- [docs/ai/写作约定.md](docs/ai/写作约定.md): 文档、注释、用户文案的用词与写法
+- [docs/README.md](docs/README.md): 全部文档的索引
+- [README.md](README.md): 项目介绍、快速上手、自动生成的命令一览
 
-## Architecture
+## 使用
 
-- [docs/repowiki/README.md](docs/repowiki/README.md): wiki index with reading paths.
-- [docs/repowiki/01-项目概览.md](docs/repowiki/01-项目概览.md): project overview, fork history, packages.
-- [docs/repowiki/02-系统架构.md](docs/repowiki/02-系统架构.md): three packages, two forms, process model.
-- [docs/repowiki/03-iLink-协议内核.md](docs/repowiki/03-iLink-协议内核.md): iLink protocol core — HTTP client, types, error codes, storage, media crypto.
-- [docs/repowiki/04-MCP-Server.md](docs/repowiki/04-MCP-Server.md): the MCP form — 6 tools, input/return shapes, packaging.
-- [docs/repowiki/05-daemon.md](docs/repowiki/05-daemon.md): poller/worker, turn orchestration, send limits.
-- [docs/repowiki/06-ACP-大脑与副本.md](docs/repowiki/06-ACP-大脑与副本.md): ACP client, agent slots, runtime hot-switch, session management, MCP managed, memory inheritance.
-- [docs/repowiki/07-远程任务-Worker.md](docs/repowiki/07-远程任务-Worker.md): remote task worker — multi-task, worker process pool, task numbering, restart-resume.
-- [docs/repowiki/08-数据存储与多账号.md](docs/repowiki/08-数据存储与多账号.md): data dirs, accounts.
-- [docs/repowiki/09-配置项与环境变量.md](docs/repowiki/09-配置项与环境变量.md): env vars.
-- [docs/repowiki/10-部署与运维.md](docs/repowiki/10-部署与运维.md): deployment, watchdog, pm2.
-- [docs/repowiki/11-开发指南.md](docs/repowiki/11-开发指南.md): build, test, conventions.
+- [docs/使用指南/新手教程.md](docs/使用指南/新手教程.md): 从扫码登录到微信聊天
+- [docs/使用指南/使用指南-远程任务（worker）.md](docs/使用指南/使用指南-远程任务（worker）.md): 远程任务：多任务、指定 agent、续跑
+- [docs/使用指南/速查-数据目录与环境变量.md](docs/使用指南/速查-数据目录与环境变量.md): 数据目录与环境变量（自动生成的表）
+- [packages/wechat-daemon/README.md](packages/wechat-daemon/README.md): `@wemind/cli` 用法
+- [packages/wechat-mcp/README.md](packages/wechat-mcp/README.md): `@wemind/wechat-mcp` 用法
 
-## Deployment and release
+## 接入 agent
 
-- [docs/部署与运维/daemon-常驻原理.md](docs/部署与运维/daemon-常驻原理.md): three-layer process tree, watchdog, singleton guard, self-healing.
-- [docs/部署与运维/开机自启.md](docs/部署与运维/开机自启.md): current autostart guide — `wemind autostart`, native triggers + builtin watchdog, PM2 preferred when installed.
-- [docs/部署与运维/跨平台常驻-pm2.md](docs/部署与运维/跨平台常驻-pm2.md): cross-platform persistence with pm2.
-- [docs/发布与变更记录/如何发布新版本.md](docs/发布与变更记录/如何发布新版本.md): release runbook for both packages — versions, CI, verification, rollback, invariants, first-release record.
-- [docs/发布与变更记录/CHANGELOG.md](docs/发布与变更记录/CHANGELOG.md): changelog.
+- [docs/接入方案/接入其它-ACP-Agent.md](docs/接入方案/接入其它-ACP-Agent.md): 通用接入流程、agent 定义字段、探针决策、内置 agent 总表
+- 各 agent 的接入与实测记录: [Kiro](docs/接入方案/接入-Kiro.md) · [OpenCode](docs/接入方案/接入-OpenCode.md) · [DeepSeek](docs/接入方案/接入-DeepSeek.md) · [Qoder](docs/接入方案/接入-Qoder.md) · [Cline](docs/接入方案/接入-Cline.md) · [Gemini](docs/接入方案/接入-Gemini.md) · [ClaudeCode](docs/接入方案/接入-ClaudeCode.md) · [Codex](docs/接入方案/接入-Codex.md) · [Copilot](docs/接入方案/接入-Copilot.md) · [pi](docs/接入方案/接入-pi.md)
 
-## Mechanisms
+## 架构与开发
 
-- [docs/机制与协议说明/本地双入口-命令派发与查看回复.md](docs/机制与协议说明/本地双入口-命令派发与查看回复.md): **current** file-bridge protocol between CLI and daemon (`task-inbox/` / `task-out/` + control bridge), with the 2026-06/2026-10 evolution timeline.
+- [docs/repowiki/README.md](docs/repowiki/README.md): 技术 wiki 首页
+- [docs/repowiki/02-系统架构.md](docs/repowiki/02-系统架构.md): 三个包、两种形态、进程模型
+- [docs/repowiki/05-daemon.md](docs/repowiki/05-daemon.md): 收消息、回合编排、连发额度
+- [docs/repowiki/06-ACP-大脑与副本.md](docs/repowiki/06-ACP-大脑与副本.md): ACP 客户端、热切换、会话、direct/managed 与 MCP
+- [docs/repowiki/07-远程任务-Worker.md](docs/repowiki/07-远程任务-Worker.md): 任务表、进程池、续跑
+- [docs/repowiki/10-部署与运维.md](docs/repowiki/10-部署与运维.md): 常驻、自愈、运维与排障速查
+- [docs/repowiki/11-开发指南.md](docs/repowiki/11-开发指南.md): 构建拓扑、测试、CI 与守卫、端到端验收
+- [docs/设计文档/文档守卫设计.md](docs/设计文档/文档守卫设计.md): 文档守卫做什么、不做什么
 
-## Design
+## 现行设计
 
-- [docs/设计文档/WeMind-官网设计方案.md](docs/设计文档/WeMind-官网设计方案.md): proposal for the public website (landing page + docs) — VitePress 2.0 alpha, custom Vue homepage, five-scene scroll story, scripted chat demo, public-docs scope, deployment and CI; not implemented yet.
-- [docs/设计文档/文档守卫设计.md](docs/设计文档/文档守卫设计.md): current design of the four repo guards (`doc-impact`, `check-agent-docs`, `gen-docs-tables`, `check-user-copy` — the last one scans user-facing string literals in `packages/wechat-daemon/src` for literal-translation jargon and internal terms) — architecture, 13 path rules plus `STALE_FACTS` content-level checks that reject retired conclusions with file:line, entry points, limits, maintenance guide.
-- [docs/设计文档/源码目录分层设计.md](docs/设计文档/源码目录分层设计.md): implemented design layering `packages/wechat-daemon/src/` into 8 subsystem directories with 7 subdirectories, splitting data/stateless modules, and the per-directory doc-sync workflow.
-- [docs/设计文档/WeMind-接入本机-Agent-工作模式设计与实现.md](docs/设计文档/WeMind-接入本机-Agent-工作模式设计与实现.md): current design and implementation notes for terminal-equivalent local-agent mode — direct (default) / managed homes, WeChat-only overlays, workspace, MCP policy, yolo, session sharing, migration and acceptance (admin MCP recorded as cancelled).
-- [docs/设计文档/远程任务（Worker）human-in-the-loop 设计与实现.md](<docs/设计文档/远程任务（Worker）human-in-the-loop 设计与实现.md>): current design and implementation of remote tasks (human-in-the-loop) — controlled ACP worker processes, multi-task table + process pool, message routing and task state machine, session resume, config/permission/MCP policy, progress feedback, dual WeChat/CLI entry, restart discipline, invariants.
-- [docs/设计文档/Agent-接入配置化与插件化设计与实现.md](docs/设计文档/Agent-接入配置化与插件化设计与实现.md): design for onboarding new ACP agents without a WeMind release — agent definitions as data in `~/.wemind/.agents/`, source precedence and same-name override, `adapter` hook boundary (file formats + pre-spawn only), capability probe and self-onboarding via `agent spec` / `probe --draft` / `agent check`, schema/API versioning, package install via `agent add/remove`. P0 (definition schema) + P1 (builtin JSON migration, local loading) + P2 (`agent spec/probe`, real handshake check, one-shot brain hint) + P3 (CJS/ESM adapter plugins) + P4 (`agent add/remove`, package distribution) are implemented. Real-agent P2/P4 E2E is complete: `agent spec` / `probe --draft` / `agent check` (including `--deep`) and a real WeChat round trip via `pi` passed on 2026-11-16.
-- [docs/设计文档/远程任务（Worker）接收、发送非文本消息设计与实现.md](<docs/设计文档/远程任务（Worker）接收、发送非文本消息设计与实现.md>): current design and implementation of BOTH media directions for remote tasks — inbound (recipient mode plus pending-delivery queue, shared inbound-media and prompt-media layers, routing table and sliding TTL, entry/exit receipts) and outbound (worker results sending images/files/videos via Markdown image syntax and `[附件](file://…)` links, shared `sendReplyMedia()` pipeline, send budget and deferral, sensitive-file and SSRF gates, one-shot discoverability hint), boundaries and acceptance checklist.
+- [docs/设计文档/WeMind-接入本机-Agent-工作模式设计与实现.md](docs/设计文档/WeMind-接入本机-Agent-工作模式设计与实现.md): direct / managed、overlay、工作区、MCP 策略
+- [docs/设计文档/远程任务（Worker）human-in-the-loop 设计与实现.md](<docs/设计文档/远程任务（Worker）human-in-the-loop 设计与实现.md>): 远程任务的路由、状态机、进程池、会话恢复
+- [docs/设计文档/远程任务（Worker）接收、发送非文本消息设计与实现.md](<docs/设计文档/远程任务（Worker）接收、发送非文本消息设计与实现.md>): 收件人模式与出站媒体
+- [docs/设计文档/Agent-接入配置化与插件化设计与实现.md](docs/设计文档/Agent-接入配置化与插件化设计与实现.md): agent 定义、adapter 边界、自助接入
+- [docs/机制与协议说明/本地双入口-命令派发与查看回复.md](docs/机制与协议说明/本地双入口-命令派发与查看回复.md): CLI 与 daemon 之间的文件桥
 
-## Historical (archived, not current behavior)
+## 质量与计划
 
-- [docs/设计文档/](docs/设计文档/): historical docs — [受控 ACP 工作机（Worker）设计文档](<docs/设计文档/受控 ACP 工作机（Worker）设计文档.md>) (the renamed Plan C master design) and [wemind CLI 化设计](docs/设计文档/wemind-CLI化设计.md); the current doc-guard / remote-task / local-agent-mode / agent-definition designs are listed above.
-- [docs/审查与质量记录/](docs/审查与质量记录/): 2026-11-02 audit snapshot, 2026-11-04 archive list, 2026-11-05 source-layout refactor design (not implemented), the 2026-11-05 audit lessons, and the 2026-11-18 on-device test record for worker media (inbound recipient mode + outbound attachments; 19 cases, 6 defects found and fixed).
-- [docs/待办与后续计划/](docs/待办与后续计划/): deferred work — task numbering and record size (describes current behavior), quote-message text cache (`ref_msg` often carries only `svr_id`), a WeMind-owned "admin MCP" (idea only, not implemented), and URL-sourced outbound media (files/videos via http(s) links, deferred to the next iteration), plus help/copy conventions (a 24-command help is one text wall; needs a default/full/topic split and project-wide rules for required vs optional parameters and placeholders — discussion first).
-- [docs/待办与后续计划/待办-帮助文案与指令书写规范.md](docs/待办与后续计划/待办-帮助文案与指令书写规范.md): deferred redesign of `帮助` / `wemind help` (default 6 high-frequency commands, `帮助 任务|会话|大脑|其它`, `帮助 全部` as a markdown table) plus a not-yet-agreed spec for how commands and user-facing prompts are written (required vs optional parameter wrapping, placeholder vs real example, slash-equivalent display, terminology, punctuation, line width) — B1–B13 are open questions, nothing implemented.
-- [docs/待办与后续计划/待办-自带管理-MCP.md](docs/待办与后续计划/待办-自带管理-MCP.md): the deferred WeMind-owned "admin MCP" idea — exposing config/session/task/workspace management as MCP tools to agents; recorded 2026-11-14 as not implemented (cancellation noted in the local-agent-mode design).
+- [docs/审查与质量记录/审查-2026-11-29-代码审查.md](docs/审查与质量记录/审查-2026-11-29-代码审查.md): 现行问题清单、依据与修复顺序
+- [docs/待办与后续计划/待办-同类方案功能跟进.md](docs/待办与后续计划/待办-同类方案功能跟进.md): 同类方案里值得跟进的功能
+- [docs/待办与后续计划/](docs/待办与后续计划/): 其它暂缓项（任务编号、引用缓存、管理 MCP、URL 媒体直发、帮助文案规范）
 
-## Agent integration
+## Optional
 
-- [docs/接入方案/接入其它-ACP-Agent.md](docs/接入方案/接入其它-ACP-Agent.md): generic ACP brain guide.
-- [docs/接入方案/接入-Kiro.md](docs/接入方案/接入-Kiro.md): Kiro CLI native ACP — v2 engine (`acp --trust-all-tools`, 2.37.1 verified) and v3 engine (`--agent-engine v3`, managed `permissions.yaml` allow-all, probe-level handshake 2026-11-03); v3 WeChat E2E still pending.
-- [docs/接入方案/接入-OpenCode.md](docs/接入方案/接入-OpenCode.md): OpenCode integration, with M1 measurements.
-- [docs/接入方案/接入-DeepSeek.md](docs/接入方案/接入-DeepSeek.md): DeepSeek/DSH evaluation, 0.2.1-rc.2 measurements, plan.
-- [docs/接入方案/接入-Qoder.md](docs/接入方案/接入-Qoder.md): Qoder CLI integration — preset, direct uses `~/.qoder` as-is (read-only), managed `settingsBase` + `.auth` credential sync, M0–M3 measurements (images, dynamic MCP, worker interrupt/resume, memory inheritance).
-- [docs/接入方案/接入-Cline.md](docs/接入方案/接入-Cline.md): Cline CLI integration — native `cline --acp`, direct uses `~/.cline` as-is (read-only), managed `CLINE_DIR`/`CLINE_MCP_SETTINGS_PATH` + providers.json sync, custom-provider auth (`CLINE_PROVIDER`+`CLINE_API_KEY`), 3.0.74 measurements.
-- [docs/接入方案/接入-ClaudeCode.md](docs/接入方案/接入-ClaudeCode.md): Claude Code via `@agentclientprotocol/claude-agent-acp` (global install, Node ≥22) — direct uses `~/.claude` and `~/.claude.json` as-is (read-only), managed `CLAUDE_CONFIG_DIR` with ACP MCP delivery, `bypassPermissions`, probe results plus a WeChat single-turn E2E (2026-10-31); restart-continuity/MCP/task re-checks pending.
-- [docs/接入方案/接入-Codex.md](docs/接入方案/接入-Codex.md): OpenAI Codex via the official `@agentclientprotocol/codex-acp` adapter (2.6.0) — probe results plus E2E on both worker and brain channels (2026-11-01, adapter re-probe 2026-11-12); Codex reads `~/.codex/config.toml` natively, managed can additionally deliver MCP over ACP, and cwd is the role workspace (no config-dir redirection).
-- [docs/接入方案/接入-Gemini.md](docs/接入方案/接入-Gemini.md): Gemini CLI native ACP (`--acp --approval-mode yolo --skip-trust`, 0.66.0) — `.gemini` home / managed, settings-based MCP, `replayOnLoad`, `--model` startup arg; probe + E2E (single turn, restart `session/load`, hot switch, worker) on 2026-11-01.
-- [docs/接入方案/接入-Copilot.md](docs/接入方案/接入-Copilot.md): GitHub Copilot CLI native ACP (1.0.108, Windows, 2026-11-15) — isolated `COPILOT_HOME` only in `managed`, MCP via `~/.copilot/mcp-config.json` (`mcpDelivery: "config"`; `session/new.mcpServers` does not load), session recovery, image and WeChat E2E passed.
-- [docs/接入方案/接入-pi.md](docs/接入方案/接入-pi.md): pi coding agent via the community `pi-acp` adapter (plus the `pi` runtime) — pi home / managed, `mcp.json` MCP, `quietStartup`; probe + E2E (brain, hot switch, WeChat task) on 2026-11-01.
-- [docs/ai/recipes/add-acp-agent.md](docs/ai/recipes/add-acp-agent.md): add a preset + capability adaptations.
-- [docs/ai/recipes/add-mcp.md](docs/ai/recipes/add-mcp.md): MCP catalog/activation/transport.
-- [docs/ai/recipes/debug-daemon.md](docs/ai/recipes/debug-daemon.md): triage daemon/brain failures.
-- [docs/ai/recipes/run-e2e.md](docs/ai/recipes/run-e2e.md): end-to-end acceptance.
-
-## Install
-
-- `npm i -g @wemind/cli` → command `wemind` (package name ≠ command name).
-- `npx -y @wemind/wechat-mcp` → MCP server (binary `wemind-mcp`); the usual MCP setup, the client launches it on demand. Alternatively `npm i -g @wemind/wechat-mcp` and use the global `wemind-mcp` binary.
-- `npx -y @wemind/cli <cmd>` runs the CLI once without installing (without a version pin it resolves `latest`); plain `npx wemind` does NOT (name mismatch).
-- Release process: [docs/发布与变更记录/如何发布新版本.md](docs/发布与变更记录/如何发布新版本.md) (the runbook, including first-release history and invariants).
-
-## Code map
-
-- `packages/wechat-ilink-core/`: iLink HTTP client, types, errors, session guard, account/state, image crypto. Private JIT source package (entry points to `src/index.ts`, no build step or `dist/`), bundled into the published packages at publish time.
-- `packages/wechat-mcp/`: MCP server with 6 tools. Published as `@wemind/wechat-mcp` (bin `wemind-mcp`).
-- `packages/wechat-daemon/`: daemon, ACP brain, worker, CLI. Published as `@wemind/cli` (bin `wemind`).
-- `packages/wechat-daemon/src/agents/definitions/*.json`: the 10 built-in agent definitions (pure data); `agents/agent-registry.ts` validates and loads them.
-- `packages/wechat-daemon/src/agents/brain-agents.ts`: `resolveAgent()`, `agentProblem()`.
-- `packages/wechat-daemon/src/acp/acp-brain.ts`: resident ACP client (brain).
-- `packages/wechat-daemon/src/tasks/worker-acp.ts`: resident ACP client (worker).
-- `packages/wechat-daemon/src/agents/managed/mcp-brain.ts`: brain direct/managed config + MCP activation.
-- `packages/wechat-daemon/src/index.ts`: message routing, turn orchestration, progress budget.
-
-## Commands
-
-- `npm run build`, `npm run typecheck`, `npm test`, `npm run lint`, `npm run verify` (CI-equivalent self-check).
-- `npm run check:version` (package name + version consistency). `npm run verify` is the CI-equivalent gate (lint, format check, typecheck, build, version check, both `npm pack --dry-run` guards, tests, docs link check); `npm run verify:publish` is the publish-only subset.
-- `wemind list` / `wemind brain <key>` / `wemind brain check <key>` / `wemind log [key] [--lines N] [--errors] [--file N]` (installed CLI; `wemind log` prints the tail of the account's full `daemon.log`, not errors only; `--errors` filters `[ERROR]`/`[WARN]` level lines plus 2 lines of context each, legacy lines fall back to keywords; `--help` prints usage)
-- `wemind config show|home-mode|reload|agent|wechat|reply-style` (mode, real Agent config, WeChat-only overlay, WeChat reply style; `agent` writes the real config with a backup)
-- `wemind mcp list|enable|disable|add|remove` (brain MCP activation set in `managed`; in `direct` the chat `加载/卸载` messages are passed through to the Agent)
-- `wemind workspace show|set|reset [--role brain|worker]` (default workspace; changes apply to new sessions)
-- `wemind env capture|show|clear [--dry-run]` (non-secret environment snapshot: PATH/proxy/locale)
-- `node packages/wechat-daemon/dist/cli.js list` (same thing from source)
-- `pwsh -NoProfile -File scripts/doctor.ps1`
-- `node scripts/check-docs.mjs`
-- `wemind agent spec` / `wemind agent probe <bin> ... [--draft] [--deep]` (the old `node scripts/acp-probe.mjs` remains as a compatibility wrapper; env: `ACP_BIN`, `ACP_ARGS`, `ACP_SHELL`, `ACP_HOME_ENV`, `ACP_HOME`, `ACP_MODEL`)
-
-## Hard facts (2026-11-15)
-
-- Published: `@wemind/wechat-mcp` and `@wemind/cli`. Never publish `@wemind/wechat-ilink-core` (private, inlined).
-- Package name ≠ command name: `@wemind/cli` installs the `wemind` binary. `npx` must use the package name.
-- Two output channels (`core/logging.ts`): `createLogger(scope).info/warn/error/debug` writes `[wemind/<scope>][LEVEL] ...` to stderr (DEBUG reserved, enabled by `WEMIND_LOG_LEVEL=debug`); `print()` writes plain CLI user output to stdout with no prefix. Levels are embedded in the text, not split across stdout/stderr, because the watchdog merges both into one `daemon.log` and MCP stdout carries JSON-RPC. `wemind log --errors` matches `[ERROR]`/`[WARN]` markers (legacy lines fall back to keywords).
-- Error stacks: `core/stack-map.ts` reads the colocated `.js.map` in `describeError()` and matches stack frames to the bundle by **full path**, so npm-global / `npx` installs under `node_modules` map too. Callback-based components (`SendPipeline`, task/control inbox runners, `AcpHost`) take the level as the first log argument. `scripts/run-daemon.ps1 -Mode shell` writes `[INFO]`/`[WARN]`/`[ERROR]` wrapper lines as well.
-- Process identity uses three marker sets (`proc-identity.ts`): `wemind` + `cli.js` (npm install and absolute repo path), `wechat-daemon` + `dist` + `cli.js` (running from the repo root with a relative path), and `run-daemon.ps1` (source-checkout wrapper). `wechat-daemon` alone is never sufficient — the published package directory is `@wemind/cli`.
-
-- Default brain selection is `auto`: `opencode → cline → qoder → gemini → deepseek → kiro`; persisted in `<data>/brain.json`. Adapter presets (`claude-code`, `codex`, `pi`) and native ACP `copilot` are never auto-probed — select them explicitly because installation does not guarantee authentication.
-- `session/load` is not universal. DSH 0.2.1-rc.2 returns `-32601`; it has `session/resume` instead.
-- Session maps are namespaced per brain: `brain-sessions.json` keyed `<agent>:<userId>`, `worker-sessions.json` keyed `<agent>:task-<编号>@<userId>` (one session per task, so a restarted task keeps its own context); legacy bare keys migrate to the current brain on first read (`session-map.ts`).
-- DSH 0.2.1-rc.2 advertises `promptCapabilities.image:false`; image prompts fail with `-32602`.
-- Qoder CLI 1.1.78 has load/resume/images/MCP and needs `.auth/user` + `.auth/machine_id` synced into the account copy; its MCP lives in `settings.json.mcpServers`.
-- Cline CLI 3.0.74 has native ACP (`cline --acp`), `loadSession` (context survives a hard kill via `session/load`), but **no image input** (it advertises `image:true` yet ACP `prompt` keeps only text blocks, so the preset is `images:false`). Its ACP auth only restores `cline`/`cline-pass`/`openai-codex`; custom providers require `CLINE_PROVIDER`+`CLINE_API_KEY`. It ignores ACP `session/new.mcpServers` — MCP goes through `CLINE_MCP_SETTINGS_PATH` (`{mcpServers}`), and `session/close` is not implemented.
-- Claude Code needs the official adapter `@agentclientprotocol/claude-agent-acp` (global install, Node ≥22; Windows `claude-agent-acp.cmd`). The `managed` mode uses `CLAUDE_CONFIG_DIR` (which also isolates `~/.claude.json`), MCP goes via ACP `mcpServers`, and approvals are bypassed with `session/set_mode bypassPermissions`. Probe-verified plus a WeChat single-turn E2E; restart-continuity/MCP/task re-checks pending.
-- Codex needs the official adapter `@agentclientprotocol/codex-acp` (global install; Windows `codex-acp.cmd`; current baseline 2.6.0). It has no config-dir redirection — config always lives in `~/.codex`, and cwd is the role workspace (`<account>/workspace/{brain,worker}` or task `--cwd`), not a config-copy root; `load`, images, `set_mode`, `set_config_option(model)` and client-provided stdio MCP all work (the latter verified on 2.5.0 and 2.6.0; `mcpCapabilities.acp=false` only means MCP-over-ACP), so the preset sets `acpMcpServers: true` and uses ACP delivery only when WeMind manages MCP. Native `~/.codex/config.toml` MCP entries are loaded by Codex itself and win on name conflicts; `direct` does not resend them. Probe-verified plus E2E on both worker and brain channels (2026-11-01); image / cold-restart re-checks pending.
-- Gemini is a native ACP preset (`gemini --acp --approval-mode yolo --skip-trust`, 0.66.0). The `managed` mode uses `GEMINI_CLI_HOME` with config under `<root>/.gemini`; MCP lives in that `settings.json` (`settingsBase` strips only `mcpServers`), and credentials sync `.env` plus Google OAuth files. `session/set_config_option` is unsupported (`modelArg: "--model"`); `session/load` returns before it finishes replaying history, so `replayOnLoad` waits for frame quiet. Probe + E2E (single turn, restart `session/load` without history leak, hot switch, worker) passed 2026-11-01.
-- GitHub Copilot CLI 1.0.108 is a native ACP preset (`copilot --acp --no-auto-update --allow-all-tools`), probe-tested on Windows and WeChat E2E-verified 2026-11-15. `COPILOT_HOME` isolates config only in `managed` (syncing `config.json`, skills, and `copilot-instructions.md`); MCP is read from `~/.copilot/mcp-config.json` and delivered by writing the `managed` copy (`acpMcpServers: false` + `mcpDelivery: "config"`). `session/new.mcpServers` does not load stdio entries (plain and `type: "stdio"` forms both `toolCalls: 0`), so `initialize` declaring only http/sse is not evidence of ACP stdio MCP support. Strong-kill `session/load` recovery, tool calls without permission prompts, and 1×1 PNG image input passed.
-- pi needs both `npm i -g pi-acp` and `npm i -g @earendil-works/pi-coding-agent` (the preset's `requiresBins: ["pi"]` reports a missing runtime early). The `managed` mode uses `PI_CODING_AGENT_DIR`; MCP is pi's own `<root>/mcp.json` (kiro shape, `acpMcpServers: false`); no approval switch needed. Probe + E2E (brain single turn, hot switch both ways, WeChat `任务 pi：…`) passed 2026-11-01. `pi-acp` still reads `~/.pi/pi-acp/session-map.json`, `~/.pi/agent/prompts`, `~/.agents/skills` from the user's home.
-- Qoder's user memory lives in `~/.qoder/memory/`; `direct` shares it directly, and `managed` junctions it in (brain writes land in the user's dir). `skills/agents/commands/AGENTS.md` do not exist in 1.1.78. Qoder Desktop may register MCPs in `~/.qoder/mcp-router.json` instead of `settings.json`, so those are intentionally invisible to `列出 MCP`.
-- The repo has no `Brain` interface; `acp-brain.ts` exports `askBrain`/`newSession`/`restart`.
-- iLink consecutive send limit is ~10; progress messages consume it.
-- Windows `.cmd`/`.bat` agents must be launched through a shell; `binWin` must match the actual filename (e.g. `dsh.cmd`).
-- kiro's ACP engine (v2/v3) is auto-detected: for v3 WeMind drops the v2-only `--trust-all-tools`/`-a`/`--trust-tools` flags, adds `--agent-engine v3`, and writes allow-all rules to the managed `settings/permissions.yaml`; `_meta.kiro.policyPreset` was probed and does not work.
-- DSH `isolateSessions` (managed only) writes a `--patch` file pointing the session root to `agent-sessions/deepseek/<role>`, keeping its session store away from kiro/pi flat files (avoids `unsupported flat-file layout`).
-- `wemind brain` uses `acpModelHint()` to warn when `- id: acp`'s model is no longer in the provider catalog (hint only; the user profile is never modified).
-
-## License
-
-MIT. Forked from `Howardzhangdqs/mcp-wechat-server` (MIT).
+- [docs/发布与变更记录/如何发布新版本.md](docs/发布与变更记录/如何发布新版本.md): 发版手册
+- [docs/发布与变更记录/CHANGELOG.md](docs/发布与变更记录/CHANGELOG.md): 变更记录
+- [docs/部署与运维/daemon-常驻原理.md](docs/部署与运维/daemon-常驻原理.md): 三层进程、后台守护、单实例、自愈
+- [docs/部署与运维/开机自启.md](docs/部署与运维/开机自启.md): 开机自启
+- [docs/部署与运维/跨平台常驻-pm2.md](docs/部署与运维/跨平台常驻-pm2.md): Windows / Linux / macOS 统一常驻
+- [docs/设计文档/WeMind-官网设计方案.md](docs/设计文档/WeMind-官网设计方案.md): 官网设计
+- 历史文档（不作为现行说明）: [受控 ACP 工作机设计](<docs/设计文档/受控 ACP 工作机（Worker）设计文档.md>) · [CLI 化设计](docs/设计文档/wemind-CLI化设计.md) · [源码目录分层设计](docs/设计文档/源码目录分层设计.md) · [早期审查记录](docs/审查与质量记录/)

@@ -531,7 +531,7 @@ async function runTask(
   // 收尾：连接还给进程池（活着才有复用价值；被 stop 时可能已经死了，release 会就地清掉空壳）。
   // 当前会话记录只在「任务真的结束」（已被 stop、不在表里）时清掉：回到「已中断」的任务要留着它，用户重述进展后还能再试。
   if (task.conn === conn) {
-    // 收尾无论如何都要把连接还给池：dropSession 写盘失败也不能让 entries 永远 busy、池耗尽（AGENTS.md §4.13）。
+    // 收尾无论如何都要把连接还给池：dropSession 写盘失败也不能让 entries 永远 busy、池耗尽。
     try {
       if (tasks.get(task.id) !== task) conn.dropSession(task.key);
     } finally {

@@ -224,7 +224,7 @@ function cmdBrainUnset(key: string): string {
     : `${key} 未设置 brain.json（无需清除）。`;
 }
 
-/** `wemind brain check`：真起一个进程跑 ACP 握手，验证大脑「不仅找得到、而且能说 ACP」。 */
+/** `wemind brain check`：真起一个进程跑 ACP 握手，验证大脑「不仅找得到、而且能跑通 ACP 握手」。 */
 async function cmdBrainCheck(key: string): Promise<string> {
   const dir = accountDir(key);
   const ag = resolveAgent(loadBrainConfig(dir), dir);

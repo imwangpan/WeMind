@@ -78,7 +78,7 @@ export function acpArgsWarning(
   if (!markers.length) return null;
   // 宽匹配：任何含 `acp` 的 token 都算（`--experimental-acp` 是 gemini 旧版仍在用的等价开关，不能被判成漏参数）
   if (args.some((a) => /acp/i.test(a))) return null;
-  return `args 里没有 ${name} 的 ACP 模式参数（预设是 ${markers.map((m) => `\`${m}\``).join(" / ")}）——进程可能起得来但不会说 ACP，首条消息会握手超时。请把它一起写回去，或改用 --extra-args 只追加。`;
+  return `args 里没有 ${name} 的 ACP 模式参数（预设是 ${markers.map((m) => `\`${m}\``).join(" / ")}）——进程可能起得来但不会进入 ACP 模式，首条消息会握手超时。请把它一起写回去，或改用 --extra-args 只追加。`;
 }
 
 /** 运行时诊断：握手失败 / 进程在握手前退出时追加的提示；args 看起来正常、或 bin 是自定义入口时返回空串。 */

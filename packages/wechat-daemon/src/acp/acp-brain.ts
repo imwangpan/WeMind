@@ -346,7 +346,7 @@ async function ensureSession(ag: ResolvedAgent, userId: string): Promise<string>
         /* 已在 applyModel 内记日志 */
       }
       await applyAcpSessionMode(host, ag, saved, availableAcpModes(restored), REQ_TIMEOUT);
-      // 先完成所有可能抛错的持久化，再改内存指针：写盘失败不能留下「当前会话已变」的假象（AGENTS.md §4.12）。
+      // 先完成所有可能抛错的持久化，再改内存指针：写盘失败不能留下「当前会话已变」的假象。
       if (!savedCwd) setSessionCwd(ag.name, saved, cwd);
       userSessions.set(userId, saved);
       markUsed(ag.name, userId, saved); // 会话登记表：把它顶到「最近使用」（列表按此排序）

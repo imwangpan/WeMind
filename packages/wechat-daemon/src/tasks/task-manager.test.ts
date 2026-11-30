@@ -986,7 +986,7 @@ describe("本地命令的答复（daemon 说了才算）", () => {
   });
 });
 
-describe("结束任务时的收尾容错（AGENTS.md §4.13）", () => {
+describe("结束任务时的收尾容错", () => {
   it("等回复的任务：dropSession 抛错也把连接还给池（release），不留 busy 条目", async () => {
     const r1 = deferred();
     acquire.mockImplementationOnce(async () => {
