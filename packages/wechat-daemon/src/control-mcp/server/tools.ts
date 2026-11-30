@@ -12,10 +12,10 @@ import {
   renderTaskList,
   stopTask,
   type Task,
-} from "../tasks/task-manager.js";
-import { statusLabel } from "../tasks/task-table.js";
-import type { LeveledLog } from "../shared/io/leveled-log.js";
-import { CONTROL_MCP_GUIDE } from "./instructions.js";
+} from "../../tasks/task-manager.js";
+import { statusLabel } from "../../tasks/task-table.js";
+import type { LeveledLog } from "../../shared/io/leveled-log.js";
+import { CONTROL_MCP_GUIDE } from "../shared/instructions.js";
 
 export type ControlToolDeps = {
   owner: string;

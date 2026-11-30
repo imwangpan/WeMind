@@ -1,26 +1,8 @@
 import fs from "node:fs";
 import path from "node:path";
 
-import { writeJsonAtomic } from "../shared/io/atomic-json.js";
-
-/**
- * 控制 MCP 的运行时描述：daemon 监听成功后写到账号目录，stdio bridge / 其它本地客户端据此找到地址与令牌。
- *
- * 这是**本机**凭据文件，不是微信账号凭据；仍然按 0600 落盘，避免同机其它用户顺手读到。
- */
-export type ControlRuntime = {
-  protocol: 1;
-  pid: number;
-  url: string;
-  token: string;
-  /** 是否校验 Bearer；`WEMIND_CONTROL_AUTH=0` 时为 false。旧文件缺省按 true。 */
-  auth: boolean;
-  version: string;
-  startedAt: number;
-};
-
-export const CONTROL_RUNTIME_FILE = "control-mcp.json";
-const CONTROL_PROTOCOL = 1 as const;
+import { writeJsonAtomic } from "../../shared/io/atomic-json.js";
+import { CONTROL_PROTOCOL, CONTROL_RUNTIME_FILE, type ControlRuntime } from "../shared/protocol.js";
 
 export function controlRuntimePath(dataDir: string): string {
   return path.join(dataDir, CONTROL_RUNTIME_FILE);

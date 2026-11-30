@@ -63,7 +63,7 @@ import { readWechatSettings, replyStyleHint } from "./agents/config/wechat-setti
 import { syncFromPointerMap } from "./sessions/session-registry.js";
 import { clearControlDirs, markBridgeReady } from "./ipc/control-bridge.js";
 import { ControlInboxRunner } from "./daemon/control-inbox-runner.js";
-import { startControlMcpServer, type ControlMcpHandle } from "./control-mcp/server.js";
+import { startControlMcpServer, type ControlMcpHandle } from "./control-mcp/server/server.js";
 import { clearHandoff, handoffPrefix, loadHandoff, takeHandoffFor } from "./sessions/handoff.js";
 import {
   canSendMedia,

@@ -3,7 +3,7 @@ import path from "node:path";
 import { describe, expect, it } from "vitest";
 
 import { renderControlConfig } from "./cli-control-mcp.js";
-import type { ControlRuntime } from "../../control-mcp/runtime.js";
+import type { ControlRuntime } from "../../control-mcp/shared/protocol.js";
 
 const runtime: ControlRuntime = {
   protocol: 1,

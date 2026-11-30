@@ -5,8 +5,8 @@ import type { AddressInfo } from "node:net";
 import { McpServer, createMcpHandler } from "@modelcontextprotocol/server";
 import { toNodeHandler } from "@modelcontextprotocol/node";
 
-import type { LeveledLog } from "../shared/io/leveled-log.js";
-import { CONTROL_MCP_GUIDE } from "./instructions.js";
+import type { LeveledLog } from "../../shared/io/leveled-log.js";
+import { CONTROL_MCP_GUIDE } from "../shared/instructions.js";
 import { registerControlTools } from "./tools.js";
 import {
   controlMcpAuthEnabled,
@@ -14,8 +14,8 @@ import {
   controlMcpPort,
   removeControlRuntime,
   writeControlRuntime,
-  type ControlRuntime,
 } from "./runtime.js";
+import type { ControlRuntime } from "../shared/protocol.js";
 
 export type ControlMcpOptions = {
   owner: string;

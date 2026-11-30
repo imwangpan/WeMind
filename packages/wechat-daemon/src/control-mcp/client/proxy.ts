@@ -3,7 +3,7 @@ import { Server } from "@modelcontextprotocol/server";
 import { StdioServerTransport } from "@modelcontextprotocol/server/stdio";
 import { createLogger } from "@wemind/wechat-ilink-core";
 
-import { CLI_VERSION } from "../shared/version.js";
+import { CLI_VERSION } from "../../shared/version.js";
 import { resolveProxyBackend, type ControlBackend } from "./proxy-backend.js";
 
 const log = createLogger("control-mcp");

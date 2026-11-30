@@ -3,6 +3,8 @@ import path from "node:path";
 
 import { DATA_DIR, WEMIND_ROOT, accountDir, getDefaultKey } from "@wemind/wechat-ilink-core";
 
+import type { ControlRuntime } from "../shared/protocol.js";
+
 export type ControlBackend = {
   protocol: 1;
   url: string;
@@ -10,11 +12,7 @@ export type ControlBackend = {
   source: "env" | "runtime";
 };
 
-type RuntimeFile = {
-  protocol?: number;
-  url?: string;
-  token?: string;
-};
+type RuntimeFile = Partial<ControlRuntime>;
 
 /**
  * daemon 通常用账号 key 启动，`DATA_DIR` 的默认值 `default` 往往不是正在跑的那个账号。

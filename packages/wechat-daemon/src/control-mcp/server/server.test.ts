@@ -7,8 +7,8 @@ import { Client, StreamableHTTPClientTransport } from "@modelcontextprotocol/cli
 import { createLogger } from "@wemind/wechat-ilink-core";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
-import { bindLogger } from "../shared/io/leveled-log.js";
-import { initTasks, resetTasksForTest } from "../tasks/task-manager.js";
+import { bindLogger } from "../../shared/io/leveled-log.js";
+import { initTasks, resetTasksForTest } from "../../tasks/task-manager.js";
 import { controlRuntimePath } from "./runtime.js";
 import { startControlMcpServer, type ControlMcpHandle } from "./server.js";
 

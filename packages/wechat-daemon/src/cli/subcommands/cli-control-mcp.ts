@@ -2,9 +2,9 @@ import path from "node:path";
 
 import { accountDir } from "@wemind/wechat-ilink-core";
 
-import { readControlRuntime, type ControlRuntime } from "../../control-mcp/runtime.js";
-import { CONTROL_MCP_GUIDE } from "../../control-mcp/instructions.js";
-import { runControlProxy } from "../../control-mcp/proxy.js";
+import { readControlRuntime } from "../../control-mcp/server/runtime.js";
+import type { ControlRuntime } from "../../control-mcp/shared/protocol.js";
+import { CONTROL_MCP_GUIDE } from "../../control-mcp/shared/instructions.js";
 import { pickKey } from "../cli-context.js";
 import { stableExecPath } from "../../shared/launcher-env.js";
 
@@ -85,6 +85,7 @@ export async function cmdControlMcp(rest: string[]): Promise<string> {
   }
   if (sub === "proxy") {
     const keySel = takeKey(rest);
+    const { runControlProxy } = await import("../../control-mcp/client/proxy.js");
     await runControlProxy(keySel ? accountDir(pickKey(keySel)) : undefined);
     return "";
   }
