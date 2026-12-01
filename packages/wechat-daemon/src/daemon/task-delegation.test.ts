@@ -74,7 +74,7 @@ describe("TaskDelegation", () => {
     expect(d.pendingTaskId("u1")).toBeUndefined();
   });
 
-  it("新派发先把上一个 pending 提交启动，只保留一个窗口", async () => {
+  it("同一回合连续派发：两条都保持 pending，最终回复后各自计时", async () => {
     const d = make();
     await d.dispatch("u1", { instruction: "任务甲" });
     mocks.dispatchTask.mockImplementationOnce((_to, _instruction, opts: any) => {
@@ -83,8 +83,30 @@ describe("TaskDelegation", () => {
     });
     await d.dispatch("u1", { instruction: "任务乙" });
 
-    expect(mocks.beginTask).toHaveBeenCalledWith(1);
+    expect(mocks.beginTask).not.toHaveBeenCalled();
     expect(d.pendingTaskId("u1")).toBe(2);
+    expect(d.pendingText("u1")).toContain("#1");
+    expect(d.pendingText("u1")).toContain("#2");
+
+    d.armAfterReply("u1");
+    await vi.advanceTimersByTimeAsync(10_000);
+    expect(mocks.beginTask).toHaveBeenCalledWith(1);
+    expect(mocks.beginTask).toHaveBeenCalledWith(2);
+  });
+
+  it("拒绝只取消最后一个 pending，之前的任务仍保留窗口", async () => {
+    const d = make();
+    await d.dispatch("u1", { instruction: "任务甲" });
+    mocks.dispatchTask.mockImplementationOnce((_to, _instruction, opts: any) => {
+      opts.onTaskId?.(2);
+      return "⏳ 已安排后台任务 #2";
+    });
+    await d.dispatch("u1", { instruction: "任务乙" });
+
+    const r = await d.rejectLatest("u1");
+    expect(r).toEqual({ handled: true, text: expect.stringContaining("已取消后台任务 #2") });
+    expect(mocks.cancelPendingTask).toHaveBeenCalledWith(2);
+    expect(d.pendingTaskId("u1")).toBe(1);
   });
 
   it("拒绝 pending：取消任务、回执、让 brain 继续", async () => {

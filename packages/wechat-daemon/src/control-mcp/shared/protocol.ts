@@ -17,3 +17,5 @@ export type ControlRuntime = {
 
 export const CONTROL_RUNTIME_FILE = "control-mcp.json";
 export const CONTROL_PROTOCOL = 1 as const;
+
+export type ControlSource = "brain" | "external";

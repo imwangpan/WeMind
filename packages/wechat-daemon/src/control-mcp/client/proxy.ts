@@ -4,21 +4,28 @@ import { StdioServerTransport } from "@modelcontextprotocol/server/stdio";
 import { createLogger } from "@wemind/wechat-ilink-core";
 
 import { CONTROL_MCP_GUIDE } from "../shared/instructions.js";
+import type { ControlSource } from "../shared/protocol.js";
 import { CLI_VERSION } from "../../shared/version.js";
-import { resolveProxyBackend, type ControlBackend } from "./proxy-backend.js";
+import { resolveProxyBackendLive, type ControlBackend } from "./proxy-backend.js";
 
 const log = createLogger("control-mcp");
 
 /**
  * 连接 daemon 的本地 HTTP MCP。只支持本机地址（proxy-backend.ts 已校验），令牌走 Bearer。
  */
-export async function connectBackend(backend: ControlBackend): Promise<Client> {
+export async function connectBackend(
+  backend: ControlBackend,
+  source: ControlSource = "external",
+): Promise<Client> {
   if (backend.protocol !== 1) {
     throw new Error(`控制 MCP 协议不匹配：daemon 是 ${backend.protocol}，本 CLI 只支持 1。`);
   }
   const transport = new StreamableHTTPClientTransport(new URL(backend.url), {
     requestInit: {
-      headers: { authorization: `Bearer ${backend.token}` },
+      headers: {
+        authorization: `Bearer ${backend.token}`,
+        ...(source === "brain" ? { "x-wemind-source": "brain" } : {}),
+      },
     },
   });
   const client = new Client(
@@ -45,6 +52,7 @@ export type ControlProxy = {
 export async function startProxy(
   loadBackend: () => ControlBackend | Promise<ControlBackend>,
   transport: Transport = new StdioServerTransport(),
+  source: ControlSource = "external",
 ): Promise<ControlProxy> {
   const server = new Server(
     { name: "wemind_control_proxy", version: CLI_VERSION },
@@ -66,7 +74,7 @@ export async function startProxy(
     if (client) return client;
     if (!connecting) {
       connecting = Promise.resolve(loadBackend())
-        .then((backend) => connectBackend(backend))
+        .then((backend) => connectBackend(backend, source))
         .then(async (next) => {
           if (closed) {
             await next.close().catch(() => undefined);
@@ -116,8 +124,15 @@ export async function startProxy(
  *
  * stdout 只走 MCP 协议帧；日志走 createLogger（stderr）。
  */
-export async function runControlProxy(dataDir?: string): Promise<void> {
-  const proxy = await startProxy(() => resolveProxyBackend(process.env, dataDir));
+export async function runControlProxy(
+  dataDir?: string,
+  source: ControlSource = "external",
+): Promise<void> {
+  const proxy = await startProxy(
+    () => resolveProxyBackendLive(process.env, dataDir),
+    undefined,
+    source,
+  );
   log.info(`stdio 桥接就绪 v${CLI_VERSION}；首次工具调用时连接 daemon`);
 
   let closing = false;

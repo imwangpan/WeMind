@@ -288,21 +288,33 @@ function labelOf(task: Task): string {
 export function stripWorkerContextEcho(text: string): string {
   const trimmed = text.trimStart();
   if (!trimmed.startsWith("## Skills")) return text;
-  const ext = trimmed.indexOf("\n## Extensions");
+  const lines = trimmed.split("\n");
+  let ext = -1;
+  for (let i = 1; i < lines.length; i += 1) {
+    if (lines[i]?.trim() === "## Extensions") {
+      ext = i;
+      break;
+    }
+  }
   if (ext < 0) return text;
-  const rest = trimmed.slice(ext);
-  const lines = rest.split("\n");
-  let i = 1;
-  if (lines[i]?.trim() === "## Extensions") i += 1;
+  let i = ext + 1;
+  let sawBlank = false;
   while (i < lines.length) {
     const line = lines[i] ?? "";
-    if (line.trim() === "" || /^\s*-\s/.test(line)) {
+    if (line.trim() === "") {
+      sawBlank = true;
+      i += 1;
+      continue;
+    }
+    if (/^\s*(?:[-*]|\d+\.)\s/.test(line)) {
+      // 列表属于 Extensions；如果前面已经出现空行，这一条更可能是正文的开头。
+      if (sawBlank) break;
       i += 1;
       continue;
     }
     break;
   }
-  if (i >= lines.length) return text;
+  if (i >= lines.length) return "";
   return lines.slice(i).join("\n").trim();
 }
 

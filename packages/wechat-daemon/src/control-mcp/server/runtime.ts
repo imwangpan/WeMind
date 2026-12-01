@@ -8,7 +8,8 @@ export { controlRuntimePath, readControlRuntime } from "../shared/runtime.js";
 
 /** 默认开启；`WEMIND_CONTROL_MCP=0` 可显式关掉（排查冲突/不想暴露端口时用）。 */
 export function controlMcpEnabled(): boolean {
-  return process.env.WEMIND_CONTROL_MCP !== "0";
+  const raw = process.env.WEMIND_CONTROL_MCP?.trim().toLowerCase();
+  return !(raw === "0" || raw === "false" || raw === "off" || raw === "no");
 }
 
 /** 默认校验 Bearer；`WEMIND_CONTROL_AUTH=0` 关闭（只保留 Host/Origin 校验）。 */

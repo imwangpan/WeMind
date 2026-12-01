@@ -63,8 +63,28 @@ describe("config 型 Agent 的控制 MCP 安装", () => {
     expect(written.mcpServers.wemind_control).toEqual(entry.definition);
 
     const status = controlConfigStatusAt(ag, file, "acct-1", entry);
-    expect(status.changed).toBe(true);
+    expect(status.installed).toBe(true);
+    expect(status.matches).toBe(true);
+    expect(status.changed).toBe(false);
     expect(status.before).toEqual(entry.definition);
+  });
+
+  it("env 不同视为配置不一致，重新 install 会补 env", () => {
+    const file = makeFile({ mcpServers: {} });
+    const ag = agent(file);
+    const old = { ...entry, definition: { ...entry.definition } };
+    installControlConfigAt(ag, file, "acct-1", old);
+    const withEnv = {
+      ...entry,
+      definition: { ...entry.definition, env: { WECHAT_DATA_DIR: "C:/custom" } },
+    };
+    const status = controlConfigStatusAt(ag, file, "acct-1", withEnv);
+    expect(status.installed).toBe(true);
+    expect(status.matches).toBe(false);
+    const result = installControlConfigAt(ag, file, "acct-1", withEnv);
+    expect(result.changed).toBe(true);
+    const written = JSON.parse(fs.readFileSync(file, "utf-8"));
+    expect(written.mcpServers.wemind_control.env).toEqual({ WECHAT_DATA_DIR: "C:/custom" });
   });
 
   it("重复安装同一份配置不产生新备份", () => {

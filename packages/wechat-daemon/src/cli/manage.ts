@@ -128,9 +128,12 @@ export async function runManage(argv: string[]): Promise<void> {
     case "mcp":
       print(cmdMcp(rest));
       break;
-    case "control-mcp":
-      print(await cmdControlMcp(rest));
+    case "control-mcp": {
+      const out = await cmdControlMcp(rest);
+      // proxy 是长期 stdio 服务，结束时 stdout 不能多写换行（会污染 MCP 帧）。
+      if (out) print(out);
       break;
+    }
     case "workspace":
       print(cmdWorkspace(rest));
       break;

@@ -94,7 +94,7 @@ wemind config reload   # 重读 Agent 配置、重新 seed 槽位并三态重启
 wemind mcp list|enable|disable|add|remove   # 仅 managed 的 brain 激活集；direct 下聊天指令转给 Agent（CLI 只提示改 Agent 配置）
 wemind control-mcp print-config [--http|--stdio] [--key <key|label>]   # 打印控制 MCP 客户端配置（HTTP 带 token；stdio 用 proxy）
 wemind control-mcp install|remove|status --agent <name> [--key <key|label>]   # direct 下把 wemind_control 写进/移出配置型 Agent（managed 自动写副本）
-wemind control-mcp proxy [--key <key|label>] / instructions   # 启动 stdio proxy；打印给 Agent 的说明
+wemind control-mcp proxy [--key <key|label>] [--source brain|external] / instructions   # 启动 stdio proxy（brain 自动加 --source）；打印给 Agent 的说明
 wemind workspace show|set|reset [--role brain|worker]   # 默认工作区；新会话生效
 wemind env capture|show|clear   # 非敏感环境快照（PATH/代理/locale）
 wemind session list|new|resume|rename|delete / task-list|task-resume-all|task-reply|task-stop

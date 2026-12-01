@@ -327,7 +327,46 @@ export function controlBrainEnabled(env: NodeJS.ProcessEnv = process.env): boole
 function defaultControlEntry(): string | undefined {
   const self = fileURLToPath(import.meta.url);
   // 构建产物里 import.meta.url 就是 dist/cli.js；源码/测试里是 .ts，退回 argv 让测试能模拟。
-  return /.(?:js|mjs|cjs)$/i.test(self) ? self : process.argv[1];
+  return /\.(?:js|mjs|cjs)$/i.test(self) ? self : process.argv[1];
+}
+
+/** proxy 子进程需要知道自定义根目录/数据目录，否则会回落到默认 ~/.wemind。 */
+function controlEntryEnv(env: NodeJS.ProcessEnv): { name: string; value: string }[] {
+  const out: { name: string; value: string }[] = [];
+  const home = env.WEMIND_HOME?.trim();
+  if (home) out.push({ name: "WEMIND_HOME", value: home });
+  const dataDir = env.WECHAT_DATA_DIR?.trim();
+  if (dataDir) out.push({ name: "WECHAT_DATA_DIR", value: dataDir });
+  const runtime = env.WEMIND_CONTROL_RUNTIME?.trim();
+  if (runtime) out.push({ name: "WEMIND_CONTROL_RUNTIME", value: runtime });
+  return out;
+}
+
+/** 生成条目本身；配置管理命令不受 WEMIND_CONTROL_BRAIN 影响。 */
+function controlBrainEntry(
+  cliEntry: string | undefined,
+  env: NodeJS.ProcessEnv,
+  accountKey?: string,
+): AcpMcpServer | undefined {
+  if (!cliEntry || !/\.(?:js|mjs|cjs)$/i.test(cliEntry)) {
+    log.warn(
+      "brain 控制 MCP 未注入：当前 CLI 入口不是构建后的 .js（用 npm run build 后的 wemind 启动）",
+    );
+    return undefined;
+  }
+  return {
+    name: "wemind_control",
+    command: stableExecPath(process.execPath),
+    args: [
+      path.resolve(cliEntry),
+      "control-mcp",
+      "proxy",
+      "--source",
+      "brain",
+      ...(accountKey ? ["--key", accountKey] : []),
+    ],
+    env: controlEntryEnv(env),
+  };
 }
 
 export function controlBrainServer(
@@ -336,25 +375,8 @@ export function controlBrainServer(
   accountKey?: string,
 ): AcpMcpServer[] {
   if (!controlBrainEnabled(env)) return [];
-  if (!cliEntry || !/\.(?:js|mjs|cjs)$/i.test(cliEntry)) {
-    log.warn(
-      "brain 控制 MCP 未注入：当前 CLI 入口不是构建后的 .js（用 npm run build 后的 wemind 启动）",
-    );
-    return [];
-  }
-  return [
-    {
-      name: "wemind_control",
-      command: stableExecPath(process.execPath),
-      args: [
-        path.resolve(cliEntry),
-        "control-mcp",
-        "proxy",
-        ...(accountKey ? ["--key", accountKey] : []),
-      ],
-      env: [],
-    },
-  ];
+  const entry = controlBrainEntry(cliEntry, env, accountKey);
+  return entry ? [entry] : [];
 }
 
 /** 配置投递用的原生 stdio 条目；与 ACP 条目同源，避免两条注入路径漂移。 */
@@ -362,12 +384,23 @@ export function controlBrainConfigEntry(
   cliEntry: string | undefined = defaultControlEntry(),
   env: NodeJS.ProcessEnv = process.env,
   accountKey?: string,
-): { name: string; definition: { command: string; args: string[] } } | null {
-  const [server] = controlBrainServer(cliEntry, env, accountKey);
+  force = false,
+): {
+  name: string;
+  definition: { command: string; args: string[]; env?: Record<string, string> };
+} | null {
+  if (!force && !controlBrainEnabled(env)) return null;
+  const server = controlBrainEntry(cliEntry, env, accountKey);
   if (!server) return null;
   return {
     name: server.name,
-    definition: { command: server.command, args: server.args },
+    definition: {
+      command: server.command,
+      args: server.args,
+      ...(server.env.length
+        ? { env: Object.fromEntries(server.env.map((e) => [e.name, e.value])) }
+        : {}),
+    },
   };
 }
 

@@ -203,3 +203,22 @@ export function resolveProxyBackend(
     source: "runtime",
   };
 }
+
+/**
+ * proxy 启动/重连用：在文件校验之后再做一次 /health，确认 pid 和端口仍然属于同一个 daemon。
+ * 只用于 runtime 来源；显式 URL+TOKEN 是测试/固定端口用法，不探活。
+ */
+export async function resolveProxyBackendLive(
+  env: NodeJS.ProcessEnv = process.env,
+  dataDir?: string,
+): Promise<ControlBackend> {
+  const backend = resolveProxyBackend(env, dataDir);
+  if (backend.source === "env") return backend;
+  const parsed = readControlRuntimeFile(proxyRuntimePath(dataDir, env));
+  if (!parsed || !(await probeControlRuntime(parsed))) {
+    throw new Error(
+      `控制 MCP 端点没有响应（${backend.url}）：daemon 可能已退出或换了端口。先运行 "wemind start"，再重试。`,
+    );
+  }
+  return backend;
+}

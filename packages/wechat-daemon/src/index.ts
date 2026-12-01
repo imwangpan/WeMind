@@ -1255,7 +1255,14 @@ async function handleFastItem(
   // 「拒绝」必须排在收件人模式之前：它是 brain 派活窗口的取消词，不是回给某个 worker 的正文。
   if (item.text && isDelegationReject(item.text)) {
     const r = await delegation.rejectLatest(from);
-    if (r.handled) return; // 回执已由 TaskDelegation 发出，这里不能再发一次
+    if (r.handled) {
+      // 拒绝词后面如果带了附件，不能静默丢掉：取消 pending 后把附件转给大脑处理。
+      if (item.attachments.length) {
+        msgQueue.push({ ...item, text: "", toRecipientTaskId: undefined });
+        notifyWorker();
+      }
+      return; // 回执已由 TaskDelegation 发出，这里不能再发一次
+    }
     // 没有 pending/刚启动的任务：按普通消息交给大脑（“拒绝”也可能只是聊天里的一个词）。
     msgQueue.push(item);
     notifyWorker();
@@ -1976,7 +1983,7 @@ export async function runDaemon(): Promise<void> {
   // brain 主动派活的 10 秒拒绝窗：通知走任务推送串行链；拒绝后让 brain 在当前对话继续。
   const taskDelegation = new TaskDelegation({
     notify: async (to, text) => {
-      await sendTaskReply(to, text, { immediate: true });
+      await sendTaskReply(to, text);
     },
     resumeBrain: (to, prompt) => {
       // 不能直接调 handleMessage：会覆盖 activeTurn，并与正在跑的回合抢 token/runId。
@@ -2045,7 +2052,7 @@ export async function runDaemon(): Promise<void> {
       version: CLI_VERSION,
       log: leveledLog,
       delegation: taskDelegation,
-      isBrainTurn: () => activeTurn?.from === owner,
+      isBrainTurn: (source) => source === "brain",
       delegationEnabled: () => readWechatSettings(DATA_DIR).settings.delegation === "auto",
       onTaskStopped: (id) => purgeMediaRouteForStopped(owner, id),
     });

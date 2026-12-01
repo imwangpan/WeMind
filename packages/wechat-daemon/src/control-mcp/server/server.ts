@@ -1,4 +1,5 @@
 import http from "node:http";
+import { AsyncLocalStorage } from "node:async_hooks";
 import { randomBytes, timingSafeEqual } from "node:crypto";
 import type { AddressInfo } from "node:net";
 
@@ -15,7 +16,7 @@ import {
   removeControlRuntime,
   writeControlRuntime,
 } from "./runtime.js";
-import type { ControlRuntime } from "../shared/protocol.js";
+import type { ControlRuntime, ControlSource } from "../shared/protocol.js";
 import type { TaskDelegation } from "../../daemon/task-delegation.js";
 
 export type ControlMcpOptions = {
@@ -25,7 +26,7 @@ export type ControlMcpOptions = {
   log: LeveledLog;
   /** 当前 daemon 的 brain 主动派活器；不传则 dispatch 直接启动。 */
   delegation?: TaskDelegation;
-  isBrainTurn?: () => boolean;
+  isBrainTurn?: (source: ControlSource) => boolean;
   delegationEnabled?: () => boolean;
   onTaskStopped?: (id: number | "all" | undefined) => number;
 };
@@ -42,7 +43,7 @@ const MCP_PATH = "/mcp";
 const HEALTH_PATH = "/health";
 const MAX_BODY_BYTES = 4 * 1024 * 1024;
 
-function createControlServer(opts: ControlMcpOptions): McpServer {
+function createControlServer(opts: ControlMcpOptions, source: ControlSource): McpServer {
   const server = new McpServer(
     { name: "wemind_control", version: opts.version },
     { instructions: CONTROL_MCP_GUIDE },
@@ -53,7 +54,7 @@ function createControlServer(opts: ControlMcpOptions): McpServer {
     version: opts.version,
     log: opts.log,
     delegation: opts.delegation,
-    isBrainTurn: opts.isBrainTurn,
+    isBrainTurn: opts.isBrainTurn ? () => opts.isBrainTurn?.(source) ?? false : undefined,
     delegationEnabled: opts.delegationEnabled,
     onTaskStopped: opts.onTaskStopped,
   });
@@ -134,10 +135,14 @@ export async function startControlMcpServer(
   }
   const token = randomBytes(32).toString("hex");
   const auth = controlMcpAuthEnabled();
-  const handler = createMcpHandler(() => createControlServer(opts), {
-    responseMode: "auto",
-    maxRequestBodySize: MAX_BODY_BYTES,
-  });
+  const sourceStorage = new AsyncLocalStorage<ControlSource>();
+  const handler = createMcpHandler(
+    () => createControlServer(opts, sourceStorage.getStore() ?? "external"),
+    {
+      responseMode: "auto",
+      maxRequestBodySize: MAX_BODY_BYTES,
+    },
+  );
   const mcpNode = toNodeHandler(handler, {
     maxRequestBodySize: MAX_BODY_BYTES,
     onerror: (e) => opts.log("warn", "control MCP adapter error:", String(e)),
@@ -171,10 +176,13 @@ export async function startControlMcpServer(
       writeUnauthorized(res);
       return;
     }
-    void mcpNode(req, res).catch((e) => {
-      opts.log("warn", "control MCP request failed:", String(e));
-      if (!res.headersSent && !res.destroyed) writeJson(res, 500, { error: "internal error" });
-      else res.end();
+    const source: ControlSource = req.headers["x-wemind-source"] === "brain" ? "brain" : "external";
+    sourceStorage.run(source, () => {
+      void mcpNode(req, res).catch((e) => {
+        opts.log("warn", "control MCP request failed:", String(e));
+        if (!res.headersSent && !res.destroyed) writeJson(res, 500, { error: "internal error" });
+        else res.end();
+      });
     });
   });
 

@@ -27,6 +27,8 @@
 
 ### Fixed
 
+- **控制 MCP / 主动派活的 13 个审核问题（2026-12-01，实验）**：同一 brain 回合可连续派发多条任务，每条各自保留 10 秒窗口（不再第二条提交第一条）；`control-mcp install` 生成的条目会带 `WEMIND_HOME`/`WECHAT_DATA_DIR`/`WEMIND_CONTROL_RUNTIME`，`sameEntry` 也按 env 判断是否需要重装；拒绝回执走正常额度让位，不再抢 brain 最终答案的最后一条；「拒绝」带附件时附件转交大脑，不再静默丢弃；brain/外部 MCP 用 `--source`/`x-wemind-source` 区分，外部 MCP 不会误进 pending；`WEMIND_CONTROL_BRAIN=0` 不再阻断 install/remove/status；`stripWorkerContextEcho` 处理空正文与列表开头；`remove/status` 支持 `--key` 并比较完整条目；proxy 连接前做 `/health` 校验；`WEMIND_CONTROL_MCP` 统一接受 `0/false/off/no`；入口正则转义；`control-mcp proxy` 结束时不再向 stdout 多写换行。
+
 - **后台任务通知重复 / 结果标题只有 `#`（2026-12-01，实验）**：daemon 不在派发时直接发通知；`wemind_task_dispatch` 返回 `MUST_SEND_VERBATIM` 标记下方那段，brain 最终回复是唯一出口，最终回复发出后 daemon 才启动 10 秒窗。任务结果头部固定为 `🤖【任务 #N】` 并另起一行，避免 worker 正文的 Markdown `#` 被误读成任务编号；pi worker 的 `## Skills`/`## Extensions` 上下文前缀由 `stripWorkerContextEcho()` 剥掉。
 - **三种运行时不再被写死成 Node（2026-11-25）**：`wemind version` 以前直接打 `process.versions.node`，Bun 会把该字段伪装成兼容版本号（1.4.4 报 26.3.0），于是 Bun 下显示成 `node 26.3.0`——现在按 `process.versions.bun` 判断，如实打印 `bun 1.4.4`；`stack-map.ts` 只认 Node 的 `{lineNumber,columnNumber}`，而 Bun 的 `SourceMap.findOrigin()` 返回 `{line,column}`，堆栈因此停在 dist 行号——现在两种字段都接；pm2 的 `interpreter` 写死 `"node"`，会把从别的运行时启动的 daemon 悄悄换回去——改用 `process.execPath`。官方仍只支持 Node ≥ 24.11，Bun 不在支持范围内。
 - **CI 上真实系统调用类测试的默认 5s 不够（2026-11-24）**：`proc-identity.test.ts` 的「另一个我们自己进程 → 返回 pid」在 windows-latest 上以 `TestTimeoutError: Test timed out in 5000ms` 失败（同一次 ubuntu 通过）。原因不是逻辑：Windows 每次身份判定都要起一次 PowerShell 查 CIM（正常 1–2s），CI runner 只有 4 核、127 个测试文件并发时进程启动会排队。现在 `vitest.config.ts` 的 `testTimeout` 统一为 15s，该文件两组真实系统调用用例单独给 20s（`OS_QUERY_TIMEOUT`），纯逻辑用例仍按默认预算；失败仍然会失败，只是不再因为机器慢而误报。

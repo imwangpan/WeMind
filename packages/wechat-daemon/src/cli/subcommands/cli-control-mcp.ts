@@ -18,15 +18,15 @@ const USAGE = `用法: wemind control-mcp <print-config|proxy|instructions|insta
 
   print-config [--http|--stdio] [--key <key|label>]
       打印客户端配置：HTTP 直连带 token；stdio 用 wemind control-mcp proxy
-  proxy [--key <key|label>]
+  proxy [--key <key|label>] [--source brain|external]
       启动 stdio 代理，把客户端请求转给运行中的 daemon（供 MCP 客户端拉起）
   instructions
       打印给 Agent 看的使用/配置说明
   install --agent <name> [--key <key|label>] [--dry-run] [--json]
       把 wemind_control 写进 config 型 Agent 的真实 MCP 配置（direct 用；先备份）
-  remove --agent <name> [--json]
+  remove --agent <name> [--key <key|label>] [--json]
       从 config 型 Agent 的真实 MCP 配置里移除 wemind_control
-  status --agent <name> [--json]
+  status --agent <name> [--key <key|label>] [--json]
       查看 wemind_control 是否已写入该 Agent 的配置
 
   --key  指定账号；省略用默认账号（可写 key 或 label）`;
@@ -96,19 +96,6 @@ export function controlDataDir(
   return key ? accountDir(key) : undefined;
 }
 
-function takeKey(rest: string[]): string | undefined {
-  let keySel: string | undefined;
-  while (rest.length) {
-    const arg = rest.shift()!;
-    if (arg === "--key") {
-      const value = rest.shift();
-      if (!value || value.startsWith("--")) throw new Error("--key 缺少参数值");
-      keySel = value;
-    } else throw new Error(`未知参数：${arg}\n${USAGE}`);
-  }
-  return keySel;
-}
-
 function renderInstallResult(result: ControlConfigInstallResult): string {
   const lines: string[] = [];
   const state = result.changed ? (result.dryRun ? "将写入" : "已写入") : "已是最新";
@@ -156,10 +143,26 @@ export async function cmdControlMcp(rest: string[]): Promise<string> {
     return CONTROL_MCP_GUIDE;
   }
   if (sub === "proxy") {
-    const keySel = takeKey(rest);
+    let keySel: string | undefined;
+    let source: "brain" | "external" = "external";
+    while (rest.length) {
+      const arg = rest.shift()!;
+      if (arg === "--key") {
+        const value = rest.shift();
+        if (!value || value.startsWith("--")) throw new Error("--key 缺少参数值");
+        keySel = value;
+      } else if (arg === "--source") {
+        const value = rest.shift();
+        if (value !== "brain" && value !== "external")
+          throw new Error("--source 只支持 brain 或 external");
+        source = value;
+      } else
+        throw new Error(`未知参数：${arg}
+${USAGE}`);
+    }
     const key = keySel ? pickKey(keySel) : undefined;
     const { runControlProxy } = await import("../../control-mcp/client/proxy.js");
-    await runControlProxy(controlDataDir(key));
+    await runControlProxy(controlDataDir(key), source);
     return "";
   }
   if (sub === "install") {
@@ -175,7 +178,7 @@ export async function cmdControlMcp(rest: string[]): Promise<string> {
   if (sub === "remove") {
     const opts = parseInstallArgs(rest);
     if (!opts.agent) throw new Error(`缺少 --agent\n${USAGE}`);
-    const result = removeControlConfig(opts.agent);
+    const result = removeControlConfig(opts.agent, opts.key);
     if (opts.json) return JSON.stringify(result, null, 2);
     return result.changed
       ? `已移除：${result.file}\n备份：${result.backup ?? "（无）"}`
@@ -184,7 +187,7 @@ export async function cmdControlMcp(rest: string[]): Promise<string> {
   if (sub === "status") {
     const opts = parseInstallArgs(rest);
     if (!opts.agent) throw new Error(`缺少 --agent\n${USAGE}`);
-    const result = controlConfigStatus(opts.agent);
+    const result = controlConfigStatus(opts.agent, opts.key);
     if (opts.json) return JSON.stringify(result, null, 2);
     return result.changed
       ? `已安装：${result.file}\n条目：${result.entry.name}\n命令：${result.entry.definition.command} ${result.entry.definition.args.join(" ")}`

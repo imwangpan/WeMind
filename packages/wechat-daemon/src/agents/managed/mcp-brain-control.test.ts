@@ -21,6 +21,8 @@ describe("brain 控制 MCP 注入", () => {
       expect.stringMatching(/dist[\\/]cli\.js$/),
       "control-mcp",
       "proxy",
+      "--source",
+      "brain",
     ]);
   });
 
@@ -38,17 +40,32 @@ describe("brain 控制 MCP 注入", () => {
     expect(controlBrainServer("", {})).toEqual([]);
   });
 
-  it("config 条目与 ACP 条目同源", () => {
-    const entry = controlBrainConfigEntry("/opt/wemind/dist/cli.js", {}, "acct-1");
+  it("config 条目与 ACP 条目同源，并带上自定义数据目录 env", () => {
+    const entry = controlBrainConfigEntry(
+      "/opt/wemind/dist/cli.js",
+      {
+        WEMIND_HOME: "C:/custom-home",
+        WECHAT_DATA_DIR: "C:/custom-data",
+        WEMIND_CONTROL_RUNTIME: "C:/custom-data/control-mcp.json",
+      },
+      "acct-1",
+    );
     expect(entry?.name).toBe("wemind_control");
     expect(entry?.definition.command).toBe(stableExecPath(process.execPath));
     expect(entry?.definition.args).toEqual([
       expect.stringMatching(/dist[\\/]cli\.js$/),
       "control-mcp",
       "proxy",
+      "--source",
+      "brain",
       "--key",
       "acct-1",
     ]);
+    expect(entry?.definition.env).toEqual({
+      WEMIND_HOME: "C:/custom-home",
+      WECHAT_DATA_DIR: "C:/custom-data",
+      WEMIND_CONTROL_RUNTIME: "C:/custom-data/control-mcp.json",
+    });
   });
 });
 

@@ -109,9 +109,14 @@ function textOf(result: Awaited<ReturnType<Client["callTool"]>>): string {
   return first && first.type === "text" ? first.text : JSON.stringify(result);
 }
 
-async function connect(runtime: ControlMcpHandle): Promise<Client> {
+async function connect(
+  runtime: ControlMcpHandle,
+  headers: Record<string, string> = {},
+): Promise<Client> {
   const transport = new StreamableHTTPClientTransport(new URL(runtime.url), {
-    requestInit: { headers: { authorization: `Bearer ${runtime.runtime.token}` } },
+    requestInit: {
+      headers: { authorization: `Bearer ${runtime.runtime.token}`, ...headers },
+    },
   });
   const client = new Client(
     { name: "control-mcp-test", version: "0.0.0-test" },
@@ -343,6 +348,20 @@ describe("控制 MCP HTTP 端点", () => {
     expect(fs.existsSync(file)).toBe(false);
   });
 
+  it("WEMIND_CONTROL_MCP 的 false/off/no 与 0 等价", async () => {
+    for (const value of ["0", "false", "off", "no"]) {
+      process.env.WEMIND_CONTROL_MCP = value;
+      const started = await startControlMcpServer({
+        owner: "owner-1",
+        dataDir: dir,
+        version: "0.0.0-test",
+        log,
+      });
+      expect(started).toBeNull();
+      expect(fs.existsSync(controlRuntimePath(dir))).toBe(false);
+    }
+  });
+
   it("WEMIND_CONTROL_MCP=0 时不启动", async () => {
     process.env.WEMIND_CONTROL_MCP = "0";
     const started = await startControlMcpServer({
@@ -396,6 +415,34 @@ describe("brain 回合的派发", () => {
         cwd: undefined,
       },
     ]);
+    await client.close();
+  });
+
+  it("外部 MCP 在 brain 回合中仍走直接派发，不进入 pending", async () => {
+    const calls: unknown[] = [];
+    const started = await startControlMcpServer({
+      owner: "owner-1",
+      dataDir: dir,
+      version: "0.0.0-test",
+      log,
+      delegation: {
+        dispatch: async (_owner: string, input: unknown) => {
+          calls.push(input);
+          return { ok: true, text: "不应调用", taskId: 9 };
+        },
+      } as never,
+      isBrainTurn: (source) => source === "brain",
+      delegationEnabled: () => true,
+    });
+    handle = started;
+    const client = await connect(started!, { "x-wemind-source": "external" });
+    const result = await client.callTool({
+      name: "wemind_task_dispatch",
+      arguments: { instruction: "写一份报告", agent: "definitely-not-an-agent" },
+    });
+    expect(result.isError).toBe(true);
+    expect(textOf(result)).not.toContain("MUST_SEND_VERBATIM");
+    expect(calls).toEqual([]);
     await client.close();
   });
 

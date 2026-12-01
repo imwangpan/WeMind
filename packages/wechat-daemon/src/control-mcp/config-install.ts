@@ -21,34 +21,45 @@ export type ControlConfigInstallResult = {
   agent: string;
   file: string;
   key: string;
-  entry: { name: string; definition: { command: string; args: string[] } };
+  entry: ControlConfigEntry;
   before?: unknown;
   after?: unknown;
   backup?: string;
   changed: boolean;
+  installed: boolean;
+  matches: boolean;
   dryRun: boolean;
 };
 
 export type ControlConfigEntry = {
   name: string;
-  definition: { command: string; args: string[] };
+  definition: { command: string; args: string[]; env?: Record<string, string> };
 };
 
 function isObject(v: unknown): v is Record<string, unknown> {
   return !!v && typeof v === "object" && !Array.isArray(v);
 }
 
+function sameEnv(a: unknown, b: unknown): boolean {
+  const aa = isObject(a) ? a : {};
+  const bb = isObject(b) ? b : {};
+  const ak = Object.keys(aa).sort();
+  const bk = Object.keys(bb).sort();
+  return ak.length === bk.length && ak.every((k, i) => k === bk[i] && aa[k] === bb[k]);
+}
+
 function sameEntry(a: unknown, b: unknown): boolean {
   if (!isObject(a) || !isObject(b)) return false;
-  const aa = a as { command?: unknown; args?: unknown };
-  const bb = b as { command?: unknown; args?: unknown };
+  const aa = a as { command?: unknown; args?: unknown; env?: unknown };
+  const bb = b as { command?: unknown; args?: unknown; env?: unknown };
   if (!Array.isArray(aa.args) || !Array.isArray(bb.args)) return false;
   const aArgs = aa.args;
   const bArgs = bb.args;
   return (
     aa.command === bb.command &&
     aArgs.length === bArgs.length &&
-    aArgs.every((v, i) => v === bArgs[i])
+    aArgs.every((v, i) => v === bArgs[i]) &&
+    sameEnv(aa.env, bb.env)
   );
 }
 
@@ -84,7 +95,7 @@ function buildEntry(
   opts: ControlConfigInstallOptions,
   key: string,
 ): { name: string; definition: { command: string; args: string[] } } {
-  const entry = controlBrainConfigEntry(opts.cliEntry, process.env, key);
+  const entry = controlBrainConfigEntry(opts.cliEntry, process.env, key, true);
   if (!entry) {
     throw new Error("当前 CLI 入口不是构建后的 .js，无法生成 proxy 命令；请先 npm run build。");
   }
@@ -102,7 +113,8 @@ export function installControlConfigAt(
   const adapter = mcpAdapterForFile(ag, file);
   const current = adapter.readCatalog(file);
   const before = current[entry.name];
-  const changed = !sameEntry(before, entry.definition);
+  const matched = before !== undefined && sameEntry(before, entry.definition);
+  const changed = !matched;
   const next = { ...current, [entry.name]: entry.definition };
 
   let backup: string | undefined;
@@ -121,6 +133,8 @@ export function installControlConfigAt(
     after: next[entry.name],
     backup,
     changed,
+    installed: before !== undefined,
+    matches: matched,
     dryRun: !!opts.dryRun,
   };
 }
@@ -142,6 +156,8 @@ export function removeControlConfigAt(
       key,
       entry,
       changed: false,
+      installed: false,
+      matches: false,
       dryRun: false,
     };
   }
@@ -158,6 +174,8 @@ export function removeControlConfigAt(
     before,
     backup,
     changed: true,
+    installed: true,
+    matches: false,
     dryRun: false,
   };
 }
@@ -176,7 +194,9 @@ export function controlConfigStatusAt(
     key,
     entry,
     before,
-    changed: before !== undefined,
+    changed: before !== undefined && !sameEntry(before, entry.definition),
+    installed: before !== undefined,
+    matches: before !== undefined && sameEntry(before, entry.definition),
     dryRun: false,
   };
 }
@@ -198,14 +218,20 @@ export function installControlConfig(
 }
 
 /** 从 direct 的真实配置里移除 `wemind_control`；不触碰其它 MCP。 */
-export function removeControlConfig(agentName: string): ControlConfigInstallResult {
-  const { ag, file, key } = requireConfigAgent(agentName);
+export function removeControlConfig(
+  agentName: string,
+  keySelector?: string,
+): ControlConfigInstallResult {
+  const { ag, file, key } = requireConfigAgent(agentName, keySelector);
   const entry = buildEntry({}, key);
   return removeControlConfigAt(ag, file, key, entry);
 }
 
-export function controlConfigStatus(agentName: string): ControlConfigInstallResult {
-  const { ag, file, key } = requireConfigAgent(agentName);
+export function controlConfigStatus(
+  agentName: string,
+  keySelector?: string,
+): ControlConfigInstallResult {
+  const { ag, file, key } = requireConfigAgent(agentName, keySelector);
   const entry = buildEntry({}, key);
   return controlConfigStatusAt(ag, file, key, entry);
 }

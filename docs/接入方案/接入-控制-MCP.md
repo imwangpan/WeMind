@@ -111,6 +111,7 @@ wemind control-mcp remove --agent pi
 ```
 
 - 写入前生成 `<配置文件>.wemind-backup-<时间戳>`；由 `McpAdapter` 严格读取 + 原子写，保留其它 MCP 和配置键；文件语法坏了直接报错，不覆盖。
+- 自定义了 `WEMIND_HOME` / `WECHAT_DATA_DIR` / `WEMIND_CONTROL_RUNTIME` 时，install 会把这些值一并写进条目的 `env`；MCP 客户端不会继承你当前 shell 的环境，靠这份 env 才能找到同一个 daemon。
 - 条目形状是 `{ command: <node>, args: [<dist/cli.js>, "control-mcp", "proxy", "--key", <key>] }`；不写 token，proxy 读 runtime 自动重连。
 - 多个账号共用同一个 Agent 真实 home 时，`--key` 决定连哪个 daemon；默认账号可省略。换账号就再 install 一次。
 - 配置型 Agent 只在启动/新会话时读配置；写完要重启该 Agent（或发「新会话」）。
