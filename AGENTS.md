@@ -67,7 +67,7 @@ wemind login|list|start|stop|log|brain|agent|task ...  # 常用子命令
 3. 用户行为、命令、参数、环境变量、数据文件变了：同步用户文档和 `docs/repowiki/`；新增环境变量或命令跑 `npm run docs:tables`；新增/移动文档同步 `docs/README.md` 和 `llms.txt`。
 4. 只有硬约束本身变了才改本文件；坑写进 `docs/ai/已知坑.md`；变更记录写进 `docs/发布与变更记录/CHANGELOG.md`。
 5. 提交前跑 `npm run verify`；`npm install` 会启用 `.githooks/pre-commit`，它只跑快速检查。
-6. 并行开发用 git worktree，放仓库根的 `.worktrees/<分支名>/`；合并或放弃后 `git worktree remove` 并删分支。
+6. 并行开发用 git worktree，放仓库根的 `.worktrees/<分支名>/`；合并或放弃后先清掉 worktree 里的 `node_modules`/`dist` 等忽略产物（Windows 先用 `cmd /c rmdir /s /q node_modules` 处理 junction），再 `git worktree remove --force`，最后 `git worktree prune` 并删分支；不要只删目录不 prune。
 
 ## 写作约定
 
