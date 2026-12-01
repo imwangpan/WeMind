@@ -10,7 +10,7 @@ import { BRAIN_CONFIG_EXIT_CODE } from "../agents/brain-agents.js";
 import { stripVscodeDebugEnv } from "../shared/debug-env.js";
 import { launcherEnv, stableExecPath } from "../shared/launcher-env.js";
 import { logLimitsFromEnv, RotatingLog } from "../shared/io/log-rotate.js";
-import { CLI_PID_MARKERS, findOtherOurProcess } from "../shared/process/proc-identity.js";
+import { CLI_PID_MARKERS, findOtherOurProcess, isAlive } from "../shared/process/proc-identity.js";
 
 const RESTART_DELAY_MS = 5000;
 /** 连续崩溃上限（与 pm2 的默认 max_restarts 对齐）：只统计「短暂运行就崩」的连续次数。 */
@@ -37,6 +37,33 @@ export function nextRestartBudget(
  */
 export const DAEMON_ALREADY_RUNNING_EXIT_CODE = 75;
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+
+/** 等 daemon 真正写出 pid 文件的最长时间（wrapper 起来不等于 daemon 起来）。 */
+const START_TIMEOUT_MS = 10_000;
+const START_POLL_MS = 100;
+
+function waitSync(ms: number): void {
+  try {
+    Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
+  } catch {
+    /* 主线程不支持 Atomics.wait 时退化为忙等（极少数环境） */
+  }
+}
+
+export type WatchdogStartOptions = {
+  /** 单测用：账号目录（默认 accountDir(key)）。 */
+  dir?: string;
+  /** 单测用：进程探活（默认 isAlive）。 */
+  alive?: (pid: number) => boolean;
+  /** 单测用：等待一轮（默认同步 Atomics.wait）。 */
+  wait?: (ms: number) => void;
+  /** 单测用：时钟。 */
+  now?: () => number;
+  /** 单测用：等 daemon.pid 的超时。 */
+  timeoutMs?: number;
+  /** 单测用：替换 spawn。 */
+  spawn?: typeof spawn;
+};
 
 function readPidFile(file: string): number | null {
   try {
@@ -179,19 +206,81 @@ export async function runWatchdog(): Promise<void> {
 }
 
 /** 从 manage 脱离式启动某账号的后台守护进程（方案 b：builtin runner）。 */
-export function watchdogStart(key: string, cliPath: string): { ok: boolean; msg: string } {
+export function watchdogStart(
+  key: string,
+  cliPath: string,
+  opts: WatchdogStartOptions = {},
+): { ok: boolean; msg: string } {
+  const dir = opts.dir ?? accountDir(key);
+  const pidFile = path.join(dir, "daemon.pid");
+  const spawnImpl = opts.spawn ?? spawn;
+  const alive = opts.alive ?? isAlive;
+  const wait = opts.wait ?? waitSync;
+  const now = opts.now ?? Date.now;
   // 先解析到稳定路径：fnm 的 fnm_multishells 联接会在 shell 退出后消失，之后 wrapper 重拉 daemon 就找不到 node 了。
-  const child = spawn(stableExecPath(process.execPath), [stableExecPath(cliPath), "_watchdog"], {
-    detached: true,
-    stdio: "ignore",
-    windowsHide: true,
-    // 脱离出的后台守护进程拿不到 VS Code 的调试器，带着 bootloader 注入会被「等调试器」卡死 → 摘掉（见 debug-env.ts）
-    // 同时应用 launcherEnv()：丢弃 WECHAT_DATA_DIR 污染，强制按 key 寻址（P0 Bug Fix）
-    env: stripVscodeDebugEnv(launcherEnv(key)),
+  let spawnError: Error | undefined;
+  const child = spawnImpl(
+    stableExecPath(process.execPath),
+    [stableExecPath(cliPath), "_watchdog"],
+    {
+      detached: true,
+      stdio: "ignore",
+      windowsHide: true,
+      // 脱离出的后台守护进程拿不到 VS Code 的调试器，带着 bootloader 注入会被「等调试器」卡死 → 摘掉（见 debug-env.ts）
+      // 同时应用 launcherEnv()：丢弃 WECHAT_DATA_DIR 污染，强制按 key 寻址（P0 Bug Fix）
+      env: stripVscodeDebugEnv(launcherEnv(key)),
+    },
+  );
+  child.once("error", (e) => {
+    spawnError = e;
   });
   child.unref();
+  // wrapper 的 pid 活着只能说明「启动命令没失败」，daemon 可能还在 preload/校验大脑，甚至已经退出。
+  // 以 daemon 自己写的 daemon.pid（单实例锁）为准；wrapper 或 spawn 先失败则不必等满超时。
+  const timeoutMs = opts.timeoutMs ?? START_TIMEOUT_MS;
+  const deadline = now() + timeoutMs;
+  const logFile = path.join(dir, "daemon.log");
+  let daemonPid: number | null = null;
+  for (;;) {
+    daemonPid = readPidFile(pidFile);
+    if (daemonPid && alive(daemonPid)) break;
+    if (spawnError || !child.pid || !alive(child.pid)) break;
+    if (now() >= deadline) break;
+    wait(START_POLL_MS);
+  }
+  if (spawnError) {
+    return {
+      ok: false,
+      msg: `没能启动后台进程（账号 ${key}）：${spawnError.message}。日志：${logFile}`,
+    };
+  }
+  if (!child.pid) {
+    return {
+      ok: false,
+      msg: `没能启动后台进程（账号 ${key}）：系统没有返回启动结果。日志：${logFile}`,
+    };
+  }
+  if (!alive(child.pid)) {
+    return {
+      ok: false,
+      msg: `后台进程启动后很快退出了（账号 ${key}）。日志：${logFile}`,
+    };
+  }
+  if (!daemonPid) {
+    const seconds = Math.max(1, Math.ceil(timeoutMs / 1000));
+    return {
+      ok: false,
+      msg: `已发出启动命令（账号 ${key}），但 ${seconds} 秒内还没等到它就绪。它可能还在启动，稍后用 wemind list 查看状态；日志：${logFile}`,
+    };
+  }
+  if (!alive(daemonPid)) {
+    return {
+      ok: false,
+      msg: `后台进程启动后很快退出了（账号 ${key}）。日志：${logFile}`,
+    };
+  }
   return {
     ok: true,
-    msg: `已启动自带后台守护进程（账号 ${key}，pid ${child.pid}）。日志：${path.join(accountDir(key), "daemon.log")}`,
+    msg: `后台守护进程已启动（账号 ${key}，pid ${child.pid}）。日志：${logFile}`,
   };
 }

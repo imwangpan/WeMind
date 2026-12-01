@@ -1,4 +1,3 @@
-import { spawnSync, type ChildProcessWithoutNullStreams } from "node:child_process";
 import path from "node:path";
 
 import { createLogger, DATA_DIR } from "@wemind/wechat-ilink-core";
@@ -16,7 +15,6 @@ import { clearReloadPending, markReloadPending } from "../agents/config/home-mod
 import { getAgent } from "../agents/agent-slot.js";
 import { acpArgsHint, agentEnv, prepareAgent, type ResolvedAgent } from "../agents/brain-agents.js";
 import { pidRecordOf, writePidRecords } from "../shared/process/pid-record.js";
-import { spawnAgent } from "../shared/process/spawn-agent.js";
 import {
   backupCorruptSessionMap,
   brainSessionMapPath,
@@ -39,17 +37,28 @@ import {
   clearAcpTurn,
   drainAcpReplay,
   endAcpTurn,
-  feedAcpStdout,
   handleAcpFrame,
+  isExplicitAcpError,
   newTurnState,
   promptAcp,
   requestAcp,
+  writeRequestFrame,
   type AcpHost,
   type AcpPending,
   type AcpProgressEvent,
 } from "./protocol/acp-connection.js";
-import { LineDecoder } from "../shared/io/line-decoder.js";
+import { AcpProcess } from "./protocol/acp-process.js";
 const log = createLogger("wechat-daemon/acp");
+
+/**
+ * 连接级失败（超时 / 无进程 / 写帧失败）后进程状态不可信，必须 reset 重建；
+ * agent 明确回的带 code 的 JSON-RPC error 只代表这次请求被拒，进程还能用。
+ */
+function resetOnConnectionError(e: unknown, where: string): void {
+  if (isExplicitAcpError(e)) return;
+  log.warn(`${where} FAIL (${String(e)}) -> rebuild`);
+  reset();
+}
 
 /**
  * ACP 大脑：维护一个常驻的 ACP agent 进程（JSON-RPC over stdio，换行分隔）。
@@ -84,7 +93,7 @@ function firstFrameMs(ag: ResolvedAgent): number {
   return Number(process.env.WECHAT_BRAIN_FIRST_FRAME_MS) || ag.firstFrameMs || 25_000;
 }
 
-let child: ChildProcessWithoutNullStreams | null = null;
+let brainProcess: AcpProcess | null = null;
 let initialized = false;
 let configFp = "";
 let idCounter = 0;
@@ -94,7 +103,6 @@ const userSessions = new Map<string, string>(); // 本进程已建立的 session
 const sessionPerf = new Map<string, { mcpCount: number; sessionNewMs: number }>();
 const turn = newTurnState(); // 当前回合的拼接缓冲与进度状态
 const rpcState = { lastFrameAt: 0, frameSeq: 0 }; // 最近收帧时间 + 累计序号（首帧/回放判定）
-const stdoutLines = new LineDecoder();
 const hintedSessions = new Set<string>(); // 已带上「可发图」约定提示的 session（每会话首轮带上一次）
 type ProgressEvent = AcpProgressEvent;
 
@@ -102,11 +110,15 @@ const host: AcpHost = {
   pending,
   turn,
   state: rpcState,
-  hasProcess: () => !!child,
+  hasProcess: () => !!brainProcess,
   noProcessMessage: "no acp process",
   nextId: () => ++idCounter,
   write: (payload) => {
-    child?.stdin.write(JSON.stringify(payload) + "\n");
+    const proc = brainProcess;
+    if (!proc) return;
+    writeRequestFrame(proc, payload, pending, (error) =>
+      log.warn(`写入 ACP 帧失败：${error.message}`),
+    );
   },
   log: (message, level) =>
     level === "error"
@@ -177,10 +189,18 @@ export async function drainTurn(timeoutMs: number): Promise<boolean> {
 }
 
 /** 回合入口用：切换进行中就先等它完成（有界），再继续——避免与启动新大脑抢同一个 ACP 进程。 */
-async function waitWhileSwitching(): Promise<void> {
-  if (!switching) return;
+async function waitWhileSwitching(): Promise<boolean> {
+  if (!switching) return true;
   log.info("turn waits for in-flight brain switch…");
-  await drainSwitch(SWITCH_WAIT_MS);
+  return drainSwitch(SWITCH_WAIT_MS);
+}
+
+/** 切换期间到达的消息在门口等；等到上限仍未完成就如实报错，不能带着旧进程继续跑。 */
+async function waitForBrainSwitch(): Promise<void> {
+  if (await waitWhileSwitching()) return;
+  throw new Error(
+    `大脑切换还没完成（等了 ${Math.round(SWITCH_WAIT_MS / 1000)} 秒），这条消息没有处理，请稍后再发。`,
+  );
 }
 
 async function drainSwitch(timeoutMs: number): Promise<boolean> {
@@ -193,40 +213,28 @@ async function drainSwitch(timeoutMs: number): Promise<boolean> {
 }
 
 function isAlive(): boolean {
-  return !!child && child.exitCode === null && !child.killed;
+  return !!brainProcess?.alive;
 }
 
 /** 杀进程（按 PID 进程树）并清空内部态；不清磁盘 session 映射（留给重建后 load）。 */
-function reset(): void {
+function reset(reason = "acp process reset"): void {
   // 进程被重建就等于配置已生效：无论起因是切脑、排队重载还是回合失败自愈，都不能留着旧标记。
   pendingReload = false;
   clearReloadPending();
-  const c = child;
-  child = null;
+  const proc = brainProcess;
+  brainProcess = null;
   initialized = false;
   configFp = "";
-  if (c?.pid) {
-    try {
-      if (process.platform === "win32")
-        spawnSync("taskkill", ["/PID", String(c.pid), "/T", "/F"], {
-          stdio: "ignore",
-          windowsHide: true, // 避免瞬时闪出控制台窗口
-        });
-      else c.kill();
-    } catch {
-      /* ignore */
-    }
-  }
+  proc?.kill();
   writePidRecords(BRAIN_PID_FILE, []); // 没有进程 = 没有记录
   for (const p of pending.values()) {
     p.clear();
-    p.reject(new Error("acp process reset"));
+    p.reject(new Error(reason));
   }
   pending.clear();
   userSessions.clear();
   sessionPerf.clear();
   clearAcpTurn(turn);
-  stdoutLines.reset();
 }
 
 // ---- 磁盘 session 映射（`<agent>:<userId>` -> sessionId），跨进程重建保上下文 ----
@@ -267,28 +275,38 @@ async function ensureProcess(ag: ResolvedAgent): Promise<void> {
   if (kept.length) log.info(`env defaults kept from parent: ${kept.join(",")}`); // 部署方显式设置的审批类开关
   prepareAgent(ag); // 启动前落盘 agent 需要的派生配置（DSH 的 session-root patch）
   const fp = configFingerprint(ag, rt);
-  const proc = spawnAgent(ag, { cwd: rt.cwd, env });
-  child = proc;
+  const proc = new AcpProcess({
+    agent: ag,
+    cwd: rt.cwd,
+    env,
+    onFrame: (frame) => handleAcpFrame(frame, host),
+    onStderr: () => {
+      /* ignore */
+    },
+    onStdinError: (error) => {
+      const message = `stdin 写入失败：${error.message}`;
+      log.error(`${message} -> rebuild`);
+      if (brainProcess === proc) reset(message); // 同时 reject 所有 pending，避免请求等到超时
+    },
+    // 只在"退出的就是当前进程"时才重置，避免旧进程迟到的 exit 误杀新进程
+    onExit: ({ code }) => {
+      // A：握手前就退出时，把「args 可能漏了 ACP 模式参数」直接写进日志（比只报一行 exited 好查）
+      const hint = brainProcess === proc && !initialized ? acpArgsHint(ag) : "";
+      (code === 0 ? log.info : log.warn)(`acp exited code=${code}${hint}`);
+      if (brainProcess === proc) reset();
+    },
+    onError: (e) => {
+      log.error(`acp error ${String(e)}`);
+      if (brainProcess === proc) reset();
+    },
+  });
+  proc.spawn();
+  brainProcess = proc;
   log.info(
     `spawn ${ag.name} acp pid=${proc.pid} cwd=${rt.cwd} home=${rt.home} bin=${ag.bin} args=[${ag.args.join(" ")}]`,
   );
   // 身份记录（JSON）：manage.ts 据此算进程特征串与展示 live 状态，不必猜「配置里的 agent 是不是正在跑的那个」
   writePidRecords(BRAIN_PID_FILE, [pidRecordOf(proc.pid!, ag)]);
-  proc.stdout.on("data", (d) => feedAcpStdout(stdoutLines, d, (f) => handleAcpFrame(f, host)));
-  proc.stderr.on("data", () => {
-    /* ignore */
-  });
-  // 只在"退出的就是当前 child"时才重置，避免旧进程迟到的 exit 误杀新进程
-  proc.on("exit", (code) => {
-    // A：握手前就退出时，把「args 可能漏了 ACP 模式参数」直接写进日志（比只报一行 exited 好查）
-    const hint = child === proc && !initialized ? acpArgsHint(ag) : "";
-    (code === 0 ? log.info : log.warn)(`acp exited code=${code}${hint}`);
-    if (child === proc) reset();
-  });
-  proc.on("error", (e) => {
-    log.error(`acp error ${String(e)}`);
-    if (child === proc) reset();
-  });
   try {
     await requestAcp(
       host,
@@ -338,15 +356,12 @@ async function ensureSession(ag: ResolvedAgent, userId: string): Promise<string>
         log.warn(`session/${method} failed (${String(e)})`);
         continue;
       }
-      // 恢复已经成功：模型设置失败只记日志，不能退回 session/new——那会丢掉刚恢复的上下文。
-      // （applyModel 自己会记 `model set failed`，这里只负责不让它把恢复判成失败。）
-      try {
-        await applyAcpModel(host, ag, saved, REQ_TIMEOUT);
-      } catch {
-        /* 已在 applyModel 内记日志 */
-      }
+      // 恢复已经成功：模型设置失败不能退回 session/new——那会丢掉刚恢复的上下文。
+      // applyAcpModel 只吞 agent 明确回的带 code 的 JSON-RPC error；超时/写帧失败是连接级问题，
+      // 必须抛给上层 reset 重建进程，否则会留下 initialized=true 的卡死大脑。
+      await applyAcpModel(host, ag, saved, REQ_TIMEOUT);
       await applyAcpSessionMode(host, ag, saved, availableAcpModes(restored), REQ_TIMEOUT);
-      // 先完成所有可能抛错的持久化，再改内存指针：写盘失败不能留下「当前会话已变」的假象（AGENTS.md §4.12）。
+      // 先完成所有可能抛错的持久化，再改内存指针：写盘失败不能留下「当前会话已变」的假象。
       if (!savedCwd) setSessionCwd(ag.name, saved, cwd);
       userSessions.set(userId, saved);
       markUsed(ag.name, userId, saved); // 会话登记表：把它顶到「最近使用」（列表按此排序）
@@ -412,7 +427,7 @@ export async function askBrainTurn(
   images?: Array<{ data: string; mimeType: string }>,
   opts: { deadline?: number } = {},
 ): Promise<{ text: string; agent: string }> {
-  await waitWhileSwitching(); // 切换进行中就先在门口等（有界）：绝不在启动新大脑时双起进程
+  await waitForBrainSwitch(); // 切换进行中就先在门口等（有界）：绝不在启动新大脑时双起进程
   return withBrainOp(async () => {
     if (expired(opts.deadline)) throw new Error(EXPIRED_MSG);
     const ag = getAgent("brain"); // 排队期间可能刚切过脑——轮到本操作时才取槽位
@@ -428,8 +443,15 @@ async function runTurn(
   onProgress?: (ev: ProgressEvent) => void,
   images?: Array<{ data: string; mimeType: string }>,
 ): Promise<string> {
-  await ensureProcess(ag);
-  const sid = await ensureSession(ag, userId);
+  let sid: string;
+  try {
+    await ensureProcess(ag);
+    sid = await ensureSession(ag, userId);
+  } catch (e) {
+    // 握手/建会话失败后进程可能已经半死（initialize 超时、stdin 断开），不能留着 initialized=true 卡住。
+    resetOnConnectionError(e, "ensure");
+    throw e;
+  }
   beginAcpTurn(turn, sid, onProgress);
   const t0 = Date.now();
   const prompt: unknown[] = [];
@@ -480,7 +502,7 @@ async function runTurn(
 
 /** 用户主动开新会话：丢弃旧 session（含磁盘映射），重建一个全新 session。 */
 export async function newSession(userId: string, opts: { deadline?: number } = {}): Promise<void> {
-  await waitWhileSwitching();
+  await waitForBrainSwitch();
   await withBrainOp(async () => {
     if (expired(opts.deadline)) throw new Error(EXPIRED_MSG);
     const ag = getAgent("brain");
@@ -488,8 +510,13 @@ export async function newSession(userId: string, opts: { deadline?: number } = {
     delete map[keyOf(ag, userId)]; // 只清当前 agent 的；换大脑前那个 agent 的上下文仍保留
     saveSessionMap(map);
     userSessions.delete(userId);
-    await ensureProcess(ag);
-    await ensureSession(ag, userId);
+    try {
+      await ensureProcess(ag);
+      await ensureSession(ag, userId);
+    } catch (e) {
+      resetOnConnectionError(e, "new session ensure");
+      throw e;
+    }
   });
 }
 
@@ -504,12 +531,17 @@ export async function resumeSession(
   sessionId: string,
   opts: { deadline?: number } = {},
 ): Promise<{ ok: true } | { ok: false; problem: string }> {
-  await waitWhileSwitching();
+  await waitForBrainSwitch();
   return withBrainOp(async () => {
     if (expired(opts.deadline)) throw new Error(EXPIRED_MSG);
     const ag = getAgent("brain");
     const short = sessionId.slice(0, 8);
-    await ensureProcess(ag);
+    try {
+      await ensureProcess(ag);
+    } catch (e) {
+      resetOnConnectionError(e, "resume ensure");
+      throw e;
+    }
     const rt = agentRuntime("brain", ag);
     const mcpServers = activeMcpServers(ag, rt);
     const savedCwd = getSessionCwd(ag.name, sessionId);
@@ -517,6 +549,7 @@ export async function resumeSession(
     const methods: Array<"load" | "resume"> =
       ag.restore === "resume" ? ["resume"] : ["load", "resume"];
     let lastErr = "";
+    let connectionError: unknown;
     for (const method of methods) {
       try {
         const restored = await requestAcp(
@@ -538,9 +571,12 @@ export async function resumeSession(
         return { ok: true };
       } catch (e) {
         lastErr = String(e);
+        // 任一连接级失败都说明进程不可信（超时可能已卡死，写帧失败可能 stdin 已断）。
+        if (!isExplicitAcpError(e)) connectionError = e;
         log.error(`resume session/${method} failed (${lastErr})`);
       }
     }
+    if (connectionError) reset(); // 两次都接不上（或一次明确拒绝、一次连接故障）→ 下条重建，别留卡死进程
     return {
       ok: false,
       problem: `接不上会话 ${short}（该 agent 不支持恢复，或这条会话已被它自己清理）。当前会话没变，可以继续用；要开新的就发「新会话」。${lastErr ? `\n（原因：${lastErr.slice(0, 120)}）` : ""}`,
@@ -554,9 +590,12 @@ export async function resumeSession(
  * `userId` 为空（CLI 触发、还不知道是谁在聊）时只验进程能握手。
  */
 export async function warmup(ag: ResolvedAgent, userId: string): Promise<string> {
-  await ensureProcess(ag);
-  if (!userId) return "";
-  return ensureSession(ag, userId);
+  // 切脑与回合共用同一条串行链：新大脑的 initialize/session 不会和正在退场的回合交错。
+  return withBrainOp(async () => {
+    await ensureProcess(ag);
+    if (!userId) return "";
+    return ensureSession(ag, userId);
+  });
 }
 
 /** MCP 激活集变更后调用：重启 acp 进程（重建后会 session/load 恢复上下文）。 */

@@ -5,7 +5,7 @@
 > **状态**：M0–M3 全部完成 ✅（`cline` 是内置预设；M2 协议层无改动）。
 > **实测范围**：Cline CLI 3.0.74（M0 探针 + 微信真机 E2E，2026-10-31，见 §2 / §6）｜ **最后核对**：2026-11-14
 > **实测环境**：Windows 11 / Node 24 / Cline CLI 3.0.74（npm 全局安装）。结论**仅适用于 cline 3.0.74**。
-> **相关文档**：[接入其它-ACP-Agent.md](接入其它-ACP-Agent.md) · [ai/recipes/add-acp-agent.md](../ai/recipes/add-acp-agent.md) · [接入-Qoder.md](接入-Qoder.md)（同款「配置目录指到子目录」样板） · [接入-OpenCode.md](接入-OpenCode.md)（文件式 MCP 样板）
+> **相关文档**：[接入其它-ACP-Agent.md](接入其它-ACP-Agent.md) · [内置定义的探针与产出物](接入其它-ACP-Agent.md) · [接入-Qoder.md](接入-Qoder.md)（同款「配置目录指到子目录」样板） · [接入-OpenCode.md](接入-OpenCode.md)（文件式 MCP 样板）
 
 ---
 
@@ -84,7 +84,7 @@ wemind stop <账号>; wemind start <账号>
 注意：
 
 - 自动读取发生在**每次 spawn**：改了 `cline auth` / `providers.json` 后，**重启 daemon**（`wemind stop <key> && wemind start <key>`）或切到**另一个** agent 再切回来，才会重新读取；正在运行的 ACP 子进程不会热更新。**`wemind brain switch cline` 在已经是 cline 时不会重启进程**——`preflightSwitch()` 的 `sameAgent()` 判 name/bin/args/model 全相同即返回 `already`，直接答复「已经是它，无需切换」，只把选择落实到磁盘（改过 `providers.json` 这种情况尤其容易踩：切换「成功」了但 key 仍是旧的）。要强制重读：`wemind stop <key> && wemind start <key>`，或先 `wemind brain switch <别的 agent>` 再切回 cline。
-- 只读、不写、不打印 key；key 只进入子进程环境，不写进 `brain.json` 或源码（AGENTS §4.9）。
+- 只读、不写、不打印 key；key 只进入子进程环境，不写进 `brain.json` 或源码（AGENTS「密钥不进代码和 agent 定义」）。
 - `wemind brain check` 和微信里的失败回复仍会给出可执行提示（`authHint()`），不会再只说「重启一次 daemon」。
 
 ---

@@ -32,7 +32,7 @@ function readMap(dir: string = DATA_DIR): SessionCwdMap {
   }
 }
 
-/** 写失败只记日志：session-cwd.json 只是旧会话 cwd 的索引，磁盘满/只读不该把整轮拖垮（AGENTS.md §4.12）。 */
+/** 写失败只记日志：session-cwd.json 只是旧会话 cwd 的索引，磁盘满/只读不该把整轮拖垮。 */
 function writeMap(map: SessionCwdMap, dir: string): void {
   try {
     writeJsonAtomic(sessionCwdPath(dir), map);
@@ -70,7 +70,7 @@ export function deleteSessionCwd(agent: string, sessionId: string, dir: string =
 
 /**
  * 恢复会话时校验记下来的 cwd：目录被删/卸载/UNC 断连时明确记日志并回落当前默认工作区，
- * 不把旧会话静默挂到新建的空目录。Windows 的 UNC 路径一律拒绝（AGENTS.md §4.19）。
+ * 不把旧会话静默挂到新建的空目录。Windows 的 UNC 路径一律拒绝（访问它会触发 SMB 认证）。
  */
 export function usableSessionCwd(
   saved: string | undefined,

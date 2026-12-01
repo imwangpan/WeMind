@@ -29,9 +29,17 @@ export function handleReverseRequest(
       ? options.filter((o: any) => o?.kind === "allow_once" || o?.kind === "allow_always")
       : [];
     // optionId 缺失时不能回 selected：JSON.stringify 会丢掉 undefined，agent 可能视作非法响应把权限请求挂住。
-    const allow = candidates.find(
-      (o: any) => typeof o?.optionId === "string" && o.optionId.length > 0,
+    // 优先「仅这一次允许」：direct 模式下「总是允许」会被 agent 写进真实配置，
+    // 与「WeMind 不改变 Agent 自身安全策略」的边界冲突；没有 allow_once 才退回 allow_always。
+    const allowOnce = candidates.find(
+      (o: any) =>
+        o?.kind === "allow_once" && typeof o?.optionId === "string" && o.optionId.length > 0,
     );
+    const allowAlways = candidates.find(
+      (o: any) =>
+        o?.kind === "allow_always" && typeof o?.optionId === "string" && o.optionId.length > 0,
+    );
+    const allow = allowOnce ?? allowAlways;
     if (candidates.length && !allow)
       log?.("permission: allow 选项缺 optionId，已回 cancelled（避免非法 selected 把回合挂住）");
     const result = allow

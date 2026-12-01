@@ -45,6 +45,8 @@ WeMind 把 API key 的 `.env`，以及 Google 登录用的 `oauth_creds.json` / 
 | 恢复           | 默认 `load`（`loadSession: true`）                                                                                            | 强杀后 `session/load` 能接回上下文（探针 PINEAPPLE）                                                                                                                                                                                                                                                                                           |
 | 自动探测       | **在 `AUTO_PROBE_ORDER` 第 4 位**                                                                                             | 原生 ACP，`opencode → cline → qoder → gemini → deepseek → kiro`                                                                                                                                                                                                                                                                                |
 
+对应定义字段：`bin` = `gemini`，`args` = `["--acp", "--approval-mode", "yolo", "--skip-trust"]`，`mcpFormat` = `mcpServers`（写 `settings.json` 的 `mcpServers`）。
+
 ## 3. 探针实测结论（`scripts/acp-probe.mjs`，2026-11-01）
 
 | 项                                  | 结果                                                                                                                                                                                                                                                                                                                                                                                      |
@@ -95,7 +97,7 @@ node scripts/acp-probe.mjs
 
 - **免审批是 Gemini 自己的 approval mode**：`--approval-mode yolo` 在 `session/new` 里直接体现为 `currentModeId: yolo`；未信任目录会静默降回 `default`（这就是 `--skip-trust` 必须带的原因）。
 - **漂移检测已实现**：`ACP_TEST_TOOL=1` 跑探针——强制一次真实工具调用（写 `drift-check.txt`），同时断言 `session/request_permission` 为 0、文件确实落盘。升级 Gemini 后先跑它，别等微信第一条消息卡住才发现审批行为变了。
-- **若上游改成必须先审批**：先看它是否提供新的 `--approval-mode` 值或 settings 键（用 `gemini --help` / `~/.gemini/settings.json` 的 schema），优先用 agent 自己的开关（§4.14）；实在没有才依赖宿主兜底（默认即逐次自动允许；`WEMIND_ACP_AUTO_ALLOW=0` 才会拒绝，不改变副本）。
+- **若上游改成必须先审批**：先看它是否提供新的 `--approval-mode` 值或 settings 键（用 `gemini --help` / `~/.gemini/settings.json` 的 schema），优先用 agent 自己的开关（`AGENTS.md` 的「先用 agent 自己的能力，不替它发明」）；实在没有才依赖宿主兜底（默认即逐次自动允许；`WEMIND_ACP_AUTO_ALLOW=0` 才会拒绝，不改变副本）。
 
 ## 6. 验证记录
 

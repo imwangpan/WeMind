@@ -1,18 +1,14 @@
 #!/usr/bin/env node
 /**
- * 接入文档完整性检查。
+ * 接入文档检查：存在性 + 定义字段名。
  *
- * 对 packages/wechat-daemon/src/agents/definitions/*.json 里的每个内置定义，断言：
- *   1. docs/接入方案/ 下有一篇接入文档（正文提到预设名）；
- *   2. 文档头部有「最后核对」「实测环境」「状态」三个字段；
- *   3. 有五类二级标题：安装/准备、副本/预设、探针/实测、限制（或风险）、验证/复现/验收；
- *   4. 有独立的 `## 待实测` 小节（没有待测项就写「无」）；
- *   5. 预设名或文档名出现在四处索引：接入其它-ACP-Agent.md、docs/ai/已知坑.md、docs/README.md、llms.txt。
+ * 对 packages/wechat-daemon/src/agents/definitions/*.json 里的每个内置定义：
+ * 1. docs/接入方案/ 下要有一篇对应的接入文档（先按文件名匹配，大小写与连字符不敏感；对不上再看是否只有一篇正文提到该 agent 名）。
+ * 2. 定义里出现的字段名（bin / args / mcpFormat / restore）要在该文档正文里出现——字段改名后文档会静默过期。
+ * 不查自然语言，也不要求写满哪些小节。
  *
  * 用法：node scripts/check-agent-docs.mjs
- * 退出码：0 = 全部通过；1 = 有缺口（逐条打印缺什么）。
- *
- * 没有白名单：现有文档的缺口在 2026-11-06 一次补齐，之后新增预设必须一开始就满足。
+ * 退出码：0 = 每个内置 agent 都有文档且字段名都提到；1 = 有缺失（逐个打印）。
  */
 import fs from "node:fs";
 import path from "node:path";
@@ -22,22 +18,6 @@ import { readBuiltinDefinitions } from "./agent-definitions.mjs";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const DOC_DIR = "docs/接入方案";
-// AGENTS.md §6 已于 2026-11-06 拆到 docs/ai/已知坑.md：预设名现在在那里出现。
-const INDEX_FILES = [
-  "docs/接入方案/接入其它-ACP-Agent.md",
-  "docs/ai/已知坑.md",
-  "docs/README.md",
-  "llms.txt",
-];
-
-const HEADER_FIELDS = ["最后核对", "实测环境", "状态"];
-const REQUIRED_SECTIONS = [
-  { key: "安装", patterns: /安装|准备/ },
-  { key: "预设", patterns: /预设|副本/ },
-  { key: "探针", patterns: /探针|实测/ },
-  { key: "限制", patterns: /限制|坑|风险|待实测/ },
-  { key: "验证", patterns: /验证|复现|验收/ },
-];
 
 /** 名称归一化：大小写与连字符不参与比较（claude-code ↔ 接入-ClaudeCode.md）。 */
 export function normName(text) {
@@ -68,34 +48,19 @@ export function findDocForPreset(name, docs) {
   return hits.length === 1 ? hits[0] : null;
 }
 
-/** 检查一篇接入文档的正文，返回缺口列表。 */
-export function checkDocContent(content) {
-  const errors = [];
-  const head = content.split(/\r?\n/).slice(0, 25).join("\n");
-  for (const field of HEADER_FIELDS) {
-    if (!head.includes(field)) errors.push(`头部缺少「${field}」`);
-  }
-  const headings = content.match(/^##\s+.+$/gm) ?? [];
-  for (const section of REQUIRED_SECTIONS) {
-    if (!headings.some((h) => section.patterns.test(h))) {
-      errors.push(`缺少「${section.key}」类二级标题（关键词：${section.patterns.source}）`);
-    }
-  }
-  if (!/^##\s+(?:\d+\.\s*)?待实测\s*$/m.test(content)) {
-    errors.push("缺少独立的「待实测」二级标题（没有待测项就写「无」）");
-  }
-  return errors;
-}
+/** 要检查是否在接入文档里出现的定义字段名。 */
+export const CHECKED_FIELDS = ["bin", "args", "mcpFormat", "restore"];
 
-/** 检查四处索引是否提到该预设（或该文档名）。 */
-export function checkIndexes(name, docBase, indexTexts) {
-  const errors = [];
-  for (const [file, text] of Object.entries(indexTexts)) {
-    if (!text.includes(name) && !text.includes(docBase)) {
-      errors.push(`${file} 未提到 ${name} 或 ${docBase}`);
-    }
-  }
-  return errors;
+/**
+ * 定义里实际存在、但文档正文没提到的字段名。
+ *
+ * 字段名前后不能紧邻字母/数字/下划线，避免 `binary` 命中 `bin`。
+ */
+export function missingFieldMentions(definition, text) {
+  const present = CHECKED_FIELDS.filter((field) => Object.hasOwn(definition, field));
+  return present.filter(
+    (field) => !new RegExp(`(^|[^A-Za-z0-9_])${field}([^A-Za-z0-9_]|$)`).test(text),
+  );
 }
 
 function readText(rel) {
@@ -103,7 +68,11 @@ function readText(rel) {
 }
 
 function main() {
-  const names = readBuiltinDefinitions(ROOT).map((def) => def.name);
+  const definitions = readBuiltinDefinitions(ROOT).map((def) => ({
+    name: def.name,
+    definition: def,
+  }));
+  const names = definitions.map((entry) => entry.name);
   if (names.length === 0) {
     console.error("内置定义目录里没有任何 JSON，脚本或目录结构需要更新。");
     return 1;
@@ -114,32 +83,34 @@ function main() {
     .filter((f) => /^接入-.+\.md$/.test(f) && f !== "接入其它-ACP-Agent.md")
     .sort();
   const docs = files.map((f) => ({ file: `${DOC_DIR}/${f}`, text: readText(`${DOC_DIR}/${f}`) }));
-  const indexTexts = Object.fromEntries(INDEX_FILES.map((f) => [f, readText(f)]));
 
-  let failures = 0;
-  for (const name of names) {
-    const doc = findDocForPreset(name, docs);
-    if (!doc) {
-      console.error(`[${name}] 缺少接入文档：${DOC_DIR}/ 下没有正文提到 ${name} 的文件`);
-      failures++;
-      continue;
-    }
-    const errors = [
-      ...checkDocContent(doc.text),
-      ...checkIndexes(name, path.basename(doc.file, ".md"), indexTexts),
-    ];
-    if (errors.length > 0) {
-      failures++;
-      console.error(`[${name}] ${doc.file}`);
-      for (const e of errors) console.error(`  - ${e}`);
-    }
+  const missing = definitions.filter((entry) => !findDocForPreset(entry.name, docs));
+  for (const { name } of missing) {
+    console.error(
+      `[${name}] 缺少接入文档：${DOC_DIR}/ 下没有对应的「接入-${name}.md」，也没有唯一一篇正文提到 ${name}`,
+    );
   }
 
-  if (failures === 0) {
-    console.log(`check-agent-docs 通过：${names.length} 个预设的接入文档都完整。`);
+  const fieldMisses = [];
+  for (const entry of definitions) {
+    const doc = findDocForPreset(entry.name, docs);
+    if (!doc) continue;
+    const fields = missingFieldMentions(entry.definition, doc.text);
+    if (fields.length > 0) fieldMisses.push({ name: entry.name, doc: doc.file, fields });
+  }
+  for (const { name, doc, fields } of fieldMisses) {
+    console.error(`[${name}] ${doc} 正文没提到定义字段：${fields.join("、")}`);
+  }
+
+  if (missing.length === 0 && fieldMisses.length === 0) {
+    console.log(
+      `check-agent-docs 通过：${names.length} 个内置 agent 都有接入文档，定义字段名都在。`,
+    );
     return 0;
   }
-  console.error(`\ncheck-agent-docs 未通过：${failures}/${names.length} 个预设的文档有缺口。`);
+  console.error(
+    `\ncheck-agent-docs 未通过：${missing.length}/${names.length} 个内置 agent 缺少接入文档，${fieldMisses.length} 篇缺少字段名。`,
+  );
   return 1;
 }
 

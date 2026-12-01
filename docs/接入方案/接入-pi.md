@@ -69,7 +69,7 @@ node scripts/acp-probe.mjs
 - **worker 配置按任务 agent 准备**：daemon 启动时只按默认任务大脑备一次（`managed` 是 worker-home；`direct` 不准备）；派发到别的 agent（`wemind task --agent pi` / 微信「任务 pi：…」）时 `worker-pool.ts` 的 `acquire` 会在起进程前按**这条任务的 agent** 再跑一次 `ensureWorkerHome(ag)`——否则 `managed` 下 pi 的 `settings.json` / `models.json` 没进当前配置目录，它会拿空配置跑（2026-11-01 真机踩过：任务输出异常）。
 - **MCP 走配置文件**：`direct` 完全由 pi 自己读真实 `~/.pi/agent/mcp.json`；`managed` 下 **brain 与 worker 的副本不同**——brain 只把激活集写进 `<副本根>/mcp.json`（默认空 + 微信里 `加载 <名>` 才加）；worker 会把真实 `~/.pi/agent/mcp.json` 的全量（只排除 `wechat` 与 `disabled: true` 的条目）写进 worker 副本。pi 自己也会读真实 `~/.pi/agent/mcp.json`，但 WeMind 不把它写进 brain 副本（brain 的集合由 WeMind 控制，`wechat` 永久排除）。`pi mcp list` 的 `exposure` 默认是 `codemode`；若某 server 显示 `disabled`/`failed`，先看 `pi mcp list --json` 的 `state`/`error`（连接失败与「不支持」是两回事）。
 - **有 thought 与 tool 帧**（2026-11-01 复跑 `pi-acp@0.0.34` + pi 1.4.0）：除 `agent_message_chunk` 外还会发 `agent_thought_chunk`、`tool_call` / `tool_call_update`——早期探针曾记为「只有 message chunk」，以本机复跑为准；这些帧也给 15s 心跳提供了 activity。
-- **配置隔离不完整（已核对适配器源码）**：`~/.pi/pi-acp/session-map.json`、`~/.pi/agent/prompts`、`~/.agents/skills` 由 pi-acp 从真实 `homedir()` 读取，不随 `PI_CODING_AGENT_DIR` 走。`direct` 下这些路径本来就与终端共用；`managed` 下无法隔离它们。`managed` 的 `settings.json` 是原样复制，里面的 `packages`/`extensions` 键也会带进去；`direct` 直接用真实文件。跨账号共享的只是映射/提示词等元数据；但如果你要求「managed 里看不到日常 pi 的扩展」，目前需要上游支持或额外剥离（WeMind 不替 agent 改配置，§4.14）。
+- **配置隔离不完整（已核对适配器源码）**：`~/.pi/pi-acp/session-map.json`、`~/.pi/agent/prompts`、`~/.agents/skills` 由 pi-acp 从真实 `homedir()` 读取，不随 `PI_CODING_AGENT_DIR` 走。`direct` 下这些路径本来就与终端共用；`managed` 下无法隔离它们。`managed` 的 `settings.json` 是原样复制，里面的 `packages`/`extensions` 键也会带进去；`direct` 直接用真实文件。跨账号共享的只是映射/提示词等元数据；但如果你要求「managed 里看不到日常 pi 的扩展」，目前需要上游支持或额外剥离（WeMind 不替 agent 改配置，见 `AGENTS.md` 的「先用 agent 自己的能力，不替它发明」）。
 - **适配器定位是 MVP**（开发以 Zed 为主），上游小版本可能快速变化——升级 pi-acp 后建议重跑 `wemind brain check` 和 `ACP_TEST_TOOL=1` 的探针。
 - **微信 E2E**：brain 单轮、热切换（pi↔codex，daemon 不重启、会话按 agent 接回）、微信「任务 pi：…」派发均已通过（2026-11-01）。
 
@@ -95,7 +95,7 @@ node scripts/acp-probe.mjs
 
 ## 7. 待实测
 
-- **副本隔离不完整（尚停留在源码核对，未做真机验证）**：pi-acp 从真实 `homedir()` 读 `~/.pi/pi-acp/session-map.json`、`~/.pi/agent/prompts`、`~/.agents/skills`，不随 `PI_CODING_AGENT_DIR` 走；`settings.json` 原样复制会把其中的 `packages`/`extensions` 键一起带进副本。要彻底隔离需上游支持或额外剥离（WeMind 不替 agent 改配置，§4.14）——复现与判断依据见 §4「副本隔离不完整」。
+- **副本隔离不完整（尚停留在源码核对，未做真机验证）**：pi-acp 从真实 `homedir()` 读 `~/.pi/pi-acp/session-map.json`、`~/.pi/agent/prompts`、`~/.agents/skills`，不随 `PI_CODING_AGENT_DIR` 走；`settings.json` 原样复制会把其中的 `packages`/`extensions` 键一起带进副本。要彻底隔离需上游支持或额外剥离（WeMind 不替 agent 改配置，见 `AGENTS.md` 的「先用 agent 自己的能力，不替它发明」）——复现与判断依据见 §4「副本隔离不完整」。
 - **上游升级后复测（触发式）**：pi-acp 定位是 MVP，上游小版本可能快速变化；升级 pi-acp（实测基线 0.0.34）或 pi 本体（实测基线 1.4.0）后，重跑 §3 的探针（含 `ACP_TEST_TOOL=1` 漂移检测与 `ACP_TEST_IMAGE=1`）和 `wemind brain check`。若上游把工具调用改成逐次审批，探针会先红而不是微信第一条消息卡 30s 超时（§5 漂移检测）。
 - **审批机制变化的应对预案（假设，非当前事实）**：§5 的五步预案只在「上游真的改成逐次审批」时才需要验证；当前 pi 官方 security.md 明确不逐次审批，无需执行。
 

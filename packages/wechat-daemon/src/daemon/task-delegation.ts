@@ -216,6 +216,17 @@ export class TaskDelegation {
     return { handled: false, text: "" };
   }
 
+  /** 最终回复发送失败时，取消本回合所有还没启动的 pending。 */
+  cancelAllPending(owner: string): number[] {
+    const ids = this.allPending(owner).map((p) => p.taskId);
+    for (const id of ids) {
+      this.clearPending(owner, id);
+      cancelPendingTask(id);
+    }
+    this.recent.delete(owner);
+    return ids;
+  }
+
   /** stopTask 前的钩子：如果停的是 pending，清掉定时器/窗口。 */
   cancelForTask(owner: string, taskId: number): boolean {
     const p = this.bucket(owner).get(taskId);

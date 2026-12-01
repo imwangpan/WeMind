@@ -90,6 +90,7 @@ let states: TaskStateSnapshot[] = [];
 let acks: Array<{ id: string; text: string }> = [];
 /** 每次 dispatch 都换一条新连接（除非用例自己设置 acquire 的返回值）。 */
 let conns: ReturnType<typeof fakeConn>[] = [];
+let idleConns: ReturnType<typeof fakeConn>[] = [];
 let tmpDir = "";
 
 beforeEach(() => {
@@ -113,13 +114,20 @@ beforeEach(() => {
   states = [];
   acks = [];
   conns = [];
+  idleConns = [];
   setTaskPush((_to, t) => pushed.push(t));
   setTaskStateSink((s) => states.push(s));
   setTaskAckSink((id, text) => acks.push({ id, text }));
   acquire.mockReset();
   release.mockReset();
   drop.mockReset();
+  // 模拟进程池：release 后进入空闲，下一次 acquire 优先复用（R1：waiting 时释放连接）。
+  release.mockImplementation((c: ReturnType<typeof fakeConn>) => {
+    idleConns.push(c);
+  });
   acquire.mockImplementation(async () => {
+    const reused = idleConns.shift();
+    if (reused) return { ok: true, conn: reused };
     const c = fakeConn();
     conns.push(c);
     return { ok: true, conn: c };
@@ -247,10 +255,9 @@ describe("task-manager 状态机（单任务：行为与改造前一致）", () 
     // 显式「继续」→ 走续跑路径（strictResume），重新拉连接、带上「没跑完就中断了」的前缀
     const r = injectTask("u1", "继续");
     expect(r).toContain("正在按 #1 号任务续跑");
-    await vi.waitFor(() => expect(conns.length).toBe(2));
-    await vi.waitFor(() => expect(conns[1].ask).toHaveBeenCalledTimes(1));
-    expect(String(conns[1].ask.mock.calls[0][0])).toContain("上一轮没跑完就中断了");
-    expect(conns[1].ask.mock.calls[0][3]).toMatchObject({ strictResume: true });
+    await vi.waitFor(() => expect(conns[0].ask).toHaveBeenCalledTimes(2));
+    expect(String(conns[0].ask.mock.calls[1][0])).toContain("上一轮没跑完就中断了");
+    expect(conns[0].ask.mock.calls[1][3]).toMatchObject({ strictResume: true });
     await vi.waitFor(() => expect(hasActiveTask("u1")).toBe(true));
   });
 
@@ -379,11 +386,46 @@ describe("多任务与编号", () => {
     expect(dis).toContain("2 条任务");
     expect(dis).toContain("#1");
     expect(dis).toContain("#2");
-    // 指定编号 → 只喂那一条
+    // 指定编号 → 只喂那一条。连接已归还进程池（waiting 时），续跑拿到的可能是任意空闲连接；
+    // 会话按 task.key 恢复，所以不能假设一定是原来那条连接。
     injectTask("u1", "只回给乙", 2);
-    await vi.waitFor(() => expect(conns[1].ask).toHaveBeenCalledTimes(2));
-    expect(conns[1].ask.mock.calls[1][0]).toBe("只回给乙");
-    expect(conns[0].ask).toHaveBeenCalledTimes(1); // 甲没被动过
+    await vi.waitFor(() => expect(conns.reduce((n, c) => n + c.ask.mock.calls.length, 0)).toBe(3));
+    const resumed = conns.filter((c) => c.ask.mock.calls.length === 2);
+    expect(resumed).toHaveLength(1); // 只有乙被喂了第二条，甲没被动过
+    expect(resumed[0].ask.mock.calls[1][0]).toBe("只回给乙");
+  });
+
+  it("3 条任务都停在 waiting 时连接已归还，第 4 条仍能派发（pool maxConcurrent=3）", async () => {
+    // 模拟 maxConcurrent=3 的进程池：连接没 release 就占名额，满 3 条 acquire 就拒
+    const busy = new Set<ReturnType<typeof fakeConn>>();
+    const waits = [deferred(), deferred(), deferred()];
+    let n = 0;
+    acquire.mockImplementation(async () => {
+      if (busy.size >= 3) return { ok: false, problem: "worker 池已满（3/3）" };
+      const c = fakeConn();
+      if (n < waits.length) c.ask.mockReturnValueOnce(waits[n].promise);
+      n++;
+      conns.push(c);
+      busy.add(c);
+      return { ok: true, conn: c };
+    });
+    release.mockImplementation((c: ReturnType<typeof fakeConn>) => {
+      busy.delete(c);
+      idleConns.push(c);
+    });
+
+    for (let i = 0; i < 3; i++) {
+      dispatchTask("u1", `做${i + 1}`);
+      await vi.waitFor(() => expect(conns[i]?.ask).toHaveBeenCalledTimes(1));
+      waits[i].resolve("等你回复");
+    }
+    await vi.waitFor(() => expect(awaitingTasks("u1").length).toBe(3));
+    expect(busy.size).toBe(0); // 三条都在等回复：连接全还了，不占并发名额
+
+    const ack = dispatchTask("u1", "做4");
+    expect(ack).toContain("#4");
+    await vi.waitFor(() => expect(conns.length).toBe(4)); // 第 4 条真的拿到了连接
+    expect(hasActiveTask("u1")).toBe(true);
   });
 
   it("injectTask 不指定编号：一条 running + 一条 waiting → 喂在等的那条（谁在等就喂谁）", async () => {
@@ -693,7 +735,7 @@ describe("任务表写入磁盘与重启续跑", () => {
     });
     const r = resumeAllInterrupted("u1");
     await vi.waitFor(() => expect(conns.length).toBe(2));
-    expect(r).toContain("已让 2 条任务继续运行：#1、#2");
+    expect(r).toContain("已提交 2 条任务继续运行：#1、#2");
     expect(r).toContain("全部结束");
     expect(conns[0].ask.mock.calls[0][3]).toEqual({ strictResume: true });
     expect(listTasks("u1").filter((t) => t.status === "interrupted").length).toBe(0);
@@ -1011,8 +1053,8 @@ describe("本地命令的答复（daemon 说了才算）", () => {
   });
 });
 
-describe("结束任务时的收尾容错（AGENTS.md §4.13）", () => {
-  it("等回复的任务：dropSession 抛错也把连接还给池（release），不留 busy 条目", async () => {
+describe("结束任务时的收尾容错", () => {
+  it("等回复的任务：连接在 waiting 时就已归还，结束任务不再二次 release，会话记录仍被清掉", async () => {
     const r1 = deferred();
     acquire.mockImplementationOnce(async () => {
       const c = fakeConn();
@@ -1025,13 +1067,19 @@ describe("结束任务时的收尾容错（AGENTS.md §4.13）", () => {
     r1.resolve("选 A 还是 B？");
     await vi.waitFor(() => expect(awaitingTasks("u1").length).toBe(1));
     const conn = conns[0];
+    expect(release).toHaveBeenCalledTimes(1);
+    expect(release).toHaveBeenCalledWith(conn); // 进入 waiting 之前就还了，不是等到「结束任务」
+    // 会话记录写在任务表所在目录：连接已归还，结束任务仍要按 task.key 清掉它
+    const mapFile = path.join(tmpDir, "worker-sessions.json");
+    fs.writeFileSync(mapFile, JSON.stringify({ "kiro:task-1@u1": "sess-1" }));
     conn.dropSession = vi.fn((_k: string) => {
-      throw new Error("ENOSPC: session-cwd.json");
+      throw new Error("不该在无连接时调用");
     });
-    expect(() => stopTask("u1", 1)).toThrow(/ENOSPC/);
-    expect(release).toHaveBeenCalledWith(conn);
+    expect(() => stopTask("u1", 1)).not.toThrow();
+    expect(release).toHaveBeenCalledTimes(1); // 不重复 release
     expect(drop).not.toHaveBeenCalled();
     expect(hasActiveTask("u1")).toBe(false);
+    expect(JSON.parse(fs.readFileSync(mapFile, "utf-8"))).toEqual({});
   });
 
   it("正在跑的任务：dropSession 抛错也力杀（drop 不被跳过）", async () => {

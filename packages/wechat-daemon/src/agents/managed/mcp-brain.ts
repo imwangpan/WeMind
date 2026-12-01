@@ -53,11 +53,13 @@ const log = createLogger("wechat-daemon/mcp");
  */
 
 /** managed 模式的 brain 副本根目录。 */
-export const BRAIN_HOME = process.env.WECHAT_BRAIN_HOME?.trim() || managedRoot("brain", DATA_DIR);
+export function brainHome(): string {
+  return process.env.WECHAT_BRAIN_HOME?.trim() || managedRoot("brain", DATA_DIR);
+}
 
 /** 该 agent 的「配置目录」（kiro=home 根；opencode=<home>/opencode）。 */
 function brainConfigDir(ag: ResolvedAgent, rt?: AgentRuntime): string {
-  return rt ? rt.configDir : path.join(BRAIN_HOME, ag.configSubdir);
+  return rt ? rt.configDir : path.join(brainHome(), ag.configSubdir);
 }
 
 /** MCP 配置文件（相对配置目录，按 agent 的 mcpConfigFile）。 */

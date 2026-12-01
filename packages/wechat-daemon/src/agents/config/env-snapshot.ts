@@ -112,5 +112,23 @@ export function mergeEnvSnapshot(
   for (const [k, v] of Object.entries(parent)) {
     if (v !== undefined) kept[k] = v;
   }
-  return { ...snapshot, ...kept };
+  const merged = { ...snapshot, ...kept };
+  // 当前 PATH 优先，但把快照里多出来的目录追加到后面：autostart 起来的 daemon 常缺 fnm/nvm 的 PATH，
+  // 如果整段覆盖，agent 的 bin 就找不到了。
+  if (snapshot.PATH && kept.PATH && snapshot.PATH !== kept.PATH) {
+    const seen = new Set(
+      kept.PATH.split(path.delimiter).map((p) =>
+        process.platform === "win32" ? p.toLowerCase() : p,
+      ),
+    );
+    const extra = snapshot.PATH.split(path.delimiter).filter((p) => {
+      if (!p) return false;
+      const key = process.platform === "win32" ? p.toLowerCase() : p;
+      if (seen.has(key)) return false;
+      seen.add(key);
+      return true;
+    });
+    if (extra.length) merged.PATH = [kept.PATH, ...extra].join(path.delimiter);
+  }
+  return merged;
 }

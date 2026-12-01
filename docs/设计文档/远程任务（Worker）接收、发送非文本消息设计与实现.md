@@ -39,7 +39,7 @@
 `packages/wechat-daemon/src/index.ts` 的 `handleMessage()`：
 
 - `packages/wechat-daemon/src/daemon/daemon-routing.ts` 的 `extractInbound(msg)` 把一条入站消息拆成 `InboundParts = { text, attachments, quote?, unsupportedTypes }`；`InboundAttachment = {kind:"image",item} | {kind:"voice",item} | {kind:"file",item} | {kind:"video",item}`。
-- `index.ts` 的媒体段（约 `:512–590`）：图片 → `downloadImage()` → base64（`{data,mimeType}`）；文件 / 视频 / 无转写语音 → `downloadMediaBuffer()` + `saveInboundMedia()` 落盘 `<账号>/media/inbound`（`managed` 见 §4.19 口径），把**绝对路径**写进 `incomingNotes`。
+- `index.ts` 的媒体段（约 `:512–590`）：图片 → `downloadImage()` → base64（`{data,mimeType}`）；文件 / 视频 / 无转写语音 → `downloadMediaBuffer()` + `saveInboundMedia()` 落盘 `<账号>/media/inbound`（`managed` 下的位置见 `AGENTS.md` 的「收发文件和图片」），把**绝对路径**写进 `incomingNotes`。
 - `askBrain(userId, message, onProgress?, images?, opts?)`（`packages/wechat-daemon/src/acp/acp-brain.ts`）的 `runTurn()` 组装 prompt：图片按 `ag.images` 能力决定注入 ACP `{type:"image",…}` 还是降级文本提示；`incomingNotes` 已拼进 `message`。
 - 能力位 `ResolvedAgent.images: boolean`（`packages/wechat-daemon/src/agents/brain-agents.ts`，来源 `packages/wechat-daemon/src/agents/definitions/<agent>.json` 的 `images` 字段，经 `agents/agent-registry.ts` 加载；本机同名定义见 `~/.wemind/.agents/<name>.json`）。
 
@@ -363,7 +363,7 @@ prompt 组装：`applyMediaToPrompt(prompt, opts.images, this.agent.images)` →
   `📎 已把收到的附件交给 #5（再发一句文字，或发「好了」，就一起提交）。`
 - **退出 / 超时回执**（占额度），见 §8.2 文案。
 - **媒体下载进度**：复用 brain 的进度文案（`hints`），受既有 `planProgressEmission` / 连发额度约束。
-- 遵守 AGENTS.md §4.5：图片 / 文件 / 视频各占一条连发额度；额度到 `limit-2` 时按既有策略让位给最终答案。
+- 遵守 AGENTS.md「微信连发额度」：图片 / 文件 / 视频各占一条连发额度；额度到 `limit-2` 时按既有策略让位给最终答案。
 
 ---
 
@@ -401,7 +401,7 @@ const BRAIN_ESCAPE =
 
 - 收件人 / 待投递队列**只存内存**，不写盘、不入 `tasks.json` / 账号数据目录。
 - 进程重启后自然清空；用户之后的非文本消息按「未命中收件人」回大脑。**不主动提示**（用户确认）。
-- 与 AGENTS.md §4.13 一致：任务表只用于「重启后续跑」，收件人是即时路由状态，不属于持久化范畴。
+- 与 AGENTS.md 一致：任务表只用于「重启后续跑」，收件人是即时路由状态，不属于持久化范畴。
 
 ---
 
@@ -449,15 +449,15 @@ const BRAIN_ESCAPE =
 
 ---
 
-## 16. 文档同步清单（AGENTS.md §4.15）
+## 16. 文档同步清单（AGENTS.md「改代码的流程」）
 
 - `README.md` 命令一览（加 `回到大脑` / 裸 `#N` / `发给任务 N`）；§「收文本 / 图片 / …」段补 worker 侧媒体。
 - `packages/wechat-daemon/README.md`（随包发布，必改）。
 - `docs/ai/README.md`（事实状态表 / 任务地图）；本文件（设计与实现）加入 `docs/README.md` 与 `llms.txt`。
 - `docs/repowiki/05-daemon.md`（路由图 + 「带附件一律给 brain」的口径要改成「未设收件人时给 brain」）、`docs/repowiki/07-远程任务-Worker.md`。
 - `docs/使用指南/使用指南-远程任务（worker）.md`（新用法示例）。
-- `docs/ai/已知坑.md` / `验收清单.md` / `代码地图.md`（新文件）按需。
-- `AGENTS.md` §4.5（额度文案）、§4.19（入站媒体，worker 复用同目录口径）、§4（路由相关条目）。
+- `docs/ai/已知坑.md` / `docs/ai/README.md` 按需。
+- `AGENTS.md` 的「微信连发额度」（额度文案）和「收发文件和图片」（入站媒体，worker 用同一套落盘规则）；路由相关的坑写进 `docs/ai/已知坑.md` 的「路由与文案」。
 - `docs/发布与变更记录/CHANGELOG.md` 记一条。
 - `npm run verify` 全绿。
 
@@ -469,7 +469,7 @@ const BRAIN_ESCAPE =
 - **不做「图文同条」**：微信协议限制，重组由待投递队列完成。
 - **不做状态显示 / 硬上限**：用户明确不要。
 - **待实测**：① 多张图片是一条消息带 N 个 attachment 还是 N 条消息（对本设计无影响，但影响回执措辞「N 张图片」）；② 非文本消息能否携带引用（`ref_msg`；本设计不用，但决定后续引用寻址可行性）。
-- **多账号**：收件人 / 待投递按 `from` 隔离；每个 daemon 只管自己的账号（AGENTS.md §4.7），无需跨账号。
+- **多账号**：收件人 / 待投递按 `from` 隔离；每个 daemon 只管自己的账号（AGENTS.md「账号数据隔离」），无需跨账号。
 
 ---
 
@@ -481,7 +481,7 @@ const BRAIN_ESCAPE =
 4. **待投递队列必须最终有归宿**：文本 / `好了` / TTL 兜底三条路径至少一条触发；任务结束时明确回执并丢弃，绝不静默丢文件。
 5. **收件人 / 待投递不落盘**，重启即失效是**预期行为**，不是 bug。
 6. **媒体下载 / prompt 降级逻辑只有一份**（`inbound-media.ts` / `prompt-media.ts`），brain 与 worker 共用。
-7. **回执占额度**，遵守 §4.5 的连发上限与让位规则。
+7. **回执占额度**，遵守 `AGENTS.md`「微信连发额度」的上限与让位规则。
 8. **出站只走一套管线**：`sendReplyMedia()` 是唯一出口，brain 与 worker 都不得自己拼「发图/发文件」逻辑（否则额度、敏感名单、失败说明必然漂移）。
 9. **出站两个通道同一套闸**：图片与附件都要过 UNC / 数据流 / realpath / 敏感名单 / 大小；图片通道不是后门。
 10. **出站不静默失败**：失败要进失败说明，并给原链接/路径；额度不足也算失败原因之一。
@@ -495,7 +495,7 @@ const BRAIN_ESCAPE =
 
 三个候选：① 给 worker 挂一个「发送媒体」MCP 工具；② daemon 扫工作区产物自动发；③ 约定语法（Markdown 图片 + `[附件](file:///…)`）。选 ③：
 
-- **不改造 agent**（AGENTS.md §4.14）：MCP 工具要按 agent 复制配置、还要进 `managed` 激活集，成本远大于收益；约定语法对任何能写 Markdown 的 agent 都成立。
+- **不改造 agent**（`AGENTS.md`「先用 agent 自己的能力，不替它发明」）：MCP 工具要按 agent 复制配置、还要进 `managed` 激活集，成本远大于收益；约定语法对任何能写 Markdown 的 agent 都成立。
 - **可审阅**：发什么由 agent 自己的回复决定，日志里能追（`sent image: …` / `sent attachment (file…): …`）。
 - **不做「扫目录自动发」**：工作区里的中间产物不该默认外发（可能是草稿、凭证、超大文件）。
 
@@ -575,7 +575,7 @@ worker agent 默认不知道「写 Markdown 图片就会发出去」。（brain 
 
 设计取舍：
 
-- **只讲用法，不改能力**：不提内部预算数字，也不替 agent 发明工具（AGENTS.md §4.14）。
+- **只讲用法，不改能力**：不提内部预算数字，也不替 agent 发明工具（`AGENTS.md`「先用 agent 自己的能力，不替它发明」）。
 - **提示在前、指令在后**：`prompt` 最后一块必须是本轮指令（模型看的是最后那句）；提示只加一次，长任务不会每轮都占 token。
 - **按 session 去重**：同一 session 续跑（`session/load`）不重复；换 session（重启、换 agent、新任务）才再来一次。进程重启后 `hintedSessions` 是空的，会再提示一次——多次提示无害，只是多几行 token。
 - 任务推送末尾另有一行寻址提示（`task-manager.ts:292` 的 `replyFooter()`）：`↩ 回这条任务用「#N 正文」；不带前缀的消息默认交给大脑（发「#N」可设为收件人）。`——用户学习「回任务」与「设收件人」的主要入口。

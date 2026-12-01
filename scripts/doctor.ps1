@@ -294,4 +294,4 @@ if ($dshDesktop) {
   Write-Output '- 桌面端 dsh 只有 dsh.cmd；接入预设时 binWin 要写 dsh.cmd（onPath 不会自动补 .cmd）。'
 }
 Write-Output '- 下一步：node packages/wechat-daemon/dist/cli.js list、... brain <key>、... brain check <key>。'
-Write-Output '- 排查手册：docs/ai/recipes/debug-daemon.md；接入新 agent：docs/ai/recipes/add-acp-agent.md。'
+Write-Output '- 排查手册：docs/repowiki/10-部署与运维.md §10.9；接入新 agent：docs/接入方案/接入其它-ACP-Agent.md。'

@@ -19,7 +19,7 @@ const USAGE = `用法: wemind control-mcp <print-config|proxy|instructions|insta
   print-config [--http|--stdio] [--key <key|label>]
       打印客户端配置：HTTP 直连带 token；stdio 用 wemind control-mcp proxy
   proxy [--key <key|label>] [--source brain|external]
-      启动 stdio 代理，把客户端请求转给运行中的 daemon（供 MCP 客户端拉起）
+      启动 stdio 代理，把客户端请求转给运行中的 daemon（供 MCP 客户端启动）
   instructions
       打印给 Agent 看的使用/配置说明
   install --agent <name> [--key <key|label>] [--dry-run] [--json]

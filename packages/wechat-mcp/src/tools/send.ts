@@ -10,6 +10,8 @@ import {
   MessageState,
   MessageType,
   isSessionPaused,
+  pauseSession,
+  SESSION_EXPIRED_ERRCODE,
   ILinkError,
 } from "@wemind/wechat-ilink-core";
 import type { SendMessageReq } from "@wemind/wechat-ilink-core";
@@ -74,6 +76,10 @@ export async function sendTextMessage(input: {
   try {
     await send();
   } catch (e) {
+    if (e instanceof ILinkError && e.code === SESSION_EXPIRED_ERRCODE) {
+      pauseSession(account.botId);
+      return sessionExpiredResult(account.botId);
+    }
     // ret=-2 既可能是限流（等一会儿就好），也可能是 context_token 失效（等多久都没用）：
     // 与 daemon 一样先退避重试一次；仍失败就把两种可能都告诉 agent，别让它以为已经发出去了。
     if (!(e instanceof ILinkError) || e.kind !== "param_error") throw e;

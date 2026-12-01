@@ -12,9 +12,24 @@ import { renderTaskTable } from "../../tasks/task-table.js";
 
 // ===== 本地任务命令（文件桥）：写 task-inbox/*.json，由 daemon 扫描执行；状态读 task-state.json，结果读 task-out/*.json =====
 
-/** 原子写一个命令文件到收件箱（临时文件 + rename，避免 daemon 读到半截）；返回本次命令的答复编号。 */
-function writeTaskCmd(key: string, obj: Record<string, unknown>): string {
-  return writeTaskCommand(accountDir(key), obj);
+/** 普通任务命令的答复等待上限（派发另有更长的上限）。 */
+const TASK_ACK_TIMEOUT_MS = 5000;
+/** 派发要等「起进程有结果」：冷启动一个 agent 可能要几十秒。 */
+const TASK_DISPATCH_ACK_TIMEOUT_MS = 30_000;
+
+/**
+ * 原子写一个命令文件到收件箱（临时文件 + rename，避免 daemon 读到半截）；返回本次命令的答复编号。
+ * `expiresAt` 与 CLI 自己的等待上限一致：到点 CLI 就不等了，daemon 也不该再执行。
+ */
+function writeTaskCmd(
+  key: string,
+  obj: Record<string, unknown>,
+  timeoutMs: number = TASK_ACK_TIMEOUT_MS,
+): string {
+  return writeTaskCommand(accountDir(key), {
+    ...obj,
+    expiresAt: Date.now() + timeoutMs,
+  });
 }
 
 /**
@@ -46,7 +61,7 @@ async function taskOutcome(
   key: string,
   ackId: string,
   fallback: string,
-  timeoutMs = 5000,
+  timeoutMs = TASK_ACK_TIMEOUT_MS,
 ): Promise<string> {
   const o = taskAckOutcome(await awaitTaskAck(accountDir(key), ackId, timeoutMs), fallback);
   if (o.failed) process.exitCode = 1; // daemon 明确拒绝/失败（达上限、没有 #9 号任务）：文案照打，退出码非 0
@@ -79,18 +94,22 @@ export async function cmdTask(
   // 答复等 daemon：**起进程有结果之后**它才发（达上限/agent 起不来是那时才知道的），
   // 所以这里不能自己编「已派发」——旧写法轮询 task-state.json 的 active，会把「达上限被拒」和
   // 甚至上一条任务的编号报成成功。
-  const ackId = writeTaskCmd(key, {
-    kind: "dispatch",
-    text,
-    ...(useCwd ? { cwd: useCwd } : {}),
-    ...(agentKey ? { agent: agentKey } : {}),
-  });
+  const ackId = writeTaskCmd(
+    key,
+    {
+      kind: "dispatch",
+      text,
+      ...(useCwd ? { cwd: useCwd } : {}),
+      ...(agentKey ? { agent: agentKey } : {}),
+    },
+    TASK_DISPATCH_ACK_TIMEOUT_MS,
+  );
   return await taskOutcome(
     key,
     ackId,
     `已发送任务（cwd=${useCwd ?? "账号默认 worker 工作区"}）。看进展用 task-list。`,
     // 派发的答复要等「起进程有结果」：冷启动一个 agent 可能要几十秒，等得久一点好过说假话
-    30_000,
+    TASK_DISPATCH_ACK_TIMEOUT_MS,
   );
 }
 
@@ -153,7 +172,7 @@ export async function cmdTaskResumeAll(sel?: string): Promise<string> {
   const key = pickKey(sel);
   requireDaemonAlive(key);
   const ackId = writeTaskCmd(key, { kind: "resumeAll" });
-  return await taskOutcome(key, ackId, "已让「待继续」的任务全部继续运行。");
+  return await taskOutcome(key, ackId, "已提交「待继续」的全部任务，能不能起来看随后的推送。");
 }
 
 type WmTaskRow = {

@@ -3,7 +3,7 @@
 > **2026-11-13 口径**：默认 `homeMode=direct`，WeMind 在 daemon 启动/运行期不自动写 Agent 配置（显式 `wemind config agent ...` 例外），Agent 直接读真实 home，并与终端共享配置、技能、记忆与会话库；本文涉及 `brain-home` / `worker-home` 的描述仅适用于显式 `homeMode=managed`。
 
 > **状态**：M1–M4 全部落地 ✅ —— `opencode` 是内置预设（见 §3.6）。**brain 通道的真机 E2E 已在 2026-10-29 通过**（微信发消息 → opencode acp → 自动回复，记录见 [CHANGELOG](../发布与变更记录/CHANGELOG.md)），M4 行与此一致。
-> **实测范围**：OpenCode v2.0.29（M1 探针）；2026-10-29 在 2.0.32 上复测 `session/delete`、`load` 回放与并行任务（见 [run-e2e §7.3](../ai/recipes/run-e2e.md)）｜ **最后核对**：2026-11-14
+> **实测范围**：OpenCode v2.0.29（M1 探针）；2026-10-29 在 2.0.32 上复测 `session/delete`、`load` 回放与并行任务（见 [run-e2e §7.3](../repowiki/11-开发指南.md)）｜ **最后核对**：2026-11-14
 > **实测环境**：Windows 11 / Node ≥20 / OpenCode v2.0.29。本文结论基于该版本；其它 agent 的能力（load/image/MCP）可能不同。
 > **相关文档**：[接入其它-ACP-Agent.md](接入其它-ACP-Agent.md)（ACP 换大脑通用指南）· [repowiki/06-ACP-大脑与副本](../repowiki/06-ACP-大脑与副本.md)。
 
@@ -85,7 +85,7 @@ WeMind 的大脑通过**标准 ACP**驱动，与具体 agent 无关。项目文�
 | 模型选择          | `settings/cli.json` 的 `chat.defaultModel`       | `opencode.json` 的 `model` 字段                                                                                                                                                                                                                                |
 | 记忆/技能         | 目录式 `steering/ memories/ skills/ …`           | 目录式 `skills/ agents/ commands/`；另有单文件 `AGENTS.md`                                                                                                                                                                                                     |
 | 权限              | `--trust-all-tools`                              | `opencode acp` **不接受** `--auto`（官方 issue #52216）；WeMind 在副本 `opencode.json` 写 `"permission": "allow"`（用户自己配了 permission 则保留用户的）；ACP 仍可能发 `session/request_permission`，宿主默认 yolo 放行（`WEMIND_ACP_AUTO_ALLOW=0` 恢复拒绝） |
-| 凭证/数据         | `KIRO_HOME` 移动 = 同目录规则                    | 数据在 `~/.local/share/opencode`（**与配置分离**）→ 隔离配置不丢登录态；**代价是数据目录本身没有按账号隔离**：同一台机器上多个 WeMind 账号共用同一份登录态与后台服务（与 AGENTS.md §4.7「数据按账号隔离」的口径有出入，已知边界）                              |
+| 凭证/数据         | `KIRO_HOME` 移动 = 同目录规则                    | 数据在 `~/.local/share/opencode`（**与配置分离**）→ 隔离配置不丢登录态；**代价是数据目录本身没有按账号隔离**：同一台机器上多个 WeMind 账号共用同一份登录态与后台服务（与 AGENTS.md「账号数据隔离」「数据按账号隔离」的口径有出入，已知边界）                   |
 
 ### 3.3 M1 实测结果（已验证事实）
 
@@ -240,12 +240,12 @@ npm run build; npm run daemon
 
 ### 3.6 里程碑与工作量
 
-| 里程碑 | 内容                                                                                                                    | 状态                                                                                                                                           |
-| ------ | ----------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------- |
-| M1     | 冒烟：`opencode acp` 可被现有 ACP 客户端驱动，确认无反向请求                                                            | ✅ 完成                                                                                                                                        |
-| M2     | Step 1–3：agent + 多 env 注入 + 副本 strategy（brain 默认空、动态 MCP）                                                 | ✅ 完成                                                                                                                                        |
-| M3     | Step 4–6：记忆/技能继承 + worker 改造 + 模型注入                                                                        | ✅ 完成                                                                                                                                        |
-| M4     | Step 7–8 + 文档：Windows 兼容、验证脚本、更新 [接入其它-ACP-Agent.md](接入其它-ACP-Agent.md) 与 README 的 OpenCode 片段 | ✅ 文档/脚本就绪；**worker 侧**任务结果推送与**对话大脑**的微信端到端均已于 2026-10-29 实测通过（见 [run-e2e §7.3](../ai/recipes/run-e2e.md)） |
+| 里程碑 | 内容                                                                                                                    | 状态                                                                                                                                             |
+| ------ | ----------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------ |
+| M1     | 冒烟：`opencode acp` 可被现有 ACP 客户端驱动，确认无反向请求                                                            | ✅ 完成                                                                                                                                          |
+| M2     | Step 1–3：agent + 多 env 注入 + 副本 strategy（brain 默认空、动态 MCP）                                                 | ✅ 完成                                                                                                                                          |
+| M3     | Step 4–6：记忆/技能继承 + worker 改造 + 模型注入                                                                        | ✅ 完成                                                                                                                                          |
+| M4     | Step 7–8 + 文档：Windows 兼容、验证脚本、更新 [接入其它-ACP-Agent.md](接入其它-ACP-Agent.md) 与 README 的 OpenCode 片段 | ✅ 文档/脚本就绪；**worker 侧**任务结果推送与**对话大脑**的微信端到端均已于 2026-10-29 实测通过（见 [run-e2e §7.3](../repowiki/11-开发指南.md)） |
 
 **实现清单（本次改动）**：
 
@@ -266,7 +266,7 @@ npm run build; npm run daemon
 
 > 本节把散落在 §3.2、§3.4 Step 7、附录 A / 附录 B 的前置条件归拢到一处，事实与结论不变。
 
-- **实测环境**：Windows 11 / Node ≥20 / OpenCode v2.0.29（M1）；2026-10-29 在 v2.0.32 上复测 `session/delete`、`load` 回放与并行任务（见 [run-e2e §7.3](../ai/recipes/run-e2e.md)）。
+- **实测环境**：Windows 11 / Node ≥20 / OpenCode v2.0.29（M1）；2026-10-29 在 v2.0.32 上复测 `session/delete`、`load` 回放与并行任务（见 [run-e2e §7.3](../repowiki/11-开发指南.md)）。
 - **ACP 入口**：`opencode acp`；`opencode acp --login` 可跑登录。
 - **Windows 可执行文件**：PATH 上是 npm shim `opencode.cmd`，没有无扩展名的 `opencode`，`onPath("opencode.exe")` 也找不到；预设因此 `shell: true`，以裸名 `opencode` 交给 shell 解析。
 - **版本/目录核对**：`& $exe --version` 记录版本；`& $exe debug paths` 确认 config（`~/.config/opencode`）与 data（`~/.local/share/opencode`）分离。
@@ -347,7 +347,7 @@ npm run build; npm run daemon
 ## 7. 限制
 
 - **配置隔离只走 `XDG_CONFIG_HOME`**：`OPENCODE_CONFIG_DIR` 是「追加」语义，单独设置不能替换默认 global，无法隔离；`OPENCODE_CONFIG` 只指定单文件；历史 issue 提示 `OPENCODE_CONFIG_DIR` 单独设置可能不加载其内 `opencode.json`。
-- **数据目录不按账号隔离**：登录态与后台服务都在 `~/.local/share/opencode`，同机多个 WeMind 账号共用；与 AGENTS.md §4.7「数据按账号隔离」的口径有出入（已知边界）。
+- **数据目录不按账号隔离**：登录态与后台服务都在 `~/.local/share/opencode`，同机多个 WeMind 账号共用；与 AGENTS.md「账号数据隔离」「数据按账号隔离」的口径有出入（已知边界）。
 - **副本配置是生成物**：手改副本 `opencode.json` 会在下次启动被真实配置覆盖。
 - **CATALOG 只认单一文件名**：默认 `<realHome>/opencode.json`，不自动回退 `.jsonc`；真实配置只有 `opencode.jsonc` 时必须用 `WEMIND_MCP_CATALOG` 显式指定。
 - **模型由 OpenCode 决定**：预设不带 `model`，WeMind 默认不下发；`wemind brain set opencode --model …` 的 `configId` 是否被接受尚未实测（见「待实测」），下发失败会让该回合报错，稳妥做法是改真实 `opencode.json` 的 `model`。

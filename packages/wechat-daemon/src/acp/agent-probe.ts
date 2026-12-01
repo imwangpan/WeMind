@@ -1,4 +1,3 @@
-import type { ChildProcessWithoutNullStreams } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -8,12 +7,9 @@ import {
   type AgentDefinition,
 } from "../agents/agent-definition.js";
 import { normalizeAcpMcpServers } from "../agents/managed/agent-mcp.js";
-import { LineDecoder } from "../shared/io/line-decoder.js";
-import { spawnAgent } from "../shared/process/spawn-agent.js";
 import { isShellScriptPath, locateExecutable } from "../shared/process/executable.js";
-import { disposeAgentProcess } from "../shared/process/dispose-agent.js";
 import { handleReverseRequest } from "./protocol/acp-reverse.js";
-import { writeAcpFrame } from "./protocol/write-frame.js";
+import { AcpProcess } from "./protocol/acp-process.js";
 
 /**
  * ACP 能力探针。
@@ -143,24 +139,6 @@ function sleep(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
-/**
- * 等第一个探针进程真正退出，再起第二个。
- *
- * disposeAgentProcess 已经 taskkill / SIGKILL 并 destroy 三路 stdio，正常情况下 exit 几毫秒内就到。
- * 原来固定 sleep(500) 是为了「别和还活着的进程抢同一份会话库」，但它每次都白等 0.5 秒（probeAgent 一个
- * 用例要探两轮，13 个用例就是约 7 秒）。这里改成等 exit（最多 2 秒兜底）：进程没了，锁自然就放开了。
- */
-async function waitForExit(
-  child: Pick<ChildProcessWithoutNullStreams, "exitCode" | "signalCode" | "once">,
-  timeoutMs = 2000,
-): Promise<void> {
-  if (child.exitCode !== null || child.signalCode !== null) return;
-  await Promise.race([
-    new Promise<void>((resolve) => child.once("exit", () => resolve())),
-    sleep(timeoutMs),
-  ]);
-}
-
 function uniqueStrings(values: unknown[]): string[] {
   return [...new Set(values.map((v) => String(v ?? "")).filter(Boolean))];
 }
@@ -220,8 +198,7 @@ rl.on("line", (line) => {
 }
 
 class ProbeClient {
-  readonly child;
-  private readonly decoder = new LineDecoder();
+  private readonly proc: AcpProcess;
   private readonly pending = new Map<
     number,
     { resolve: (value: any) => void; reject: (error: Error) => void; timer: NodeJS.Timeout }
@@ -235,7 +212,6 @@ class ProbeClient {
   private toolCallCount = 0;
   private stderrTail: string[] = [];
   private mcpServers: unknown[] = [];
-  private disposed = false;
   readonly reverse: string[] = [];
   frameSeq = 0;
   messageFrameSeq = 0;
@@ -247,43 +223,35 @@ class ProbeClient {
     env: NodeJS.ProcessEnv,
     private readonly log: (line: string) => void,
   ) {
-    this.child = spawnAgent(
-      { bin: opts.bin, args: opts.args, shell: opts.shell === true },
-      { cwd, env },
-    );
-    this.child.stdout.on("data", (d) => {
-      for (const line of this.decoder.push(d)) {
-        let frame: Frame;
-        try {
-          frame = JSON.parse(line);
-        } catch {
-          this.log(`[stdout 非 JSON] ${line.slice(0, 200)}`);
-          continue;
-        }
-        this.handle(frame);
-      }
+    this.proc = new AcpProcess({
+      agent: { bin: opts.bin, args: opts.args, shell: opts.shell === true },
+      cwd,
+      env,
+      onFrame: (frame) => this.handle(frame),
+      onUnparsedLine: (line) => this.log(`[stdout 非 JSON] ${line.slice(0, 200)}`),
+      onStderr: (chunk) => {
+        const text = chunk.trim();
+        if (!text) return;
+        this.stderrTail.push(text.slice(0, 2000));
+        if (this.stderrTail.length > 20) this.stderrTail.shift();
+        this.log(`[stderr] ${text.slice(0, 500)}`);
+      },
+      onStdinError: (e) => {
+        const message = `stdin 写入失败：${errText(e)}`;
+        this.log(message);
+        this.failPending(message);
+      },
+      onError: (e) => {
+        const message = `进程启动或运行失败：${errText(e)}`;
+        this.log(message);
+        this.failPending(message);
+      },
+      onExit: ({ code }) => {
+        const msg = `进程已退出（code=${code}）`;
+        this.failPending(msg);
+      },
     });
-    this.child.stderr.on("data", (d) => {
-      const text = d.toString().trim();
-      if (!text) return;
-      this.stderrTail.push(text.slice(0, 2000));
-      if (this.stderrTail.length > 20) this.stderrTail.shift();
-      this.log(`[stderr] ${text.slice(0, 500)}`);
-    });
-    this.child.stdin.on("error", (e) => {
-      const message = `stdin 写入失败：${errText(e)}`;
-      this.log(message);
-      this.failPending(message);
-    });
-    this.child.on("error", (e) => {
-      const message = `进程启动或运行失败：${errText(e)}`;
-      this.log(message);
-      this.failPending(message);
-    });
-    this.child.on("exit", (code) => {
-      const msg = `进程已退出（code=${code}）`;
-      this.failPending(msg);
-    });
+    this.proc.spawn();
   }
 
   stderrText(): string {
@@ -313,7 +281,7 @@ class ProbeClient {
       handleReverseRequest(
         frame,
         (payload) =>
-          writeAcpFrame(this.child.stdin, payload, (error) =>
+          this.proc.write(payload as Record<string, unknown>, (error) =>
             this.log(`反向请求写回失败：${error.message}`),
           ),
         this.log,
@@ -344,34 +312,19 @@ class ProbeClient {
 
   request(method: string, params: unknown, timeoutMs: number): Promise<any> {
     return new Promise((resolve, reject) => {
-      if (!this.child.stdin.writable) {
-        reject(new Error("stdin 不可写"));
-        return;
-      }
       const id = ++this.seq;
       const timer = setTimeout(() => {
         this.pending.delete(id);
         reject(new Error(`${method} 超时（${timeoutMs}ms）`));
       }, timeoutMs);
       this.pending.set(id, { resolve, reject, timer });
-      const written = writeAcpFrame(
-        this.child.stdin,
-        { jsonrpc: "2.0", id, method, params },
-        (error) => {
-          const pending = this.pending.get(id);
-          if (!pending) return;
-          this.pending.delete(id);
-          clearTimeout(pending.timer);
-          pending.reject(new Error(`${method} 写入失败：${error.message}`));
-        },
-      );
-      if (!written) {
+      this.proc.write({ jsonrpc: "2.0", id, method, params }, (error) => {
         const pending = this.pending.get(id);
         if (!pending) return;
         this.pending.delete(id);
         clearTimeout(pending.timer);
-        pending.reject(new Error(`${method} 写入失败：stdin 不可写`));
-      }
+        pending.reject(new Error(`${method} 写入失败：${error.message}`));
+      });
     });
   }
 
@@ -475,9 +428,11 @@ class ProbeClient {
   }
 
   kill(): void {
-    if (this.disposed) return;
-    this.disposed = true;
-    disposeAgentProcess(this.child);
+    this.proc.dispose();
+  }
+
+  async waitForExit(timeoutMs = 2000): Promise<void> {
+    await this.proc.waitForExit(timeoutMs);
   }
 
   private timeout(): number {
@@ -698,7 +653,7 @@ export async function probeAgent(rawOpts: AgentProbeOptions): Promise<AgentProbe
     const originalSession = result.sessionId;
     if (!opts.hardKill) await first.close();
     first.kill();
-    await waitForExit(first.child);
+    await first.waitForExit();
 
     second = new ProbeClient(opts, cwd, env, log);
     second.useMcpServers(mcpServers);

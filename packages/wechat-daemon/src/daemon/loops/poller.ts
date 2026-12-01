@@ -1,0 +1,301 @@
+import {
+  createLogger,
+  describeError,
+  saveState,
+  compareMessageIds,
+  getUpdates,
+  isSessionPaused,
+  getRemainingPauseMs,
+  MessageType,
+  SESSION_EXPIRED_ERRCODE,
+  pauseSession,
+  maxMessageId,
+  rememberMessageId,
+  MessageItemType,
+  type AccountData,
+  type ServerState,
+} from "@wemind/wechat-ilink-core";
+import { createRepeatLog } from "../../shared/io/repeat-log.js";
+import {
+  parseControl,
+  parseTaskControl,
+  isFastLane,
+  parseBrainEscape,
+  passMcpToggleToBrain,
+  type TaskFacts,
+} from "../daemon-routing.js";
+import { extractInbound } from "../daemon-routing.js";
+import { finishPollBatch } from "../messaging/poller-batch.js";
+import { isAuthorizedSender } from "../access.js";
+import { awaitingTasks, hasActiveTask, interruptedTasks } from "../../tasks/task-manager.js";
+import { decideInboundRoute, type MediaRoute, type PendingBatch } from "../media-route.js";
+import type { QueuedMsg } from "../daemon-context.js";
+import type { WorkQueue } from "../queues.js";
+import type { SendPipeline } from "../messaging/send-pipeline.js";
+import type { TurnState } from "../turn/turn.js";
+
+const log = createLogger("wechat-daemon");
+const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+
+export type PollerDeps = {
+  account: AccountData;
+  owner: string;
+  state: ServerState;
+  sends: SendPipeline;
+  mainQueue: WorkQueue<QueuedMsg>;
+  fastQueue: WorkQueue<QueuedMsg>;
+  deliverPending: (params: {
+    from: string;
+    taskId: number;
+    batch: PendingBatch;
+    head: string;
+    messageId: string;
+    onHint?: (text: string) => void;
+    onOutcome?: (ok: boolean) => void;
+  }) => Promise<string>;
+  mediaRoute: MediaRoute;
+  isAllowed: (from: string) => boolean;
+  getHomeMode: () => string;
+  turnState: TurnState;
+};
+
+export async function pollerLoop(deps: PollerDeps): Promise<void> {
+  const {
+    account,
+    owner,
+    state,
+    sends,
+    mainQueue,
+    fastQueue,
+    deliverPending,
+    mediaRoute,
+    isAllowed,
+    getHomeMode,
+    turnState,
+  } = deps;
+  // 网络断开时 getUpdates 每 2s 失败一次；不节流会把同一行刷满 10MB 日志，把之前的线索顶进轮转文件。
+  const pollErrors = createRepeatLog((line, kind) =>
+    kind === "recovery" ? log.info(line) : log.error("getUpdates error:", line),
+  );
+  while (true) {
+    if (isSessionPaused(account.botId)) {
+      await sleep(Math.min(getRemainingPauseMs(account.botId), 60_000) || 60_000);
+      continue;
+    }
+    let resp;
+    try {
+      resp = await getUpdates({
+        baseUrl: account.baseUrl,
+        token: account.botToken,
+        updatesBuf: state.updatesBuf,
+        timeoutMs: 25_000,
+      });
+    } catch (e) {
+      pollErrors.error(String(e));
+      await sleep(2000);
+      continue;
+    }
+    try {
+      if (resp.errcode === SESSION_EXPIRED_ERRCODE) {
+        log.info(
+          "session expired (-14); pausing 1h. Send a WeChat message to revive after re-login.",
+        );
+        pauseSession(account.botId);
+        continue;
+      }
+      if (resp.errcode) {
+        pollErrors.error(`server error: ${resp.errcode} ${resp.errmsg ?? ""}`);
+        await sleep(2000);
+        continue;
+      }
+      pollErrors.success();
+      if (resp.get_updates_buf) state.updatesBuf = resp.get_updates_buf;
+
+      const news = (resp.msgs ?? []).filter(
+        (m) =>
+          m.message_type === MessageType.USER &&
+          m.message_id &&
+          compareMessageIds(m.message_id, state.lastMessageId) > 0,
+      );
+      const seenBefore = new Set(state.seenMessageIds ?? []);
+      // 先登记本批所有最新 token（worker 发送时取最新）
+      for (const m of news) {
+        const f = m.from_user_id ?? "";
+        if (isAuthorizedSender(f, owner, isAllowed))
+          log.info(
+            `recv msg id=${m.message_id} ctx=…${m.context_token ? m.context_token.slice(-12) : "NONE"} age=${m.create_time_ms ? Math.round((Date.now() - m.create_time_ms) / 1000) + "s" : "?"}`,
+          );
+        if (m.context_token) {
+          state.contextTokens[`${account.botId}:${f}`] = m.context_token;
+          sends.markFresh(f); // 本进程拿到的 token——此后该用户的 -2 不再当「旧 token」挂起
+        }
+      }
+      let enq = false;
+      for (const msg of news) {
+        const messageId = msg.message_id ?? "0";
+        state.lastMessageId = maxMessageId(state.lastMessageId, messageId);
+        // 本批/本进程已处理过的 ID 直接跳过。服务端游标 updatesBuf 才是防重放的主防线；
+        // 旧版 number 游标刚迁移时 seenMessageIds 可能是空的，不能依赖它补历史。
+        if (seenBefore.has(messageId)) {
+          log.info(`skip duplicate message id=${messageId}`);
+          continue;
+        }
+        seenBefore.add(messageId);
+        state.seenMessageIds = rememberMessageId(state.seenMessageIds ?? [], messageId);
+        const from = msg.from_user_id ?? "";
+        if (!isAuthorizedSender(from, owner, isAllowed)) {
+          log.info("ignore unauthorized sender:", from);
+          continue;
+        }
+        const parts = extractInbound(msg);
+        const text = parts.text;
+        const voiceItem = (msg.item_list ?? []).find(
+          (it) => it.type === MessageItemType.VOICE,
+        )?.voice_item;
+        if (voiceItem)
+          log.info(
+            `recv voice: text=${voiceItem.text ? `"${voiceItem.text.slice(0, 30)}"` : "(空,无微信转写)"} playtime=${voiceItem.playtime ?? "?"}`,
+          );
+        // 只引用、不输入正文的消息也要入队（由 workerLoop 明确提示），不能静默丢。
+        if (
+          !text &&
+          parts.attachments.length === 0 &&
+          parts.unsupportedTypes.length === 0 &&
+          !parts.quote
+        ) {
+          log.info("skip empty/unsupported message");
+          continue;
+        }
+        if (parts.unsupportedTypes.length)
+          log.info(`recv unsupported item types: [${parts.unsupportedTypes.join(",")}]`);
+        // 服务端按「距用户上一条消息」计连续发送数 → 任何来自 owner 的消息都重置该用户计数 + 退出等待段。但已经进了 replyChain、会在本条消息之后才上线路的发送（补发、上一回合没发完的）仍占新窗口的额度，所以不能直接清零，而是把它们算进来。
+        const b = sends.budgetOf(from);
+        const wasAwaiting = b.awaiting;
+        b.count = sends.inflightCount(from);
+        b.awaiting = false;
+        // 「继续」且当前回合正处于「等待继续」段：换用本消息新 token 恢复，且仅作恢复信号、不入队
+        if (
+          text.trim() === "继续" &&
+          turnState.activeTurn &&
+          turnState.activeTurn.from === from &&
+          wasAwaiting
+        ) {
+          turnState.activeTurn.token = msg.context_token ?? turnState.activeTurn.token;
+          log.info("收到「继续」(等待中) → 恢复进度、重置计数、换新 token");
+          continue;
+        }
+        const queued: QueuedMsg = {
+          from,
+          text,
+          attachments: parts.attachments,
+          quote: parts.quote,
+          unsupportedTypes: parts.unsupportedTypes,
+          messageId,
+          createTimeMs: msg.create_time_ms,
+          contextToken: msg.context_token,
+        };
+        const facts: TaskFacts = {
+          awaiting: awaitingTasks(from).length,
+          active: hasActiveTask(from),
+          interrupted: interruptedTasks(from).length,
+        };
+        // 收件人模式：非文本消息进待投递队列；无前缀文字标记为交给收件人，与已攒附件一起提交。
+        // 命令优先——带附件的命令仍走原路径，不悄悄吞掉指令（见 decideInboundRoute）。
+        const ctrl = parseControl(text);
+        const tctrl = parseTaskControl(text);
+        const brainEscape = text ? parseBrainEscape(text) : null;
+        const recipient = mediaRoute.recipient(from);
+        const route = decideInboundRoute({
+          recipientTaskId: recipient?.taskId ?? null,
+          attachmentCount: parts.attachments.length,
+          hasText: !!text.trim(),
+          hasCommand: !!(ctrl || tctrl || brainEscape),
+          fastLane: isFastLane(text, facts, parts.attachments.length),
+          mcpToBrain: passMcpToggleToBrain(ctrl, getHomeMode() === "direct"),
+        });
+        if (route.kind === "buffer") {
+          const { first, count, displaced } = mediaRoute.buffer(
+            from,
+            parts.attachments,
+            messageId,
+            route.recipientTaskId,
+          );
+          // 队列里原来攒的是另一条任务的附件（指针换过人）：先交回原任务，绝不改归属。
+          if (displaced)
+            void deliverPending({
+              from,
+              taskId: displaced.taskId,
+              batch: displaced.batch,
+              head: "",
+              messageId,
+            })
+              .then((note) => {
+                const text = note
+                  ? `📎 先把你之前给 #${displaced.taskId} 的附件交回去了：${note}`
+                  : `📎 你之前给 #${displaced.taskId} 的 ${displaced.batch.items.length} 个附件已先提交给它。`;
+                return sends
+                  .sendNotice(
+                    from,
+                    msg.context_token,
+                    text,
+                    state.contextTokens[`${account.botId}:${from}`],
+                  )
+                  .catch(() => {});
+              })
+              .catch((e) =>
+                log.warn("media-route: displaced flush failed:", describeError(e, import.meta.url)),
+              );
+          if (first)
+            void sends
+              .sendNotice(
+                from,
+                msg.context_token,
+                `📎 已把收到的附件交给 #${route.recipientTaskId}（再发一句文字，或发「好了」，就一起提交）。`,
+                state.contextTokens[`${account.botId}:${from}`],
+              )
+              .catch(() => {});
+          log.info(
+            `media-route: buffered ${parts.attachments.length} attachment(s) for #${route.recipientTaskId} (total ${count})`,
+          );
+          // 极端情况下同一条消息既有附件又有说明文字：文字入快车道，出队时与这批附件合并提交。
+          // 附件已归待投递队列，`queued` 里的副本必须清掉，否则队列先到期补交时会重复提交。
+          if (text.trim()) {
+            queued.attachments = [];
+            queued.toRecipientTaskId = route.recipientTaskId;
+            fastQueue.push(queued);
+            enq = true;
+          }
+          continue;
+        }
+        if (route.kind === "recipient") {
+          queued.toRecipientTaskId = route.recipientTaskId;
+          fastQueue.push(queued);
+          enq = true;
+          continue;
+        }
+        // 带附件的消息不走快车道：控制/任务指令不处理附件，进快车道会静默丢文件。
+        if (route.kind === "fast") fastQueue.push(queued);
+        else mainQueue.push(queued);
+        enq = true;
+      }
+      // 新 token 已到 → 补发旧 token 期间挂起的推送。等本批所有消息的计数重置都做完再补发（否则同一批里后一条消息的 reset 会把补发的计数抹掉）；每个发件人一次，用 state 里该用户最新的 token。补发先进 replyChain，排在本批消息触发的进度/答案之前（该循环全程同步，worker 来不及插进来）。
+      const flushTo = new Set<string>();
+      for (const msg of news) {
+        const from = msg.from_user_id ?? "";
+        if (!msg.context_token || flushTo.has(from) || !isAuthorizedSender(from, owner, isAllowed))
+          continue;
+        flushTo.add(from);
+        const fresh = state.contextTokens[`${account.botId}:${from}`];
+        if (fresh) sends.flushHeldPushes(from, fresh);
+      }
+      const saveErr = finishPollBatch(
+        enq,
+        () => saveState(state),
+        () => {},
+      );
+      if (saveErr) log.error("save state failed:", describeError(saveErr, import.meta.url));
+    } catch (e) {
+      log.error("poller error:", describeError(e, import.meta.url));
+    }
+  }
+}

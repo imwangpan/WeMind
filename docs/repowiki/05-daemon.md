@@ -4,21 +4,33 @@
 >
 > **最后核对**：2026-11-14
 
-daemon 是 WeMind 的「完全体」：一个脱离任何 IDE、自己长轮询收消息、调用常驻 AI 大脑生成回复、自动回发的后台进程。本章聚焦 daemon 本体（`index.ts`）的运行逻辑；大脑、worker、副本在后续章节展开。
+daemon 是 WeMind 的「完全体」：一个脱离任何 IDE、自己长轮询收消息、调用常驻 AI 大脑生成回复、自动回发的后台进程。本章聚焦 daemon 本体（`daemon/boot/index.ts` 与 `daemon/loops/`、`daemon/turn/`）的运行逻辑；大脑、worker、副本在后续章节展开。
 
 ## 5.1 模块全景
 
-`src/` 是 **8 个一级目录及其二级目录**下的 93 个非测试源文件（另有 82 个与源码同目录的测试）；下表按目录给出每个文件的职责。分层设计与迁移记录见 [`docs/设计文档/源码目录分层设计.md`](../设计文档/源码目录分层设计.md)。
+<!-- BEGIN:auto daemon-files -->
+
+`src/` 是 **9 个一级目录及其二级目录**下的 137 个非测试源文件（另有 114 个与源码同目录的测试）。
+<!-- END:auto daemon-files -->
+
+下表按目录给出每个文件的职责。分层设计与迁移记录见 [`docs/设计文档/源码目录分层设计.md`](../设计文档/源码目录分层设计.md)。
 
 ```
 packages/wechat-daemon/src/
 ├── cli.ts                    # bin 入口（wemind）：分发 daemon / _watchdog / 其余给 cli/manage
-├── index.ts                  # 主入口 runDaemon：poller / 快车道 / 大脑三个循环、消息路由、回合编排、进度节流
+├── index.ts                  # 兼容导出（runDaemon / routing / turn-policy）
+├── daemon/
+│   ├── boot/                 # runDaemon 装配：context / instance / index
+│   ├── loops/                # poller / 快车道 / worker 三个循环
+│   ├── turn/                 # 回合编排、回复、媒体、进度策略
+│   ├── queues.ts             # WorkQueue（push/take 防丢唤醒）
+│   ├── daemon-context.ts     # QueuedMsg（队列消息类型）
 ├── daemon/                   # 微信侧本体：路由、控制、收件箱
 │   ├── daemon-routing.ts     # 纯路由判定：入站 item 解析（文本/附件/引用）、快车道 / 控制与任务指令 / 错误分类与提示
 │   ├── daemon-control.ts     # 微信控制指令与控制桥请求的分派（两入口共用实现）
 │   ├── access.ts             # 发件人兜底鉴权（登录者 + allowFrom）
 │   ├── control-inbox-runner.ts # 控制桥收件箱扫描（单条串行/过期不执行/失败必写应答）
+│   ├── ipc/file-bridge.ts     # 控制桥/任务收件箱公共文件原语
 │   ├── task-inbox-runner.ts  # 任务收件箱扫描（时间序/先删后做/出错回 ack）
 │   └── messaging/            # 外发与回复
 │       ├── send-pipeline.ts  # 外发管线：串行链、节流、连发预算、旧 token 挂起/补发、任务推送让位、媒体/item 发送
@@ -36,6 +48,7 @@ packages/wechat-daemon/src/
 │   ├── brain-switch.ts       # 运行时换大脑（预检/等在途回合结束/启动新大脑/回滚）（→ 第 6 章）
 │   ├── brain-check.ts        # wemind brain check 的真 ACP 握手
 │   └── protocol/             # brain / worker 共用协议层
+│       ├── acp-process.ts   # ACP 进程层：spawn/写帧/读帧/退出/kill/dispose
 │       ├── acp-connection.ts # 帧处理、请求与回合超时、模型/模式、load 后回放静默（→ 第 6 章）
 │       ├── acp-reverse.ts    # 反向请求应答器（权限默认 yolo 放行；WEMIND_ACP_AUTO_ALLOW=0 恢复拒绝；未知 method 回 -32601）
 │       └── acp-quiet.ts      # 恢复会话后等回放帧安静（200ms 静默窗口 / 最多 3s）
@@ -222,7 +235,7 @@ graph TD
 
 **权限模型**：指令按**作用范围**分两档——**整个账号**（`MCP` 列出；`加载`/`卸载` 在 `managed` 下换全账号激活集、`direct` 下原样转给 Agent；`AI`/`切换大脑`/`切换任务大脑`/`交接`/工作区/`微信配置 查看` 操作的是全账号状态）与**登录者自己的**（会话与任务类：按 `userId` 隔离，别人的会话永远不出现在你的列表里，任务也按人隔离）。其中 **7 类 owner-only**（`AI` / `切换大脑` / `切换任务大脑` / `交接` / `允许敏感文件` / `工作区` 三条 / `微信配置 查看`）在代码里额外校验（非登录者发只会得到一句短提示、**不转发给大脑**，避免它「意外回答」一条自己无权执行的命令）——这是**兜底校验**：微信平台只把消息发送给登录者本人，所以正常不会触发。`帮助` 对所有人开放。
 
-「登录者」（owner）= **扫码登录这个 bot 的那个微信号**（`WECHAT_OWNER_ID` 可覆盖；启动时被种进 `allowFrom`，见 §5.2）。它跟「账号之间」没有关系——**每个账号各有自己的 daemon 与登录者，不存在能管别的账号的「主号」**；多账号下换大脑的范围与两个入口（微信 / 本机 CLI）的区别见 [6. ACP 大脑与副本](06-ACP-大脑与副本.md#多账号下的范围两个入口) 与 README 的「多账号管理」。
+「登录者」（owner）= **扫码登录这个 bot 的那个微信号**（`WECHAT_OWNER_ID` 可覆盖；启动时被种进 `allowFrom`，见 §5.2）。它跟「账号之间」没有关系——**每个账号各有自己的 daemon 与登录者，不存在能管别的账号的「主号」**；多账号下换大脑的范围与两个入口（微信 / 本机 CLI）的区别见 [6. ACP 大脑与副本](06-ACP-大脑与副本.md#多账号下的范围两个入口)。
 
 | 指令                                           | 作用                                                                                                                                                                                              | 作用范围                                    |
 | ---------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------- |
@@ -283,9 +296,9 @@ graph TD
 | `⏳ 还在处理中…`                                               | 回合满 15s、正文尚未开始，且距上一条非确认进度 ≥5s                                                                                                                                                                                                                                                                                                                                                       |
 | `✍️ 正在整理回复…`                                             | 第 15s 第二条时正文已开始（否则该条为 `⏳ 还在处理中…`）；15s 之后不再补发第三条固定提示                                                                                                                                                                                                                                                                                                                 |
 
-三档按**最终答案发出时间**分（不是 Agent 首字时间）：`<5s` 只发最终答案；`5–15s` 第 5s 发确认；`≥15s` 第 5s 确认、第 15s 第二条。工具步骤/心跳/图片/重试提示都算「已有可见进度」：5s 前有进度就不发确认，第 15s 第二条要求距上一条非确认进度 ≥5s（不满足则跳过，不延后补发）。最终答案开始发送或回合失败时，两个定时器都会取消，不会在答案后再补进度。`index.ts` 的 15s 心跳在无 activity 帧时持续发，接入 committed-only agent 要看 `handleAcpFrame()` 把 `session/prompt` 的**响应帧**也算首帧（这类 agent 只在回合结束回一帧，不误报 -1），`clearAcpTurn()` 同时归零 `startedAt` / `firstFrameAt` / `sessionId`，回合计时不串到下一轮。
+三档按**最终答案发出时间**分（不是 Agent 首字时间）：`<5s` 只发最终答案；`5–15s` 第 5s 发确认；`≥15s` 第 5s 确认、第 15s 第二条。工具步骤/心跳/图片/重试提示都算「已有可见进度」：5s 前有进度就不发确认，第 15s 第二条要求距上一条非确认进度 ≥5s（不满足则跳过，不延后补发）。最终答案开始发送或回合失败时，两个定时器都会取消，不会在答案后再补进度。`daemon/turn/turn.ts` 的 15s 心跳在无 activity 帧时持续发，接入 committed-only agent 要看 `handleAcpFrame()` 把 `session/prompt` 的**响应帧**也算首帧（这类 agent 只在回合结束回一帧，不误报 -1），`clearAcpTurn()` 同时归零 `startedAt` / `firstFrameAt` / `sessionId`，回合计时不串到下一轮。
 
-「正在输入中」（typing）每 3 秒续发（客户端约 5–8s 自动过期，3s 给 `getConfig`+`sendTyping` 的网络抖动留余量），**延迟确认和等待期间一直有指示**，且**不计入**连续发送上限；每发出一条进度文本后会**立刻补发一次 typing**（文本消息会把客户端的「正在输入」顶掉，不补发的话快回合全程看不到指示）。
+「正在输入中」（typing）每 5 秒续发（客户端约 5–8s 自动过期），**延迟确认和等待期间一直有指示**，且**不计入**连续发送上限；每发出一条进度文本后会**立刻补发一次 typing**（文本消息会把客户端的「正在输入」顶掉，不补发的话快回合全程看不到指示）。
 
 ### 错误分类与重试
 
@@ -320,7 +333,7 @@ graph TD
 
 要点：
 
-- **计数按用户、跨回合维护**（`budgetOf(to)`），只在该用户发来任何消息时重置 —— 照抄服务端「距上一条用户消息计数」的规则。重置**不是清零**，而是 `count = inflightCount(from)`：上一回合还没上线路的发送（`replyChain` 里排着的、正在补发的）仍会落在这条消息之后、占新窗口额度（`index.ts` 的 `b.count = sends.inflightCount(from)`）。这修正了「新任务从 0 计数撞上限」的 bug，也防「误以为额度还满、最终答案被限流丢掉」。
+- **计数按用户、跨回合维护**（`budgetOf(to)`），只在该用户发来任何消息时重置 —— 照抄服务端「距上一条用户消息计数」的规则。重置**不是清零**，而是 `count = inflightCount(from)`：上一回合还没上线路的发送（`replyChain` 里排着的、正在补发的）仍会落在这条消息之后、占新窗口额度（`daemon/loops/poller.ts` 的 `b.count = sends.inflightCount(from)`）。这修正了「新任务从 0 计数撞上限」的 bug，也防「误以为额度还满、最终答案被限流丢掉」。
 - 进度/中间消息用 `GENERATING`，仅最终答案用 `FINISH`（见 [3. 协议内核](03-iLink-协议内核.md#关键枚举)）。
 - 最终答案占等待段预留的最后一条额度。
 - **媒体也占额度**：每张图、每个文件/视频各计一条，并走同一条 `replyChain`；额度不够时不再发，改为在最终文字里附原链接/原路径（不抢最终答案的最后一条）。
@@ -328,7 +341,7 @@ graph TD
 
 ### 串行发送链
 
-这些发送编排在 `send-pipeline.ts` 的 `SendPipeline` 里（`index.ts` 只注入真实发送函数与账号）：`sendOrdered` / `sendMdOrdered` 用一个 `replyChain` Promise 串联所有发送，保证多条消息（进度/答案）按入队顺序送达、不并发乱序，并在每条前补足 `minGapMs` 间隔。类可注入假的发送函数与可控时钟，`send-pipeline.test.ts` 覆盖串行、预算、挂起补发与让位。
+这些发送编排在 `send-pipeline.ts` 的 `SendPipeline` 里（`daemon/boot/index.ts` 只注入真实发送函数与账号）：`sendOrdered` / `sendMdOrdered` 用一个 `replyChain` Promise 串联所有发送，保证多条消息（进度/答案）按入队顺序送达、不并发乱序，并在每条前补足 `minGapMs` 间隔。类可注入假的发送函数与可控时钟，`send-pipeline.test.ts` 覆盖串行、预算、挂起补发与让位。
 
 `reply` 内置错误恢复：遇 `ret=-2`（param_error）退避 1.5s 后换该用户最新缓存 token 重试一次（限流靠等待恢复，token 失效靠换 token）；遇可重试传输错误退避 1.5s 重试一次。
 
@@ -357,7 +370,7 @@ graph TD
 ### 出站
 
 - **发图**：`extractImages` 从大脑回复里提取 Markdown `![](src)` 或裸图片 URL → `resolveImageBytes` 下载/读取 → `sendImage` 发出，剩余文本另发。下载带 15s 超时 + 浏览器 UA（规避图床热链 403）、10MB 上限；失败的图把原链接附文本发给用户（不静默丢图）。URL 逐跳过安全闸（`image-url.ts` 的 `assertPublicHttpUrl`）：非 http(s)、本机/私网/CGNAT/链路本地/组播（含 IPv6 与 `::ffff:` 映射）以及解析到这些地址的域名都拒绝；重定向手动跟随、每跳复查、最多 3 跳——防大脑输出被提示注入成内网 SSRF。本地文件绝对路径不受影响（那是大脑自己就能读的文件）。
-- **发文件/视频**：大脑必须显式写 `[附件](file:///绝对路径)` / `[文件](...)` / `[视频](...)`（路径含 `)` 时写 `[附件](<路径>)`；普通形式遇到 `(` 或 `<` 不猜、整段保留为正文；没有附件链接时正文原样返回，不 trim、不压缩空行）。`extractAttachments()` 只认这三种标签（普通 Markdown 链接保留在正文，不误发）；`file://` 只接受空 host（`localhost` 会被 WHATWG URL 规范化为空 host，等价 `file:///`），**UNC `\\server\share` 与 `file://host/...` 一律拒绝**（避免 `realpath`/`stat` 触发 SMB 认证；软链接/junction 先看链接目标、再看 realpath 结果），Windows 还拒绝 **NTFS 数据流**（`account.json::$DATA` 可绕过按名规则）；必须是绝对路径；`realpathSync` 后过敏感文件 denylist（数据状态文件、agent 登录态与 `.auth/`、数据目录（含 `brain-home` / `worker-home`）与 preset `realHome` 下的 `settings.json`/`models*.json`、密钥，见 §4.19 与 `attachments.test.ts`）与单文件 `WECHAT_OUTBOUND_FILE_MAX_MB`（默认 25MB）；按标签或扩展名判 `file`/`video`，`sendFileOrdered` 逐条发出。失败/额度不足的原因会归并成附注写进最终文本（`attachmentFailureNote`），用户仍能看到原路径。需要临时外发敏感文件时，登录者发微信指令 `允许敏感文件 [分钟]`（默认 2 分钟、上限 30）：`sensitive-allow.ts` 在**本进程内**记一个截止时间，窗口内 `resolveAttachment` 只跳过敏感名单，UNC/数据流/大小上限照旧；日志会写「敏感文件已临时放行」。被拦下的附件会按用户记进内存队列（30 分钟 TTL、最多 20 条），回这条指令时先开窗再补发，所以**先开后发、先拦后放两种顺序都成立**。窗口与队列都不落盘，重启即失效。
+- **发文件/视频**：大脑必须显式写 `[附件](file:///绝对路径)` / `[文件](...)` / `[视频](...)`（路径含 `)` 时写 `[附件](<路径>)`；普通形式遇到 `(` 或 `<` 不猜、整段保留为正文；没有附件链接时正文原样返回，不 trim、不压缩空行）。`extractAttachments()` 只认这三种标签（普通 Markdown 链接保留在正文，不误发）；`file://` 只接受空 host（`localhost` 会被 WHATWG URL 规范化为空 host，等价 `file:///`），**UNC `\\server\share` 与 `file://host/...` 一律拒绝**（避免 `realpath`/`stat` 触发 SMB 认证；软链接/junction 先看链接目标、再看 realpath 结果），Windows 还拒绝 **NTFS 数据流**（`account.json::$DATA` 可绕过按名规则）；必须是绝对路径；`realpathSync` 后过敏感文件 denylist（数据状态文件、agent 登录态与 `.auth/`、数据目录（含 `brain-home` / `worker-home`）与 preset `realHome` 下的 `settings.json`/`models*.json`、密钥，见 `AGENTS.md` 的「收发文件和图片」与 `attachments.test.ts`）与单文件 `WECHAT_OUTBOUND_FILE_MAX_MB`（默认 25MB）；按标签或扩展名判 `file`/`video`，`sendFileOrdered` 逐条发出。失败/额度不足的原因会归并成附注写进最终文本（`attachmentFailureNote`），用户仍能看到原路径。需要临时外发敏感文件时，登录者发微信指令 `允许敏感文件 [分钟]`（默认 2 分钟、上限 30）：`sensitive-allow.ts` 在**本进程内**记一个截止时间，窗口内 `resolveAttachment` 只跳过敏感名单，UNC/数据流/大小上限照旧；日志会写「敏感文件已临时放行」。被拦下的附件会按用户记进内存队列（30 分钟 TTL、最多 20 条），回这条指令时先开窗再补发，所以**先开后发、先拦后放两种顺序都成立**。窗口与队列都不落盘，重启即失效。
 - **发语音**：不做。微信语音回复需要 TTS + SILK，且体验通常不如文本；大脑要表达「语音」时按文件发。
 - **发工具进度**：默认发文本「步骤 N」。结构化 item（`TOOL_CALL_START=11` / `TOOL_CALL_RESULT=12`）需 `WECHAT_TOOL_PROGRESS_ITEMS=1` 才启用；代码已对齐官方 2.4.10（`FINISH` + 本回合 `run_id`，不占连发额度、不顶替固定提示；回退文本计额度），但**微信客户端目前不渲染**（服务端 200/空响应/不分配 `message_id`，多家第三方实测一致），所以默认关闭。等微信端开放后改回默认开启即可。真机异常见 [`docs/ai/已知坑.md`](../ai/已知坑.md) 的「工具进度 item」条。
 

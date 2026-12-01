@@ -516,6 +516,7 @@ async function runHandshake(
   if (problem) return { ok: false, text: `❌ ${label}：${problem}` };
   const result = await checkAgent(ag, opts.timeoutMs, {
     deep: opts.deep,
+    dir: opts.key ? accountDir(pickKey(opts.key)) : undefined,
   });
   return {
     ok: result.ok,

@@ -68,24 +68,25 @@ describe("core 是 JIT 源码包（source-first）", () => {
     );
     expect(cli).toContain('target.error("fatal:", describeError(err, import.meta.url))');
     expect(cli).not.toContain('console.error("error:"');
-    expect(readText("packages/wechat-daemon/src/index.ts")).toContain(
+    expect(readText("packages/wechat-daemon/src/daemon/boot/instance.ts")).toContain(
       'process.on("unhandledRejection"',
     );
-    expect(readText("packages/wechat-daemon/src/index.ts")).toContain("describeError(");
+    expect(readText("packages/wechat-daemon/src/daemon/boot/instance.ts")).toContain(
+      "describeError(",
+    );
     expect(readText("packages/wechat-mcp/src/index.ts")).toContain("describeError(");
   });
 
   it("daemon 业务循环与 MCP 全局兜底也用 describeError（日志行号可读）", () => {
-    const daemon = readText("packages/wechat-daemon/src/index.ts");
+    const turn = readText("packages/wechat-daemon/src/daemon/loops/worker-loop.ts");
+    const fast = readText("packages/wechat-daemon/src/daemon/loops/fast-lane.ts");
+    const poller = readText("packages/wechat-daemon/src/daemon/loops/poller.ts");
     const mcp = readText("packages/wechat-mcp/src/index.ts");
-    for (const label of [
-      "save state failed:",
-      "poller error:",
-      "fast command error:",
-      "handleMessage error:",
-    ]) {
-      expect(daemon).toContain(`log.error("${label}", describeError(`);
+    for (const label of ["save state failed:", "poller error:"]) {
+      expect(poller).toContain(`log.error("${label}", describeError(`);
     }
+    expect(turn).toContain('log.error("handleMessage error:", describeError(');
+    expect(fast).toContain('log.error("fast command error:", describeError(');
     expect(mcp).toContain('process.on("unhandledRejection"');
     expect(mcp).toContain('process.on("uncaughtException"');
     expect(mcp).toContain("describeError(reason, import.meta.url)");

@@ -1,0 +1,366 @@
+#!/usr/bin/env node
+import fs from "node:fs";
+import path from "node:path";
+import {
+  describeError,
+  notifyStart,
+  loadState,
+  DATA_DIR,
+  MessageState,
+  isAllowed,
+  readAllowFrom,
+} from "@wemind/wechat-ilink-core";
+import type { ServerState } from "@wemind/wechat-ilink-core";
+import {
+  clearReloadPending,
+  readHomeMode,
+  readReloadMarker,
+} from "../../agents/config/home-mode.js";
+import { syncFromPointerMap } from "../../sessions/session-registry.js";
+import { clearControlDirs, markBridgeReady } from "../../ipc/control-bridge.js";
+import { pruneBridgeResponses } from "../../ipc/file-bridge.js";
+import { ControlInboxRunner } from "../control-inbox-runner.js";
+import { mediaInboxDir, pruneInboundMediaIfDue } from "../messaging/media-store.js";
+import { handleControlRequest } from "../daemon-control.js";
+import { shouldDeferTaskPush } from "../messaging/pending-push.js";
+import {
+  dispatchTask,
+  injectTask,
+  stopTask,
+  resumeAllInterrupted,
+  initTasks,
+  setTaskPush,
+  setTaskTyping,
+  setTaskStateSink,
+  setTaskAckSink,
+  type TaskStateSnapshot,
+} from "../../tasks/task-manager.js";
+import { clearTaskDirs, taskOutDir, writeTaskAck } from "../../tasks/task-inbox.js";
+import { scanTaskInbox } from "../task-inbox-runner.js";
+import { sweep as sweepWorkerPool } from "../../tasks/worker-pool.js";
+import { ensureWorkerHome } from "../../agents/managed/mcp-worker.js";
+import { bindLogger } from "../../shared/io/leveled-log.js";
+import { CLI_VERSION } from "../../shared/version.js";
+import { prepareBoot } from "./instance.js";
+import { ensureBrainHome } from "../../agents/managed/mcp-brain.js";
+import { TaskDelegation } from "../task-delegation.js";
+import type { ControlMcpHandle } from "../../control-mcp/server/server.js";
+import { readWechatSettings } from "../../agents/config/wechat-settings.js";
+import { ensureParityAccountDirs } from "../../agents/config/account-bootstrap.js";
+import { migrateLegacyHomes } from "../../agents/config/migrate-legacy.js";
+import type { HomeMode } from "../../agents/config/home-mode.js";
+let homeModeAtBoot: HomeMode = "direct";
+import {
+  CONSEC_SEND_LIMIT,
+  TOOL_PROGRESS_ITEMS,
+  HEARTBEAT_DEFAULT_MS,
+  turnState,
+  msgQueue,
+  fastQueue,
+  mediaRoute,
+  MEDIA_RECIPIENT_TTL_MS,
+  MEDIA_FLUSH_DEBOUNCE_MS,
+  MEDIA_FLUSH_DEBOUNCE_MAX_MS,
+  purgeMediaRouteForStopped,
+  deliverPending,
+  armAndFlush,
+} from "./context.js";
+
+import { workerLoop, sweepMediaRecipients } from "../loops/worker-loop.js";
+import { fastWorkerLoop } from "../loops/fast-lane.js";
+import { pollerLoop } from "../loops/poller.js";
+import { createSendPipeline, setTyping } from "../turn/turn-reply.js";
+import { sendReplyMedia } from "../turn/reply-media.js";
+import {} from "../daemon-routing.js";
+import { log } from "./context.js";
+const leveledLog = bindLogger(log);
+let controlMcp: ControlMcpHandle | null = null;
+// 控制 MCP 只影响本机控制面，退出时尽力删掉 runtime，避免下一个进程读到旧端口/旧 token。
+process.once("exit", () => void controlMcp?.close());
+
+export {
+  brainErrorMessage,
+  brainFailurePlan,
+  isFastLane,
+  parseBrainEscape,
+  parseControl,
+  parseTaskControl,
+  shouldResumeInBrainQueue,
+} from "../daemon-routing.js";
+export type { TaskFacts } from "../daemon-routing.js";
+
+// ===== 本地命令入口（文件桥）：CLI 写 task-inbox/*.json，daemon 扫描分发到 task-manager，结果写回 task-out/*.json =====
+const TASK_STATE_FILE = path.join(DATA_DIR, "task-state.json");
+const TASK_SCAN_MS = Number(process.env.WEMIND_TASK_SCAN_MS) || 1000;
+/** `task-out/` 的回执只在 CLI 写完后一小会儿有人等；保留 7 天足够排查，也不会无限堆积。 */
+const TASK_OUT_TTL_MS = 7 * 24 * 60 * 60 * 1000;
+const TASK_OUT_PRUNE_MS = 24 * 60 * 60 * 1000;
+
+/** 读裸 pid 文件（daemon.pid / wrapper.pid）；不存在/坏内容 → null。 */
+/**
+ * 收件人到期清扫：到期即取消并回执（绝不静默切换归属），队列里已攒的附件尽力补交给原任务。
+ * 由 runDaemon 里的定时器周期调用（滑动空闲 TTL，默认 1 分钟）。
+ */
+
+export async function runDaemon(): Promise<void> {
+  const { account, owner } = await prepareBoot();
+
+  try {
+    homeModeAtBoot = readHomeMode(DATA_DIR);
+    // 排队重载在旧进程里随 daemon 退出消失：新进程本来就是按当前配置 spawn 的，记一行并清掉标记，
+    // 免得下次启动又误报「上次还有没生效的重载」。
+    const pendingMarker = readReloadMarker();
+    if (pendingMarker) {
+      log.warn(
+        `上次退出前排队的 ${pendingMarker.reason} 未及生效；新进程已按当前配置启动，标记已清。`,
+      );
+      clearReloadPending();
+    }
+    ensureParityAccountDirs();
+    migrateLegacyHomes();
+    ensureBrainHome(); // 准备 brain 配置：direct 直接用真实配置，managed 才建账号副本
+    ensureWorkerHome(); // 准备 worker 配置：direct 直接用真实配置，managed 才建账号副本
+  } catch (e) {
+    // 工作区或 Agent 配置不可用属于“启动前就能发现”的配置错误：明确报错，不带着半份配置跑。
+    log.error("agent config/workspace unavailable:", describeError(e, import.meta.url));
+    throw e;
+  }
+  // 启动时清一次过期/超额入站附件（并把节流时钟起好）：managed 下 brain / worker 各有一份目录。
+  const pruned = pruneInboundMediaIfDue();
+  for (const role of ["worker"] as const) pruneInboundMediaIfDue(undefined, mediaInboxDir(role));
+  if (pruned?.removed)
+    log.info(`pruned inbound media: ${pruned.removed} files, ${pruned.bytes}B left`);
+  let allowCount = 0;
+  try {
+    allowCount = readAllowFrom(DATA_DIR).length;
+  } catch (e) {
+    log.warn(`allowFrom read failed: ${describeError(e, import.meta.url)}`);
+  }
+  log.info(
+    `up. v${CLI_VERSION} bot=${account.botId} owner=${owner} allowFrom=${allowCount} media-route: ttl=${MEDIA_RECIPIENT_TTL_MS}ms debounce=${MEDIA_FLUSH_DEBOUNCE_MS}ms(max ${MEDIA_FLUSH_DEBOUNCE_MAX_MS}ms)`,
+  );
+  await notifyStart({ baseUrl: account.baseUrl, token: account.botToken }).catch(() => {});
+
+  const state: ServerState = loadState();
+  const sends = createSendPipeline(account, {
+    minGapMs: Number(process.env.WECHAT_MIN_SEND_GAP_MS) || 1500,
+    consecLimit: CONSEC_SEND_LIMIT,
+    getRunId: () => turnState.activeTurn?.runId,
+  });
+  // worker 任务推送：先按与 brain 相同的口子解析出站图片/文件/视频，再发正文；
+  // 按用户串行（媒体要下载/读盘，若并发解析，后到的短回复可能抢先发出）。
+  const taskReplyChains = new Map<string, Promise<void>>();
+  const sendTaskReply = async (
+    to: string,
+    rawText: string,
+    opts: { immediate?: boolean } = {},
+  ): Promise<void> => {
+    // 每次发送时现取 token：大文件下载可能耗时几十秒，期间用户又发过消息，旧 token 可能已失效。
+    const tok = (): string | undefined => state.contextTokens[`${account.botId}:${to}`];
+    const { text, mediaCount } = await sendReplyMedia(to, rawText, sends, tok, CONSEC_SEND_LIMIT);
+    // 只有媒体、没有正文时不必再发一条空消息；两者都没有才说明「没有内容」
+    const finalText = text || (mediaCount === 0 ? "（没有内容）" : "");
+    if (!finalText) return;
+    // task 推送也占用连续发送额度（与 brain 回合共用 budgetOf）：task 在后台运行，可能与 brain 回合并发，若不计数，本地 budget 会低估服务端真实连续发送数 → brain 的 sendProgress 误判「还能发」→ 撞 ret=-2 限流、结果丢失。
+    // 注：task 推送是「本轮结果」（必须送达），故只累加计数、不被 awaiting 暂停（暂停只作用于可丢弃的 brain 进度提示）。
+    const b = sends.budgetOf(to);
+    // 但大脑回合已接近上限时，最后一条额度要留给最终答案：先延后，回合结束后再发（见 flushDeferredTaskPushes）。
+    if (!opts.immediate && turnState.activeTurn?.from === to) {
+      const n = sends.deferTaskPush(to, finalText);
+      log.info(`任务推送遇大脑回合进行中 → 延后到回合结束（累计 ${n} 条，${to}）`);
+      return;
+    }
+    if (
+      !opts.immediate &&
+      shouldDeferTaskPush(turnState.activeTurn?.from, to, b.count, CONSEC_SEND_LIMIT)
+    ) {
+      const n = sends.deferTaskPush(to, finalText);
+      log.info(`任务推送遇大脑回合额度将满 → 延后到回合结束（累计 ${n} 条，${to}）`);
+      return;
+    }
+    b.count += 1;
+    void sends.sendOrdered(to, tok(), finalText, MessageState.FINISH, tok(), (e) =>
+      sends.holdUndelivered(to, finalText, e, true),
+    );
+  };
+  setTaskPush((to, text) => {
+    const prev = taskReplyChains.get(to) ?? Promise.resolve();
+    const next = prev.then(
+      () => sendTaskReply(to, text),
+      () => sendTaskReply(to, text),
+    );
+    taskReplyChains.set(to, next);
+    const cleanup = (): void => {
+      if (taskReplyChains.get(to) === next) taskReplyChains.delete(to);
+    };
+    next.then(cleanup, cleanup);
+  });
+  // worker 跑一轮期间持续「正在输入中」（typing 不占连续发送上限），避免长任务静默让用户以为卡了
+  setTaskTyping((to) => {
+    void setTyping(account, to, state.contextTokens[`${account.botId}:${to}`], 1);
+  });
+  // 任务状态写入磁盘：worker 状态记录原子写 task-state.json，供本地 `manage.js task-status` 读
+  setTaskStateSink((snap: TaskStateSnapshot) => {
+    try {
+      const tmp = `${TASK_STATE_FILE}.tmp-${process.pid}`;
+      fs.writeFileSync(tmp, JSON.stringify(snap, null, 2), "utf-8");
+      fs.renameSync(tmp, TASK_STATE_FILE);
+    } catch {
+      /* best-effort */
+    }
+  });
+  setTaskAckSink((id, text) => writeTaskAck(DATA_DIR, id, text)); // 本地命令的回结果通道（`wemind task` 等着的「到底派上了没有」）
+  // brain 主动派活的 10 秒拒绝窗：通知由 brain 的最终回复发出；拒绝后让 brain 在当前对话继续。
+  const taskDelegation = new TaskDelegation({
+    notify: async (to, text) => {
+      await sendTaskReply(to, text);
+    },
+    resumeBrain: (to, prompt) => {
+      // 不能直接调 handleMessage：会覆盖 activeTurn，并与正在跑的回合抢 token/runId。
+      // 放回同一条队列，由 workerLoop 串行处理。
+      msgQueue.push({
+        from: to,
+        text: prompt,
+        attachments: [],
+        unsupportedTypes: [],
+        messageId: "",
+      });
+    },
+  });
+  // 本地命令入口：启动清空收件箱与答复目录（作废重启前残留命令、防重放），再起独立定时器扫描分发（不挂 poller，避免被 25s 长轮询阻塞）
+  clearTaskDirs(DATA_DIR);
+  const taskInboxOps = {
+    dispatch: dispatchTask,
+    inject: injectTask,
+    stop: (to: string, id?: number | "all", ackId?: string) => {
+      const r = stopTask(to, id, ackId);
+      purgeMediaRouteForStopped(to, id); // 本地 task-stop 绕过了微信分支：收件人指针/暂存附件同样要清
+      return r;
+    },
+    writeAck: (ackId: string | undefined, text: string) => writeTaskAck(DATA_DIR, ackId, text),
+    // 本地 `wemind task-resume-all`：与微信「全部继续」走同一个实现，回执写回 task-out/
+    resumeAll: (to: string, ackId?: string) => {
+      const r = resumeAllInterrupted(to);
+      log.info("task: resume-all(local) ->", r.replace(/\n/g, " | "));
+      writeTaskAck(DATA_DIR, ackId, r);
+      return r;
+    },
+    log: leveledLog,
+  };
+  setInterval(() => {
+    try {
+      scanTaskInbox(DATA_DIR, owner, taskInboxOps);
+    } catch (e) {
+      log.error("task inbox scan failed:", describeError(e, import.meta.url));
+    }
+  }, TASK_SCAN_MS);
+  // task-out/ 的定时清理：启动清空之外，每 24 小时清一次超过 7 天的回执；只清 *.json，正在等的回执刚写完不会命中。
+  const taskOutPrune = setInterval(() => {
+    try {
+      const n = pruneBridgeResponses(taskOutDir(DATA_DIR), TASK_OUT_TTL_MS);
+      if (n) log.info(`task-out: pruned ${n} stale ack(s)`);
+    } catch (e) {
+      log.warn("task-out prune failed:", String(e));
+    }
+  }, TASK_OUT_PRUNE_MS);
+  taskOutPrune.unref?.();
+  // 控制桥：同样「启动清空 + 独立定时器扫描」（作废重启前的残留命令，防重放）
+  clearControlDirs(DATA_DIR);
+  markBridgeReady(DATA_DIR, process.pid); // 凭据：CLI 据此判断「在跑的这个 daemon 认不认识控制桥」
+  const controlInbox = new ControlInboxRunner(DATA_DIR, {
+    handle: handleControlRequest,
+    log: leveledLog,
+  });
+  setInterval(
+    () =>
+      void controlInbox
+        .scan(owner)
+        .catch((e) => log.error("control inbox scan failed:", describeError(e, import.meta.url))),
+    TASK_SCAN_MS,
+  );
+  // 任务表：读回上次的（未完成的标「已中断」，不自动恢复）；编号接着排
+  const restored = initTasks(DATA_DIR);
+  if (restored.interrupted.length)
+    log.info(`restored tasks: interrupted=[${restored.interrupted.join(",")}]（回「继续」可续跑）`);
+  // 控制 MCP：daemon 内托管本地 HTTP 端点，stdio bridge / HTTP 客户端据此调用任务能力。
+  // 启动失败只告警：微信收发不依赖它；用户仍可用微信指令完成任务操作。
+  try {
+    const { startControlMcpServer } = await import("../../control-mcp/server/server.js");
+    controlMcp = await startControlMcpServer({
+      owner,
+      dataDir: DATA_DIR,
+      version: CLI_VERSION,
+      log: leveledLog,
+      delegation: taskDelegation,
+      isBrainTurn: (source) => source === "brain",
+      delegationEnabled: () => readWechatSettings(DATA_DIR).settings.delegation === "auto",
+      onTaskStopped: (id) => purgeMediaRouteForStopped(owner, id),
+    });
+  } catch (e) {
+    log.warn("控制 MCP 启动失败（不影响微信）:", describeError(e, import.meta.url));
+  }
+  // 会话登记表：把当前会话表里有、登记表里还没有的旧会话补进去（功能上线前的老账号，一次性、幂等）
+  const backfilled = syncFromPointerMap(DATA_DIR);
+  if (backfilled) log.info(`session registry backfilled: ${backfilled} 条（来自当前会话表）`);
+  // 进程池清扫：空闲超时的 worker 回收（默认 5 分钟）
+  const poolSweep = setInterval(() => sweepWorkerPool(), 30_000);
+  poolSweep.unref?.();
+  // 收件人到期清扫：滑动空闲 TTL（默认 1 分钟）到点即取消并回执，绝不静默切换归属。
+  const recipientSweep = setInterval(() => {
+    void sweepMediaRecipients({ account, sends, state, mediaRoute, deliverPending }).catch((e) =>
+      log.warn("media-route sweep failed:", String(e)),
+    );
+  }, 15_000);
+  recipientSweep.unref?.();
+  // 解耦运行：拉取器持续抓消息(永不被大脑阻塞)，大脑与快车道各一个处理器并发
+  // 两个常驻循环若在自身 try 之外意外退出，进程还活着却不再收消息（list 显示运行中、pid 文件还在）——必须显式叫停，交给 watchdog 5s 重拉。
+  const fatalLoop = (name: string) => (e: unknown) => {
+    log.error(`${name} loop exited:`, describeError(e, import.meta.url));
+    process.exit(1);
+  };
+  void pollerLoop({
+    account,
+    owner,
+    state,
+    sends,
+    mainQueue: msgQueue,
+    fastQueue,
+    deliverPending,
+    mediaRoute,
+    isAllowed: (from: string) => isAllowed(from),
+    getHomeMode: () => homeModeAtBoot,
+    turnState,
+  }).catch(fatalLoop("poller"));
+  void fastWorkerLoop({
+    account,
+    sends,
+    state,
+    owner,
+    turnState,
+    queue: fastQueue,
+    mainQueue: msgQueue,
+    consecLimit: CONSEC_SEND_LIMIT,
+    getHomeMode: () => homeModeAtBoot,
+    delegation: taskDelegation,
+    mediaRoute,
+    armAndFlush,
+    deliverPending,
+    purgeMediaRouteForStopped,
+  }).catch(fatalLoop("fast worker"));
+  await workerLoop({
+    queue: msgQueue,
+    account,
+    sends,
+    state,
+    turnState,
+    delegation: taskDelegation,
+    limits: {
+      consecLimit: CONSEC_SEND_LIMIT,
+      toolProgressItems: TOOL_PROGRESS_ITEMS,
+      heartbeatDefaultMs: HEARTBEAT_DEFAULT_MS,
+    },
+    armAndFlush,
+  });
+}
+
+// daemon 本体由 cli.ts 的 `wemind daemon` 调用 runDaemon() 启动，此处不再顶层自启。

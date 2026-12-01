@@ -14,6 +14,7 @@ export type SendPipelineDeps = {
     text: string,
     state: number,
     fallbackToken?: string,
+    runId?: string,
   ) => Promise<void>;
   /** 发一张图；失败直接抛错（图片无法挂起补发）。 */
   sendImage: (to: string, ctx: string | undefined, image: Buffer) => Promise<void>;
@@ -31,6 +32,7 @@ export type SendPipelineDeps = {
     ctx: string | undefined,
     item: MessageItem,
     state?: number,
+    runId?: string,
   ) => Promise<void>;
   /** 把长回复作为 .md 文件发出；失败直接抛错（本类会回退为文本）。 */
   sendFileMd: (to: string, ctx: string | undefined, text: string) => Promise<void>;
@@ -125,12 +127,13 @@ export class SendPipeline {
     state: number = MessageState.FINISH,
     fallbackToken?: string,
     onError?: (e: unknown) => void,
+    runId?: string,
   ): Promise<void> {
     this.trackInflight(to, 1);
     this.replyChain = this.replyChain
       .then(async () => {
         await this.waitGap();
-        await this.deps.sendText(to, ctx, text, state, fallbackToken).catch((e) => {
+        await this.deps.sendText(to, ctx, text, state, fallbackToken, runId).catch((e) => {
           this.deps.onSendError(e);
           onError?.(e);
         });
@@ -203,6 +206,7 @@ export class SendPipeline {
     item: MessageItem,
     fallbackText?: string,
     onFallback?: () => void,
+    runId?: string,
   ): Promise<boolean> {
     return this.sendMediaOrdered(
       to,
@@ -210,12 +214,19 @@ export class SendPipeline {
         try {
           // 真机（2026-11-09）客户端不显示用 GENERATING 发送的工具 item；官方 2.4.10 示例与实现都用 FINISH，这里对齐。
           // 文本进度仍用 GENERATING（FINISH 会结束当前发送窗口），只有结构化 item 用 FINISH。
-          await this.deps.sendItem(to, ctx, item, MessageState.FINISH);
+          await this.deps.sendItem(to, ctx, item, MessageState.FINISH, runId);
         } catch (e) {
           // 回退成功就不算投递失败；真正失败由 sendMediaOrdered 统一交给 onSendError。
           if (!fallbackText) throw e;
           this.deps.log("warn", "send item failed, fallback to text:", String(e));
-          await this.deps.sendText(to, ctx, fallbackText, MessageState.GENERATING);
+          await this.deps.sendText(
+            to,
+            ctx,
+            fallbackText,
+            MessageState.GENERATING,
+            undefined,
+            runId,
+          );
           // 只有文本真的发出去才记账：item 不占额度、不抑制固定提示，回退文本要按可见进度补上。
           onFallback?.();
         }
@@ -236,7 +247,7 @@ export class SendPipeline {
   ): Promise<void> {
     this.budgetOf(to).count += 1;
     return this.sendOrdered(to, ctx, text, MessageState.FINISH, fallbackToken, (e) =>
-      this.holdUndelivered(to, text, e),
+      this.holdUndelivered(to, text, e, true),
     );
   }
 
@@ -247,6 +258,7 @@ export class SendPipeline {
     finalText: string,
     fallbackToken?: string,
     onError?: (e: unknown) => void,
+    runId?: string,
   ): Promise<void> {
     this.trackInflight(to, 1);
     this.replyChain = this.replyChain
@@ -257,7 +269,7 @@ export class SendPipeline {
         } catch (e) {
           this.deps.log("warn", "send md file failed, fallback to text:", String(e));
           await this.deps
-            .sendText(to, ctx, finalText, MessageState.FINISH, fallbackToken)
+            .sendText(to, ctx, finalText, MessageState.FINISH, fallbackToken, runId)
             .catch((er) => {
               this.deps.onSendError(er);
               onError?.(er);
@@ -270,13 +282,21 @@ export class SendPipeline {
     return this.replyChain;
   }
 
-  /** -2 且该用户还没在本进程发过消息 → 旧 token，挂起等新 token 补发；限流与其它错误只记日志。 */
-  holdUndelivered(to: string, text: string, e: unknown): void {
-    if (!this.deps.isParamError(e) || this.freshTokenUsers.has(to)) return;
+  /**
+   * -2 时把「必须送达」的内容挂起，等该用户下一条消息补发。
+   *
+   * 进度提示可以丢（`mustDeliver=false`）；最终答案、任务结果和回执必须传 `true`：
+   * 本进程拿到新 token 后仍可能被限流，不能因为「不是旧 token」就把答案丢掉。
+   * 旧 token 的 -2 不论是否必须送达都挂起。
+   */
+  holdUndelivered(to: string, text: string, e: unknown, mustDeliver = false): void {
+    if (!this.deps.isParamError(e)) return;
+    const oldToken = !this.freshTokenUsers.has(to);
+    if (!oldToken && !mustDeliver) return;
     const n = this.deps.pending.push(to, text);
     this.deps.log(
       "warn",
-      `send -2（旧 token）→ 挂起，累计 ${n} 条，等该用户下一条消息补发（${to}）`,
+      `send -2（${oldToken ? "旧 token" : "限流"}）→ 挂起，累计 ${n} 条，等该用户下一条消息补发（${to}）`,
     );
   }
 
@@ -343,7 +363,7 @@ export class SendPipeline {
       if (!finalSendFailed && b.count < this.deps.consecLimit) {
         b.count += 1;
         void this.sendOrdered(to, token, text, MessageState.FINISH, token, (e) =>
-          this.holdUndelivered(to, text, e),
+          this.holdUndelivered(to, text, e, true),
         );
       } else {
         const n = this.deps.pending.push(to, text);

@@ -66,7 +66,7 @@ claude-agent-acp --version     # 0.99.1
 适配器把认证交给 Claude Code，支持：
 
 - `claude` 登录（OAuth）：登录态在 `~/.claude/.credentials.json`（macOS 可能在 Keychain）；默认 `direct` 直接共用真实 `~/.claude`（WeMind 只读，不改写真实配置；没有 `homeEnvVar`，MCP 由 ACP 全量下发、overlay 的 disable/extra 仍可用），`managed` 下才把 `.credentials.json` 同步进副本。
-- 环境变量：`ANTHROPIC_API_KEY` / `ANTHROPIC_AUTH_TOKEN`；自定义网关再加 `ANTHROPIC_BASE_URL`。这些变量要对 **daemon 进程**生效（§4.9：密钥不写进 agent 配置）。
+- 环境变量：`ANTHROPIC_API_KEY` / `ANTHROPIC_AUTH_TOKEN`；自定义网关再加 `ANTHROPIC_BASE_URL`。这些变量要对 **daemon 进程**生效（`AGENTS.md` 的「密钥不进代码和 agent 定义」）。
 
 **WeMind 不复制 `settings.json`**：这份文件经常把网关 token 放在 `env` 里；按仓库纪律，凭据由 daemon 环境提供，不写进 agent 配置。因此你在 Claude Code 里设的 `hooks` / `permissions` 也不会带进微信大脑——权限由 `sessionMode`（见 §3）负责。**模型不由 WeMind 下发**（预设没有 `model` 字段，`applyAcpModel()` 见 `!ag.model` 就直接返回），跟随 Claude Code 自身配置与 daemon 环境；要固定就 `wemind brain set claude-code --model "…"` 再 `wemind brain switch claude-code` 应用。
 
@@ -229,7 +229,7 @@ node scripts/acp-probe.mjs
 - 适配器：[`@agentclientprotocol/claude-agent-acp`](https://www.npmjs.com/package/@agentclientprotocol/claude-agent-acp)（旧包 `@zed-industries/claude-code-acp` 已弃用）
 - 通用 ACP 指南：[`docs/接入方案/接入其它-ACP-Agent.md`](接入其它-ACP-Agent.md)
 - 探针：[`scripts/acp-probe.mjs`](../../scripts/acp-probe.mjs)
-- 配方：[`docs/ai/recipes/add-acp-agent.md`](../ai/recipes/add-acp-agent.md)
+- 接入流程：[接入其它-ACP-Agent.md](接入其它-ACP-Agent.md) §4.2
 
 ---
 

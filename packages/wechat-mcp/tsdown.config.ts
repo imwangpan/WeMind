@@ -12,7 +12,7 @@ export default defineConfig({
   // 输出 dist/index.js（而非默认 .mjs）：package.json 已是 type:module，.js 即按 ESM 解析，这样 bin/main 等对 dist/index.js 的引用无需改动。
   outExtensions: () => ({ js: ".js" }),
   // 该包是可执行 MCP server（有 bin），没有包 import 它的类型，不对外暴露类型，故关闭 dts。
-  // 若未来要开 dts：JIT 源码包下需要单独的 tsconfig.dts.json（include core/src + rootDir 指到 packages/），见 AGENTS.md。
+  // 若未来要开 dts：JIT 源码包下需要单独的 tsconfig.dts.json（include core/src + rootDir 指到 packages/），否则 tsgo 报 dts file 未生成。
   dts: false,
   // 与 @wemind/cli 对齐：单文件产物的报错只有打包后行号，带 sourcemap 才能映射回 .ts；prepack 守卫会检查 .map 随包。
   // Node 默认不应用 sourcemap（运行时调用 setSourceMapsEnabled 也无效），所以由 core 的 describeError() 在 fatal 出口读同目录的 .map 改写 stack；用户零配置，版本天然配对。

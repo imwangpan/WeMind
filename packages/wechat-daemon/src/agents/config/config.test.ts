@@ -157,7 +157,7 @@ describe("env snapshot", () => {
     });
     expect(snap.keys).toEqual({ PATH: "/bin", LANG: "zh_CN.UTF-8", HTTPS_PROXY: "http://proxy" });
     expect(mergeEnvSnapshot({ PATH: "/old", HOME: "/home" }, snap.keys)).toMatchObject({
-      PATH: "/old",
+      PATH: ["/old", "/bin"].join(path.delimiter),
       HOME: "/home",
       LANG: "zh_CN.UTF-8",
       HTTPS_PROXY: "http://proxy",

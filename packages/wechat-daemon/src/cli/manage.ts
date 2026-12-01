@@ -82,15 +82,21 @@ export async function runManage(argv: string[]): Promise<void> {
     rest.splice(i, 2);
     return v;
   };
-  const label = takeValue("--label");
-  const si = isAutostart ? -1 : rest.indexOf("--start");
+  // 只给真正用全局开关的命令抽取，避免吞掉子命令自己的同名参数：
+  // `agent probe --cwd`、`brain ... --label` 等都应由子命令自己解析。
+  const takesLabel = ["login", "adopt", "finalize"].includes(cmd ?? "");
+  const takesStart = cmd === "login";
+  const takesRunner = cmd === "login" || cmd === "start";
+  const takesTaskFlags = cmd === "task";
+  const label = takesLabel ? takeValue("--label") : undefined;
+  const si = takesStart ? rest.indexOf("--start") : -1;
   const autoStart = si >= 0;
   if (autoStart) rest.splice(si, 1);
-  const cwd = takeValue("--cwd");
-  const runner = takeValue("--runner");
+  const cwd = takesTaskFlags ? takeValue("--cwd") : undefined;
+  const runner = takesRunner ? takeValue("--runner") : undefined;
   if (runner && !["builtin", "pm2"].includes(runner.toLowerCase()))
     throw new Error(`未知 runner「${runner}」（可用：builtin / pm2）`);
-  const agentKey = keepsSubAgent ? undefined : takeValue("--agent");
+  const agentKey = keepsSubAgent || !takesTaskFlags ? undefined : takeValue("--agent");
 
   switch (cmd) {
     case "autostart":
@@ -286,7 +292,7 @@ export function helpText(): string {
   control-mcp print-config [--http|--stdio] [--key <key|label>]
                                  打印控制 MCP 客户端配置（HTTP 带 token；stdio 用 wemind control-mcp proxy）
   control-mcp proxy [--key <key|label>]
-                                 stdio 代理：供 MCP 客户端拉起，把请求转给运行中的 daemon
+                                 stdio 代理：供 MCP 客户端启动，把请求转给运行中的 daemon
   control-mcp install --agent <name> [--key <key|label>] [--dry-run] [--json]
                                  把 wemind_control 写进 config 型 Agent 的真实配置（先备份）
   control-mcp remove --agent <name> [--json]
@@ -303,8 +309,8 @@ export function helpText(): string {
   set-default <key|label>        设默认账号
   adopt <key> [--label 名]       把已存在的账号目录登记进注册表
   allowlist <key|label>          查看该账号的登录者白名单(allowFrom)
-  allow <key|label> <userId>     （兜底）把某 userId 加进白名单（正常只会有登录者本人）
-  revoke <key|label> <userId>    （兜底）从白名单里移除某 userId
+  allow <key|label> <userId>     （手动放行）把某 userId 加进白名单（正常只会有登录者本人）
+  revoke <key|label> <userId>    （手动移除）从白名单里移除某 userId
 
 【与微信等价的操作指令】以下都能带 [<key|label>]（省略则用默认账号）。
 运行中的命令经**控制桥**交给 daemon 执行（CLI 与微信走同一段代码，行为一致）；daemon 没跑时，

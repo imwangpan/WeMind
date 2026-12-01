@@ -25,6 +25,12 @@ export const BANNED = [
   { word: "落盘", hint: "内部术语。说「存到文件」" },
   { word: "幂等", hint: "内部术语。说「重复执行也不会出问题」" },
   { word: "埋点", hint: "内部术语。说「记录日志」" },
+  { word: "消费者", hint: "直译腔（consumer）。说「收消息的程序」或「收消息实例」" },
+  { word: "消费方", hint: "直译腔。说「依赖方」" },
+  { word: "主号", hint: "会被读成有权限的账号。说「登录者」；账号之间没有隶属关系" },
+  { word: "主账号", hint: "会被读成有权限的账号。说「登录者」；账号之间没有隶属关系" },
+  { word: "账号本人", hint: "说「登录者」" },
+  { word: "授权用户", hint: "说「登录者」或「登录者白名单」" },
 ];
 
 /** 这些行是给开发者看的（日志/注释），不算面向用户的文案。 */
@@ -54,17 +60,39 @@ function hasStringLiteral(line) {
  * @param {string} [file] 仅用于报告
  * @returns {{ file?: string, line: number, word: string, hint: string, text: string }[]}
  */
+/** 当前行结束后是否还在多行模板字符串里（只数未转义的反引号；`${}` 里的嵌套反引号不展开）。 */
+function templateStateAfter(line, state) {
+  let open = state;
+  for (let i = 0; i < line.length; i += 1) {
+    if (line[i] !== "`") continue;
+    if (i > 0 && line[i - 1] === "\\") continue;
+    open = !open;
+  }
+  return open;
+}
+
 export function findViolations(text, file) {
   const out = [];
+  let inTemplate = false;
   text.split(/\r?\n/).forEach((raw, idx) => {
-    if (isDeveloperLine(raw)) return;
-    const code = stripTrailingComment(raw);
-    if (!hasStringLiteral(code)) return;
+    const insideTemplate = inTemplate;
+    // 模板里的注释（systemd 的 #、JSDoc 的 *）也不是微信文案，不检查。
+    if (/^\s*(?:\/\/|\*|\/\*|#)/.test(raw)) return;
+    if (!insideTemplate && isDeveloperLine(raw)) {
+      // 注释/日志行不参与模板状态：注释里的反引号（例如 `wemind daemon`）不能把后续代码误判成字符串。
+      return;
+    }
+    const code = insideTemplate ? raw : stripTrailingComment(raw);
+    if (!insideTemplate && !hasStringLiteral(code)) {
+      inTemplate = templateStateAfter(code, inTemplate);
+      return;
+    }
     for (const { word, hint } of BANNED) {
       if (!code.includes(word)) continue;
       out.push({ file, line: idx + 1, word, hint, text: raw.trim().slice(0, 120) });
       break;
     }
+    inTemplate = templateStateAfter(code, inTemplate);
   });
   return out;
 }

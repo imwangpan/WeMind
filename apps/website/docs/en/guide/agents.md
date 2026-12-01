@@ -56,7 +56,7 @@ A local definition with the same name replaces the built-in one. A broken defini
 
 ## Adapters
 
-If the agent has a CLI but does not speak ACP, provide an adapter module:
+If the agent already implements ACP but uses an unusual config file format or needs files prepared before launch, provide an adapter module. An adapter cannot turn a program without ACP support into an ACP agent; for that you need a separate ACP adapter program (such as `claude-agent-acp`) and point the definition's `bin` at it.
 
 ```json
 {

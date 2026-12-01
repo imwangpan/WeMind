@@ -93,7 +93,7 @@ describe("parseControlRequest（唯一入口校验）", () => {
     expect(JSON.stringify(r)).not.toContain("cmd.exe");
   });
 
-  it("id 只允许安全字符：../、盘符、路径分隔符一律拒绝（AGENTS.md §4.11）", () => {
+  it("id 只允许安全字符：../、盘符、路径分隔符一律拒绝", () => {
     // id 会直接拼成 control-out/<id>.json；不校验就能借 ../ 覆盖账号数据。
     for (const bad of ["../escape", "a/b", "C:\\x", "x:y", "..", "a b", ""]) {
       expect(parseControlRequest({ id: bad, kind: "session.new" })).toBeNull();

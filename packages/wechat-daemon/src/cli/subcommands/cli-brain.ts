@@ -224,7 +224,7 @@ function cmdBrainUnset(key: string): string {
     : `${key} 未设置 brain.json（无需清除）。`;
 }
 
-/** `wemind brain check`：真起一个进程跑 ACP 握手，验证大脑「不仅找得到、而且能说 ACP」。 */
+/** `wemind brain check`：真起一个进程跑 ACP 握手，验证大脑「不仅找得到、而且能跑通 ACP 握手」。 */
 async function cmdBrainCheck(key: string): Promise<string> {
   const dir = accountDir(key);
   const ag = resolveAgent(loadBrainConfig(dir), dir);
@@ -233,7 +233,7 @@ async function cmdBrainCheck(key: string): Promise<string> {
     process.exitCode = 1; // 自检失败必须让脚本/CI 看得见（以前只打印 ❌，退出码仍是 0）
     return `❌ ${key} 的大脑不可用：${problem}`;
   }
-  const r = await checkAgent(ag);
+  const r = await checkAgent(ag, undefined, { dir });
   if (!r.ok) process.exitCode = 1;
   return `${r.ok ? "✅" : "❌"} ${key} 大脑自检（${ag.name}，bin=${ag.bin}）：${r.detail}（${r.ms}ms）`;
 }

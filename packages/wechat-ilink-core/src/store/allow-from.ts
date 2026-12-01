@@ -3,7 +3,7 @@ import fs from "node:fs";
 import path from "node:path";
 
 import { DATA_DIR } from "./account.js";
-import { withFileLock } from "./file-lock.js";
+import { withFileLock, withFileLockAsync } from "./file-lock.js";
 const log = createLogger("wechat-ilink-core/allow-from");
 
 /**
@@ -26,8 +26,9 @@ export function readAllowFrom(dir: string = DATA_DIR): string[] {
   let raw: string;
   try {
     raw = fs.readFileSync(filePath(dir), "utf-8");
-  } catch {
-    return []; // 不存在：正常（daemon 启动会种入本人）
+  } catch (e) {
+    if ((e as NodeJS.ErrnoException)?.code === "ENOENT") return []; // 不存在：正常（daemon 启动会种入本人）
+    throw e; // 其它读取错误不能当空清单：否则下一次 add/revoke 会把整张清单覆盖成一个人
   }
   try {
     const j = JSON.parse(raw) as AllowFromFile;
@@ -71,6 +72,23 @@ export function addAllowFrom(userId: string, dir: string = DATA_DIR): string[] {
   });
 }
 
+/**
+ * 异步版 `addAllowFrom`：给本来就是 async 的调用方（daemon 启动时种入登录者）用，等锁期间不阻塞事件循环。
+ * 同步 API 保持不变：CLI 的同步启动路径继续用 `addAllowFrom`。
+ */
+export async function addAllowFromAsync(userId: string, dir: string = DATA_DIR): Promise<string[]> {
+  return withFileLockAsync(
+    `${filePath(dir)}.lock`,
+    async () => {
+      const list = readAllowFrom(dir);
+      if (userId && !list.includes(userId)) list.push(userId);
+      writeAllowFrom(list, dir);
+      return list;
+    },
+    { subject: "登录者白名单" },
+  );
+}
+
 /** 从清单里移除某个 userId。返回更新后的清单。 */
 export function removeAllowFrom(userId: string, dir: string = DATA_DIR): string[] {
   return withAllowLock(dir, () => {
@@ -82,5 +100,11 @@ export function removeAllowFrom(userId: string, dir: string = DATA_DIR): string[
 
 /** 该 userId 是否在清单里。 */
 export function isAllowed(userId: string, dir: string = DATA_DIR): boolean {
-  return !!userId && readAllowFrom(dir).includes(userId);
+  try {
+    return !!userId && readAllowFrom(dir).includes(userId);
+  } catch (e) {
+    // 收消息时读不出来：只放行登录者（owner 判断在调用方），并告警，绝不把空清单当成配置。
+    log.warn(`${filePath(dir)} read failed: ${String(e)}`);
+    return false;
+  }
 }

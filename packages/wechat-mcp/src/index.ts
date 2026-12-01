@@ -94,7 +94,7 @@ server.registerTool(
     description: `Poll for new WeChat messages. Always call with wait=true to block until a message arrives.
 
 IMPORTANT BEHAVIOR — you MUST follow this workflow:
-1. Call get_messages with wait=true and a very large timeout (e.g. 60000). This is a long-polling call that blocks until a message arrives. Set your tool call timeout to at least 120 seconds to avoid premature cancellation.
+1. Call get_messages with wait=true. This long-polls until a message arrives; timeout is ignored in this mode and the call can block for up to 7 days. Set your client's per-call timeout as high as it allows (at least 120 seconds).
 2. When you receive a message and start processing it (thinking, generating a reply, etc.), immediately call send_typing with status="typing" and to=<from_user_id> to show the user that you are typing.
 3. While you are still processing the request, keep calling send_typing with status="typing" periodically (every 15-20 seconds) to keep the typing indicator alive.
 4. Once you have finished processing and sent your reply via send_text_message, call send_typing with status="cancel" and to=<from_user_id> to stop the typing indicator.

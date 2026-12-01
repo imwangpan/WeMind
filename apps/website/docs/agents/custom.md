@@ -83,7 +83,7 @@ wemind agent remove my-agent
 
 ## 需要适配器时
 
-如果 Agent 有 CLI 但不直接说 ACP，需要写一个 adapter。定义里写：
+Agent 已经实现 ACP，但配置文件格式特殊、或启动前要先准备文件时，写一个 adapter。adapter 不能把没有实现 ACP 的程序变成 ACP；那种情况要先有独立的 ACP 适配器程序（如 `claude-agent-acp`），再把它写成定义里的 `bin`。定义里写：
 
 ```json
 {

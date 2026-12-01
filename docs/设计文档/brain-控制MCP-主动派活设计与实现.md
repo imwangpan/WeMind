@@ -305,7 +305,7 @@ class TaskDelegation {
 
 ### 5.4 微信快车道
 
-`packages/wechat-daemon/src/daemon/chat-command-specs.ts` 或 `index.ts` 的快车道判断：
+`packages/wechat-daemon/src/ipc/chat-command-specs.ts` 或 `daemon/loops/fast-lane.ts` 的快车道判断：
 
 - 在收件人模式之前识别精确文本「拒绝」；可选接受「别派了」「你来做」作为别名，统一按「拒绝」处理。
 - 去掉首尾标点/空格后再匹配，例如「拒绝。」「拒绝！」都算；只做整句匹配，不做子串匹配。

@@ -9,8 +9,6 @@ WeMind 让任何 AI Agent 都能通过「个人微信」收发消息。它把腾
 | **MCP Server**（`wemind-mcp`）   | `npm i -g @wemind/wechat-mcp` | 在 Claude Desktop / Cursor / OpenCode / Kiro 等已有客户端里让 AI 收发你的微信 |
 | **常驻 daemon**（命令 `wemind`） | `npm i -g @wemind/cli`        | 要一个自己常驻、7×24 自动回复、还能远程派任务的微信 AI 助手                   |
 
-> 另有一个**实验控制面**（`wemind control-mcp`）：不自带微信连接，只把运行中的 daemon 的任务能力暴露成本地 MCP 工具，给本机 Agent（brain、Claude Desktop、Cursor、OpenCode、脚本）查询/派发/回复/结束任务；brain 默认自动注入 `wemind_control`（ACP 型直接进会话；config 型 managed 自动写副本、direct 用 `wemind control-mcp install --agent <name>` 写一次）；`WEMIND_CONTROL_BRAIN=0` 可关；它在回合内派活会先进入 10 秒可拒绝的 `pending` 窗口。它不是第三种接微信形态；用法见 [接入控制 MCP](docs/接入方案/接入-控制-MCP.md)；用 `wemind control-mcp print-config` 可直接打印客户端配置。
-
 常驻形态装完只需两步：`npm i -g @wemind/cli` → `wemind login --label 工作号 --start`（扫码登录并顺带常驻），之后 `wemind list` 看运行状态。
 
 > ⚠️ **同一个微信 bot 账号只能有一个程序收消息**（同一份登录凭证不能同时被两个程序使用）：两种形态别同时跑，否则互相抢消息。
@@ -37,16 +35,16 @@ wemind session list          # 会话列表（新会话 / 恢复会话 / 重命�
 
 按你的身份选入口：
 
-| 你是                                      | 从这里开始                                                                                                                                                                                                                           |
-| ----------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| **第一次用**                              | [新手教程](docs/使用指南/新手教程.md) —— 一步步搭起你的微信 AI                                                                                                                                                                       |
-| **想直接上手配置**                        | [安装（两种形态）](#安装两种形态二选一) · [MCP 客户端配置](#快速开始) · [挂到 Claude Desktop](#claude-desktop) · [挂到 Cursor](#cursor--其他-mcp-客户端)                                                                             |
-| **想换 AI 大脑**                          | [切换大脑 Agent](#切换大脑-agent通用化) · [接入其它 ACP Agent](docs/接入方案/接入其它-ACP-Agent.md) · [OpenCode](docs/接入方案/接入-OpenCode.md) · [DeepSeek](docs/接入方案/接入-DeepSeek.md) · [Qoder](docs/接入方案/接入-Qoder.md) |
-| **想用远程任务**                          | [使用指南-远程任务](docs/使用指南/使用指南-远程任务（worker）.md) · [本地双入口](docs/机制与协议说明/本地双入口-命令派发与查看回复.md)                                                                                               |
-| **运维 / 部署**                           | [部署与运维](docs/repowiki/10-部署与运维.md) · [开机自启](docs/部署与运维/开机自启.md) · [跨平台常驻（pm2）](docs/部署与运维/跨平台常驻-pm2.md) · [数据目录与环境变量速查](docs/使用指南/速查-数据目录与环境变量.md)                 |
-| **想改这个仓库 / 贡献代码**               | [开发指南](docs/repowiki/11-开发指南.md) · [系统架构](docs/repowiki/02-系统架构.md) · [发版手册](docs/发布与变更记录/如何发布新版本.md)                                                                                              |
-| **维护者 / 发布新版本**                   | [如何发布新版本](docs/发布与变更记录/如何发布新版本.md) —— 两个正式包的版本号、CI 流程、验收与常见坑（控制 MCP 随 `@wemind/cli` 提供，不单独发布）                                                                                   |
-| **AI 编码助手**（帮我改这个仓库的 agent） | 先读 [AGENTS.md](AGENTS.md) → [docs/ai/README.md](docs/ai/README.md) → [术语表](docs/ai/术语表.md)（写作口径）与 [任务配方](docs/ai/recipes/)                                                                                        |
+| 你是                                      | 从这里开始                                                                                                                                                                                                                                            |
+| ----------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **第一次用**                              | [新手教程](docs/使用指南/新手教程.md) —— 一步步搭起你的微信 AI                                                                                                                                                                                        |
+| **想直接上手配置**                        | [安装（两种形态）](#安装两种形态二选一) · [MCP 客户端配置](#快速开始) · [挂到 Claude Desktop](#claude-desktop) · [挂到 Cursor](#cursor--其他-mcp-客户端)                                                                                              |
+| **想换 AI 大脑**                          | [切换大脑 Agent](#切换大脑-agent通用化) · [接入其它 ACP Agent](docs/接入方案/接入其它-ACP-Agent.md) · [OpenCode](docs/接入方案/接入-OpenCode.md) · [DeepSeek](docs/接入方案/接入-DeepSeek.md) · [Qoder](docs/接入方案/接入-Qoder.md)                  |
+| **想用远程任务**                          | [使用指南-远程任务](docs/使用指南/使用指南-远程任务（worker）.md) · [本地双入口](docs/机制与协议说明/本地双入口-命令派发与查看回复.md)                                                                                                                |
+| **运维 / 部署**                           | [部署与运维](docs/repowiki/10-部署与运维.md) · [开机自启](docs/部署与运维/开机自启.md) · [跨平台常驻（pm2）](docs/部署与运维/跨平台常驻-pm2.md) · [数据目录与环境变量速查](docs/使用指南/速查-数据目录与环境变量.md)                                  |
+| **想改这个仓库 / 贡献代码**               | [开发指南](docs/repowiki/11-开发指南.md) · [系统架构](docs/repowiki/02-系统架构.md) · [发版手册](docs/发布与变更记录/如何发布新版本.md)                                                                                                               |
+| **维护者 / 发布新版本**                   | [如何发布新版本](docs/发布与变更记录/如何发布新版本.md) —— 两个包的版本号、CI 流程、验收与常见坑                                                                                                                                                      |
+| **AI 编码助手**（帮我改这个仓库的 agent） | 先读 [AGENTS.md](AGENTS.md) → [docs/ai/README.md](docs/ai/README.md)（数据流、默认参数）→ [术语表](docs/ai/术语表.md) → [代码地图](docs/ai/代码地图.md) → [硬约束](docs/ai/硬约束.md) → [已知坑](docs/ai/已知坑.md) → [写作约定](docs/ai/写作约定.md) |
 
 深入架构、协议与运行机制：[docs/repowiki/](docs/repowiki/README.md) —— 依据源码整理的完整技术 wiki（含 Mermaid 图）。**全库文档总索引**在 [docs/README.md](docs/README.md)。
 
@@ -54,8 +52,11 @@ wemind session list          # 会话列表（新会话 / 恢复会话 / 重命�
 | -------------------------------------------------------- | ------------------------------------------------------- |
 | [docs/README.md](docs/README.md)                         | **全库文档总索引**：按读者与主题分组                    |
 | [AGENTS.md](AGENTS.md)                                   | **AI 编码助手入口**：30 秒定位、硬约束、改哪里、已知坑  |
-| [docs/ai/README.md](docs/ai/README.md)                   | AI 上下文包：数据流、事实状态表、任务配方               |
-| [docs/ai/术语表.md](docs/ai/术语表.md)                   | 术语含义与中英写作口径                                  |
+| [docs/ai/README.md](docs/ai/README.md)                   | AI 上下文包：数据流、内置 agent、默认参数               |
+| [docs/ai/术语表.md](docs/ai/术语表.md)                   | 术语含义、中英对照、写作口径；§0 带代码位置             |
+| [docs/ai/代码地图.md](docs/ai/代码地图.md)               | 按任务找代码、支撑模块职责                              |
+| [docs/ai/硬约束.md](docs/ai/硬约束.md)                   | 17 条硬约束与 4 条流程规则的完整说明、边界和测试        |
+| [docs/ai/已知坑.md](docs/ai/已知坑.md)                   | 按主题检索的坑与各 agent 差异                           |
 | [RepoWiki 首页](docs/repowiki/README.md)                 | 按角色的阅读导航 + 章节目录                             |
 | [系统架构](docs/repowiki/02-系统架构.md)                 | 三包协作、两种接入形态、poller/worker 解耦、双 ACP 进程 |
 | [iLink 协议内核](docs/repowiki/03-iLink-协议内核.md)     | HTTP 客户端、协议类型、错误码、收发图加解密             |
@@ -69,6 +70,7 @@ wemind session list          # 会话列表（新会话 / 恢复会话 / 重命�
 
 ## 功能
 
+- **本机控制 MCP**：`wemind control-mcp` 让 brain 或本机其它 Agent 查任务、派发后台任务、续跑、结束；支持 stdio bridge 与 HTTP 直连，默认只绑 `127.0.0.1`。
 - **6 个 MCP 工具**：`login_qrcode`（取登录二维码）· `check_qrcode_status`（查扫码状态）· `logout`（登出并清凭证）· `get_messages`（长轮询收消息）· `send_text_message`（发文本）· `send_typing`（打字状态）
 - **扫码登录**：生成终端文本二维码、PNG 图片、URL 链接三种方式
 - **长轮询监听**：阻塞等待新消息，最长可等待 7 天
@@ -90,9 +92,11 @@ wemind session list          # 会话列表（新会话 / 恢复会话 / 重命�
 | `@wemind/wechat-mcp`        | `packages/wechat-mcp`        | MCP server：把内核能力暴露为 MCP 工具，供任意 MCP 客户端接入                                 | **已发布**（bin: `wemind-mcp`）                                        |
 | `@wemind/cli`               | `packages/wechat-daemon`     | 独立常驻 daemon：长轮询 + 常驻 ACP 大脑自动收发                                              | **已发布**（命令 `wemind`）                                            |
 
-> 📌 上表「发布」列指的是**该子包**是否发布到 npm：对外发布的是 `@wemind/wechat-mcp`（MCP 形态）与 `@wemind/cli`（完整应用 CLI，命令 `wemind`）两个入口；控制面随 `@wemind/cli` 一起提供，不是单独发布的包。`@wemind/wechat-mcp` 与 daemon 共用同一个 bot token 时**只能二选一**。
+> 📌 上表「发布」列指的是**该子包**是否发布到 npm：对外发布的是 `@wemind/wechat-mcp`（MCP 形态）与 `@wemind/cli`（完整应用 CLI，命令 `wemind`）两个入口。两者共用同一个 bot token 时**只能二选一**。
+>
+> `@wemind/cli` 还内置一个**本机控制 MCP**（`wemind control-mcp`），让 brain 或本机其它 Agent 查询/派发/续跑/结束后台任务。它不是第三个包、也不接收微信消息：daemon 在 `127.0.0.1` 上托管端点，stdio 客户端用 `wemind control-mcp proxy`，需要和 daemon 一起运行。详见 [接入控制 MCP](docs/接入方案/接入-控制-MCP.md)。
 
-`@wemind/wechat-mcp` 与 `@wemind/cli` 发布/构建时都用 [tsdown](https://tsdown.dev/)（rolldown + oxc）把 `core` **内联**进单一产物，**各包自包含**；`core` 本身 `private: true`，永不单独发布。开发时 `core` 是 **JIT 源码包**（入口直接指向 `src/index.ts`，没有构建步骤与 `dist/`），`npm test` / `npm run typecheck` 不需要先构建它。两个包都带 `dist/*.js.map`：Node 默认不应用 sourcemap，所以 WeMind 在打印错误时**自己读同目录的 map** 改写堆栈（`core/stack-map.ts` 的 `describeError()`），`daemon.log` 与 CLI/MCP 的报错直接显示 `src/xxx.ts:12` 这样的源码位置。map 与产物同一次构建、同一目录，版本天然配对；用户零配置，所有启动方式（watchdog / pm2 / 开机自启 / 前台直跑）通用。想让 Node 连我们没打印的栈也映射，可另加 `NODE_OPTIONS=--enable-source-maps`（可选）。发布流程见 [`.github/workflows/wemind-publish.yml`](.github/workflows/wemind-publish.yml) 与 [`docs/发布与变更记录/如何发布新版本.md`](docs/发布与变更记录/如何发布新版本.md)。
+`@wemind/wechat-mcp` 与 `@wemind/cli` 发布时都用 [tsdown](https://tsdown.dev/)（rolldown + oxc）把 `core` **内联**进单一产物，**两个包各自自包含**；`core` 本身 `private: true`，永不单独发布。开发时 `core` 是 **JIT 源码包**（入口直接指向 `src/index.ts`，没有构建步骤与 `dist/`），`npm test` / `npm run typecheck` 不需要先构建它。两个包都带 `dist/*.js.map`：Node 默认不应用 sourcemap，所以 WeMind 在打印错误时**自己读同目录的 map** 改写堆栈（`core/stack-map.ts` 的 `describeError()`），`daemon.log` 与 CLI/MCP 的报错直接显示 `src/xxx.ts:12` 这样的源码位置。map 与产物同一次构建、同一目录，版本天然配对；用户零配置，所有启动方式（watchdog / pm2 / 开机自启 / 前台直跑）通用。想让 Node 连我们没打印的栈也映射，可另加 `NODE_OPTIONS=--enable-source-maps`（可选）。发布流程见 [`.github/workflows/wemind-publish.yml`](.github/workflows/wemind-publish.yml) 与 [`docs/发布与变更记录/如何发布新版本.md`](docs/发布与变更记录/如何发布新版本.md)。
 
 ## 安装（两种形态，二选一）
 
@@ -285,80 +289,9 @@ npm run dev -w @wemind/wechat-mcp   # tsx 热重载开发 @wemind/wechat-mcp（�
 
 ## daemon：脱离 IDE/终端常驻自动收发
 
-### 命令一览（自动生成）
+### 命令一览
 
-> 本表由 `node scripts/gen-docs-tables.mjs` 从 `cli/manage.ts` 与 `ipc/chat-command-specs.ts` 生成，保证命令清单与代码一致。
-
-**看日志**：`wemind log [key|label]` 打印该账号 `daemon.log` 的最后 50 行（**全量运行日志**，正常轨迹与错误混在一起，不是只记错误）；`--lines N` 调条数，`--errors` **精确认 `[ERROR]` / `[WARN]` 级别标记**（升级前的旧日志仍按关键词兼容），并**带上前后各 2 行上下文**保留因果，`--file 1` 看轮转出去的旧日志。日志由 `core/logging.ts` 的 `createLogger(scope)` 统一输出，格式 `[wemind/<scope>][INFO\|WARN\|ERROR\|DEBUG] …`，全部写 stderr；CLI 用户输出走 stdout 的 `print()`，无前缀无级别。它是一次性快照，**没有 `--follow`**：日志靠改名轮转，跟随句柄会指向旧文件，需要实时看请用系统工具（`tail -f <路径>` / `Get-Content -Wait`）或 pm2 路线的 `pm2 logs wemind-<key>`。
-
-<!-- BEGIN:auto cli-commands -->
-
-**CLI 子命令**（`wemind <命令>`）
-
-| 命令              |
-| :---------------- |
-| `adopt`           |
-| `agent`           |
-| `allow`           |
-| `allowlist`       |
-| `autostart`       |
-| `brain`           |
-| `config`          |
-| `control-mcp`     |
-| `delete`          |
-| `env`             |
-| `finalize`        |
-| `help`            |
-| `label`           |
-| `list`            |
-| `log`             |
-| `login`           |
-| `logout`          |
-| `mcp`             |
-| `revoke`          |
-| `session`         |
-| `set-default`     |
-| `start`           |
-| `stop`            |
-| `task`            |
-| `task-list`       |
-| `task-reply`      |
-| `task-resume-all` |
-| `task-status`     |
-| `task-stop`       |
-| `version`         |
-| `workspace`       |
-
-**微信指令**
-
-| 指令                          | 说明                                                                            |
-| :---------------------------- | :------------------------------------------------------------------------------ |
-| mcp                           | 列出可选/已激活的 MCP                                                           |
-| 加载 <名字>                   | 加载一个 MCP（managed：下条消息生效；direct：原样转给 Agent 处理）              |
-| 卸载 <名字>                   | 卸载一个 MCP（managed：下条消息生效；direct：原样转给 Agent 处理）              |
-| 新会话 [名字]                 | 清空上下文重开（可命名）                                                        |
-| 会话列表 [页]                 | 列出本人会话（← 当前 标当前）                                                   |
-| 恢复会话 <序号\|名字\|id前缀> | 切回旧会话（失败明确报错，不静默新建）                                          |
-| 删除会话 <序号\|名字\|id前缀> | 只删登记（agent 侧的历史记录不动）                                              |
-| AI / AI 列表                  | 看可选 agent 与当前配置                                                         |
-| 切换大脑 [agent 名\|auto]     | 换对话大脑，不用重启（失败自动退回原来那个）                                    |
-| 切换任务大脑 [agent 名\|auto] | 设默认任务大脑（本次运行内一直生效，不写 brain.json）                           |
-| 交接                          | 生成当前会话摘要，切换后给新大脑接手                                            |
-| 允许敏感文件 [分钟]           | 临时放行凭证/状态文件的外发（默认 2 分钟，最多 30；只在本进程有效）             |
-| 工作区                        | 查看 brain 默认工作区                                                           |
-| 设置工作区 <绝对路径>         | 设置 brain 默认工作区（新会话生效）                                             |
-| 重置工作区                    | 恢复 brain 默认工作区                                                           |
-| 微信配置 查看 <agent>         | 查看微信独享 overlay，不改真实配置                                              |
-| 帮助                          | 这张表                                                                          |
-| 回到大脑                      | 退出收件人模式：之后的文字和附件重新交给大脑                                    |
-| 任务 [<agent 名>：]正文       | 派发新任务（一律新建，不追加到已有任务）；带 agent 名就由它执行（只影响这一条） |
-| #<编号> 正文                  | 给指定编号的任务回话（回任务都用它；无前缀消息走大脑）                          |
-| #<编号>、发给任务 <编号>      | 把某条任务设为收件人：之后的文字、图片、文件都交给它                            |
-| 任务列表                      | 列出所有任务：编号、状态、最近输出、agent、轮次、时长                           |
-| 全部继续                      | 把「待继续」的任务全部恢复运行（并行）                                          |
-| 结束任务 [编号]、全部结束     | 结束任务（进程留着复用）                                                        |
-
-<!-- END:auto cli-commands -->
+完整的 30 个 CLI 子命令和 24 条微信指令见 [命令一览](docs/使用指南/命令一览.md)（由代码自动生成）。
 
 > 📦 **作为 `wemind` CLI 使用**：本 daemon 已发布为 **`@wemind/cli`**，装完得到 **`wemind`** 命令（`wemind login` / `start` / `list` / `task`；常驻默认用自带后台守护进程，也可 `--runner pm2`）。`npm i -g @wemind/cli` 后即可全局使用；包名与命令名不同，不安装、临时跑一次时写 `npx -y @wemind/cli`（`npx` 按包名解析，`npx wemind` 不可用）。发布与版本约定见 [`docs/发布与变更记录/如何发布新版本.md`](docs/发布与变更记录/如何发布新版本.md)；也可以按下文从源码运行。面向最终用户的一步步指引见 **[新手教程](docs/使用指南/新手教程.md)**。
 
@@ -441,22 +374,22 @@ npm run daemon      # 前台运行；需先完成扫码登录（见上文）
 
 在微信里**直接发**这些消息即可，daemon 拦截处理、不进大脑（中文与斜杠双轨，`/ai` 是统一入口前缀）：
 
-| 你发的消息                                             | 作用                                                                                                           | 作用范围             |
-| ------------------------------------------------------ | -------------------------------------------------------------------------------------------------------------- | -------------------- |
-| `切换大脑 [名]` · `/ai brain [名]` · `/brain [名]`     | **换对话大脑（不用重启）**：不重启 daemon，不打断在途回合；失败自动退回原来那个                                | 整个账号（仅登录者） |
-| `切换任务大脑 [名]` · `/ai task [名]` · `/worker [名]` | 设**默认任务大脑**（**本次运行内一直生效**；不写 `brain.json`，重启回到配置值）                                | 整个账号（仅登录者） |
-| `AI` / `AI 列表` · `/ai`                               | 列可选 agent + 当前对话大脑 / 默认任务大脑                                                                     | 整个账号（仅登录者） |
-| `交接` · `/handoff`                                    | 生成交接摘要（目标/已确认结论/未决问题/关键事实），切到别的大脑后**第一条消息自动带上**，答完即用掉            | 整个账号（仅登录者） |
-| `新会话 [名字]` · `/new`                               | 清当前会话并新建（可命名）                                                                                     | 登录者的会话         |
-| `会话列表 [页]` · `/sessions`                          | 序号 / 名字或摘要 / 时间 / 轮次 / `←当前`；末尾提示其它大脑另有几条                                            | 登录者的会话         |
-| `恢复会话 <序号\|名字\|id前缀>` · `/resume`            | 切回旧会话（**严格恢复**：接不上就如实报错，不改当前会话）                                                     | 登录者的会话         |
-| `重命名会话 <序号\|名字> <新名字>` · `/rename`         | 给会话登记表改名；旧名字带空格时写成 `重命名会话 "旧 名字" 新名字`（也认 `“”` / `「」`）                       | 登录者的会话         |
-| `删除会话 <序号>` · `/delete`                          | 从 WeMind 列表删除（若是当前会话则同时清当前会话记录，下条消息开新会话）                                       | 登录者的会话         |
-| `任务 [<agent 名>：]正文` · `/task`                    | 派发新任务（可指定 agent；不指定用默认任务大脑）                                                               | 登录者的任务         |
-| `#<编号> 正文` · `/reply <编号> 正文`                  | 发给指定任务（回任务都用它；不带前缀的消息走大脑）                                                             | 登录者的任务         |
-| `任务列表` · `/tasks`                                  | 一条任务一行：#编号 / 状态（带图标）/ 最近输出 / agent / 轮次 / 时长                                           | 登录者的任务         |
-| `结束任务 [编号]` · `结束全部任务` · `/stop`           | 结束任务（「等你回复」的那条进程**留着复用**；「正在跑」的那条回合没法优雅取消，只能力杀；多条并存必须带编号） | 登录者的任务         |
-| `帮助` · `/help`                                       | 全部指令，按角色裁剪                                                                                           | 全部                 |
+| 你发的消息                                             | 作用                                                                                                             | 作用范围             |
+| ------------------------------------------------------ | ---------------------------------------------------------------------------------------------------------------- | -------------------- |
+| `切换大脑 [名]` · `/ai brain [名]` · `/brain [名]`     | **换对话大脑（不用重启）**：不重启 daemon，不打断在途回合；失败自动退回原来那个                                  | 整个账号（仅登录者） |
+| `切换任务大脑 [名]` · `/ai task [名]` · `/worker [名]` | 设**默认任务大脑**（**本次运行内一直生效**；不写 `brain.json`，重启回到配置值）                                  | 整个账号（仅登录者） |
+| `AI` / `AI 列表` · `/ai`                               | 列可选 agent + 当前对话大脑 / 默认任务大脑                                                                       | 整个账号（仅登录者） |
+| `交接` · `/handoff`                                    | 生成交接摘要（目标/已确认结论/未决问题/关键事实），切到别的大脑后**第一条消息自动带上**，答完即用掉              | 整个账号（仅登录者） |
+| `新会话 [名字]` · `/new`                               | 清当前会话并新建（可命名）                                                                                       | 登录者的会话         |
+| `会话列表 [页]` · `/sessions`                          | 序号 / 名字或摘要 / 时间 / 轮次 / `←当前`；末尾提示其它大脑另有几条                                              | 登录者的会话         |
+| `恢复会话 <序号\|名字\|id前缀>` · `/resume`            | 切回旧会话（**严格恢复**：接不上就如实报错，不改当前会话）                                                       | 登录者的会话         |
+| `重命名会话 <序号\|名字> <新名字>` · `/rename`         | 给会话登记表改名；旧名字带空格时写成 `重命名会话 "旧 名字" 新名字`（也认 `“”` / `「」`）                         | 登录者的会话         |
+| `删除会话 <序号>` · `/delete`                          | 从 WeMind 列表删除（若是当前会话则同时清当前会话记录，下条消息开新会话）                                         | 登录者的会话         |
+| `任务 [<agent 名>：]正文` · `/task`                    | 派发新任务（可指定 agent；不指定用默认任务大脑）                                                                 | 登录者的任务         |
+| `#<编号> 正文` · `/reply <编号> 正文`                  | 发给指定任务（回任务都用它；不带前缀的消息走大脑）                                                               | 登录者的任务         |
+| `任务列表` · `/tasks`                                  | 一条任务一行：#编号 / 状态（带图标）/ 最近输出 / agent / 轮次 / 时长                                             | 登录者的任务         |
+| `结束任务 [编号]` · `结束全部任务` · `/stop`           | 结束任务（「等你回复」的连接早已还池、不杀进程；「正在跑」的那条回合没法优雅取消，只能力杀；多条并存必须带编号） | 登录者的任务         |
+| `帮助` · `/help`                                       | 全部指令，按角色裁剪                                                                                             | 全部                 |
 
 上表前四条（`AI` / `切换大脑` / `切换任务大脑` / `交接`）是**账号级**指令——影响整个账号的大脑/进程；在代码里它们是 **owner-only**（非登录者会收到一句短提示、**不会**转发给大脑），这是一道**兜底校验**：微信平台上只有登录者本人能给这个 bot 发消息，所以它平时不会触发。其余指令（会话与任务类）永远只属于**登录者自己**——会话与任务按 `userId` 隔离。
 
@@ -468,7 +401,7 @@ npm run daemon      # 前台运行；需先完成扫码登录（见上文）
 
 除了「对话大脑」，daemon 还能把**漫长任务**交给一个**受控的 ACP worker 进程**跑——你在电脑上派发任务后离开，它在「需要你决策」（如列方案让你选）或「中断」时把情况推到微信，你回一句就能让它续跑（远程 human-in-the-loop）。
 
-worker 与对话大脑是**独立的 ACP 进程，互不干扰**——而且是**每个任务一条连接**（进程池：结束「等你回复」的任务时进程留着复用，空闲超 5 分钟回收；结束「正在跑」的那条只能力杀）：可以同时让 kiro 做任务 1、opencode 做任务 2。worker 跑在任务工作目录；`direct` 下完全由 Agent 真实配置决定，`managed` 下 MCP 集 = 真实 catalog + overlay `mcp.extra` − `wechat` − `WEMIND_WORKER_MCP_EXCLUDE` − `disabled:true` − overlay `mcp.disable`（catalog 读真实 home，只有 managed 才写副本）；记忆/技能/模型沿用该 agent 的真实配置（kiro 即 `~/.kiro`，opencode 即 `~/.config/opencode`）。
+worker 与对话大脑是**独立的 ACP 进程，互不干扰**——而且是**每个任务一条连接**（进程池：进入「等你回复」时连接还回池里、不占并发名额，空闲超 5 分钟回收；结束「正在跑」的那条只能力杀）：可以同时让 kiro 做任务 1、opencode 做任务 2。worker 跑在任务工作目录；`direct` 下完全由 Agent 真实配置决定，`managed` 下 MCP 集 = 真实 catalog + overlay `mcp.extra` − `wechat` − `WEMIND_WORKER_MCP_EXCLUDE` − `disabled:true` − overlay `mcp.disable`（catalog 读真实 home，只有 managed 才写副本）；记忆/技能/模型沿用该 agent 的真实配置（kiro 即 `~/.kiro`，opencode 即 `~/.config/opencode`）。
 
 **指令集**：
 
@@ -550,7 +483,7 @@ iLink 限制 bot 在用户回复前能**连续发送的消息数**（实测约 1
 
 `managed` 下加载/卸载 MCP 时，**只有激活集真的变了** daemon 才会重启 ACP 进程以按新配置重载。重启按三态如实回执：`applied` 立即生效、下一条消息生效；`queued` 有回复正在生成时排到该回合结束（不打断输出，明确说「重启已排队到回合结束」），并在账号级 `runtime.json` 写 `pendingReload:{reason,at}`，daemon 重启读到会按当前配置重建后清掉并记 WARN；`failed` 只发生在切脑进行中，不重启并提示重试。重复加载已激活项、卸载未激活项都不会重启。`wemind config reload` 用同一套三态重启，还会重新 seed 槽位；微信「加载/卸载 MCP」与它都按三态如实回执。`direct` 下改 MCP 由 Agent 自己处理（它改完自己的配置后按 Agent 的规则生效）。激活的 MCP 等于对登录者全权开放（内置预设默认免审批），按需加载、用完可卸载。
 
-CLI 管理入口：`wemind config show|home-mode|reload`、`wemind config agent show|get|set|unset|edit`（默认改真实配置）、`wemind config wechat show|edit`（只改微信 overlay）、`wemind config reply-style [concise|off]`（微信侧回复风格）、`wemind config delegation [auto|off]`（brain 主动派活开关）、`wemind workspace show|set|reset`、`wemind mcp list|enable|disable|add|remove`（仅 `managed` 的激活集）、`wemind env capture|show|clear`。直接编辑 `<账号>/agent-overrides/<agent>.json` 或 `<账号>/wechat-settings.json` 也可以；改真实配置前会备份并校验 mtime/hash，发现终端侧刚改过就拒绝覆盖。配置写入的边界：键路径经 `parseConfigPath()`，`__proto__` / `constructor` / `prototype` 一律拒绝；`config agent edit` 不给不存在的非 JSON/JSONC 文件（如 `~/.codex/config.toml`）预建 `{}`，只明确报错；`takeOpt()` 拒绝空值 / 缺值 / 下一个是 `--flag`；`config mcp disable` 在 `direct` 下先 `removeMcp()`，失败就不写 overlay、不再假成功，overlay 写失败会尽力把激活集加回去并报错；`config env clear` 区分「已删除」与「不存在」。`workspace.json` 损坏时 `config show` / `workspace show` 显示 `problem`，`workspace set` 拒绝写入并提示修复或 `workspace reset` 重建。daemon 启动时把 homeMode 快照成 `homeModeAtBoot`（poller / 快车道 / 微信设置告警只读快照，不逐条消息重读），迁移旧 `brain-home` / `worker-home` 用 `readPersistedHomeMode()` 只看磁盘持久值、不受 `WEMIND_HOME_MODE` 一次性覆盖影响；`configFingerprint()` 把 agent 名与模式入哈希，指纹不再恒为空、homeMode 变化会触发重建。
+CLI 管理入口：`wemind config show|home-mode|reload`、`wemind config agent show|get|set|unset|edit`（默认改真实配置）、`wemind config wechat show|edit`（只改微信 overlay）、`wemind config reply-style [concise|off]`（微信侧回复风格）、`wemind workspace show|set|reset`、`wemind mcp list|enable|disable|add|remove`（仅 `managed` 的激活集）、`wemind env capture|show|clear`。直接编辑 `<账号>/agent-overrides/<agent>.json` 或 `<账号>/wechat-settings.json` 也可以；改真实配置前会备份并校验 mtime/hash，发现终端侧刚改过就拒绝覆盖。配置写入的边界：键路径经 `parseConfigPath()`，`__proto__` / `constructor` / `prototype` 一律拒绝；`config agent edit` 不给不存在的非 JSON/JSONC 文件（如 `~/.codex/config.toml`）预建 `{}`，只明确报错；`takeOpt()` 拒绝空值 / 缺值 / 下一个是 `--flag`；`config mcp disable` 在 `direct` 下先 `removeMcp()`，失败就不写 overlay、不再假成功，overlay 写失败会尽力把激活集加回去并报错；`config env clear` 区分「已删除」与「不存在」。`workspace.json` 损坏时 `config show` / `workspace show` 显示 `problem`，`workspace set` 拒绝写入并提示修复或 `workspace reset` 重建。daemon 启动时把 homeMode 快照成 `homeModeAtBoot`（poller / 快车道 / 微信设置告警只读快照，不逐条消息重读），迁移旧 `brain-home` / `worker-home` 用 `readPersistedHomeMode()` 只看磁盘持久值、不受 `WEMIND_HOME_MODE` 一次性覆盖影响；`configFingerprint()` 把 agent 名与模式入哈希，指纹不再恒为空、homeMode 变化会触发重建。
 
 ### 切换大脑 Agent（通用化）
 
@@ -579,10 +512,6 @@ daemon 的大脑通过 **ACP（Agent Client Protocol，JSON-RPC 2.0 over 标准�
 | `WECHAT_REAL_KIRO_HOME`   | 旧的 kiro 专用 realHome 覆盖（仍兼容；优先级低于 `WEMIND_BRAIN_REAL_HOME`）                    | —          |
 | `COPILOT_HOME`            | 仅运行 Copilot CLI 时由 WeMind 给子进程设置，managed 下指向账号副本；不要手动固定              | 内部变量   |
 | `KIRO_CLI_BIN`            | 旧的 kiro 专用二进制覆盖（仍兼容）                                                             | —          |
-| `WEMIND_CONTROL_MCP`      | `0`/`false`/`off`/`no` = 关闭本地控制 MCP；默认开启（只绑 `127.0.0.1`）                        | 开启       |
-| `WEMIND_CONTROL_BRAIN`    | `0`/`false`/`off`/`no` = 关闭 brain 自动注入 `wemind_control`；外部 MCP 不受影响               | 开启       |
-| `WEMIND_CONTROL_PORT`     | 控制 MCP 固定端口；默认 `0` 由系统分配                                                         | `0`        |
-| `WEMIND_CONTROL_AUTH`     | `0`/`false`/`off`/`no` = 关闭 Bearer（只保留 Host/Origin）                                     | 开启       |
 
 `kiro`（内置）= `kiro-cli acp --trust-all-tools`；`managed` 下 `KIRO_HOME` 指向账号副本，`direct` 不注入、用真实 `~/.kiro`。要接入新 agent：**只给自己这台机器用**，先 `wemind agent spec` 看字段规格，再用 `wemind agent probe <bin> --args "…" --draft` 产草稿；补齐人工字段后先 `wemind agent check <文件> --schema`，再 `wemind agent check <文件>` 做真实握手，最后用 `wemind agent add <包目录|package.json|定义.json>` 安装（也可手工写 `~/.wemind/.agents/<name>.json`；`wemind agent list` / `show <name> [--explain]`；同名整条覆盖内置，无需改代码或发版；探针默认不发真实 prompt，`--deep` 才发）；需要自定义文件格式/凭据派生/启动前文件时，在定义里指向 adapter 插件（CJS/ESM 均可，安装即授权）；要随包发布内置定义，才改 `packages/wechat-daemon/src/agents/definitions/<name>.json` 并重新构建。持久化选择用 `wemind brain set <agent 名> [--bin ...] [--args "…"] [--extra-args "…"] [--shell|--no-shell] [--model ...] [--restart]`（写入 `<数据目录>/brain.json`，任何入口重启都复现；`--args` 是**整段替换**、`--extra-args` 追加在末尾——只加开关（如免确认）用后者，漏掉 `acp` 这类模式参数会握手超时，`wemind brain` 会给出警告；只给 agent 名且 daemon 在跑并认控制桥时会**立刻当场应用（不用重启）**，带 `--bin/--args/--extra-args/--shell/--model` 则只写盘——其中 `--bin`/`--args`/`--extra-args`/`--model` 的改动可由随后的 `wemind brain switch <同名 agent>` 当场应用（「是不是同一个」按 name/bin/args/model 判），`--shell` 要重启）。**模型**同样可配：`--model '["provider 路由","模型名"]'` 指定；**`--model auto` = 跟随你日常那个 agent 的默认**——DSH 读真实 `~/.dsh/profiles/acp/cordis.patch.yml`（优先你自己写的 `- id: acp`，否则 `agent-default-model`；具体值由你的 DSH 配置决定；读不到就不下发）。**运行时切换**用 `wemind brain switch <agent 名>` 或微信里发 `切换大脑 <agent 名>`——进程内换、失败自动退回原来那个，见 [`docs/repowiki/06-ACP-大脑与副本.md`](docs/repowiki/06-ACP-大脑与副本.md)。
 
@@ -741,7 +670,7 @@ wemind version                      # 确认装上且版本正确
 **安全提示**
 daemon 的**内置预设默认免审批**（每个 agent 用自己官方的开关；见上节），**消息一旦被接受**即可让 AI 在本机执行工具。**微信平台只发送登录者本人的消息**（必须扫码登录该 bot 才能给它发消息），代码里另有**登录者白名单（allowFrom）**作为兜底：默认拒绝、默认只放行「登录者」（扫码登录这个 bot 的那个微信号，登录时自动写入），**请勿清空**。详见 [安全说明](#安全说明) 与[daemon 一节的「安全（务必读）」](#daemon脱离-ide终端常驻自动收发)。
 
-更多排障：[docs/ai/recipes/debug-daemon.md](docs/ai/recipes/debug-daemon.md) ｜ 面向新手的完整 FAQ：[docs/使用指南/新手教程.md](docs/使用指南/新手教程.md) §常见问题
+更多排障：[排障速查](docs/repowiki/10-部署与运维.md) ｜ 面向新手的完整 FAQ：[docs/使用指南/新手教程.md](docs/使用指南/新手教程.md) §常见问题
 
 ## 致谢
 
@@ -754,4 +683,4 @@ daemon 的**内置预设默认免审批**（每个 agent 用自己官方的开�
 
 ---
 
-> **最后核对**：2026-11-17 ｜ 本文档描述当前分支的最新代码，已发布版本见 [CHANGELOG](docs/发布与变更记录/CHANGELOG.md) 与 npm；接入类结论请看对应文档的「实测/假设」标注。
+> **最后核对**：2026-12-01 ｜ 本文档描述当前分支的最新代码，已发布版本见 [CHANGELOG](docs/发布与变更记录/CHANGELOG.md) 与 npm；接入类结论请看对应文档的「实测/假设」标注。

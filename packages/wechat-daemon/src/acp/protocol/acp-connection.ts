@@ -1,6 +1,7 @@
 import { handleReverseRequest } from "./acp-reverse.js";
 import { waitForFrameQuiet } from "./acp-quiet.js";
 import type { ResolvedAgent } from "../../agents/brain-agents.js";
+import type { AcpProcess } from "./acp-process.js";
 import { LineDecoder } from "../../shared/io/line-decoder.js";
 
 /**
@@ -179,7 +180,7 @@ export function feedAcpStdout(
 /**
  * agent 回的 JSON-RPC error 帧（如 `-32602` 旧 model id 失效）。这是「agent 明确拒绝了这次请求」的唯一信号，
  * 必须与连接级故障（超时 / `acp process reset` / 无进程 / 写帧失败）区分：后者没有 `code`、也从不经 error 帧返回，
- * 只能由上层 kill 重建（AGENTS.md §4.12）。
+ * 只能由上层 kill 重建。
  *
  * 判据是**类型与 `code` 字段**，不要回去解析 `message` 文本——对端错误形状一变就会把「agent 明确拒绝」误判成连接级故障。
  */
@@ -313,6 +314,31 @@ export function handleAcpFrame(f: Record<string, any>, host: AcpHost): void {
   }
 }
 
+/**
+ * 发一帧并处理写失败：按 id 清掉对应 pending、清定时器、reject。
+ * brain / worker 共用，避免"写失败只打日志、请求挂到超时"的两套写法。
+ * 没有数字 id 的帧（反向请求的应答）没人等，交给 `onUnhandledError` 记日志。
+ */
+export function writeRequestFrame(
+  proc: Pick<AcpProcess, "write">,
+  payload: Record<string, unknown>,
+  pending: Map<number, AcpPending>,
+  onUnhandledError?: (error: Error) => void,
+): boolean {
+  return proc.write(payload, (error) => {
+    const id = payload.id;
+    if (typeof id !== "number") {
+      onUnhandledError?.(error);
+      return;
+    }
+    const p = pending.get(id);
+    if (!p) return;
+    p.clear();
+    pending.delete(id);
+    p.reject(new Error(`写入 ACP 帧失败：${error.message}`));
+  });
+}
+
 /** 普通请求（initialize / session/new / load / resume / set_*）。 */
 export function requestAcp(
   host: AcpHost,
@@ -385,7 +411,7 @@ export function promptAcp(host: AcpHost, params: unknown, timeouts: PromptTimeou
 /** agent 明确回过带数字 `code` 的 JSON-RPC error 帧（如 -32602 旧 model id 失效）才算「模型值被拒」。
  *  判据是 `AcpMethodError` + 数字 `code` 两个字段，不再解析 `message` 文本；超时 / 无进程 / 写帧失败这些连接级
  *  故障既不是这个类型、也没有数字 `code`，必须抛给上层 kill 重建。 */
-function isExplicitAcpError(e: unknown): boolean {
+export function isExplicitAcpError(e: unknown): boolean {
   return e instanceof AcpMethodError && typeof e.code === "number";
 }
 
@@ -408,7 +434,7 @@ export async function applyAcpModel(
   } catch (e) {
     // 只有 agent 明确拒绝这个 model id 才吞：模型是「跟随用户配置」的可选项，旧 id 失效不该把整轮打成失败。
     // 超时 / `acp process reset` / 无进程 / 写帧失败属于连接级故障，必须抛给上层 kill 重建，
-    // 否则会拖到 prompt 首帧/空闲超时才暴露（AGENTS.md §4.12 只授权「恢复后的模型设置失败只记日志」）。
+    // 否则会拖到 prompt 首帧/空闲超时才暴露。
     if (!isExplicitAcpError(e)) throw e;
     host.log(
       `model set failed (${String(e)}) → 继续用 agent 自己的默认模型；可用 wemind brain set <agent> --model 覆盖`,
@@ -427,7 +453,7 @@ export function availableAcpModes(res: any): string[] | null {
 
 /** 会话建立/恢复后切到预设声明的模式（免审批：claude-code 的 bypassPermissions、codex 的 agent-full-access）。
  *  **失败只记日志、不抛**：模式不可用（如 claude-code 以 root 跑却没有 IS_SANDBOX）时进程仍可用，
- *  审批请求继续由应答器处理（默认拒绝，WEMIND_ACP_AUTO_ALLOW=1 放行）；抛错反而会把整轮打成失败。 */
+ *  审批请求继续由应答器处理（默认自动放行，`WEMIND_ACP_AUTO_ALLOW=0` 关闭）；抛错反而会把整轮打成失败。 */
 export async function applyAcpSessionMode(
   host: AcpHost,
   ag: ResolvedAgent,

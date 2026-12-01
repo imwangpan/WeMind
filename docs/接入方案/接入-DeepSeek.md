@@ -30,7 +30,7 @@
 - **微信 E2E 已通（2026-10-24）**：`spawn deepseek` → 旧 opencode session 不可 resume（`-32602 session is not resumable`）→ 回退 `session/new` → `model set` → `prompt ok` → 用户收到「你好！很高兴见到你 😊」。**后续微信侧 `session/resume ok ... mcp=[test-echo]` 亦已实证**（M3 微信链路测试中）。
 - **Worker E2E 已通（2026-10-24）**：`task` 派发 → `spawn deepseek worker` → `model set` → `session/new` → `prompt ok`（2.3s，含 tool_call）→ `hello.txt`；`task-reply` 第二轮读文件输出 `hello`；`task-stop` 后 idle。
 - **`managed` 下会话目录已隔离（2026-11-03，rc.3）**：此前 DSH 的会话库落在共用副本根的 `sessions/`，kiro / pi 也会往同一个目录写；DSH 把别人留下的平铺文件当成自己的会话库，启动/恢复直接报 `unsupported flat-file layout`（`wemind brain check` 与微信侧都能复现）。现在预设 `isolateSessions: true`，`managed` 下启动前由 `prepareAgent()` 落盘 `<数据目录>/agent-sessions/deepseek/session-root-<brain|worker>.patch.yml`，用 DSH 自己的 `--patch` 把 `session-persistence-jsonl.root` 指到 `agent-sessions/deepseek/<role>`；用户 `--args` 里显式给了 `--patch` 就尊重用户、不追加。`direct` 不追加 `--patch`，使用真实 `~/.dsh` 会话库。
-- **过期模型提示（2026-11-03，rc.3）**：桌面端升级会重写 `llm-pi-ai` 的 provider 模型目录，而用户自己补的 `- id: acp` 是独立一条、不会被自动迁移；模型不在目录里时 ACP 报 `no configured model`（看起来像 agent 坏了）。`wemind brain` 现在会检查这一条并给出可粘贴的替换片段（优先建议 `agent-default-model` 的值），**只提示、不替用户改真实 profile**（§4.14）。实测把 `- id: acp` 的 model 改成目录里现有的某个 id 后，`session/new` 的 `currentValue` 随之变化，`brain check` 通过。
+- **过期模型提示（2026-11-03，rc.3）**：桌面端升级会重写 `llm-pi-ai` 的 provider 模型目录，而用户自己补的 `- id: acp` 是独立一条、不会被自动迁移；模型不在目录里时 ACP 报 `no configured model`（看起来像 agent 坏了）。`wemind brain` 现在会检查这一条并给出可粘贴的替换片段（优先建议 `agent-default-model` 的值），**只提示、不替用户改真实 profile**（`AGENTS.md` 的「先用 agent 自己的能力，不替它发明」）。实测把 `- id: acp` 的 model 改成目录里现有的某个 id 后，`session/new` 的 `currentValue` 随之变化，`brain check` 通过。
 - **微信侧动态 MCP + 图片拒绝已实测（2026-10-24）**：`MCP`/`加载 test-echo`/调用（答 `MCP-OK`，调用记录写入磁盘）/`卸载` 全链路通过；发图收到友好拒绝（`image unusable and no text; rejected gracefully`；带文字时按文字回答并注明图片被忽略）。
 - 工作量：**M0 冒烟 0.5 人日；MVP 2–3 人日；含 MCP/worker/记忆继承的完整对齐 5–7 人日**。
 - 最大未决项从「凭据隔离」变成「**模型路由 + 凭据来源**」：走哪个 provider、需要什么凭据由 DSH 自己的配置决定（官方 `deepseek-official` + `DEEPSEEK_API_KEY`，或用户自建的其它路由）；`deepseek-account` 已随 rc.3 移除（§7.6 / §8 R1/R18）。
@@ -154,7 +154,7 @@
 - 启动：`deepseek-acp`（无参数即 server 模式）；`--setup` 交互式写入 `$DSH_HOME/.credentials.yaml`（`DEEPSEEK_API_KEY`，0600）。
 - 能力：逐 token 流式、`agent_thought_chunk`、工具卡片、`session/load`/`list`/`resume`/`close`、按会话挂 MCP（stdio/HTTP）、图片、权限提示、技能、`usage_update`、上下文压缩。
 - 副本：默认 `workspace-write`，可写根 `{session cwd, 系统临时目录}`；越界默认拒绝，模型可通过 `session/request_permission` 申请单次提权；Windows 用 PowerShell。
-- 明确不做：`fs/write_text_file` 代理、后台任务、上游 `packages/extensions/`。
+- 明确不做：`fs/write_text_file` 代理、后台任务、上游仓库的 `extensions/` 目录。
 
 **优点**：对 WeMind 现有客户端最友好（`session/load`、流式、工具事件、MCP 都有），M0 打通成本最低。
 **缺点**：非官方（README 自述「not affiliated with DeepSeek」）；内核比官方旧；第三方供应链与长期维护风险；同样会发 `session/request_permission`。

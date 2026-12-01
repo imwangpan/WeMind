@@ -86,6 +86,10 @@ export function buildLaunchAgentPlist(
   env: NodeJS.ProcessEnv = process.env,
 ): string {
   const label = `${LAUNCHD_LABEL_PREFIX}.${key}`;
+  // 75/78 是「已有实例」/「配置坏」：这两种退出码不能交给 KeepAlive 重拉，否则 launchd 会无限重启。
+  // plist 的 ProgramArguments 没有 RestartPreventExitStatus，只能包一层 sh 把这两个码改成 0。
+  const shQuote = (s: string) => `'${s.replace(/'/g, `'\\''`)}'`;
+  const daemonCommand = `${shQuote(nodePath)} ${shQuote(cliPath)} daemon; code=$?; case "$code" in 75|78) exit 0;; *) exit "$code";; esac`;
   const envEntries = [
     `    <key>WECHAT_ACCOUNT</key>\n    <string>${escapeXml(key)}</string>`,
     // 空值让 core 回退到 <根>/<key>；显式覆盖用户会话里可能残留的 WECHAT_DATA_DIR。
@@ -107,9 +111,9 @@ export function buildLaunchAgentPlist(
   <string>${escapeXml(label)}</string>
   <key>ProgramArguments</key>
   <array>
-    <string>${escapeXml(nodePath)}</string>
-    <string>${escapeXml(cliPath)}</string>
-    <string>daemon</string>
+    <string>/bin/sh</string>
+    <string>-c</string>
+    <string>${escapeXml(daemonCommand)}</string>
   </array>
   <key>EnvironmentVariables</key>
   <dict>
