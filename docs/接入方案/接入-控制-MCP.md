@@ -95,7 +95,7 @@ brain 是 daemon 启动的 ACP Agent。daemon 在建立 ACP 会话时，会通�
 - 关闭：`WEMIND_CONTROL_BRAIN=0`（只关 brain 注入，外部 MCP 不受影响）；
 - 旧会话：如果当前会话已经建立、加载时没有这个条目，发一次「新会话」即可。
 
-brain 回合内调用 `wemind_task_dispatch` 会先进入 **10 秒 `pending`**：用户回「拒绝」就取消任务并让 brain 在当前对话继续；不回则自动开始。`wechat-settings.json` 的 `delegation: "off"` 只关 brain 自动派发，外部 MCP 仍可正常派发。
+brain 回合内调用 `wemind_task_dispatch` 会先进入 **10 秒 `pending`**，工具返回 `user_message`；brain 把它作为最终回复发出后 daemon 才开始计时，用户回「拒绝」就取消任务并让 brain 在当前对话继续；不回则自动开始。`wechat-settings.json` 的 `delegation: "off"` 只关 brain 自动派发，外部 MCP 仍可正常派发。
 
 如果不想用 ACP 自动注入，仍可手动配置：用 `wemind control-mcp print-config --stdio` 生成条目，按 Agent 的 MCP 配置方式加进去，重开会话后让它先调 `wemind_help`。不要把 `wemind-mcp` 配给 brain——那是另一个微信 poller。
 
@@ -142,19 +142,19 @@ wemind control-mcp remove --agent pi
 
 ## 5. 工具
 
-| 工具                   | 参数                                            | 返回 / 行为                                                                                     |
-| ---------------------- | ----------------------------------------------- | ----------------------------------------------------------------------------------------------- |
-| `wemind_help`          | 无                                              | 返回本页的使用说明（前提、接法、工具、委派流程）                                                |
-| `wemind_daemon_status` | 无                                              | daemon 版本、pid、登录者、数据目录、任务计数                                                    |
-| `wemind_task_list`     | 无                                              | 文本任务表 + JSON；含编号、agent、状态、轮次、cwd、最近输出                                     |
-| `wemind_task_status`   | `task_id`                                       | 单条任务详情                                                                                    |
-| `wemind_task_dispatch` | `instruction`，可选 `context` / `agent` / `cwd` | 立即返回 `task_id`；brain 回合内先进入 10 秒 `pending`，外部 MCP 立即执行；结果仍推给微信登录者 |
-| `wemind_task_inject`   | `task_id` + `text`                              | 给“等你回复”的任务补一句话                                                                      |
-| `wemind_task_stop`     | 可选 `task_id`（数字或 `"all"`）                | 结束一条/全部；正在跑的任务会被杀，等回复的任务保留给池复用                                     |
+| 工具                   | 参数                                            | 返回 / 行为                                                                                                   |
+| ---------------------- | ----------------------------------------------- | ------------------------------------------------------------------------------------------------------------- |
+| `wemind_help`          | 无                                              | 返回本页的使用说明（前提、接法、工具、委派流程）                                                              |
+| `wemind_daemon_status` | 无                                              | daemon 版本、pid、登录者、数据目录、任务计数                                                                  |
+| `wemind_task_list`     | 无                                              | 文本任务表 + JSON；含编号、agent、状态、轮次、cwd、最近输出                                                   |
+| `wemind_task_status`   | `task_id`                                       | 单条任务详情                                                                                                  |
+| `wemind_task_dispatch` | `instruction`，可选 `context` / `agent` / `cwd` | 返回 `task_id` 和 `user_message`；brain 回合内先进入 10 秒 `pending`，外部 MCP 立即执行；结果仍推给微信登录者 |
+| `wemind_task_inject`   | `task_id` + `text`                              | 给“等你回复”的任务补一句话                                                                                    |
+| `wemind_task_stop`     | 可选 `task_id`（数字或 `"all"`）                | 结束一条/全部；正在跑的任务会被杀，等回复的任务保留给池复用                                                   |
 
 `instruction` 上限 4000 字。worker **看不到当前对话**，所以指令要自包含：目标、输入、输出位置、验收标准；需要少量聊天背景时用 `context`（同样上限 4000 字），不要整段粘贴聊天记录。`cwd` 必须是已存在的绝对目录；UNC/网络路径会被拒绝。
 
-brain 回合内的派发默认进入 10 秒 `pending`：用户回「拒绝」会取消并让 brain 在当前对话继续；不回则自动开始。`wechat-settings.json` 的 `delegation: "off"` 只关 brain 自动派发，外部 MCP 不受影响。
+brain 回合内的派发默认进入 10 秒 `pending`：工具返回 `user_message`，brain 作为最终回复发出后 daemon 才开始计时；用户回「拒绝」会取消并让 brain 在当前对话继续，不回则自动开始。`wechat-settings.json` 的 `delegation: "off"` 只关 brain 自动派发，外部 MCP 不受影响。
 
 示例（Agent 侧调用意图）：
 

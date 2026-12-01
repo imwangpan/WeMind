@@ -25,14 +25,13 @@ Tools
 How to delegate
 1. Call \`wemind_daemon_status\` first.
 2. Write a self-contained instruction for \`wemind_task_dispatch\`. Put the goal, constraints, files, and expected output in \`instruction\`; put a short chat summary in \`context\` only when the worker needs it. The worker cannot see the full conversation.
-3. The daemon sends its own dispatch notification. Keep your final reply short: do not repeat the task id, summary, or the 10-second rule.
+3. The daemon does not send a separate dispatch notification in a brain turn. The tool result contains \`user_message\`; send it as your final reply, exactly once. Do not add another “dispatched” confirmation.
 4. In a brain turn the task starts as \`pending\` for 10 seconds; the user can reply 「拒绝」 to cancel it, then you continue in the chat. Outside a brain turn it starts immediately. Use \`wemind_task_list\` / \`wemind_task_status\` to check progress, \`wemind_task_inject\` to answer a waiting task, and \`wemind_task_stop\` to stop one.
 
 Brain turn rules
 - If you are the WeMind chat brain and decide a task is complex enough to run in the background, dispatch it instead of doing it inline; keep the conversation responsive.
 - Always pass a short \`context\` when the worker needs facts from this chat; never assume it can see the conversation.
-- After dispatch, tell the user the task id briefly; if they reply 「拒绝」 within 10 seconds the task is cancelled and you should continue inline.
-- The daemon sends its own dispatch notification. Do not repeat the task id, summary, or 10-second rule in your final reply; just continue the conversation naturally.
+- After dispatch, the tool result's \`user_message\` is the user-facing message. Send it as your final reply; do not add a second dispatch confirmation. If the user replies 「拒绝」 within 10 seconds the task is cancelled and you should continue inline.
 - \`delegation: off\` means the user turned off brain auto-dispatch; do not dispatch from a brain turn then.
 
 Do not use this server for trivial chat, for reading WeChat messages, or for tasks that depend on the current conversation. Use \`@wemind/wechat-mcp\` only when you want to be the WeChat bot itself; it cannot run while the daemon is running.

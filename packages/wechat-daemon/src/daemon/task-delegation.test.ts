@@ -53,7 +53,7 @@ afterEach(() => {
 });
 
 describe("TaskDelegation", () => {
-  it("派发后进入 pending，发通知，窗口结束自动 beginTask", async () => {
+  it("派发后进入 pending，不发通知；最终回复后窗口结束自动 beginTask", async () => {
     const d = make();
     const r = await d.dispatch("u1", { instruction: "整理报告", context: "周报背景" });
 
@@ -61,11 +61,14 @@ describe("TaskDelegation", () => {
     expect(mocks.dispatchTask).toHaveBeenCalledWith(
       "u1",
       "整理报告",
-      expect.objectContaining({ context: "周报背景", origin: "brain", graceMs: 10_000 }),
+      expect.objectContaining({ context: "周报背景", origin: "brain", graceMs: 1 }),
     );
-    expect(notify).toHaveBeenCalledWith("u1", expect.stringContaining("10 秒内回复「拒绝」"));
+    expect(notify).not.toHaveBeenCalled();
     expect(d.pendingTaskId("u1")).toBe(1);
 
+    await vi.advanceTimersByTimeAsync(10_000);
+    expect(mocks.beginTask).not.toHaveBeenCalled();
+    expect(d.armAfterReply("u1")).toBe(true);
     await vi.advanceTimersByTimeAsync(10_000);
     expect(mocks.beginTask).toHaveBeenCalledWith(1);
     expect(d.pendingTaskId("u1")).toBeUndefined();
@@ -108,6 +111,7 @@ describe("TaskDelegation", () => {
   it("窗口过后再拒绝：只提示已经开始跑了，不取消", async () => {
     const d = make();
     await d.dispatch("u1", { instruction: "整理报告" });
+    d.armAfterReply("u1");
     await vi.advanceTimersByTimeAsync(10_000);
     mocks.findRecipientTask.mockReturnValue({ status: "running", rejectUntil: undefined });
 
@@ -120,30 +124,5 @@ describe("TaskDelegation", () => {
   it("没有 pending 也没有 recent 时返回 handled:false", async () => {
     const d = make();
     expect(await d.rejectLatest("u1")).toEqual({ handled: false, text: "" });
-  });
-
-  it("通知失败时取消 pending 并返回失败", async () => {
-    notify.mockRejectedValueOnce(new Error("send failed"));
-    const d = make();
-    const r = await d.dispatch("u1", { instruction: "整理报告" });
-
-    expect(r.ok).toBe(false);
-    expect(mocks.cancelPendingTask).toHaveBeenCalledWith(1);
-    expect(d.pendingTaskId("u1")).toBeUndefined();
-  });
-});
-
-describe("isDelegationAckOnly", () => {
-  it("吞掉纯派发确认", async () => {
-    const { isDelegationAckOnly } = await import("./task-delegation.js");
-    expect(isDelegationAckOnly("已经交给后台去写了，等它写完你这边会直接收到全文。")).toBe(true);
-    expect(isDelegationAckOnly("好，已安排给后台任务处理。")).toBe(true);
-  });
-
-  it("不吞带问句、长文或无关内容", async () => {
-    const { isDelegationAckOnly } = await import("./task-delegation.js");
-    expect(isDelegationAckOnly("已经交给后台了，你希望它重点写哪部分？")).toBe(false);
-    expect(isDelegationAckOnly("后台任务是什么？")).toBe(false);
-    expect(isDelegationAckOnly("普通回复，不涉及派发。")).toBe(false);
   });
 });

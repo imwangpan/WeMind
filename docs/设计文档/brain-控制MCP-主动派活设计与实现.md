@@ -1,8 +1,8 @@
 # brain 主动派活：后台任务与 10 秒拒绝窗设计与实现
 
-> **状态**：已实施（阶段 1–2 + `delegation` 配置，2026-11-30；阶段 3 的 `instructions --for` 与真机验收未做） ｜ **最后核对**：2026-11-30
+> **状态**：已实施（阶段 1–2 + `delegation` 配置 + `mcpDelivery:"config"` + 通知由 brain 最终回复发出，2026-12-01；`instructions --for` 与 Copilot 真机验收未做） ｜ **最后核对**：2026-12-01
 >
-> **一句话**：brain 判断一件事该交给 worker 后，默认直接创建后台任务，不再先问“要不要派”；创建后发一条短消息告诉用户，并留 10 秒“拒绝”窗口。用户拒绝，daemon 取消任务，brain 在当前对话里继续做。
+> **一句话**：brain 判断一件事该交给 worker 后，默认直接创建后台任务，不再先问“要不要派”；创建后把通知文本交给 brain，由 brain 的最终回复告诉用户，并从这条回复发出时留 10 秒“拒绝”窗口。用户拒绝，daemon 取消任务，brain 在当前对话里继续做。
 >
 > **本文写什么**：目标与核心原则、用户可见流程、消息文案、状态机、实现落点、拒绝窗口规则、brain 恢复执行、digest、配置与兼容、测试、分阶段、待评审项。
 >
@@ -22,7 +22,7 @@
 
 - 不再有“待确认提案”这一步。
 - 不再有“同意派发”确认卡。
-- 派发后立即告诉用户“已经交给后台”，并给 10 秒反悔窗口。
+- 派发后由 brain 的最终回复告诉用户“已经交给后台”，并从这条回复发出时给 10 秒反悔窗口。
 - 10 秒内用户回「拒绝」，任务取消，brain 接着做。
 - 10 秒内用户没拒绝，任务按原计划在后台跑。
 
@@ -34,7 +34,7 @@
 
 1. **默认后台执行**：brain 认为任务适合 worker，就直接调用 `wemind_task_dispatch`，不先问用户。
 2. **一次只留一个拒绝窗口**：同一用户同时只有一个“刚派发、还能拒绝”的任务；新的派发会把上一个窗口立即结束（上一个任务开始跑），再开新窗口。
-3. **拒绝只认 10 秒**：从 daemon 发出通知那一刻开始计时；超过 10 秒回「拒绝」不再取消任务。
+3. **拒绝只认 10 秒**：从 brain 的最终回复发出那一刻开始计时；超过 10 秒回「拒绝」不再取消任务。
 4. **拒绝后 brain 接手**：不是简单取消就结束；daemon 会触发一次 brain 回合，让 brain 在原对话里继续完成这件事。
 5. **用户可见文案短、口语、无内部术语**：不写 `task-manager`、`dispatch`、`worker 池`；用“后台任务”“接着做”。
 6. **不额外占太多连发额度**：派发通知只发一条；拒绝回执一条；不额外发“已开始”“倒计时”等消息。
@@ -48,11 +48,13 @@
   ↓
 brain：判断这是长活 → 调 wemind_task_dispatch
   ↓
-daemon：创建任务 #12，先不启动，打开 10 秒拒绝窗
+daemon：创建任务 #12，先不启动，把通知文本返回给 brain
   ↓
-daemon → 用户：
+brain → 用户（最终回复）：
   「整理这 30 篇文档」已交给后台任务 #12 执行，不耽误咱们继续聊。
   10 秒内回复「拒绝」我就自己接着做。
+  ↓
+最终回复发出 → daemon 开始计 10 秒拒绝窗
   ↓
 用户：拒绝
   ↓
@@ -142,9 +144,10 @@ daemon：任务 #12 真正启动 worker
 ```text
 brain 调 wemind_task_dispatch
   → task-manager 创建 Task（status=pending, origin=brain）
-  → 注册 PendingDelegation { taskId, timer, instruction, agent, cwd, startedAt }
-  → 发派发通知
-  → 返回工具结果 { task_id, status: "pending", reject_deadline }
+  → 注册 PendingDelegation { taskId, instruction, agent, cwd, deadline, text }
+  → 返回工具结果 { task_id, status: "pending", user_message }
+  → brain 把 user_message 作为最终回复发出
+  → daemon 在最终回复发出后 armAfterReply()，开始 10 秒窗
 
 10 秒内收到「拒绝」
   → 清 timer
@@ -290,8 +293,8 @@ class TaskDelegation {
 
 - 参数为 `instruction` / `context?` / `agent?` / `cwd?`；`instruction` 和 `context` 各限 4000 字。
 - 当调用发生在活跃 brain 回合中：
-  - 走 `TaskDelegation.dispatch(..., { graceMs: 10_000, origin: "brain" })`；
-  - 返回 `{ task_id, status: "pending", reject_deadline }`。
+  - 走 `TaskDelegation.dispatch(...)` 创建 pending，返回 `{ task_id, status: "pending", user_message }`；
+  - daemon 不直接发通知；brain 把 `user_message` 作为最终回复发出后，daemon 调 `armAfterReply()` 开始 10 秒窗。
 - 当调用来自 brain 空闲时的外部 MCP：
   - 走普通 `dispatchTask`，立即启动，不开拒绝窗（外部 Agent 自己负责交互）。
 - 工具 description 更新：
@@ -407,7 +410,8 @@ If you are the brain:
 
 - `task-manager.test.ts`：`graceMs` 创建 `pending`、不立即跑、到期启动、窗口内取消。
 - `task-delegation.test.ts`：
-  - 派发后发通知、返回 `#N`；
+  - 派发只创建 pending、返回 `#N` 和 `user_message`，不直接发通知；
+  - 最终回复发出后 `armAfterReply()` 才启动计时；
   - 10 秒内拒绝 → 取消 + 回执 + 触发 brain；
   - 超过 10 秒拒绝 → 不取消，回“已开始”；
   - 新派发覆盖旧窗口（旧任务立即启动）；
@@ -473,18 +477,18 @@ If you are the brain:
 
 ## 10. 关键决策记录
 
-| 决策               | 选择                                  | 理由                                                   |
-| ------------------ | ------------------------------------- | ------------------------------------------------------ |
-| 默认派发还是先确认 | 默认直接派发                          | 用户明确要求不阻塞对话；确认步骤太重                   |
-| 反悔机制           | 10 秒「拒绝」窗口                     | 给用户一个低成本叫停入口，不打断流程                   |
-| 拒绝后谁做         | brain 接着做                          | 用户拒绝的是“后台执行”，不是“这件事不做了”             |
-| 通知方式           | 单独一条短消息                        | 用户要求明确告知；比附在最终回复更显眼                 |
-| 提案工具           | 不新增 `task_propose`                 | 默认直派后不再需要提案                                 |
-| 多任务             | 单窗口，新派发提交旧的                | “拒绝”无歧义，避免用户不知道在拒绝哪一个               |
-| 外部 MCP           | 立即派发，无拒绝窗                    | 外部 Agent 自己负责交互；10 秒窗只服务 brain 对话      |
-| 上下文交接         | brain 写自包含 brief + 可选 `context` | worker 看不到对话；不自动传完整聊天记录                |
-| brain 工具加载     | 会话创建时自动注入                    | ACP 没有标准的“提示词触发按需加载”；提示词不能变出工具 |
-| 拒绝词             | 「拒绝」为主，允许口语别名            | 两个字最快、语义准；别名降低生硬感                     |
+| 决策               | 选择                                  | 理由                                                      |
+| ------------------ | ------------------------------------- | --------------------------------------------------------- |
+| 默认派发还是先确认 | 默认直接派发                          | 用户明确要求不阻塞对话；确认步骤太重                      |
+| 反悔机制           | 10 秒「拒绝」窗口                     | 给用户一个低成本叫停入口，不打断流程                      |
+| 拒绝后谁做         | brain 接着做                          | 用户拒绝的是“后台执行”，不是“这件事不做了”                |
+| 通知方式           | brain 的最终回复                      | 避免 daemon 通知和 brain 最终回复各发一条；只保留一个出口 |
+| 提案工具           | 不新增 `task_propose`                 | 默认直派后不再需要提案                                    |
+| 多任务             | 单窗口，新派发提交旧的                | “拒绝”无歧义，避免用户不知道在拒绝哪一个                  |
+| 外部 MCP           | 立即派发，无拒绝窗                    | 外部 Agent 自己负责交互；10 秒窗只服务 brain 对话         |
+| 上下文交接         | brain 写自包含 brief + 可选 `context` | worker 看不到对话；不自动传完整聊天记录                   |
+| brain 工具加载     | 会话创建时自动注入                    | ACP 没有标准的“提示词触发按需加载”；提示词不能变出工具    |
+| 拒绝词             | 「拒绝」为主，允许口语别名            | 两个字最快、语义准；别名降低生硬感                        |
 
 ---
 
@@ -493,8 +497,9 @@ If you are the brain:
 - 任务层：`task-store.ts` 的 `pending`/`origin`，`task-manager.ts` 的 `dispatchTask({ graceMs, origin, context })`、`beginTask()` / `cancelPendingTask()` / `taskDigest()` / `composeTaskPrompt()`。
 - 拒绝窗：`daemon/task-delegation.ts` 的 `TaskDelegation`；快车道 `isDelegationReject()` 在收件人模式之前处理。
 - brain 接入：`agents/managed/mcp-brain.ts` 的 `controlBrainServer()` / `withControlBrain()`；`acp-brain.ts` 的 `BRAIN_SYSTEM_HINT` 加派活规则。
-- 真机修正：worker 结果头部固定为 `🤖【任务 #N】` 并另起一行，避免 worker 正文的 Markdown `#` 被误认成任务编号；brain 只回“已经交给后台”时由 `isDelegationAckOnly()` 吞掉，避免与 daemon 派发通知重复；pi worker 的 `## Skills` / `## Extensions` 前缀由 `stripWorkerContextEcho()` 剥掉。
+- 真机修正：worker 结果头部固定为 `🤖【任务 #N】` 并另起一行，避免 worker 正文的 Markdown `#` 被误认成任务编号；pi worker 的 `## Skills` / `## Extensions` 前缀由 `stripWorkerContextEcho()` 剥掉。
+- 通知收敛（2026-12-01）：daemon 不再在派发时发通知；`TaskDelegation.dispatch()` 只建 pending 并返回 `user_message`，brain 的最终回复是唯一出口；最终回复发出后 `armAfterReply()` 才启动 10 秒窗。这样不需要 `isDelegationAckOnly()` / `stripDelegationAck()` 这类事后抑制。
 - 控制 MCP：`wemind_task_dispatch` 增加 `context`，brain 回合内走 `TaskDelegation`，`delegation: off` 时拒绝 brain 派发。
 - 配置：`wechat-settings.json` 的 `delegation: "auto"|"off"`；`wemind config delegation [auto|off]`。
 - 测试：`task-manager.test.ts`、`task-delegation.test.ts`、`task-store.test.ts`、`task-table.test.ts`、`daemon-routing.test.ts`、`control-mcp/server/server.test.ts`、`agents/managed/mcp-brain-control.test.ts`、`cli-config.test.ts`、`wechat-settings.test.ts`。
-- 未做：`instructions --for brain|external`；`mcpDelivery: "config"` 的 Agent 自动注入；真机 Claude Desktop / Cursor 验收。
+- 未做：`instructions --for brain|external`；Copilot 真机验收。

@@ -104,7 +104,7 @@ import { LONG_REPLY_THRESHOLD, buildMdReply } from "./daemon/messaging/md-reply.
 import { isAuthorizedSender } from "./daemon/access.js";
 import { handleControl, handleControlRequest } from "./daemon/daemon-control.js";
 import { shouldDeferTaskPush } from "./daemon/messaging/pending-push.js";
-import { TaskDelegation, isDelegationAckOnly } from "./daemon/task-delegation.js";
+import { TaskDelegation } from "./daemon/task-delegation.js";
 import { SendPipeline } from "./daemon/messaging/send-pipeline.js";
 import { finishPollBatch } from "./daemon/messaging/poller-batch.js";
 import {
@@ -735,11 +735,16 @@ async function handleMessage(
     cancelSecond();
   }
   await setTyping(account, to, cx(), 2);
-  // 本回合派过后台任务时，brain 的“已交给后台”确认由 daemon 通知替代；
-  // 只吞纯确认，若它还回答了别的问题（长文/问句）则照常发送。
-  const delegationSilent =
-    delegation?.dispatchedSince(turnStartedAt) === true && isDelegationAckOnly(answer);
-  if (delegationSilent) answer = "";
+  // 本回合派过后台任务：daemon 不再单独发通知，brain 的最终回复就是唯一出口。
+  // 如果 brain 没把任务编号带上，补一次兜底文案，保证用户至少知道 #N 和拒绝窗口。
+  const delegationDispatched = delegation?.dispatchedSince(turnStartedAt) === true;
+  if (delegationDispatched && delegation && ok) {
+    const id = delegation.pendingTaskId(to);
+    const note = delegation.pendingText(to);
+    if (note && id !== undefined && !answer.includes(`#${id}`)) {
+      answer = [answer, note].filter(Boolean).join("\n\n");
+    }
+  }
   // 发图 / 发文件：先各自作为独立消息发出，余下正文再发（与 worker 任务推送共用同一套口子）
   const { text: cleanedText, mediaCount } = await sendReplyMedia(to, answer || "", sends, cx);
   let finalText = cleanedText;
@@ -748,7 +753,7 @@ async function handleMessage(
     ? `（有 ${incomingFailures.length} 个入站附件没能下载：${incomingFailures.join("、")}）`
     : "";
   if (inboundNote) finalText = [finalText, inboundNote].filter(Boolean).join("\n\n");
-  if (!finalText && mediaCount === 0 && !delegationSilent) finalText = "（没有内容）";
+  if (!finalText && mediaCount === 0) finalText = "（没有内容）";
   let finalSendFailed = false;
   if (finalText) {
     sends.budgetOf(to).count += 1; // 最终答案占一条额度（等待段预留的最后一条）
@@ -768,6 +773,14 @@ async function handleMessage(
   }
   log.info(`replied to ${to} (msgAge=${msgAge()}): ${(answer || "").slice(0, 60)}`);
   sends.flushDeferredTaskPushes(to, latestToken ? latestToken() : cx(), finalSendFailed);
+  if (delegationDispatched && delegation) {
+    const id = delegation.pendingTaskId(to);
+    if (!ok || finalSendFailed) {
+      if (id !== undefined) delegation.cancelForTask(to, id);
+    } else {
+      delegation.armAfterReply(to);
+    }
+  }
   activeTurn = null; // 回合结束（计数 budgetOf 不清零，留待用户下条消息重置）
   return ok;
 }

@@ -162,7 +162,7 @@ export function registerControlTools(server: McpServer, deps: ControlToolDeps): 
     {
       title: "Dispatch a WeMind task",
       description:
-        "Start a background task with the worker agent. Write a self-contained instruction: the worker does not see the current chat; pass context for the part it needs. In a brain turn this becomes a 10-second pending task that the user can reject; outside a brain turn it starts immediately.",
+        "Start a background task with the worker agent. Write a self-contained instruction: the worker does not see the current chat; pass context for the part it needs. In a brain turn this becomes a 10-second pending task that the user can reject; outside a brain turn it starts immediately. In a brain turn, send the returned `user_message` as your final reply: the daemon does not send a separate dispatch notification.",
       inputSchema: z.object({
         instruction: z
           .string()
@@ -207,7 +207,7 @@ export function registerControlTools(server: McpServer, deps: ControlToolDeps): 
           cwd,
         });
         const head = result.ok
-          ? `已安排后台任务 #${result.taskId ?? "?"}。用户已经收到单独的派发通知；请自然继续对话，不要重复任务摘要、编号或 10 秒规则。`
+          ? `user_message（请把下面这段原样作为你的最终回复，daemon 不会再单独发，也不要另补一条“已派给后台”的确认）：\n\n${result.text}`
           : result.text;
         return textResult(
           `${head}\n\n${jsonText({ ok: result.ok, task_id: result.taskId ?? null, status: result.ok ? "pending" : "none" })}`,

@@ -27,7 +27,7 @@
 
 ### Fixed
 
-- **后台任务通知重复 / 结果标题只有 `#`（2026-11-30，实验）**：派发时 daemon 已发 `#N` 通知，brain 最终回复若只是“已经交给后台”会再补一条；现在 `isDelegationAckOnly()` 只吞纯确认（≤280 字、无问句），有其它内容仍照发。任务结果头部固定为 `🤖【任务 #N】` 并另起一行，避免 worker 正文的 Markdown `#` 被误读成任务编号；pi worker 的 `## Skills`/`## Extensions` 上下文前缀由 `stripWorkerContextEcho()` 剥掉。
+- **后台任务通知重复 / 结果标题只有 `#`（2026-12-01，实验）**：daemon 不在派发时直接发通知；`wemind_task_dispatch` 返回 `user_message`，brain 最终回复是唯一出口，最终回复发出后 daemon 才启动 10 秒窗。任务结果头部固定为 `🤖【任务 #N】` 并另起一行，避免 worker 正文的 Markdown `#` 被误读成任务编号；pi worker 的 `## Skills`/`## Extensions` 上下文前缀由 `stripWorkerContextEcho()` 剥掉。
 - **三种运行时不再被写死成 Node（2026-11-25）**：`wemind version` 以前直接打 `process.versions.node`，Bun 会把该字段伪装成兼容版本号（1.4.4 报 26.3.0），于是 Bun 下显示成 `node 26.3.0`——现在按 `process.versions.bun` 判断，如实打印 `bun 1.4.4`；`stack-map.ts` 只认 Node 的 `{lineNumber,columnNumber}`，而 Bun 的 `SourceMap.findOrigin()` 返回 `{line,column}`，堆栈因此停在 dist 行号——现在两种字段都接；pm2 的 `interpreter` 写死 `"node"`，会把从别的运行时启动的 daemon 悄悄换回去——改用 `process.execPath`。官方仍只支持 Node ≥ 24.11，Bun 不在支持范围内。
 - **CI 上真实系统调用类测试的默认 5s 不够（2026-11-24）**：`proc-identity.test.ts` 的「另一个我们自己进程 → 返回 pid」在 windows-latest 上以 `TestTimeoutError: Test timed out in 5000ms` 失败（同一次 ubuntu 通过）。原因不是逻辑：Windows 每次身份判定都要起一次 PowerShell 查 CIM（正常 1–2s），CI runner 只有 4 核、127 个测试文件并发时进程启动会排队。现在 `vitest.config.ts` 的 `testTimeout` 统一为 15s，该文件两组真实系统调用用例单独给 20s（`OS_QUERY_TIMEOUT`），纯逻辑用例仍按默认预算；失败仍然会失败，只是不再因为机器慢而误报。
 

@@ -17,9 +17,11 @@ const RECENT_STARTED_MS = 60_000;
 
 type Pending = {
   taskId: number;
-  timer: ReturnType<typeof setTimeout>;
+  timer?: ReturnType<typeof setTimeout>;
   instruction: string;
   deadline: number;
+  /** 给用户看的那条通知文本；brain 把它作为最终回复发出。 */
+  text: string;
 };
 
 type Recent = { taskId: number; at: number };
@@ -38,7 +40,7 @@ export type DelegationDispatchResult = {
 };
 
 export type TaskDelegationOptions = {
-  /** 发一条微信通知；失败时取消 pending，避免用户不知道任务已经派出去。 */
+  /** 发拒绝/已开始回执；初始派发通知不在这里发，由 brain 的最终回复发出。 */
   notify: (owner: string, text: string) => Promise<void>;
   /** 用户拒绝后，让 brain 在当前对话继续做；不阻塞拒绝回执。 */
   resumeBrain: (owner: string, prompt: string) => void | Promise<void>;
@@ -50,7 +52,8 @@ export type TaskDelegationOptions = {
 /**
  * brain 主动派活的 10 秒拒绝窗。
  *
- * - dispatch：建 pending 任务 + 发通知；窗口结束调 beginTask 真正启动；
+ * - dispatch：只建 pending 任务并返回给用户的通知文本，不直接发微信；
+ * - 最终回复发出后由调用方 armAfterReply()，窗口结束调 beginTask 真正启动；
  * - rejectLatest：取消 pending，通知用户，并让 brain 在当前对话接着做；
  * - 同一用户只保留一个 pending：新派发会先把上一个提交启动；
  * - 拒绝窗口过后再问「拒绝」，只回一句「已经开始跑了」，不取消任务。
@@ -76,23 +79,32 @@ export class TaskDelegation {
     return this.pending.get(owner)?.taskId;
   }
 
-  /** 本回合是否派过任务：用于抑制 brain 的重复确认。 */
+  /** 当前 pending 对应的用户通知文本；最终回复为空时用它兜底。 */
+  pendingText(owner: string): string | undefined {
+    return this.pending.get(owner)?.text;
+  }
+
+  /** 本回合是否派过任务：用于判断最终回复后要不要启动拒绝窗。 */
   dispatchedSince(at: number): boolean {
     return this.lastDispatchAt >= at;
   }
 
-  /** 派一条后台任务；窗口内发通知，窗口结束自动启动。 */
+  /**
+   * 派一条后台任务：建 pending，返回给用户的通知文本。
+   * 此时不启动 10 秒计时，等 brain 的最终回复真正发出后再 armAfterReply()。
+   */
   async dispatch(owner: string, input: DelegationDispatchInput): Promise<DelegationDispatchResult> {
     // 新派发先把上一个 pending 提交启动：同一用户只留一个拒绝窗口。
     this.commit(owner);
 
     let taskId: number | undefined;
+    // graceMs 只用来让 task-manager 建 pending；真正的窗口由 armAfterReply 设置。
     const ack = dispatchTask(owner, input.instruction, {
       agentKey: input.agentKey,
       cwd: input.cwd,
       context: input.context,
       origin: "brain",
-      graceMs: this.windowMs,
+      graceMs: 1,
       onTaskId: (id) => {
         taskId = id;
       },
@@ -103,33 +115,38 @@ export class TaskDelegation {
     if (!task || task.status !== "pending") {
       return { ok: false, text: `后台任务没派出去：#${taskId} 没有进入待开始状态。` };
     }
-    const deadline = task.rejectUntil ?? this.now() + this.windowMs;
+    const text = `已经把「${taskSummary(input.instruction)}」交给后台任务 #${taskId} 执行了，不耽误咱们继续聊。10 秒内回复「拒绝」，我就自己接着做。`;
     this.lastDispatchAt = this.now();
-    const wait = Math.max(0, deadline - this.now());
-    const timer = setTimeout(() => this.commit(owner), wait);
+    task.rejectUntil = undefined;
+    const entry: Pending = { taskId, instruction: input.instruction, deadline: 0, text };
     // stopTask 直接删 pending 时，清掉这里的定时器，避免它稍后又 beginTask。
     task.onHeldCancel = () => {
-      clearTimeout(timer);
+      if (entry.timer) clearTimeout(entry.timer);
       this.pending.delete(owner);
     };
-    this.pending.set(owner, {
-      taskId,
-      timer,
-      instruction: input.instruction,
-      deadline,
-    });
+    this.pending.set(owner, entry);
     this.recent.delete(owner);
-
-    const text = `已经把「${taskSummary(input.instruction)}」交给后台任务 #${taskId} 执行了，不耽误咱们继续聊。10 秒内回复「拒绝」，我就自己接着做。`;
-    try {
-      await this.opts.notify(owner, text);
-    } catch (e) {
-      this.clearPending(owner);
-      cancelPendingTask(taskId);
-      log.warn(`task #${taskId} 通知失败，已取消 pending:`, String(e));
-      return { ok: false, text: `后台任务没派出去：通知没发出去（${String(e)}）。我接着做。` };
-    }
     return { ok: true, taskId, text };
+  }
+
+  /**
+   * 最终回复已经发出：从这一刻开始 10 秒拒绝窗。
+   * 返回 false 表示 pending 已不存在或任务已被别处启动/取消。
+   */
+  armAfterReply(owner: string): boolean {
+    const p = this.pending.get(owner);
+    if (!p) return false;
+    if (p.timer) return true;
+    const task = findRecipientTask(owner, p.taskId);
+    if (!task || task.status !== "pending") {
+      this.clearPending(owner);
+      return false;
+    }
+    const deadline = this.now() + this.windowMs;
+    p.deadline = deadline;
+    task.rejectUntil = deadline;
+    p.timer = setTimeout(() => this.commit(owner), this.windowMs);
+    return true;
   }
 
   /**
@@ -193,7 +210,7 @@ export class TaskDelegation {
   private clearPending(owner: string): void {
     const p = this.pending.get(owner);
     if (!p) return;
-    clearTimeout(p.timer);
+    if (p.timer) clearTimeout(p.timer);
     this.pending.delete(owner);
     const t = findRecipientTask(owner, p.taskId);
     if (t) t.onHeldCancel = undefined;
@@ -203,12 +220,4 @@ export class TaskDelegation {
   private syntheticPrompt(taskId: number, instruction: string): string {
     return `用户拒绝了后台执行（任务 #${taskId} 已取消，后台任务还没启动，没有产生副作用）。请你在当前对话里直接完成，不要从头重做已经想好的部分。原任务摘要：${taskSummary(instruction, 200)}`;
   }
-}
-
-/** brain 派发后的确认话术：系统通知已经发过，不要再补一条。 */
-export function isDelegationAckOnly(text: string): boolean {
-  const s = text.trim();
-  if (!s || s.length > 280) return false;
-  if (/[?？]/.test(s)) return false;
-  return /(交给|派给|安排给|发给)[^。！？\n]{0,30}(后台|worker|任务)|后台任务|等它写完/.test(s);
 }
