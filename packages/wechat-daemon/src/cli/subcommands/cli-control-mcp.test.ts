@@ -10,6 +10,7 @@ import {
 } from "./cli-control-mcp.js";
 import { CONTROL_MCP_GUIDE } from "../../control-mcp/shared/instructions.js";
 import type { ControlRuntime } from "../../control-mcp/shared/protocol.js";
+import { stableExecPath } from "../../shared/launcher-env.js";
 
 const runtime: ControlRuntime = {
   protocol: 1,
@@ -45,7 +46,7 @@ describe("control-mcp print-config", () => {
       }),
     );
     expect(cfg.mcpServers.wemind_control).toEqual({
-      command: "C:/Program Files/nodejs/node.exe",
+      command: stableExecPath("C:/Program Files/nodejs/node.exe"),
       args: [path.resolve(cliEntry), "control-mcp", "proxy"],
     });
   });
