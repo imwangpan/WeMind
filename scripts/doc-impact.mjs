@@ -6,7 +6,7 @@
  *   npm run doc-impact           打印本次改动触发了哪些规则、每条规则要求同步哪些文档（只读、不失败）
  *   npm run check:impact  断言这些文档确实也在本次 diff 里；缺一个就 exit 1
  *
- * 只看路径：RULES（scripts/doc-impact.rules.mjs）判断「该改的文档有没有出现在 diff 里」，不读文档内容。规则只剩三条：新增环境变量、新增 CLI 命令、新增文档。
+ * 规则在 scripts/doc-impact.rules.mjs：绝大多数只判断「该改的文档有没有出现在 diff 里」；new-module 额外读代码地图正文，确认新增文件名真的被收录。
  *
  * 对比范围：
  *   默认        当前分支相对 main 的 merge-base（含工作区未提交改动与未跟踪文件）
@@ -25,7 +25,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
-import { RULES, VALID_ESCAPE_HATCH_REASONS } from "./doc-impact.rules.mjs";
+import { RULES, statusPath, VALID_ESCAPE_HATCH_REASONS } from "./doc-impact.rules.mjs";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 
@@ -248,6 +248,29 @@ export function missingDocs(rule, changedPaths) {
   return missing;
 }
 
+/** 规则要求正文提到新增文件的 basename（new-module）；文档读不到按全部缺失算。 */
+export function missingMentions(rule, ruleInput, root = ROOT) {
+  const spec = rule.requiresMention;
+  if (!spec) return [];
+  const names = [
+    ...new Set(
+      ruleInput
+        .filter((line) => line.startsWith("A "))
+        .map((line) => statusPath(line))
+        .filter((p) => spec.addedFiles.test(p) && !(spec.exclude && spec.exclude.test(p)))
+        .map((p) => path.posix.basename(p)),
+    ),
+  ];
+  if (names.length === 0) return [];
+  let text;
+  try {
+    text = fs.readFileSync(path.join(root, docPathOf(spec.doc)), "utf8");
+  } catch {
+    return names;
+  }
+  return names.filter((name) => !text.includes(name));
+}
+
 export function readEscapeHatch({
   staged,
   allowCommitMessage = true,
@@ -300,7 +323,8 @@ function main(argv) {
     return 0;
   }
 
-  const triggered = matchRules(RULES, toRuleInput(diff.files, diff.added));
+  const ruleInput = toRuleInput(diff.files, diff.added);
+  const triggered = matchRules(RULES, ruleInput);
   if (triggered.length === 0) {
     console.log("没有触发任何文档同步规则。");
     return 0;
@@ -318,8 +342,12 @@ function main(argv) {
   // 删除不算同步：只认本次新增/修改/重命名后的路径。
   const changedPaths = new Set(diff.files.filter((f) => f.status !== "D").map((f) => f.path));
   const failures = triggered
-    .map((rule) => ({ rule, missing: missingDocs(rule, changedPaths) }))
-    .filter(({ missing }) => missing.length > 0);
+    .map((rule) => ({
+      rule,
+      missing: missingDocs(rule, changedPaths),
+      mentions: missingMentions(rule, ruleInput),
+    }))
+    .filter(({ missing, mentions }) => missing.length > 0 || mentions.length > 0);
 
   // 最近一次提交信息只对它自己的 diff 负责。分支对比是 merge-base..HEAD，多提交时不能拿 HEAD 的一句「Comment only」豁免整条分支。
   const escape = readEscapeHatch({
@@ -342,10 +370,15 @@ function main(argv) {
   }
 
   console.error(`doc-impact 未通过：${failures.length} 条规则缺少文档同步。\n`);
-  for (const { rule, missing } of failures) {
+  for (const { rule, missing, mentions } of failures) {
     console.error(`[${rule.id}] ${rule.why}`);
     if (rule.anyOf) console.error(`  缺少（改其中任意一篇即可）：${missing.join("、")}`);
     else for (const p of missing) console.error(`  缺少：${p}`);
+    if (mentions.length > 0) {
+      console.error(
+        `  ${docPathOf(rule.requiresMention.doc)} 正文缺少新增模块名：${mentions.join("、")}`,
+      );
+    }
     console.error("");
   }
   console.error("如确属纯重构/只改注释/只改测试，用 `Docs-Impact: none — <理由>` 豁免：");

@@ -22,7 +22,7 @@
 
 ### 1.3 现状（为什么必须改）
 
-**预设本身已经很"数据化"，但原先没有加载路径。** 迁移前的 `AcpAgentPreset`（`packages/wechat-daemon/src/agents/brain-presets.ts`，P1 已删除）共 36 个字段，边界很清楚：
+**预设本身已经很"数据化"，但原先没有加载路径。** 迁移前的 `AcpAgentPreset`（§1.3 旧路径，P1 已删除）共 36 个字段，边界很清楚：
 
 - 35 个是数据（字符串 / 布尔 / 数组 / 对象），只有 **1 个是函数值**：`credentialEnv`（Cline 从凭据文件派生环境变量）——它必须移出数据面，成为 adapter 的一部分。
 - 那 35 个数据字段里有 **3 个的"语义"要靠 per-agent 代码解释**：`realProfile`（DSH profile 语义）、`kiroEngine`（kiro v2/v3 探测与免审批方式）、`isolateSessions`（字段是布尔，但生成的 session patch 文件正文是写死的 DSH 专用 YAML）。

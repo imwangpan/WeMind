@@ -45,6 +45,8 @@ WeMind 把 API key 的 `.env`，以及 Google 登录用的 `oauth_creds.json` / 
 | 恢复           | 默认 `load`（`loadSession: true`）                                                                                            | 强杀后 `session/load` 能接回上下文（探针 PINEAPPLE）                                                                                                                                                                                                                                                                                           |
 | 自动探测       | **在 `AUTO_PROBE_ORDER` 第 4 位**                                                                                             | 原生 ACP，`opencode → cline → qoder → gemini → deepseek → kiro`                                                                                                                                                                                                                                                                                |
 
+对应定义字段：`bin` = `gemini`，`args` = `["--acp", "--approval-mode", "yolo", "--skip-trust"]`，`mcpFormat` = `mcpServers`（写 `settings.json` 的 `mcpServers`）。
+
 ## 3. 探针实测结论（`scripts/acp-probe.mjs`，2026-11-01）
 
 | 项                                  | 结果                                                                                                                                                                                                                                                                                                                                                                                      |

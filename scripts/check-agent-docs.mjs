@@ -1,11 +1,14 @@
 #!/usr/bin/env node
 /**
- * 接入文档存在性检查。
+ * 接入文档检查：存在性 + 定义字段名。
  *
- * 对 packages/wechat-daemon/src/agents/definitions/*.json 里的每个内置定义，断言 docs/接入方案/ 下有一篇对应的接入文档：先按文件名匹配（大小写与连字符不敏感），对不上再看是否只有一篇正文提到该 agent 名。只查文档在不在，不查文档写了什么。
+ * 对 packages/wechat-daemon/src/agents/definitions/*.json 里的每个内置定义：
+ * 1. docs/接入方案/ 下要有一篇对应的接入文档（先按文件名匹配，大小写与连字符不敏感；对不上再看是否只有一篇正文提到该 agent 名）。
+ * 2. 定义里出现的字段名（bin / args / mcpFormat / restore）要在该文档正文里出现——字段改名后文档会静默过期。
+ * 不查自然语言，也不要求写满哪些小节。
  *
  * 用法：node scripts/check-agent-docs.mjs
- * 退出码：0 = 每个内置 agent 都有接入文档；1 = 有 agent 缺文档（逐个打印）。
+ * 退出码：0 = 每个内置 agent 都有文档且字段名都提到；1 = 有缺失（逐个打印）。
  */
 import fs from "node:fs";
 import path from "node:path";
@@ -45,12 +48,31 @@ export function findDocForPreset(name, docs) {
   return hits.length === 1 ? hits[0] : null;
 }
 
+/** 要检查是否在接入文档里出现的定义字段名。 */
+export const CHECKED_FIELDS = ["bin", "args", "mcpFormat", "restore"];
+
+/**
+ * 定义里实际存在、但文档正文没提到的字段名。
+ *
+ * 字段名前后不能紧邻字母/数字/下划线，避免 `binary` 命中 `bin`。
+ */
+export function missingFieldMentions(definition, text) {
+  const present = CHECKED_FIELDS.filter((field) => Object.hasOwn(definition, field));
+  return present.filter(
+    (field) => !new RegExp(`(^|[^A-Za-z0-9_])${field}([^A-Za-z0-9_]|$)`).test(text),
+  );
+}
+
 function readText(rel) {
   return fs.readFileSync(path.join(ROOT, rel), "utf8");
 }
 
 function main() {
-  const names = readBuiltinDefinitions(ROOT).map((def) => def.name);
+  const definitions = readBuiltinDefinitions(ROOT).map((def) => ({
+    name: def.name,
+    definition: def,
+  }));
+  const names = definitions.map((entry) => entry.name);
   if (names.length === 0) {
     console.error("内置定义目录里没有任何 JSON，脚本或目录结构需要更新。");
     return 1;
@@ -62,19 +84,32 @@ function main() {
     .sort();
   const docs = files.map((f) => ({ file: `${DOC_DIR}/${f}`, text: readText(`${DOC_DIR}/${f}`) }));
 
-  const missing = names.filter((name) => !findDocForPreset(name, docs));
-  for (const name of missing) {
+  const missing = definitions.filter((entry) => !findDocForPreset(entry.name, docs));
+  for (const { name } of missing) {
     console.error(
       `[${name}] 缺少接入文档：${DOC_DIR}/ 下没有对应的「接入-${name}.md」，也没有唯一一篇正文提到 ${name}`,
     );
   }
 
-  if (missing.length === 0) {
-    console.log(`check-agent-docs 通过：${names.length} 个内置 agent 都有接入文档。`);
+  const fieldMisses = [];
+  for (const entry of definitions) {
+    const doc = findDocForPreset(entry.name, docs);
+    if (!doc) continue;
+    const fields = missingFieldMentions(entry.definition, doc.text);
+    if (fields.length > 0) fieldMisses.push({ name: entry.name, doc: doc.file, fields });
+  }
+  for (const { name, doc, fields } of fieldMisses) {
+    console.error(`[${name}] ${doc} 正文没提到定义字段：${fields.join("、")}`);
+  }
+
+  if (missing.length === 0 && fieldMisses.length === 0) {
+    console.log(
+      `check-agent-docs 通过：${names.length} 个内置 agent 都有接入文档，定义字段名都在。`,
+    );
     return 0;
   }
   console.error(
-    `\ncheck-agent-docs 未通过：${missing.length}/${names.length} 个内置 agent 缺少接入文档。`,
+    `\ncheck-agent-docs 未通过：${missing.length}/${names.length} 个内置 agent 缺少接入文档，${fieldMisses.length} 篇缺少字段名。`,
   );
   return 1;
 }

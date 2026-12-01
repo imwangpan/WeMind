@@ -154,7 +154,7 @@
 - 启动：`deepseek-acp`（无参数即 server 模式）；`--setup` 交互式写入 `$DSH_HOME/.credentials.yaml`（`DEEPSEEK_API_KEY`，0600）。
 - 能力：逐 token 流式、`agent_thought_chunk`、工具卡片、`session/load`/`list`/`resume`/`close`、按会话挂 MCP（stdio/HTTP）、图片、权限提示、技能、`usage_update`、上下文压缩。
 - 副本：默认 `workspace-write`，可写根 `{session cwd, 系统临时目录}`；越界默认拒绝，模型可通过 `session/request_permission` 申请单次提权；Windows 用 PowerShell。
-- 明确不做：`fs/write_text_file` 代理、后台任务、上游 `packages/extensions/`。
+- 明确不做：`fs/write_text_file` 代理、后台任务、上游仓库的 `extensions/` 目录。
 
 **优点**：对 WeMind 现有客户端最友好（`session/load`、流式、工具事件、MCP 都有），M0 打通成本最低。
 **缺点**：非官方（README 自述「not affiliated with DeepSeek」）；内核比官方旧；第三方供应链与长期维护风险；同样会发 `session/request_permission`。

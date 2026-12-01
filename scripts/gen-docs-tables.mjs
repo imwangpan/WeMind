@@ -1,8 +1,8 @@
 #!/usr/bin/env node
 /**
- * 三张文档表格的生成与校验。
+ * 三张文档表格与 daemon 文件数的生成与校验。
  *
- * 为什么存在：同一张表写在多处，改一处不会报错，只有人肉比对才发现。这三张表能从代码枚举，就交给机器。
+ * 为什么存在：同一张表写在多处，改一处不会报错，只有人肉比对才发现；文件数写死在文档里也一定会随着新增源码漂移。能从代码枚举的，就交给机器。
  *
  * 用法：
  *   node scripts/gen-docs-tables.mjs           重新生成标记块内的表格（会改文件）
@@ -24,6 +24,7 @@ const TARGETS = {
   "env-vars": ["docs/repowiki/09-配置项与环境变量.md", "docs/使用指南/速查-数据目录与环境变量.md"],
   presets: ["docs/接入方案/接入其它-ACP-Agent.md"],
   "cli-commands": ["docs/使用指南/命令一览.md"],
+  "daemon-files": ["docs/repowiki/05-daemon.md"],
 };
 
 function readText(rel) {
@@ -135,6 +136,30 @@ export function parsePresetRows(definitions) {
   });
 }
 
+/** 统计 daemon 源码树：一级目录数、非测试源文件数、测试文件数（含 .test.ts）。 */
+export function countDaemonSources(root = ROOT) {
+  const srcDir = path.join(root, "packages/wechat-daemon/src");
+  const counts = { topDirs: 0, sources: 0, tests: 0 };
+  if (!fs.existsSync(srcDir)) return counts;
+  counts.topDirs = fs
+    .readdirSync(srcDir, { withFileTypes: true })
+    .filter((entry) => entry.isDirectory()).length;
+  const walk = (dir) => {
+    for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+      const abs = path.join(dir, entry.name);
+      if (entry.isDirectory()) walk(abs);
+      else if (entry.name.endsWith(".test.ts")) counts.tests += 1;
+      else if (entry.name.endsWith(".ts")) counts.sources += 1;
+    }
+  };
+  walk(srcDir);
+  return counts;
+}
+
+export function renderDaemonFileCount(counts) {
+  return `\`src/\` 是 **${counts.topDirs} 个一级目录及其二级目录**下的 ${counts.sources} 个非测试源文件（另有 ${counts.tests} 个与源码同目录的测试）。`;
+}
+
 /** CLI 子命令（manage.ts 的 case 分支，过滤 flag 别名）。 */
 export function collectCliCommands(source) {
   const names = [...source.matchAll(/case\s+"([^"]+)":/g)].map((m) => m[1]);
@@ -204,6 +229,7 @@ export function generateAll() {
     "env-vars": renderEnvVarsTable(envVars),
     presets: renderPresetsTable(presets),
     "cli-commands": renderCliTable(cli, wechat),
+    "daemon-files": renderDaemonFileCount(countDaemonSources()),
   };
 }
 
@@ -288,7 +314,7 @@ function main(argv) {
   }
 
   if (failures > 0) return 1;
-  console.log(check ? "docs:tables 通过：三张表都与代码一致。" : "docs:tables 完成。");
+  console.log(check ? "docs:tables 通过：表格与文件数都与代码一致。" : "docs:tables 完成。");
   return 0;
 }
 

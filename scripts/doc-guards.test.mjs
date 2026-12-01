@@ -1,3 +1,7 @@
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+
 import { describe, expect, it } from "vitest";
 
 import {
@@ -7,6 +11,7 @@ import {
   isUntrackedInScope,
   matchRules,
   missingDocs,
+  missingMentions,
   parseAddedLines,
   parseLsFiles,
   parseEscapeHatch,
@@ -16,23 +21,54 @@ import {
   toRuleInput,
   unquoteGitPath,
 } from "./doc-impact.mjs";
-import { RULES } from "./doc-impact.rules.mjs";
+import { RULES, statusPath } from "./doc-impact.rules.mjs";
 import { parseDefinition } from "./agent-definitions.mjs";
-import { findDocForPreset, normName } from "./check-agent-docs.mjs";
+import {
+  CHECKED_FIELDS,
+  findDocForPreset,
+  missingFieldMentions,
+  normName,
+} from "./check-agent-docs.mjs";
+import {
+  docRefExists,
+  isDocRefCandidate,
+  isHistoricalDoc,
+  scanDocRefs,
+} from "./check-doc-refs.mjs";
 import {
   collectCliCommands,
   collectWechatCommands,
+  countDaemonSources,
   extractBlock,
   extractDefault,
   normalizeTableBlock,
   parsePresetRows,
+  renderDaemonFileCount,
   renderEnvVarsTable,
   replaceBlock,
 } from "./gen-docs-tables.mjs";
 
+/** 临时仓库根：只放本用例需要的文件。 */
+function tempRoot() {
+  return fs.mkdtempSync(path.join(os.tmpdir(), "wemind-doc-guards-"));
+}
+
+function writeFile(root, rel, text) {
+  const abs = path.join(root, rel);
+  fs.mkdirSync(path.dirname(abs), { recursive: true });
+  fs.writeFileSync(abs, text);
+}
+
 describe("doc-impact 解析", () => {
   it("git diff 缓冲大于 Node 默认 1MB（大分支不再 ENOBUFS）", () => {
     expect(GIT_MAX_BUFFER).toBeGreaterThan(1024 * 1024);
+  });
+
+  it("从状态行取路径：新增行返回空串", () => {
+    expect(statusPath("M packages/a.ts")).toBe("packages/a.ts");
+    expect(statusPath("R docs/new.md")).toBe("docs/new.md");
+    expect(statusPath("+packages/a.ts\tx")).toBe("");
+    expect(statusPath("")).toBe("");
   });
 
   it("解析 name-status：普通状态与重命名", () => {
@@ -81,6 +117,11 @@ describe("doc-impact 解析", () => {
   it("合成规则输入：状态行 + 新增行", () => {
     const input = toRuleInput([{ status: "M", path: "a.ts" }], ["+a.ts\tx"]);
     expect(input).toEqual(["M a.ts", "+a.ts\tx"]);
+  });
+
+  it("重命名只把新路径写进状态行，旧路径不参与匹配", () => {
+    const input = toRuleInput([{ status: "R", oldPath: "docs/old.md", path: "docs/new.md" }], []);
+    expect(input).toEqual(["R docs/new.md"]);
   });
 
   it("从文档条目取路径，忽略章节说明", () => {
@@ -193,19 +234,41 @@ describe("doc-impact 豁免", () => {
 
 describe("doc-impact 规则匹配", () => {
   const ids = (lines) => matchRules(RULES, lines).map((rule) => rule.id);
+  const triggered = (files, addedLines = []) =>
+    matchRules(RULES, toRuleInput(files, addedLines)).map((rule) => rule.id);
+  const file = (status, p) => ({ status, path: p });
   const rule = (id) => RULES.find((r) => r.id === id);
 
-  it("只保留三条规则", () => {
-    expect(RULES.map((r) => r.id)).toEqual(["env-var", "cli-command", "new-doc"]);
+  it("规则表就是这 15 条，每条都有 why，docs 不指向 AGENTS.md", () => {
+    expect(RULES.map((r) => r.id)).toEqual([
+      "env-var",
+      "preset",
+      "agent-definition-fields",
+      "cli-command",
+      "data-file",
+      "behavior-session",
+      "behavior-worker",
+      "behavior-brain",
+      "brain-split",
+      "script",
+      "new-doc",
+      "release",
+      "restructure",
+      "build-config",
+      "new-module",
+    ]);
+    for (const r of RULES) {
+      expect(r.why.length).toBeGreaterThan(0);
+      expect(r.docs.length).toBeGreaterThan(0);
+      expect(r.docs.join("\n")).not.toMatch(/AGENTS\.md/);
+    }
   });
 
-  it("环境变量只在包源码里触发", () => {
+  it("env-var：包源码里新增 process.env / parentEnv 才触发，要求两篇表任一篇", () => {
     expect(ids(["+packages/wechat-daemon/src/a.ts\tprocess.env.NEW_FLAG"])).toEqual(["env-var"]);
+    expect(ids(["+packages/wechat-daemon/src/a.ts\tparentEnv.NEW_FLAG"])).toEqual(["env-var"]);
     expect(ids(["+scripts/guard.mjs\tprocess.env.NEW_FLAG"])).toEqual([]);
     expect(ids(["+packages/wechat-daemon/src/a.ts\tprocess.env.lower"])).toEqual([]);
-  });
-
-  it("env-var 两篇环境变量表文档改任意一篇即可", () => {
     const r = rule("env-var");
     expect(r.anyOf).toBe(true);
     expect(missingDocs(r, new Set(["docs/repowiki/09-配置项与环境变量.md"]))).toEqual([]);
@@ -216,7 +279,34 @@ describe("doc-impact 规则匹配", () => {
     ]);
   });
 
-  it("CLI 分派文件里新增 case 触发 cli-command，要求改命令一览", () => {
+  it("preset：改定义 JSON 触发，要求接入总览、已知坑与两处索引", () => {
+    const presetFile = "packages/wechat-daemon/src/agents/definitions/acme.json";
+    expect(triggered([file("A", presetFile)])).toEqual(["preset", "data-file"]);
+    expect(
+      triggered([file("M", "packages/wechat-daemon/src/agents/definitions/README.md")]),
+    ).toEqual([]);
+    const r = rule("preset");
+    expect(missingDocs(r, new Set([presetFile]))).toEqual([
+      "docs/接入方案/接入其它-ACP-Agent.md",
+      "docs/ai/已知坑.md",
+      "docs/README.md",
+      "llms.txt",
+    ]);
+  });
+
+  it("agent-definition-fields：只认 agent-definition.ts", () => {
+    expect(triggered([file("M", "packages/wechat-daemon/src/agents/agent-definition.ts")])).toEqual(
+      ["agent-definition-fields"],
+    );
+    expect(
+      triggered([file("M", "packages/wechat-daemon/src/agents/agent-definitions-extra.ts")]),
+    ).toEqual([]);
+    expect(missingDocs(rule("agent-definition-fields"), new Set())).toEqual([
+      "docs/接入方案/接入其它-ACP-Agent.md",
+    ]);
+  });
+
+  it("cli-command：manage.ts 里新增 case 触发，要求改命令一览", () => {
     expect(ids(['+packages/wechat-daemon/src/cli/manage.ts\t    case "doctor":'])).toEqual([
       "cli-command",
     ]);
@@ -225,19 +315,166 @@ describe("doc-impact 规则匹配", () => {
     expect(
       ids(['+packages/wechat-daemon/src/ipc/chat-command-specs.ts\t    id: "doctor"']),
     ).toEqual([]);
-    const r = rule("cli-command");
-    expect(missingDocs(r, new Set())).toEqual(["docs/使用指南/命令一览.md"]);
-    expect(missingDocs(r, new Set(["docs/使用指南/命令一览.md"]))).toEqual([]);
+    expect(missingDocs(rule("cli-command"), new Set())).toEqual(["docs/使用指南/命令一览.md"]);
+    expect(missingDocs(rule("cli-command"), new Set(["docs/使用指南/命令一览.md"]))).toEqual([]);
   });
 
-  it("新增 docs/ 下的 md 触发 new-doc，两个索引都要改", () => {
+  it("data-file：store / *-store.ts / 路径与安装文件 / 定义 JSON 触发", () => {
+    const cases = [
+      "packages/wechat-ilink-core/src/store/accounts.ts",
+      "packages/wechat-daemon/src/sessions/session-store.ts",
+      "packages/wechat-daemon/src/agents/agent-paths.ts",
+      "packages/wechat-daemon/src/agents/agent-install.ts",
+      "packages/wechat-daemon/src/agents/definitions/acme.json",
+    ];
+    for (const p of cases) expect(triggered([file("M", p)])).toContain("data-file");
+    expect(triggered([file("M", "packages/wechat-daemon/src/daemon/access.ts")])).toEqual([]);
+    expect(missingDocs(rule("data-file"), new Set())).toEqual([
+      "docs/repowiki/08-数据存储与多账号.md",
+      "docs/使用指南/速查-数据目录与环境变量.md",
+    ]);
+  });
+
+  it("behavior-session / worker / brain / brain-split：按文件名触发", () => {
+    expect(
+      triggered([file("M", "packages/wechat-daemon/src/sessions/session-manager.ts")]),
+    ).toEqual(["behavior-session"]);
+    expect(triggered([file("M", "packages/wechat-daemon/src/sessions/session-store.ts")])).toEqual([
+      "data-file",
+    ]);
+    expect(triggered([file("M", "packages/wechat-daemon/src/tasks/worker-pool.ts")])).toEqual([
+      "behavior-worker",
+    ]);
+    expect(triggered([file("A", "packages/wechat-daemon/src/tasks/worker-pool.test.ts")])).toEqual(
+      [],
+    );
+    expect(triggered([file("M", "packages/wechat-daemon/src/acp/acp-brain.ts")])).toEqual([
+      "behavior-brain",
+    ]);
+    expect(triggered([file("M", "packages/wechat-daemon/src/agents/brain-config.ts")])).toEqual([
+      "brain-split",
+    ]);
+    expect(missingDocs(rule("behavior-worker"), new Set())).toEqual([
+      "docs/repowiki/07-远程任务-Worker.md",
+      "docs/ai/已知坑.md",
+    ]);
+    expect(missingDocs(rule("brain-split"), new Set())).toEqual([
+      "docs/repowiki/06-ACP-大脑与副本.md",
+    ]);
+  });
+
+  it("script：改 scripts/*.mjs|*.ps1 触发，anyOf 三篇开发/运维文档", () => {
+    expect(triggered([file("M", "scripts/check-doc-refs.mjs")])).toEqual(["script"]);
+    expect(triggered([file("M", "scripts/gen-docs-tables.ps1")])).toEqual(["script"]);
+    expect(triggered([file("M", "scripts/sub/helper.mjs")])).toEqual([]);
+    expect(rule("script").anyOf).toBe(true);
+    expect(missingDocs(rule("script"), new Set(["docs/repowiki/11-开发指南.md"]))).toEqual([]);
+    expect(missingDocs(rule("script"), new Set())).toEqual([
+      "docs/repowiki/11-开发指南.md",
+      "docs/repowiki/10-部署与运维.md",
+      "docs/部署与运维/daemon-常驻原理.md",
+    ]);
+  });
+
+  it("new-doc：新增或重命名 docs 下的 md 触发，rename 认新路径", () => {
     expect(ids(["A docs/使用指南/新文档.md"])).toEqual(["new-doc"]);
     expect(ids(["M docs/使用指南/新手教程.md"])).toEqual([]);
     expect(ids(["A docs/a.txt"])).toEqual([]);
-    expect(ids(["R docs/old.md docs/new.md"])).toEqual([]);
+    const renamed = toRuleInput(parseNameStatus("R100\tdocs/旧/旧文档.md\tdocs/新/新文档.md"), []);
+    expect(renamed).toEqual(["R docs/新/新文档.md"]);
+    expect(ids(renamed)).toContain("new-doc");
+    const movedOut = toRuleInput(parseNameStatus("R100\tdocs/old.md\tdocs/old.txt"), []);
+    expect(ids(movedOut)).not.toContain("new-doc");
     const r = rule("new-doc");
     expect(missingDocs(r, new Set(["docs/README.md"]))).toEqual(["llms.txt"]);
     expect(missingDocs(r, new Set(["docs/README.md", "llms.txt"]))).toEqual([]);
+  });
+
+  it("release：根/包 package.json 的 version 行变化触发", () => {
+    const pkg = "packages/wechat-daemon/package.json";
+    expect(triggered([file("M", pkg)], [`+${pkg}\t  "version": "1.6.1",`])).toEqual(["release"]);
+    expect(
+      triggered([file("M", "package.json")], ['+package.json\t  "version": "1.0.2",']),
+    ).toEqual(["release"]);
+    expect(triggered([file("M", pkg)], [`+${pkg}\t  "name": "wemind",`])).toEqual([]);
+    expect(triggered([file("M", pkg)], [`+${pkg}\t  "scripts": {`])).toEqual([]);
+    expect(
+      triggered([file("M", "package-lock.json")], ['+package-lock.json\t  "version": "1.0.2",']),
+    ).toEqual([]);
+    expect(missingDocs(rule("release"), new Set())).toEqual([
+      "docs/发布与变更记录/CHANGELOG.md",
+      "docs/发布与变更记录/如何发布新版本.md",
+    ]);
+  });
+
+  it("restructure：重命名或 src 下增删合计 >5 触发", () => {
+    expect(triggered([file("R", "packages/wechat-daemon/src/daemon/new.ts")])).toContain(
+      "restructure",
+    );
+    const many = Array.from({ length: 6 }, (_, i) =>
+      file("A", `packages/wechat-daemon/src/m${i}.ts`),
+    );
+    expect(triggered(many)).toEqual(["restructure", "new-module"]);
+    expect(triggered([file("A", "packages/wechat-daemon/src/one.ts")])).toEqual(["new-module"]);
+    const five = Array.from({ length: 5 }, (_, i) =>
+      file("D", `packages/wechat-daemon/src/old${i}.ts`),
+    );
+    expect(triggered(five)).toEqual([]);
+    expect(missingDocs(rule("restructure"), new Set(["docs/ai/代码地图.md"]))).toEqual([]);
+  });
+
+  it("build-config：只认构建相关字段变化", () => {
+    const pkg = "packages/wechat-daemon/package.json";
+    expect(triggered([file("M", pkg)], [`+${pkg}\t  "main": "./dist/index.js",`])).toEqual([
+      "build-config",
+    ]);
+    expect(
+      triggered(
+        [file("M", "packages/wechat-daemon/tsdown.config.ts")],
+        ["+packages/wechat-daemon/tsdown.config.ts\t\talwaysBundle: [/@wemind/],"],
+      ),
+    ).toEqual(["build-config"]);
+    expect(
+      triggered([file("M", "tsconfig.base.json")], ['+tsconfig.base.json\t  "noEmit": true,']),
+    ).toEqual(["build-config"]);
+    expect(triggered([file("M", pkg)], [`+${pkg}\t  "name": "wemind",`])).toEqual([]);
+    expect(triggered([file("M", pkg)], [`+${pkg}\t  "scripts": {`])).toEqual([]);
+    expect(missingDocs(rule("build-config"), new Set(["README.md"]))).toEqual([]);
+  });
+
+  it("new-module：src 下新增的非测试 .ts 触发，改名/测试/其它目录不触发", () => {
+    expect(ids(["A packages/wechat-daemon/src/new-mod.ts"])).toEqual(["new-module"]);
+    expect(ids(["A packages/wechat-daemon/src/daemon/boot/new-mod.ts"])).toEqual(["new-module"]);
+    expect(ids(["M packages/wechat-daemon/src/new-mod.ts"])).toEqual([]);
+    expect(ids(["A packages/wechat-daemon/src/new-mod.test.ts"])).toEqual([]);
+    expect(ids(["A packages/wechat-mcp/src/new-mod.ts"])).toEqual([]);
+    expect(ids(["A scripts/new-mod.mjs"])).toEqual(["script"]);
+    expect(missingDocs(rule("new-module"), new Set(["docs/ai/代码地图.md"]))).toEqual([]);
+  });
+
+  it("new-module：代码地图正文出现 basename 才算收录", () => {
+    const lines = toRuleInput(
+      [{ status: "A", path: "packages/wechat-daemon/src/daemon/new-mod.ts" }],
+      [],
+    );
+    const root = tempRoot();
+    writeFile(root, "docs/ai/代码地图.md", "新增 `new-mod.ts`。\n");
+    expect(missingMentions(rule("new-module"), lines, root)).toEqual([]);
+    writeFile(root, "docs/ai/代码地图.md", "没有提到。\n");
+    expect(missingMentions(rule("new-module"), lines, root)).toEqual(["new-mod.ts"]);
+    const testFile = toRuleInput(
+      [{ status: "A", path: "packages/wechat-daemon/src/daemon/new-mod.test.ts" }],
+      [],
+    );
+    expect(missingMentions(rule("new-module"), testFile, root)).toEqual([]);
+    expect(missingMentions(rule("new-module"), lines, tempRoot())).toEqual(["new-mod.ts"]);
+  });
+
+  it("改无关文件或只改注释时不触发任何规则", () => {
+    expect(ids(["M packages/wechat-daemon/src/daemon/turn/turn.ts"])).toEqual([]);
+    expect(ids(["+packages/wechat-daemon/src/daemon/turn/turn.ts\t// 只改注释"])).toEqual([]);
+    expect(ids(["M docs/ai/已知坑.md", "+docs/ai/已知坑.md\t<!-- 只改注释 -->"])).toEqual([]);
+    expect(ids(["A README.md"])).toEqual([]);
   });
 
   it("规则声明 files 时只把这些目录里的行交给 trigger", () => {
@@ -249,17 +486,6 @@ describe("doc-impact 规则匹配", () => {
     };
     expect(matchRules([scoped], ["M packages/wechat-mcp/src/a.ts"])).toEqual([]);
     expect(matchRules([scoped], ["+packages/wechat-daemon/src/a.ts\tx"])).toEqual([scoped]);
-  });
-
-  it("其它改动不再触发规则", () => {
-    expect(
-      ids([
-        "R packages/wechat-daemon/src/acp/acp-brain.ts",
-        "A scripts/new-guard.mjs",
-        "A packages/wechat-daemon/src/agents/definitions/acme.json",
-        '+packages/wechat-daemon/package.json\t  "version": "1.6.1",',
-      ]),
-    ).toEqual([]);
   });
 });
 
@@ -292,6 +518,78 @@ describe("check-agent-docs", () => {
     expect(findDocForPreset("acme", [{ file: "docs/接入方案/接入-A.md", text: "acme-pro" }])).toBe(
       null,
     );
+  });
+
+  it("只检查定义里存在的字段名，按非字母数字边界匹配", () => {
+    expect(CHECKED_FIELDS).toEqual(["bin", "args", "mcpFormat", "restore"]);
+    expect(
+      missingFieldMentions({ bin: "acme", args: [], restore: true }, "字段 `bin` 与 `restore`"),
+    ).toEqual(["args"]);
+    expect(missingFieldMentions({ bin: "acme" }, "这里只写 binary")).toEqual(["bin"]);
+    expect(missingFieldMentions({ name: "acme" }, "")).toEqual([]);
+    expect(
+      missingFieldMentions({ args: [], mcpFormat: "mcpServers" }, "args 和 mcpFormat"),
+    ).toEqual([]);
+  });
+});
+
+describe("check-doc-refs", () => {
+  it("只认仓库路径写法，模板占位与相对文件名跳过", () => {
+    expect(isDocRefCandidate("docs/x.md")).toBe(true);
+    expect(isDocRefCandidate("packages/wechat-daemon/src/a.ts")).toBe(true);
+    expect(isDocRefCandidate("README.md")).toBe(true);
+    expect(isDocRefCandidate("docs/")).toBe(true);
+    expect(isDocRefCandidate("a.md")).toBe(false);
+    expect(isDocRefCandidate("docs/<name>.md")).toBe(false);
+    expect(isDocRefCandidate("docs/*.md")).toBe(false);
+    expect(isDocRefCandidate("https://x.test/a.md")).toBe(false);
+  });
+
+  it("路径存在性与别名表", () => {
+    expect(docRefExists("packages/wechat-daemon/src/daemon/boot/index.ts")).toBe(true);
+    expect(docRefExists("packages/wechat-daemon/src/index.ts")).toBe(true);
+    expect(docRefExists("packages/wechat-daemon/src/not-here.ts")).toBe(false);
+    const root = tempRoot();
+    expect(docRefExists("packages/a.ts", root)).toBe(false);
+    writeFile(root, "packages/a.ts", "");
+    expect(docRefExists("packages/a.ts", root)).toBe(true);
+  });
+
+  it("历史设计文档整篇跳过", () => {
+    expect(isHistoricalDoc("# 设计\n\n**状态**：历史实施记录（2026-11-06）")).toBe(true);
+    expect(isHistoricalDoc("# 设计\n\n**状态**：现行")).toBe(false);
+  });
+
+  it("扫描：缺路径报错，排除历史文档、审查记录、CHANGELOG、围栏与 ignore 区间", () => {
+    const root = tempRoot();
+    writeFile(root, "docs/README.md", "");
+    writeFile(root, "README.md", "见 `docs/README.md`，缺 `docs/missing-root.md`。\n");
+    writeFile(root, "docs/guide.md", "存在 `packages/a.ts`，缺 `packages/missing.ts`。\n");
+    writeFile(root, "packages/a.ts", "");
+    writeFile(root, "docs/发布与变更记录/CHANGELOG.md", "`packages/old.ts`\n");
+    writeFile(root, "docs/审查与质量记录/记录.md", "`packages/old.ts`\n");
+    writeFile(root, "docs/设计文档/hist.md", "**状态**：历史实施记录\n`packages/old.ts`\n");
+    writeFile(root, "docs/设计文档/live.md", "`docs/website.md` 与 `packages/live-missing.ts`\n");
+    writeFile(root, "docs/fence.md", "```\n`packages/fenced.ts`\n```\n");
+    writeFile(
+      root,
+      "docs/ignored.md",
+      "<!-- doc-refs: ignore-start -->\n`packages/ignored.ts`\n<!-- doc-refs: ignore-end -->\n",
+    );
+
+    const { hits, refs } = scanDocRefs({ root });
+    expect(hits.map((h) => h.span).sort()).toEqual([
+      "docs/missing-root.md",
+      "packages/live-missing.ts",
+      "packages/missing.ts",
+    ]);
+    expect(refs).toBeGreaterThan(0);
+  });
+
+  it("没有可检查的路径时通过", () => {
+    const root = tempRoot();
+    writeFile(root, "docs/empty.md", "只有 `代码块` 与 `a.md`。\n");
+    expect(scanDocRefs({ root })).toEqual({ hits: [], files: 1, refs: 0 });
   });
 });
 
@@ -354,5 +652,20 @@ describe("gen-docs-tables", () => {
     expect(replaced).toContain("new");
     expect(extractBlock(replaced, "x")).toBe("new");
     expect(replaceBlock("no marker", "x", "new")).toBeNull();
+  });
+
+  it("daemon 文件数：只数一级目录、非测试源码与测试", () => {
+    const root = tempRoot();
+    writeFile(root, "packages/wechat-daemon/src/top.ts", "");
+    writeFile(root, "packages/wechat-daemon/src/a/x.ts", "");
+    writeFile(root, "packages/wechat-daemon/src/a/x.test.ts", "");
+    writeFile(root, "packages/wechat-daemon/src/b/y.ts", "");
+    writeFile(root, "packages/wechat-daemon/src/b/y.test.ts", "");
+    const counts = countDaemonSources(root);
+    expect(counts).toEqual({ topDirs: 2, sources: 3, tests: 2 });
+    const line = renderDaemonFileCount(counts);
+    expect(line).toContain("**2 个一级目录及其二级目录**");
+    expect(line).toContain("3 个非测试源文件");
+    expect(line).toContain("2 个与源码同目录的测试");
   });
 });
