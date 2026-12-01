@@ -1,4 +1,12 @@
-import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+
+// 这些用例只验证“激活集”写入；控制 MCP 默认注入由 mcp-brain-control.test.ts 覆盖。
+beforeEach(() => {
+  process.env.WEMIND_CONTROL_BRAIN = "0";
+});
+afterAll(() => {
+  delete process.env.WEMIND_CONTROL_BRAIN;
+});
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";

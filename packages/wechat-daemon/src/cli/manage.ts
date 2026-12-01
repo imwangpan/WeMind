@@ -70,6 +70,8 @@ export async function runManage(argv: string[]): Promise<void> {
   const rest = [...argv];
   // autostart 的 --key / --label 是**子命令参数**：跳过下面的全局开关解析，否则会被 takeValue("--label") 抽走。
   const isAutostart = cmd === "autostart";
+  // control-mcp 的 --agent 是子命令参数（install/remove/status），不能被全局 --agent 抽走。
+  const keepsSubAgent = isAutostart || cmd === "control-mcp";
   // 取开关值：缺值（`--cwd` 后面没东西，或紧跟另一个开关）直接报错——以前会静默当成「没写」，用默认值继续跑。
   const takeValue = (flag: string): string | undefined => {
     if (isAutostart) return undefined;
@@ -88,7 +90,7 @@ export async function runManage(argv: string[]): Promise<void> {
   const runner = takeValue("--runner");
   if (runner && !["builtin", "pm2"].includes(runner.toLowerCase()))
     throw new Error(`未知 runner「${runner}」（可用：builtin / pm2）`);
-  const agentKey = takeValue("--agent");
+  const agentKey = keepsSubAgent ? undefined : takeValue("--agent");
 
   switch (cmd) {
     case "autostart":
@@ -282,6 +284,12 @@ export function helpText(): string {
                                  打印控制 MCP 客户端配置（HTTP 带 token；stdio 用 wemind control-mcp proxy）
   control-mcp proxy [--key <key|label>]
                                  stdio 代理：供 MCP 客户端拉起，把请求转给运行中的 daemon
+  control-mcp install --agent <name> [--key <key|label>] [--dry-run] [--json]
+                                 把 wemind_control 写进 config 型 Agent 的真实配置（先备份）
+  control-mcp remove --agent <name> [--json]
+                                 从 config 型 Agent 的真实配置移除 wemind_control
+  control-mcp status --agent <name> [--json]
+                                 查看 wemind_control 是否已写入该 Agent 的配置
   control-mcp instructions     打印给 Agent 看的使用/配置说明
   workspace show|set <绝对路径>|reset [--role brain|worker]
                                  查看/设置默认工作区；已有会话不变，新会话生效

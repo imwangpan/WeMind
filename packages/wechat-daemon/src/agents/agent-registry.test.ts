@@ -104,6 +104,7 @@ describe("内置 agent 定义注册表", () => {
     expect(d.qoder.identityFiles).toEqual([".auth/machine_id"]);
     expect(d.cline.images).toBe(false);
     expect(d.pi.requiresBins).toEqual(["pi"]);
+    expect(d.pi.mcpDelivery).toBe("config");
     expect(d.pi.settingsDefaults).toEqual({ quietStartup: true });
     expect(d["claude-code"]).toMatchObject({
       acpMcpServers: true,

@@ -1,8 +1,8 @@
 # 控制 MCP（本地控制面）设计与实现
 
-> **状态**：已实施（2026-11-30；实验功能，未随版本发布） ｜ **最后核对**：2026-11-30
+> **状态**：已实施（2026-12-01；实验功能，未随版本发布） ｜ **最后核对**：2026-12-01
 >
-> **一句话**：在 `wemind` daemon 里托管一个只绑本机的 Streamable HTTP MCP 端点，让本机 Agent 能查询任务、派发任务、给任务回话；只支持 stdio 的客户端通过 `wemind control-mcp proxy` 接进来。
+> **一句话**：在 `wemind` daemon 里托管一个只绑本机的 Streamable HTTP MCP 端点，让本机 Agent 能查询任务、派发任务、给任务回话；只支持 stdio 的客户端通过 `wemind control-mcp proxy` 接进来；配置型 Agent 用 `install` 写一次。
 >
 > **本文写什么**：目标与边界、总体架构、进程与传输、工具面、认证与运行时文件、CLI、目录边界、构建与测试、已知限制与后续演进。**不写**逐行实现；单文件职责见 [`docs/ai/代码地图.md`](../ai/代码地图.md)，日常使用见 [`docs/接入方案/接入-控制-MCP.md`](../接入方案/接入-控制-MCP.md)。
 
@@ -61,11 +61,12 @@ WeMind 的两种已有形态是：
 
 三种客户端接法：
 
-| 客户端能力           | 接法                                                                          |
-| -------------------- | ----------------------------------------------------------------------------- |
-| 支持 Streamable HTTP | 直接读 `wemind control-mcp print-config --http`，填 URL + token               |
-| 只支持 stdio         | `wemind control-mcp proxy`（推荐）；或 `npx -y @wemind/cli control-mcp proxy` |
-| 就是 daemon 的 brain | 由 daemon 在会话的 `mcpServers` 里注入（当前**未自动做**，见 §10）            |
+| 客户端能力            | 接法                                                                             |
+| --------------------- | -------------------------------------------------------------------------------- |
+| 支持 Streamable HTTP  | 直接读 `wemind control-mcp print-config --http`，填 URL + token                  |
+| 只支持 stdio          | `wemind control-mcp proxy`（推荐）；或 `npx -y @wemind/cli control-mcp proxy`    |
+| 配置型 Agent（pi 等） | managed 自动写副本；direct 用 `wemind control-mcp install --agent <name>` 写一次 |
+| 就是 daemon 的 brain  | ACP 型自动注入；config 型按上一行走（`WEMIND_CONTROL_BRAIN=0` 关闭）             |
 
 ### 2.1 为什么不是第三个包
 
@@ -82,6 +83,7 @@ packages/wechat-daemon/src/control-mcp/
   server/      # 跑在 daemon 进程：HTTP 端点、认证、工具、runtime 写/删
   client/      # 跑在 proxy 子进程：stdio MCP server + HTTP MCP client
   shared/      # 两边唯一共享的合同：协议版本、runtime 类型、说明书
+  config-install.ts # direct 下把 wemind_control 写进 config 型 Agent 的配置
   boundaries.test.ts
 ```
 
@@ -205,6 +207,9 @@ HTTP 直连仍然保留，适合明确支持 Streamable HTTP、且能接受 toke
 wemind control-mcp print-config [--http|--stdio] [--key <key|label>]
 wemind control-mcp proxy [--key <key|label>]
 wemind control-mcp instructions
+wemind control-mcp install --agent <name> [--key <key|label>] [--dry-run] [--json]
+wemind control-mcp remove --agent <name> [--json]
+wemind control-mcp status --agent <name> [--json]
 ```
 
 ### `print-config`
@@ -223,6 +228,26 @@ wemind control-mcp instructions
 ### `instructions`
 
 - 打印同一份 `CONTROL_MCP_GUIDE`；适合用户手动粘给 Agent，或排查“Agent 到底看到了什么”。
+
+### 配置型 Agent（`mcpDelivery: "config"`）
+
+`pi`、Copilot 这类 Agent 不读 ACP `session/new.mcpServers`，只在启动时读自己的 MCP 配置文件。
+
+- **managed**：`ensureBrainHome()` 会调 `applyBrainCopy()`，在写副本配置时追加 `wemind_control`；关闭 `WEMIND_CONTROL_BRAIN=0` / `WEMIND_CONTROL_MCP=0` 时删除旧条目，避免留下指向已关端点的死条目。
+- **direct**：WeMind 仍不自动写真实配置。用户执行一次：
+
+  ```bash
+  wemind control-mcp install --agent pi
+  ```
+
+  写入前按时间戳备份；由 `McpAdapter` 严格读取 + 原子写，保留其它 MCP 和配置键；文件语法坏了直接报错，不覆盖。
+
+- `remove` / `status` 用于卸载和检查；`--dry-run` 只报告，不写文件。
+- 条目形状是 `{ command: <node>, args: [<dist/cli.js>, "control-mcp", "proxy", "--key", <key>] }`；不写 token，proxy 读 runtime 自动重连。
+- 多个账号共用同一个 Agent 真实 home 时，`--key` 决定这个条目连哪个 daemon；默认账号可省略。
+- 配置型 Agent 只在启动/新会话时读配置；写完要重启该 Agent（或发「新会话」）。
+
+**为什么不做 `mcpSessionArgs`**：给每个 Agent 维护一套“本次会话额外加载 MCP”的参数（Copilot `--additional-mcp-config`、Claude `--mcp-config`、Codex `-c`）能少写一次文件，但会引入第二条注入路径、参数转义/Windows 引号/版本差异和逐 Agent 测试；v1 的通用方案是“同一个 proxy + 一个 install 命令”，会话参数等出现稳定事实标准后再考虑。
 
 ---
 
@@ -270,9 +295,9 @@ npm run verify
 
 ## 9. 已知限制
 
-1. **brain 自动注入已实现，但有边界**：`direct` 与 `managed + mcpDelivery:"acp"` 会自动注入；`mcpDelivery:"config"` 的 Agent 仍需手动配置；旧会话可能要发一次「新会话」。
+1. **brain 自动注入已实现，但有边界**：`direct` 与 `managed + mcpDelivery:"acp"` 会自动注入；`mcpDelivery:"config"` 的 Agent 在 managed 下自动写副本，direct 下需执行一次 `wemind control-mcp install --agent <name>`；旧会话可能要发一次「新会话」。
 2. **brain 主动派活已实现**：默认直接派发 + 10 秒「拒绝」窗；详见 [`brain 主动派活设计`](brain-控制MCP-主动派活设计与实现.md)。
-3. **`mcpDelivery: "config"` 的 Agent 不能自动拿到工具**：例如 Copilot 只读自己的 `mcp-config.json`；v1 不写托管副本，只打 WARN。
+3. **配置型 Agent 在 direct 下不是零操作**：需要显式 `install`；这是为了不自动改真实配置。managed 不受影响。
 4. **旧会话**：升级前已经存在的 ACP 会话，`session/load` 是否接受新的 `mcpServers` 取决于 Agent；看不到工具时发一次「新会话」。
 5. **没有远程访问**：只绑 loopback；跨机访问需要另加 gateway/TLS/认证，不在本设计范围。
 6. **没有 config/session 写工具**：当前只暴露任务工具；改配置、切会话仍走 `wemind` CLI 或微信指令。
@@ -285,24 +310,26 @@ npm run verify
 优先级从高到低：
 
 1. ~~brain 自动注入 + 直接派发 + 10 秒拒绝窗~~（2026-11-30 已完成，见 [`brain 主动派活设计`](brain-控制MCP-主动派活设计与实现.md)）。
-2. **Agent 使用说明增强**：`instructions --for brain|external`，把“brain 用 propose、外部 Agent 用 dispatch”分开。
-3. **`wemind control-mcp status`**：显示端点、pid、协议、auth、任务数；方便排障。
-4. **config/session 工具**：复用 `daemon-control.ts` 的 `handleControlRequest()`，把 `config.reload`、`session.*` 暴露给本机 Agent。
-5. **远程访问**：gateway + TLS + 更强的认证；当前不承诺。
+2. ~~`mcpDelivery: "config"` 支持~~（2026-12-01 已完成：managed 自动写副本，direct 用 `install/remove/status`）。
+3. **Agent 使用说明增强**：`instructions --for brain|external`，把“brain 用 propose、外部 Agent 用 dispatch”分开。
+4. **`wemind control-mcp status` 扩展**：当前只查配置文件条目；以后可同时显示端点、pid、协议、auth、任务数。
+5. **config/session 工具**：复用 `daemon-control.ts` 的 `handleControlRequest()`，把 `config.reload`、`session.*` 暴露给本机 Agent。
+6. **远程访问**：gateway + TLS + 更强的认证；当前不承诺。
 
 ---
 
 ## 11. 关键决策记录
 
-| 决策               | 选择                       | 理由                                                                       |
-| ------------------ | -------------------------- | -------------------------------------------------------------------------- |
-| 独立包还是折进 CLI | 折进 `@wemind/cli`         | proxy 与 daemon 协议强绑定；CLI 不能加第二个 bin；少一个发布包             |
-| HTTP 还是 stdio    | 两者都支持                 | HTTP 适合常驻/多客户端；stdio proxy 兼容只支持 stdio 的客户端              |
-| 默认认证           | Bearer 默认开              | 成本低，挡误调和跨用户 loopback；本地同用户不是强边界                      |
-| 默认绑定           | `127.0.0.1`                | 不暴露到局域网；远程以后再说                                               |
-| 工具面             | 任务读写都开               | 用户明确要求；先不做 config/session                                        |
-| brain 注入         | 默认自动，可关             | 会话创建时注入最省事；`WEMIND_CONTROL_BRAIN=0` 关闭；`config` 投递暂不支持 |
-| 独立包命名         | `wemind control-mcp proxy` | `control-mcp` 是命名空间，`proxy` 是动作；避免默认命令挂住                 |
+| 决策               | 选择                                                        | 理由                                                                          |
+| ------------------ | ----------------------------------------------------------- | ----------------------------------------------------------------------------- |
+| 独立包还是折进 CLI | 折进 `@wemind/cli`                                          | proxy 与 daemon 协议强绑定；CLI 不能加第二个 bin；少一个发布包                |
+| HTTP 还是 stdio    | 两者都支持                                                  | HTTP 适合常驻/多客户端；stdio proxy 兼容只支持 stdio 的客户端                 |
+| 默认认证           | Bearer 默认开                                               | 成本低，挡误调和跨用户 loopback；本地同用户不是强边界                         |
+| 默认绑定           | `127.0.0.1`                                                 | 不暴露到局域网；远程以后再说                                                  |
+| 工具面             | 任务读写都开                                                | 用户明确要求；先不做 config/session                                           |
+| brain 注入         | ACP 自动；config 型 managed 自动写副本、direct 显式 install | 会话创建时注入最省事；不自动改 direct 真实配置；`WEMIND_CONTROL_BRAIN=0` 关闭 |
+| 配置型 Agent 投递  | 不引入 `mcpSessionArgs`                                     | 会话参数逐 Agent 适配、转义和测试成本高；统一 proxy + install 更通用          |
+| 独立包命名         | `wemind control-mcp proxy`                                  | `control-mcp` 是命名空间，`proxy` 是动作；避免默认命令挂住                    |
 
 ---
 

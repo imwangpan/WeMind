@@ -1,6 +1,12 @@
 import { describe, expect, it } from "vitest";
 
-import { controlBrainEnabled, controlBrainServer } from "./mcp-brain.js";
+import { stableExecPath } from "../../shared/launcher-env.js";
+import {
+  applyBrainCopy,
+  controlBrainConfigEntry,
+  controlBrainEnabled,
+  controlBrainServer,
+} from "./mcp-brain.js";
 
 describe("brain 控制 MCP 注入", () => {
   it("构建后的 CLI 入口：给 brain 一个 stdio proxy 条目", () => {
@@ -8,7 +14,7 @@ describe("brain 控制 MCP 注入", () => {
     expect(servers).toHaveLength(1);
     expect(servers[0]).toMatchObject({
       name: "wemind_control",
-      command: process.execPath,
+      command: stableExecPath(process.execPath),
       env: [],
     });
     expect(servers[0]?.args).toEqual([
@@ -30,6 +36,63 @@ describe("brain 控制 MCP 注入", () => {
   it("开发态 .ts 入口不注入（没有可执行的 CLI 文件）", () => {
     expect(controlBrainServer("/repo/packages/wechat-daemon/src/cli.ts", {})).toEqual([]);
     expect(controlBrainServer("", {})).toEqual([]);
+  });
+
+  it("config 条目与 ACP 条目同源", () => {
+    const entry = controlBrainConfigEntry("/opt/wemind/dist/cli.js", {}, "acct-1");
+    expect(entry?.name).toBe("wemind_control");
+    expect(entry?.definition.command).toBe(stableExecPath(process.execPath));
+    expect(entry?.definition.args).toEqual([
+      expect.stringMatching(/dist[\\/]cli\.js$/),
+      "control-mcp",
+      "proxy",
+      "--key",
+      "acct-1",
+    ]);
+  });
+});
+
+describe("managed config 副本追加控制 MCP", () => {
+  it("把 wemind_control 写进 config 型 Agent 的副本，关闭时移除", async () => {
+    const fs = await import("node:fs");
+    const os = await import("node:os");
+    const path = await import("node:path");
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "wemind-brain-config-copy-"));
+    const target = path.join(dir, "brain-home", "pi");
+    fs.mkdirSync(target, { recursive: true });
+    const ag = {
+      name: "pi",
+      realHome: path.join(dir, "real-pi"),
+      configSubdir: "pi",
+      mcpConfigFile: "mcp.json",
+      mcpFormat: "jsonMcpServers",
+      mcpDelivery: "config",
+    } as never;
+    const rt = {
+      role: "brain",
+      mode: "managed",
+      home: path.join(dir, "brain-home"),
+      configDir: target,
+      cwd: dir,
+      mediaDir: dir,
+      overlay: {},
+    } as never;
+    const prev = process.env.WEMIND_CONTROL_BRAIN;
+    delete process.env.WEMIND_CONTROL_BRAIN;
+    try {
+      applyBrainCopy(ag, rt, dir);
+      const written = JSON.parse(fs.readFileSync(path.join(target, "mcp.json"), "utf-8"));
+      expect(written.mcpServers.wemind_control).toBeTruthy();
+
+      process.env.WEMIND_CONTROL_BRAIN = "0";
+      applyBrainCopy(ag, rt, dir);
+      const off = JSON.parse(fs.readFileSync(path.join(target, "mcp.json"), "utf-8"));
+      expect(off.mcpServers.wemind_control).toBeUndefined();
+    } finally {
+      if (prev === undefined) delete process.env.WEMIND_CONTROL_BRAIN;
+      else process.env.WEMIND_CONTROL_BRAIN = prev;
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
   });
 });
 

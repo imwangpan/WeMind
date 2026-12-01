@@ -29,6 +29,7 @@ import {
 } from "./managed-common.js";
 import { syncInherited } from "./inherit.js";
 import { writeJsonAtomic } from "../../shared/io/atomic-json.js";
+import { stableExecPath } from "../../shared/launcher-env.js";
 import { agentRuntime, managedRoot, type AgentRuntime } from "../config/runtime.js";
 import {
   overlayDisableSet,
@@ -266,7 +267,7 @@ function saveActive(
 }
 
 /** 按激活集从 catalog 取定义，写入副本 MCP 配置（默认空）。保留配置里其它键（如 opencode 的 model）。 */
-function applyBrainCopy(ag: ResolvedAgent, rt?: AgentRuntime, dir: string = DATA_DIR): void {
+export function applyBrainCopy(ag: ResolvedAgent, rt?: AgentRuntime, dir: string = DATA_DIR): void {
   if (ag.mcpDelivery === "acp") return;
   const target = rt ?? agentRuntime("brain", ag, dir);
   if (!canWriteAgentConfig(ag, target)) {
@@ -280,6 +281,13 @@ function applyBrainCopy(ag: ResolvedAgent, rt?: AgentRuntime, dir: string = DATA
   );
   const servers: Record<string, unknown> = {};
   for (const n of active) servers[n] = cat[n];
+  const control = controlBrainConfigEntry(
+    undefined,
+    process.env,
+    process.env.WECHAT_ACCOUNT?.trim() || undefined,
+  );
+  if (control) servers[control.name] = control.definition;
+  else delete servers.wemind_control;
   const file = brainMcpJson(ag, rt);
   mcpAdapterForFile(ag, file).writeCatalog(file, servers);
 }
@@ -337,7 +345,7 @@ export function controlBrainServer(
   return [
     {
       name: "wemind_control",
-      command: process.execPath,
+      command: stableExecPath(process.execPath),
       args: [
         path.resolve(cliEntry),
         "control-mcp",
@@ -347,6 +355,20 @@ export function controlBrainServer(
       env: [],
     },
   ];
+}
+
+/** 配置投递用的原生 stdio 条目；与 ACP 条目同源，避免两条注入路径漂移。 */
+export function controlBrainConfigEntry(
+  cliEntry: string | undefined = defaultControlEntry(),
+  env: NodeJS.ProcessEnv = process.env,
+  accountKey?: string,
+): { name: string; definition: { command: string; args: string[] } } | null {
+  const [server] = controlBrainServer(cliEntry, env, accountKey);
+  if (!server) return null;
+  return {
+    name: server.name,
+    definition: { command: server.command, args: server.args },
+  };
 }
 
 type BrainMcpServers = Array<AcpMcpServer | AcpMcpHttpServer>;
@@ -368,7 +390,8 @@ let warnedControlDelivery = false;
  * brain 当前应挂载的 ACP mcpServers。
  * - `direct`：**不重发** Agent 已经原生加载的 catalog，只下发 overlay.mcp.extra（微信独享项）；
  * - `managed`：curated 激活集（默认空），并排除微信 MCP。
- * 两种模式都追加 `wemind_control`（可用 WEMIND_CONTROL_BRAIN=0 关闭）。
+ * ACP 投递的 Agent 追加 `wemind_control`（可用 WEMIND_CONTROL_BRAIN=0 关闭）；
+ * `mcpDelivery: "config"` 的 Agent 由 `ensureBrainHome` 写副本配置，这里返回空数组。
  * 跳过不可转换的坏条目并记日志——官方 DSH 的 session/new 遇到起不来的 MCP 会回滚整个会话。
  */
 export function activeMcpServers(
@@ -382,7 +405,7 @@ export function activeMcpServers(
   if (ag.mcpDelivery !== "acp") {
     if (controlBrainEnabled() && !warnedControlDelivery) {
       warnedControlDelivery = true;
-      log.warn("brain 控制 MCP 未注入：该 agent 的 mcpDelivery 不是 acp（managed 副本配置不追加）");
+      log.debug("brain 控制 MCP 走配置文件投递（mcpDelivery=config）");
     }
     return [];
   }

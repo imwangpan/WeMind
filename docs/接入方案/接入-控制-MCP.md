@@ -49,6 +49,9 @@ wemind control-mcp print-config          # HTTP 直连，带 Authorization
 wemind control-mcp print-config --stdio  # stdio proxy 配置，不写 token
 wemind control-mcp proxy                 # 启动 stdio proxy（由客户端拉起）
 wemind control-mcp instructions          # 打印给 Agent 看的说明
+wemind control-mcp install --agent pi    # 配置型 Agent：写一次 wemind_control；managed 自动写副本
+wemind control-mcp status --agent pi     # 查看是否已安装
+wemind control-mcp remove --agent pi     # 卸载
 wemind control-mcp print-config --key <key|label>  # 指定账号；省略用默认账号
 ```
 
@@ -86,14 +89,33 @@ bridge 的环境变量（可选）：
 
 brain 是 daemon 启动的 ACP Agent。daemon 在建立 ACP 会话时，会通过 `activeMcpServers()` 自动把 `wemind_control` 这个 stdio proxy 条目加进 `session/new`（以及 `session/load` / `session/resume`）的 `mcpServers`：
 
-- `direct`：只影响本次 ACP 会话，不写 Agent 的真实配置文件；
-- `managed`：仅当该 Agent 声明 `mcpDelivery: "acp"` 时生效；`mcpDelivery: "config"` 的 Agent（如 Copilot）暂不支持自动注入；
+- `direct`：ACP 型只影响本次 ACP 会话，不写 Agent 的真实配置文件；config 型走下面的 `install`；
+- `managed`：ACP 型直接下发；`mcpDelivery: "config"` 的 Agent（pi / Copilot）由 `ensureBrainHome()` → `applyBrainCopy()` 把 `wemind_control` 写进账号副本的 MCP 配置，关闭 `WEMIND_CONTROL_BRAIN=0` / `WEMIND_CONTROL_MCP=0` 时删除旧条目；
 - 关闭：`WEMIND_CONTROL_BRAIN=0`（只关 brain 注入，外部 MCP 不受影响）；
 - 旧会话：如果当前会话已经建立、加载时没有这个条目，发一次「新会话」即可。
 
 brain 回合内调用 `wemind_task_dispatch` 会先进入 **10 秒 `pending`**：用户回「拒绝」就取消任务并让 brain 在当前对话继续；不回则自动开始。`wechat-settings.json` 的 `delegation: "off"` 只关 brain 自动派发，外部 MCP 仍可正常派发。
 
-如果自动注入不可用，仍可手动配置：用 `wemind control-mcp print-config --stdio` 生成条目，按 Agent 的 MCP 配置方式加进去，重开会话后让它先调 `wemind_help`。不要把 `wemind-mcp` 配给 brain——那是另一个微信 poller。
+如果不想用 ACP 自动注入，仍可手动配置：用 `wemind control-mcp print-config --stdio` 生成条目，按 Agent 的 MCP 配置方式加进去，重开会话后让它先调 `wemind_help`。不要把 `wemind-mcp` 配给 brain——那是另一个微信 poller。
+
+### 3.2 配置型 Agent（direct 下写一次）
+
+`pi`、Copilot 这类 Agent 不读 ACP `session/new.mcpServers`，只在启动时读自己的 MCP 配置文件。`managed` 下不用管；`direct` 下执行一次：
+
+```bash
+wemind control-mcp install --agent pi          # 默认账号
+wemind control-mcp install --agent copilot --key <key|label>
+wemind control-mcp status --agent pi
+wemind control-mcp remove --agent pi
+```
+
+- 写入前生成 `<配置文件>.wemind-backup-<时间戳>`；由 `McpAdapter` 严格读取 + 原子写，保留其它 MCP 和配置键；文件语法坏了直接报错，不覆盖。
+- 条目形状是 `{ command: <node>, args: [<dist/cli.js>, "control-mcp", "proxy", "--key", <key>] }`；不写 token，proxy 读 runtime 自动重连。
+- 多个账号共用同一个 Agent 真实 home 时，`--key` 决定连哪个 daemon；默认账号可省略。换账号就再 install 一次。
+- 配置型 Agent 只在启动/新会话时读配置；写完要重启该 Agent（或发「新会话」）。
+- 只支持 `mcpDelivery: "config"` 的 Agent；`acp` 型请直接用自动注入，`managed` 会自动写副本，不需要 install。
+
+这条路径刻意不自动执行：`direct` 模式下 daemon 不偷偷改 Agent 的真实配置，把写入时机交给用户。
 
 ## 4. 接法二：HTTP 直连
 

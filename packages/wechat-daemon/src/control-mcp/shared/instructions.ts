@@ -25,7 +25,7 @@ Tools
 How to delegate
 1. Call \`wemind_daemon_status\` first.
 2. Write a self-contained instruction for \`wemind_task_dispatch\`. Put the goal, constraints, files, and expected output in \`instruction\`; put a short chat summary in \`context\` only when the worker needs it. The worker cannot see the full conversation.
-3. Tell the user the returned task id and that they can keep chatting; the worker reports in WeChat.
+3. The daemon sends its own dispatch notification. Keep your final reply short: do not repeat the task id, summary, or the 10-second rule.
 4. In a brain turn the task starts as \`pending\` for 10 seconds; the user can reply 「拒绝」 to cancel it, then you continue in the chat. Outside a brain turn it starts immediately. Use \`wemind_task_list\` / \`wemind_task_status\` to check progress, \`wemind_task_inject\` to answer a waiting task, and \`wemind_task_stop\` to stop one.
 
 Brain turn rules
@@ -40,6 +40,8 @@ Do not use this server for trivial chat, for reading WeChat messages, or for tas
 Configuration
 - \`wemind control-mcp print-config\`: HTTP JSON config (includes Authorization when auth is enabled).
 - \`wemind control-mcp print-config --stdio\`: stdio proxy config.
+- Config-file clients (for example pi or Copilot in direct mode): run \`wemind control-mcp install --agent <name>\` once. Managed mode writes the copy automatically.
+- \`wemind control-mcp status --agent <name>\` / \`remove --agent <name>\`: check or remove the entry.
 - \`wemind control-mcp instructions\`: print this guide.
 - \`WEMIND_CONTROL_MCP=0\`: disable the local control endpoint.
 - \`WEMIND_CONTROL_AUTH=0\`: disable Bearer auth on loopback (Host/Origin checks remain).`;

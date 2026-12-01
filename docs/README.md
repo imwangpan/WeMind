@@ -33,7 +33,7 @@
 ### 接入方案（面向想换大脑的用户 / 维护者）
 
 - [接入其它-ACP-Agent](接入方案/接入其它-ACP-Agent.md) —— **先读这篇**：判断某个 agent 能不能接、通用配置方式、10 个内置预设总表；另有 [Copilot CLI 专页](接入方案/接入-Copilot.md)
-- [接入控制 MCP](接入方案/接入-控制-MCP.md) —— 让 brain / Claude Desktop / Cursor 等本机 Agent 查询、派发、回复、结束 daemon 的任务；stdio 与 HTTP 两种接法（brain 需手动配置，自动注入未做）
+- [接入控制 MCP](接入方案/接入-控制-MCP.md) —— 让 brain / Claude Desktop / Cursor 等本机 Agent 查询、派发、回复、结束 daemon 的任务；stdio 与 HTTP 两种接法；brain 自动注入（ACP 型）/config 型 managed 自动写副本、direct 用 `install` 写一次
 - 各 agent 实测： [Kiro](接入方案/接入-Kiro.md) · [OpenCode](接入方案/接入-OpenCode.md) · [DeepSeek](接入方案/接入-DeepSeek.md) · [Qoder](接入方案/接入-Qoder.md) · [Cline](接入方案/接入-Cline.md) · [Gemini](接入方案/接入-Gemini.md) · [Claude Code](接入方案/接入-ClaudeCode.md) · [Codex](接入方案/接入-Codex.md) · [pi](接入方案/接入-pi.md)
 
 ### RepoWiki（面向开发者的完整技术 wiki）
@@ -72,7 +72,7 @@
 - [远程任务（Worker）human-in-the-loop 设计与实现](<设计文档/远程任务（Worker）human-in-the-loop 设计与实现.md>) —— 把漫长任务交给受控 ACP worker 进程：单任务单进程 → 多任务 + 进程池 + 重启续跑；消息路由与状态机、会话恢复、配置与权限、进度反馈、双入口、边界
 - [Agent 接入：配置化与插件化设计与实现](设计文档/Agent-接入配置化与插件化设计与实现.md) —— 把「接入新 ACP Agent」从改 TS + 发版变成加一份定义（必要时加一个插件）：定义放 `~/.wemind/.agents/`、来源优先级、adapter hook 边界、探针与自助接入、`agent add/remove` 分发（**P0–P4 已实现**）
 - [远程任务（Worker）接收、发送非文本消息设计与实现](设计文档/远程任务（Worker）接收、发送非文本消息设计与实现.md) —— 两个方向：用户把图片/文件/视频/语音发给任务（收件人模式 + 待投递队列、共享入站媒体与 prompt 媒体层、路由与 TTL），任务结果把图片/文件/视频发回微信（出站语法、共用管线、额度、安全闸、可发现性）
-- [控制 MCP（本地控制面）设计与实现](设计文档/控制MCP-本地控制面设计与实现.md) —— daemon 托管 `127.0.0.1` HTTP MCP + `wemind control-mcp proxy`：7 个任务工具、Bearer/可关闭、runtime 0600、server/client/shared 目录边界与构建；brain 自动注入尚未实现
+- [控制 MCP（本地控制面）设计与实现](设计文档/控制MCP-本地控制面设计与实现.md) —— daemon 托管 `127.0.0.1` HTTP MCP + `wemind control-mcp proxy`：7 个任务工具、Bearer/可关闭、runtime 0600、server/client/shared 目录边界与构建；brain 自动注入（ACP 型）/config 型 managed 自动写副本、direct 显式 install；10 秒 pending 拒绝窗
 - [brain 主动派活：后台任务与 10 秒拒绝窗设计与实现](设计文档/brain-控制MCP-主动派活设计与实现.md) —— brain 判断任务适合 worker 后直接派发，不再先确认；发一条短通知，留 10 秒「拒绝」窗，拒绝后 daemon 取消任务并让 brain 在当前对话继续；含状态机、消息文案、并发规则、测试与分阶段
 
 ### 历史归档（明确标注，不作为现行说明）

@@ -1,0 +1,114 @@
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+
+import { afterEach, describe, expect, it } from "vitest";
+
+import type { ResolvedAgent } from "../agents/brain-agents.js";
+import {
+  controlConfigStatusAt,
+  installControlConfigAt,
+  removeControlConfigAt,
+} from "./config-install.js";
+
+function agent(file: string): ResolvedAgent {
+  return {
+    name: "pi",
+    realHome: path.dirname(file),
+    mcpConfigFile: path.basename(file),
+    mcpFormat: "jsonMcpServers",
+    mcpDelivery: "config",
+  } as unknown as ResolvedAgent;
+}
+
+const entry = {
+  name: "wemind_control",
+  definition: {
+    command: "C:\\Program Files\\nodejs\\node.exe",
+    args: ["C:\\wemind\\dist\\cli.js", "control-mcp", "proxy", "--key", "acct-1"],
+  },
+};
+
+let dirs: string[] = [];
+
+function makeFile(content: unknown): string {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "wemind-control-install-"));
+  dirs.push(dir);
+  const file = path.join(dir, "mcp.json");
+  fs.writeFileSync(file, JSON.stringify(content, null, 2));
+  return file;
+}
+
+afterEach(() => {
+  for (const dir of dirs) fs.rmSync(dir, { recursive: true, force: true });
+  dirs = [];
+});
+
+describe("config 型 Agent 的控制 MCP 安装", () => {
+  it("写入时保留其它 MCP，并备份原文件", () => {
+    const file = makeFile({
+      mcpServers: { existing: { command: "node", args: ["server.js"] } },
+      otherKey: true,
+    });
+    const ag = agent(file);
+
+    const result = installControlConfigAt(ag, file, "acct-1", entry);
+
+    expect(result.changed).toBe(true);
+    expect(result.backup).toBeTruthy();
+    expect(fs.existsSync(result.backup!)).toBe(true);
+    const written = JSON.parse(fs.readFileSync(file, "utf-8"));
+    expect(written.otherKey).toBe(true);
+    expect(written.mcpServers.existing).toEqual({ command: "node", args: ["server.js"] });
+    expect(written.mcpServers.wemind_control).toEqual(entry.definition);
+
+    const status = controlConfigStatusAt(ag, file, "acct-1", entry);
+    expect(status.changed).toBe(true);
+    expect(status.before).toEqual(entry.definition);
+  });
+
+  it("重复安装同一份配置不产生新备份", () => {
+    const file = makeFile({ mcpServers: {} });
+    const ag = agent(file);
+    installControlConfigAt(ag, file, "acct-1", entry);
+    const again = installControlConfigAt(ag, file, "acct-1", entry);
+    expect(again.changed).toBe(false);
+    expect(again.backup).toBeUndefined();
+  });
+
+  it("dry-run 只报告，不写文件、不备份", () => {
+    const original = { mcpServers: { existing: { command: "node" } } };
+    const file = makeFile(original);
+    const result = installControlConfigAt(agent(file), file, "acct-1", entry, { dryRun: true });
+
+    expect(result.changed).toBe(true);
+    expect(result.dryRun).toBe(true);
+    expect(result.backup).toBeUndefined();
+    expect(JSON.parse(fs.readFileSync(file, "utf-8"))).toEqual(original);
+  });
+
+  it("remove 只删除 wemind_control，其它条目保留", () => {
+    const file = makeFile({
+      mcpServers: { existing: { command: "node" }, wemind_control: entry.definition },
+    });
+    const ag = agent(file);
+    const result = removeControlConfigAt(ag, file, "acct-1", entry);
+
+    expect(result.changed).toBe(true);
+    const written = JSON.parse(fs.readFileSync(file, "utf-8"));
+    expect(written.mcpServers.existing).toEqual({ command: "node" });
+    expect(written.mcpServers.wemind_control).toBeUndefined();
+    expect(controlConfigStatusAt(ag, file, "acct-1", entry).changed).toBe(false);
+  });
+
+  it("配置语法坏了直接报错，不覆盖原文件", () => {
+    const file = makeFile({});
+    fs.writeFileSync(file, "{ broken json");
+    const before = fs.readFileSync(file, "utf-8");
+
+    expect(() => installControlConfigAt(agent(file), file, "acct-1", entry)).toThrow(
+      /无法解析|不写入/,
+    );
+    expect(fs.readFileSync(file, "utf-8")).toBe(before);
+  });
+});
