@@ -359,7 +359,6 @@ export async function runDaemon(): Promise<void> {
       toolProgressItems: TOOL_PROGRESS_ITEMS,
       heartbeatDefaultMs: HEARTBEAT_DEFAULT_MS,
     },
-    armAndFlush,
   });
 }
 

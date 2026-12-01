@@ -13,6 +13,8 @@ vi.mock("../tasks/task-manager.js", () => ({
   cancelPendingTask: (...args: unknown[]) => mocks.cancelPendingTask(...args),
   findRecipientTask: (...args: unknown[]) => mocks.findRecipientTask(...args),
   taskSummary: (text: string, max = 40) => (text.length > max ? `${text.slice(0, max)}…` : text),
+  taskHints: (task: { id: number }) =>
+    `回这条任务发「#${task.id} 正文」，想连续发消息先发「#${task.id}」设为收件人，结束发「结束任务 ${task.id}」。`,
 }));
 
 const { TaskDelegation } = await import("./task-delegation.js");
@@ -43,7 +45,7 @@ beforeEach(() => {
     opts.onTaskId?.(1);
     return "⏳ 已安排后台任务 #1";
   });
-  mocks.findRecipientTask.mockReturnValue({ status: "pending", rejectUntil: now + 10_000 });
+  mocks.findRecipientTask.mockReturnValue({ id: 1, status: "pending", rejectUntil: now + 10_000 });
   mocks.beginTask.mockReturnValue(true);
   mocks.cancelPendingTask.mockReturnValue(true);
 });
@@ -58,6 +60,8 @@ describe("TaskDelegation", () => {
     const r = await d.dispatch("u1", { instruction: "整理报告", context: "周报背景" });
 
     expect(r).toEqual({ ok: true, taskId: 1, text: expect.stringContaining("#1") });
+    expect(r.text).toContain("设为收件人");
+    expect(r.text).toContain("结束任务 1");
     expect(mocks.dispatchTask).toHaveBeenCalledWith(
       "u1",
       "整理报告",

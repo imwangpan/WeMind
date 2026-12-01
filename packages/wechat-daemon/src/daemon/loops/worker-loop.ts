@@ -69,11 +69,10 @@ export type WorkerLoopDeps = {
   turnState: TurnState;
   limits: WorkerLoopLimits;
   delegation: TaskDelegation;
-  armAndFlush: (from: string, taskId: number, send: (text: string) => Promise<void>) => void;
 };
 
 export async function workerLoop(deps: WorkerLoopDeps): Promise<void> {
-  const { queue, account, sends, state, turnState, limits, delegation, armAndFlush } = deps;
+  const { queue, account, sends, state, turnState, limits, delegation } = deps;
   while (true) {
     if (isSessionPaused(account.botId)) {
       await sleep(Math.min(getRemainingPauseMs(account.botId), 30_000) || 30_000);
@@ -98,10 +97,7 @@ export async function workerLoop(deps: WorkerLoopDeps): Promise<void> {
         interrupted: interruptedTasks(from).length,
       })
     ) {
-      const r = injectTask(from, item.text, undefined, undefined, {
-        onTaskId: (id) =>
-          armAndFlush(from, id, (text) => sends.sendNotice(from, token, text, latestToken())),
-      });
+      const r = injectTask(from, item.text);
       log.info("task: resume(unnumbered):", item.text.slice(0, 40), "->", r.replace(/\n/g, " | "));
       if (r) await sends.sendNotice(from, token, r, latestToken());
       continue;

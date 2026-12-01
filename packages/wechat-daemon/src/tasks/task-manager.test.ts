@@ -178,6 +178,8 @@ describe("task-manager 状态机（单任务：行为与改造前一致）", () 
 
     const ack = dispatchTask("u1", "做X");
     expect(ack).toContain("已派发任务 #1"); // 一律带编号：收件人回执、任务列表都按编号走
+    expect(ack).toContain("你可以继续和大脑对话");
+    expect(ack).toContain("设为收件人");
     expect(ack).toContain("结束发「结束任务 1」");
     await vi.waitFor(() => expect(hasActiveTask("u1")).toBe(true));
     const conn = conns[0];

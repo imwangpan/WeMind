@@ -308,9 +308,7 @@ export async function handleFastItem(deps: FastLaneDeps, item: QueuedMsg): Promi
         return;
       }
       case "reply": {
-        const r = injectTask(from, tcmd.text, tcmd.id, undefined, {
-          onTaskId: (id) => armAndFlush(from, id, notice),
-        });
+        const r = injectTask(from, tcmd.text, tcmd.id);
         log.info(`task: inject(#${tcmd.id}):`, tcmd.text.slice(0, 40));
         if (r) await notice(r);
         return;
@@ -321,7 +319,6 @@ export async function handleFastItem(deps: FastLaneDeps, item: QueuedMsg): Promi
           // 指定的 agent **只对这条任务生效**，不改默认任务大脑：那是账号级状态（`切换任务大脑` 是 owner-only），顺手改会让「派一条任务」变成一次隐形的全局设置变更，也破坏微信与 CLI（`--agent` 只影响那一条任务）两边的对称。
           const r = dispatchTask(from, tcmd.text, {
             agentKey: tcmd.agentToken,
-            onTaskId: (id) => armAndFlush(from, id, notice),
           });
           log.info(`task: dispatch(agent=${tcmd.agentToken}):`, r.replace(/\n/g, " | "));
           await notice(r);
@@ -329,13 +326,14 @@ export async function handleFastItem(deps: FastLaneDeps, item: QueuedMsg): Promi
         }
         // 明确发给 worker：**一律派发新任务**（2026-11-17 改）。
         // 此前是「有活跃任务就发给它/追加」，但活跃与否是用户看不见的状态（`waiting` 也算活跃）：同一句「任务：…」时而新建、时而被旧任务吞掉，是隐藏状态的心智负担。
-        // 接着某条任务说话有两条显式通道：`#N 正文`、收件人模式下的无前缀文字（`任务：` 派发后会自动把新任务设为收件人），所以这里不需要兼任追加。
+        // 接着某条任务说话有两条显式通道：`#N 正文`、收件人模式下的无前缀文字（先发 `#N` 设为收件人），所以这里不需要兼任追加。
         // 不「续跑」已中断的：那是「继续」/`#n 继续` 的事，明确派发就该是新的活。
         const running = liveTasks(from);
-        const r = dispatchTask(from, tcmd.text, {
-          ...(tcmd.agentToken ? { agentKey: tcmd.agentToken } : {}),
-          onTaskId: (id) => armAndFlush(from, id, notice),
-        });
+        const r = dispatchTask(
+          from,
+          tcmd.text,
+          tcmd.agentToken ? { agentKey: tcmd.agentToken } : {},
+        );
         log.info(
           tcmd.agentToken ? `task: dispatch(agent=${tcmd.agentToken}):` : "task: dispatch:",
           r.replace(/\n/g, " | "),
@@ -354,9 +352,7 @@ export async function handleFastItem(deps: FastLaneDeps, item: QueuedMsg): Promi
   // poller 按**入队时**的任务状态把「继续」类短句送进快车道；出队时状态可能已变（任务刚出完结果），
   // 这时交回大脑队列，保持「到出队才最终判定」的旧语义。
   if (shouldResumeTask(item.text, facts)) {
-    const r = injectTask(from, item.text, undefined, undefined, {
-      onTaskId: (id) => armAndFlush(from, id, notice),
-    });
+    const r = injectTask(from, item.text);
     log.info("task: resume(unnumbered):", item.text.slice(0, 40), "->", r.replace(/\n/g, " | "));
     if (r) await notice(r);
     return;

@@ -5,6 +5,7 @@ import {
   cancelPendingTask,
   dispatchTask,
   findRecipientTask,
+  taskHints,
   taskSummary,
 } from "../tasks/task-manager.js";
 
@@ -132,7 +133,7 @@ export class TaskDelegation {
     if (!task || task.status !== "pending") {
       return { ok: false, text: `后台任务没派出去：#${taskId} 没有进入待开始状态。` };
     }
-    const text = `已经把「${taskSummary(input.instruction)}」交给后台任务 #${taskId} 执行了，不耽误咱们继续聊。10 秒内回复「拒绝」，我就自己接着做。`;
+    const text = `已经把「${taskSummary(input.instruction)}」交给后台任务 #${taskId} 执行了，不耽误咱们继续聊。10 秒内回复「拒绝」，我就自己接着做。\n${taskHints(task)}`;
     this.lastDispatchAt = this.now();
     task.rejectUntil = undefined;
     const entry: Pending = { taskId, instruction: input.instruction, deadline: 0, text };

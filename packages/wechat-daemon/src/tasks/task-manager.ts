@@ -324,14 +324,19 @@ export function stripWorkerContextEcho(text: string): string {
  * 只拼在发送文本上，不写进 `lastOutput`（任务列表里不需要重复这段）。
  */
 /**
- * 任务推送末尾的「怎么回它」提示。收件人模式（2026-11-16）下无前缀消息也可能归任务，
- * 所以这里说的是「默认」并顺带教一次收件人的写法——这行是用户学习寻址语法的主要入口。
+ * 任务推送末尾的「怎么回它」提示。
+ * 不带前缀的消息默认交给大脑；只有用户显式发 `#N` 设了收件人，后续无前缀消息才归任务。
+ * 这行是用户学习寻址语法的主要入口，只拼在发送文本上，不写进 `lastOutput`。
  */
-function replyFooter(task: Task, kind: "result" | "interrupted"): string {
+export function taskHints(task: Task, kind: "result" | "interrupted" = "result"): string {
   const id = `#${task.id}`;
   return kind === "interrupted"
-    ? `\n↩ 续跑用「${id} 继续」，补充用「${id} 正文」，结束用「结束任务 ${task.id}」；不带前缀的消息默认交给大脑（发「${id}」可设为收件人）。`
-    : `\n↩ 回这条任务用「${id} 正文」；不带前缀的消息默认交给大脑（发「${id}」可设为收件人）。`;
+    ? `续跑发「${id} 继续」，补充发「${id} 正文」，想连续发消息先发「${id}」设为收件人，结束发「结束任务 ${task.id}」。`
+    : `回这条任务发「${id} 正文」，想连续发消息先发「${id}」设为收件人，结束发「结束任务 ${task.id}」。`;
+}
+
+function replyFooter(task: Task, kind: "result" | "interrupted"): string {
+  return `\n↩ ${taskHints(task, kind)}不带前缀的消息默认交给大脑。`;
 }
 
 /** `任务列表`：markdown 表格——编号 / 状态 / 最近输出 / agent / 轮次 / 已运行。 */
@@ -361,10 +366,12 @@ export function renderTaskList(userId: string): string {
   const out = [title, table];
   const live = all.filter(isLive);
   if (live.length > 1)
-    out.push("多条正在运行：给某条补一句话用「#<编号> 正文」，结束用「结束任务 <编号>」。");
+    out.push(
+      "多条正在运行：补一句话用「#<编号> 正文」，想连续发消息先发「#<编号>」设为收件人，结束用「结束任务 <编号>」。",
+    );
   if (intr.length)
     out.push(
-      `「待继续」= 进程不在了，发「继续」（或「#${intr[0].id} 继续」）接着运行；想全部继续就发「全部继续」，不要的用「结束任务 <编号>」清掉。`,
+      `「待继续」= 进程不在了，发「继续」（或「#${intr[0].id} 继续」）接着运行；想全部继续就发「全部继续」，想连续发消息先发「#<编号>」设为收件人，不要的用「结束任务 <编号>」清掉。`,
     );
   return out.join("\n\n");
 }
@@ -373,12 +380,11 @@ export function renderTaskList(userId: string): string {
 /**
  * 派发答复：一律带编号。
  *
- * 早期只有一条任务时不带编号（`已派给工作机执行`），理由是不啰嗦；但编号现在不复位，
- * 且派发会把收件人指针指到这条任务、后续回执都写 `#N`，没有编号反而对不上。
- * 「回话」的说法由任务自己的就绪推送（`replyFooter()`）给出，这里不再重复。
+ * 早期只有一条任务时不带编号，理由是不啰嗦；但编号现在不复位，且后续回执都写 `#N`，没有编号反而对不上。
+ * 派发不会自动设收件人，所以这里明确告诉用户「可以继续和大脑聊」，并给出追加/设收件人/结束的写法。
  */
 function ackFor(task: Task): string {
-  return `✅ 已派发任务 #${task.id}（${task.agent} 执行）。需要你决策或中断时我会主动找你；看进展发「任务列表」，结束发「结束任务 ${task.id}」。`;
+  return `✅ 已派发任务 #${task.id}（${task.agent} 执行）。你可以继续和大脑对话，需要你决策或中断时我会主动找你；看进展发「任务列表」。\n${taskHints(task)}`;
 }
 
 /** 解析「本任务用哪个 agent」：显式 agent 名优先，否则默认任务大脑。 */
@@ -407,7 +413,7 @@ export function taskSummary(instruction: string, max = 40): string {
 }
 
 function pendingAck(task: Task): string {
-  return `⏳ 已安排后台任务 #${task.id}（${task.agent}）；10 秒内回「拒绝」可取消，之后自动开始。`;
+  return `⏳ 已安排后台任务 #${task.id}（${task.agent}）；10 秒内回「拒绝」可取消，之后自动开始。\n${taskHints(task)}`;
 }
 
 /** pending 窗口结束：把任务真正送进 worker 循环（TaskDelegation 的定时器调用）。 */
