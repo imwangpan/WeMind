@@ -31,13 +31,13 @@ core 发布时由 tsdown 内联进两个 bin 包。同一个 bot token 同时只
 
 ### daemon 形态
 
-1. `cli.ts` → `cli/cli-dispatch.ts` → `index.ts` 的 `runDaemon()`：单实例检查、预加载 adapter、校验大脑、启动下面几个循环和定时器。
+1. `cli.ts` → `cli/cli-dispatch.ts` → `daemon/boot/index.ts` 的 `runDaemon()`：单实例检查、预加载 adapter、校验大脑、启动下面几个循环和定时器。
 2. `pollerLoop()` 调 core 的 `getUpdates()` 长轮询（25 秒）。每条消息：游标与去重（`maxMessageId` / `rememberMessageId`）→ 鉴权（`daemon/access.ts`）→ `extractInbound()` 拆出文字、附件、引用 → 识别指令 → `decideInboundRoute()` 分拣到收件人暂存、`fastQueue` 或 `msgQueue`。消息逐条分拣、不合并成一次 prompt；带附件的消息不进快车道（设了收件人时除外）。一批处理完写 `state.json`。
 3. 快车道：`fastWorkerLoop()` → `handleFastItem()`。控制指令交给 `daemon/daemon-control.ts` 的 `handleControl()`；控制桥请求走同文件的 `handleControlRequest()`，两者共用下游命令函数。任务指令交给 `task-manager.ts` 的 `dispatchTask` / `injectTask` / `stopTask`。
 4. 大脑队列：`workerLoop()` → 必要时拼交接前缀 → `handleMessage()`：下载入站媒体（`daemon/messaging/inbound-media.ts`）→ `askBrain()` → 进度提示与重试 → `sendReplyMedia()` 发图片和文件 → 发最终文字（长文转 `.md` 文件）。
 5. ACP 层：`acp/acp-brain.ts` 负责进程与会话生命周期，`acp/protocol/acp-connection.ts` 负责帧、超时、模型与模式设置，`acp/protocol/acp-reverse.ts` 应答反向请求。
 6. 发送：全部经 `SendPipeline`（串行、最小间隔 1.5 秒、按用户记额度、挂起补发）→ core 的 `sendMessage` / `sendItem` / `sendImage` / `sendFile`。
-7. 任务：`injectTask` / `dispatchTask` → `worker-pool.acquire()` → `WorkerConn.ask()`；结果经 `setTaskPush` 回到 `index.ts`，同样走 `sendReplyMedia` 和 `SendPipeline`。任务快照写 `task-state.json`，任务表写 `tasks.json`。
+7. 任务：`injectTask` / `dispatchTask` → `worker-pool.acquire()` → `WorkerConn.ask()`；结果经 `setTaskPush` 回到 `daemon/loops/worker-loop.ts`，同样走 `sendReplyMedia` 和 `SendPipeline`。任务快照写 `task-state.json`，任务表写 `tasks.json`。
 
 ### MCP 形态
 
@@ -74,22 +74,22 @@ core 发布时由 tsdown 内联进两个 bin 包。同一个 bot token 同时只
 
 ## 5. 默认参数速查
 
-| 项               | 默认值                                             | 位置                                                                 |
-| ---------------- | -------------------------------------------------- | -------------------------------------------------------------------- |
-| 大脑回合超时     | 首帧 25s、空闲 120s、上限 15 分钟                  | `acp/acp-brain.ts`（`WECHAT_BRAIN_*_MS`）                            |
-| worker 回合超时  | 首帧 30s、空闲 180s、上限 30 分钟                  | `tasks/worker-acp.ts`（`WEMIND_WORKER_*_MS`）                        |
-| ACP 普通请求超时 | 30s                                                | `acp/acp-brain.ts`、`tasks/worker-acp.ts` 的 `REQ_TIMEOUT`           |
-| 切换大脑         | 等在途回合 30s、启动新大脑 120s                    | `acp/brain-switch.ts`                                                |
-| 进程池           | 同时运行 3、空闲保留 2、空闲 5 分钟回收            | `tasks/worker-pool.ts` 的 `poolLimits()`；测试 `worker-pool.test.ts` |
-| 发送             | 最小间隔 1.5s、连发 10 条                          | `index.ts`                                                           |
-| 静默心跳         | 无帧超过 15s 时发一条进度（DSH 60s）               | `index.ts`（`WECHAT_BRAIN_HEARTBEAT_MS`）、定义里的 `heartbeatMs`    |
-| 挂起补发         | 每人最多 20 条、每条最多重试 3 次、每轮最多补 5 条 | `daemon/messaging/pending-push.ts`、`send-pipeline.ts`               |
-| 收件人模式       | 空闲 3 分钟退出、附件并批静默 700ms（最长 3s）     | `index.ts`（`WEMIND_MEDIA_*`）                                       |
-| 入站媒体         | 保留 30 天、总量 1GB、单文件 100MB                 | `daemon/messaging/media-store.ts`、core 的 `cdn/media.ts`            |
-| 出站文件         | 单个 25MB                                          | `daemon/messaging/attachments.ts`                                    |
-| 长回复           | 超过 1500 字符转 `.md` 文件                        | `daemon/messaging/md-reply.ts`（`WECHAT_REPLY_FILE_THRESHOLD`）      |
-| 敏感文件放行     | 默认 2 分钟、最长 30 分钟；被拦路径保留 30 分钟    | `daemon/messaging/sensitive-allow.ts`                                |
-| `brain check`    | 60s                                                | `acp/brain-check.ts`                                                 |
+| 项               | 默认值                                             | 位置                                                                         |
+| ---------------- | -------------------------------------------------- | ---------------------------------------------------------------------------- |
+| 大脑回合超时     | 首帧 25s、空闲 120s、上限 15 分钟                  | `acp/acp-brain.ts`（`WECHAT_BRAIN_*_MS`）                                    |
+| worker 回合超时  | 首帧 30s、空闲 180s、上限 30 分钟                  | `tasks/worker-acp.ts`（`WEMIND_WORKER_*_MS`）                                |
+| ACP 普通请求超时 | 30s                                                | `acp/acp-brain.ts`、`tasks/worker-acp.ts` 的 `REQ_TIMEOUT`                   |
+| 切换大脑         | 等在途回合 30s、启动新大脑 120s                    | `acp/brain-switch.ts`                                                        |
+| 进程池           | 同时运行 3、空闲保留 2、空闲 5 分钟回收            | `tasks/worker-pool.ts` 的 `poolLimits()`；测试 `worker-pool.test.ts`         |
+| 发送             | 最小间隔 1.5s、连发 10 条                          | `daemon/loops/worker-loop.ts`、`daemon/turn/turn.ts`                         |
+| 静默心跳         | 无帧超过 15s 时发一条进度（DSH 60s）               | `daemon/turn/turn.ts`（`WECHAT_BRAIN_HEARTBEAT_MS`）、定义里的 `heartbeatMs` |
+| 挂起补发         | 每人最多 20 条、每条最多重试 3 次、每轮最多补 5 条 | `daemon/messaging/pending-push.ts`、`send-pipeline.ts`                       |
+| 收件人模式       | 空闲 3 分钟退出、附件并批静默 700ms（最长 3s）     | `daemon/turn/turn.ts`（`WEMIND_MEDIA_*`）                                    |
+| 入站媒体         | 保留 30 天、总量 1GB、单文件 100MB                 | `daemon/messaging/media-store.ts`、core 的 `cdn/media.ts`                    |
+| 出站文件         | 单个 25MB                                          | `daemon/messaging/attachments.ts`                                            |
+| 长回复           | 超过 1500 字符转 `.md` 文件                        | `daemon/messaging/md-reply.ts`（`WECHAT_REPLY_FILE_THRESHOLD`）              |
+| 敏感文件放行     | 默认 2 分钟、最长 30 分钟；被拦路径保留 30 分钟    | `daemon/messaging/sensitive-allow.ts`                                        |
+| `brain check`    | 60s                                                | `acp/brain-check.ts`                                                         |
 
 全部环境变量见自动生成的表：[`docs/使用指南/速查-数据目录与环境变量.md`](../使用指南/速查-数据目录与环境变量.md)。
 

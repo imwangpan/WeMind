@@ -79,7 +79,6 @@ const REQ_TIMEOUT = 30_000; // initialize / session/new / session/load
 const PROMPT_IDLE_MS = Number(process.env.WEMIND_WORKER_IDLE_MS) || 180_000; // 无任何帧多久算"卡死"（比 brain 宽松：3min）
 const PROMPT_CAP_MS = Number(process.env.WEMIND_WORKER_CAP_MS) || 1_800_000; // 单轮硬上限 30min（漫长任务）
 const FIRST_FRAME_DEFAULT_MS = 30_000;
-const SESSION_MAP_FILE = path.join(DATA_DIR, "worker-sessions.json");
 
 /** 首帧超时（配置可覆盖；每轮现算，热切换/指定 agent 后随之改变）。 */
 function firstFrameMs(a: ResolvedAgent): number {
@@ -96,26 +95,48 @@ let connSeq = 0;
 const hintedSessions = new Set<string>();
 
 // ---- 磁盘 session 映射（`<agent>:<sessionKey>` -> sessionId），与 brain 同样按 agent 分开存 ----
-function loadSessionMap(a: ResolvedAgent): Record<string, string> {
+function sessionMapFile(dir: string): string {
+  return path.join(dir, "worker-sessions.json");
+}
+function loadSessionMap(a: ResolvedAgent, dir: string = DATA_DIR): Record<string, string> {
+  const file = sessionMapFile(dir);
   let raw: Record<string, string>;
   try {
-    raw = readSessionMapStrict(SESSION_MAP_FILE);
+    raw = readSessionMapStrict(file);
   } catch (e) {
-    const backup = backupCorruptSessionMap(SESSION_MAP_FILE);
+    const backup = backupCorruptSessionMap(file);
     log.warn(
       `session map unreadable (${String(e)}) → ${backup ? `backed up to ${backup}` : "backup failed"}；按空表继续`,
     );
     return {};
   }
   const { map, migrated } = normalizeSessionMap(raw, a.name);
-  if (migrated) saveSessionMap(map); // 立即写入磁盘，避免下次换 agent 时旧条目再被“继承”一次
+  if (migrated) saveSessionMap(map, dir); // 立即写入磁盘，避免下次换 agent 时旧条目再被“继承”一次
   return map;
 }
-function saveSessionMap(m: Record<string, string>): void {
-  fs.mkdirSync(DATA_DIR, { recursive: true });
-  const tmp = `${SESSION_MAP_FILE}.tmp-${process.pid}`;
+function saveSessionMap(m: Record<string, string>, dir: string = DATA_DIR): void {
+  fs.mkdirSync(dir, { recursive: true });
+  const file = sessionMapFile(dir);
+  const tmp = `${file}.tmp-${process.pid}`;
   fs.writeFileSync(tmp, JSON.stringify(m, null, 2), "utf-8");
-  fs.renameSync(tmp, SESSION_MAP_FILE); // 原子写：多连接并发时会各自读改写这张表，半截文件会让读方整张丢
+  fs.renameSync(tmp, file); // 原子写：多连接并发时会各自读改写这张表，半截文件会让读方整张丢
+}
+
+/**
+ * 清掉某条会话键的记录。任务停在「等你回复」时连接已经还回进程池，没有连接对象也必须能清；
+ * 写盘失败只记日志——调用方是「结束任务」，不能因为清理记录失败而结束不了。
+ */
+export function dropSessionRecord(a: ResolvedAgent, key: string, dir: string = DATA_DIR): void {
+  try {
+    const map = loadSessionMap(a, dir);
+    const sid = map[sessionKey(a.name, key)];
+    delete map[sessionKey(a.name, key)];
+    saveSessionMap(map, dir);
+    // 同一 sessionId 可能还被别的任务 key 引用；还有引用就别删 cwd 记录。
+    if (sid && !Object.values(map).includes(sid)) deleteSessionCwd(a.name, sid, dir);
+  } catch (e) {
+    log.warn(`dropSession(${a.name}:${key}) 写盘失败：${String(e)}`);
+  }
 }
 
 /** 一条连接：一个 ACP agent 进程 + 它自己的握手/会话/进度状态。 */
@@ -183,18 +204,18 @@ export class WorkerConn {
   }
 
   /** 杀掉本连接的进程（按 PID 进程树）并清空内存态；不清磁盘 session 映射（留给重建后 load）。 */
-  kill(): void {
+  kill(reason?: string): void {
     const proc = this.proc;
     this.proc = null;
     this.initialized = false;
     this.configFp = "";
     proc?.kill();
-    const reason = this.spawnError
-      ? `进程启动失败：${this.spawnError.message}`
-      : "worker conn killed";
+    const why =
+      reason ??
+      (this.spawnError ? `进程启动失败：${this.spawnError.message}` : "worker conn killed");
     for (const p of this.pending.values()) {
       p.clear();
-      p.reject(new Error(reason));
+      p.reject(new Error(why));
     }
     this.pending.clear();
     this.sessions.clear();
@@ -207,16 +228,7 @@ export class WorkerConn {
    * 磁盘写入失败只记日志、绝不抛：调用方要无条件把连接还给进程池。 */
   dropSession(key: string): void {
     this.sessions.delete(key);
-    try {
-      const map = loadSessionMap(this.agent);
-      const sid = map[sessionKey(this.agent.name, key)];
-      delete map[sessionKey(this.agent.name, key)];
-      saveSessionMap(map);
-      // 同一 sessionId 可能还被别的任务 key 引用；还有引用就别删 cwd 记录。
-      if (sid && !Object.values(map).includes(sid)) deleteSessionCwd(this.agent.name, sid);
-    } catch (e) {
-      log.warn(`${this.id} dropSession 写盘失败（连接仍会归还）：${String(e)}`);
-    }
+    dropSessionRecord(this.agent, key);
   }
 
   /** 提前起进程：只做「起进程 + initialize」，不建会话（任务拿到连接时用；失败由调用方处理）。 */
@@ -343,6 +355,11 @@ export class WorkerConn {
       onFrame: (frame) => handleAcpFrame(frame, this.host),
       onStderr: () => {
         /* ignore */
+      },
+      onStdinError: (error) => {
+        const message = `stdin 写入失败：${error.message}`;
+        log.error(`${this.id}(${this.agent.name}) ${message} -> rebuild`);
+        if (this.proc === proc) this.kill(message); // 同时 reject 所有 pending，避免请求等到超时
       },
       onExit: ({ code }) => {
         // A：握手前就退出时附上 args 诊断（与 brain 侧同一提示，见 brain-agents.ts 的 acpArgsHint）

@@ -38,6 +38,33 @@ export function nextRestartBudget(
 export const DAEMON_ALREADY_RUNNING_EXIT_CODE = 75;
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
+/** 等 daemon 真正写出 pid 文件的最长时间（wrapper 起来不等于 daemon 起来）。 */
+const START_TIMEOUT_MS = 10_000;
+const START_POLL_MS = 100;
+
+function waitSync(ms: number): void {
+  try {
+    Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
+  } catch {
+    /* 主线程不支持 Atomics.wait 时退化为忙等（极少数环境） */
+  }
+}
+
+export type WatchdogStartOptions = {
+  /** 单测用：账号目录（默认 accountDir(key)）。 */
+  dir?: string;
+  /** 单测用：进程探活（默认 isAlive）。 */
+  alive?: (pid: number) => boolean;
+  /** 单测用：等待一轮（默认同步 Atomics.wait）。 */
+  wait?: (ms: number) => void;
+  /** 单测用：时钟。 */
+  now?: () => number;
+  /** 单测用：等 daemon.pid 的超时。 */
+  timeoutMs?: number;
+  /** 单测用：替换 spawn。 */
+  spawn?: typeof spawn;
+};
+
 function readPidFile(file: string): number | null {
   try {
     const n = Number.parseInt(fs.readFileSync(file, "utf-8").trim(), 10);
@@ -179,35 +206,54 @@ export async function runWatchdog(): Promise<void> {
 }
 
 /** 从 manage 脱离式启动某账号的后台守护进程（方案 b：builtin runner）。 */
-export function watchdogStart(key: string, cliPath: string): { ok: boolean; msg: string } {
+export function watchdogStart(
+  key: string,
+  cliPath: string,
+  opts: WatchdogStartOptions = {},
+): { ok: boolean; msg: string } {
+  const dir = opts.dir ?? accountDir(key);
+  const pidFile = path.join(dir, "daemon.pid");
+  const spawnImpl = opts.spawn ?? spawn;
+  const alive = opts.alive ?? isAlive;
+  const wait = opts.wait ?? waitSync;
+  const now = opts.now ?? Date.now;
   // 先解析到稳定路径：fnm 的 fnm_multishells 联接会在 shell 退出后消失，之后 wrapper 重拉 daemon 就找不到 node 了。
   let spawnError: Error | undefined;
-  const child = spawn(stableExecPath(process.execPath), [stableExecPath(cliPath), "_watchdog"], {
-    detached: true,
-    stdio: "ignore",
-    windowsHide: true,
-    // 脱离出的后台守护进程拿不到 VS Code 的调试器，带着 bootloader 注入会被「等调试器」卡死 → 摘掉（见 debug-env.ts）
-    // 同时应用 launcherEnv()：丢弃 WECHAT_DATA_DIR 污染，强制按 key 寻址（P0 Bug Fix）
-    env: stripVscodeDebugEnv(launcherEnv(key)),
-  });
+  const child = spawnImpl(
+    stableExecPath(process.execPath),
+    [stableExecPath(cliPath), "_watchdog"],
+    {
+      detached: true,
+      stdio: "ignore",
+      windowsHide: true,
+      // 脱离出的后台守护进程拿不到 VS Code 的调试器，带着 bootloader 注入会被「等调试器」卡死 → 摘掉（见 debug-env.ts）
+      // 同时应用 launcherEnv()：丢弃 WECHAT_DATA_DIR 污染，强制按 key 寻址（P0 Bug Fix）
+      env: stripVscodeDebugEnv(launcherEnv(key)),
+    },
+  );
   child.once("error", (e) => {
     spawnError = e;
   });
   child.unref();
-  // spawn 是异步的：给 wrapper 一点时间暴露「node 路径不对 / 没有权限」这类立即失败，别马上报成功。
-  try {
-    Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 300);
-  } catch {
-    /* ignore */
+  // wrapper 的 pid 活着只能说明「启动命令没失败」，daemon 可能还在 preload/校验大脑，甚至已经退出。
+  // 以 daemon 自己写的 daemon.pid（单实例锁）为准；wrapper 或 spawn 先失败则不必等满超时。
+  const deadline = now() + (opts.timeoutMs ?? START_TIMEOUT_MS);
+  let daemonPid: number | null = null;
+  for (;;) {
+    daemonPid = readPidFile(pidFile);
+    if (daemonPid && alive(daemonPid)) break;
+    if (spawnError || !child.pid || !alive(child.pid)) break;
+    if (now() >= deadline) break;
+    wait(START_POLL_MS);
   }
-  if (spawnError || !child.pid || !isAlive(child.pid)) {
+  if (spawnError || !daemonPid || !alive(daemonPid)) {
     return {
       ok: false,
-      msg: `后台守护进程没有起来（账号 ${key}${spawnError ? `：${spawnError.message}` : ""}）。看日志：${path.join(accountDir(key), "daemon.log")}`,
+      msg: `后台守护进程没有起来（账号 ${key}${spawnError ? `：${spawnError.message}` : ""}）。看日志：${path.join(dir, "daemon.log")}`,
     };
   }
   return {
     ok: true,
-    msg: `已启动自带后台守护进程（账号 ${key}，pid ${child.pid}）。日志：${path.join(accountDir(key), "daemon.log")}`,
+    msg: `已启动自带后台守护进程（账号 ${key}，pid ${child.pid}）。日志：${path.join(dir, "daemon.log")}`,
   };
 }

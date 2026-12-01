@@ -411,7 +411,7 @@ export function promptAcp(host: AcpHost, params: unknown, timeouts: PromptTimeou
 /** agent 明确回过带数字 `code` 的 JSON-RPC error 帧（如 -32602 旧 model id 失效）才算「模型值被拒」。
  *  判据是 `AcpMethodError` + 数字 `code` 两个字段，不再解析 `message` 文本；超时 / 无进程 / 写帧失败这些连接级
  *  故障既不是这个类型、也没有数字 `code`，必须抛给上层 kill 重建。 */
-function isExplicitAcpError(e: unknown): boolean {
+export function isExplicitAcpError(e: unknown): boolean {
   return e instanceof AcpMethodError && typeof e.code === "number";
 }
 

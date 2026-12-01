@@ -26,10 +26,49 @@ function fakeChild(pid?: number) {
 }
 
 describe("killChildProcess", () => {
-  it("POSIX 用 SIGKILL 结束直接子进程", () => {
+  it("POSIX 走树杀：叶子→根 SIGTERM，仍未退出再补 SIGKILL", () => {
     const child = fakeChild(1234);
-    killChildProcess(child, { platform: "linux" });
-    expect(child.kill).toHaveBeenCalledWith("SIGKILL");
+    const signals: Array<[number, NodeJS.Signals]> = [];
+    const alive = new Set([1234, 200, 300]);
+    killChildProcess(child, {
+      platform: "linux",
+      descendants: () => [200, 300], // 200 是子、300 是孙
+      alive: (pid) => pid != null && alive.has(pid),
+      signal: (pid, sig) => {
+        signals.push([pid, sig]);
+      },
+      sleep: () => {}, // 单测不等真时间
+    });
+    expect(signals).toEqual([
+      [300, "SIGTERM"],
+      [200, "SIGTERM"],
+      [1234, "SIGTERM"],
+      [300, "SIGKILL"],
+      [200, "SIGKILL"],
+      [1234, "SIGKILL"],
+    ]);
+    // 不再只杀直接子进程（那样孙进程会带着管道活下来）
+    expect(child.kill).not.toHaveBeenCalled();
+  });
+
+  it("POSIX 目标收到 SIGTERM 就退出时不再补 SIGKILL", () => {
+    const child = fakeChild(1234);
+    const alive = new Set([1234, 200]);
+    const signals: Array<[number, NodeJS.Signals]> = [];
+    killChildProcess(child, {
+      platform: "linux",
+      descendants: () => [200],
+      alive: (pid) => pid != null && alive.has(pid),
+      signal: (pid, sig) => {
+        signals.push([pid, sig]);
+        if (sig === "SIGTERM") alive.delete(pid);
+      },
+      sleep: () => {},
+    });
+    expect(signals).toEqual([
+      [200, "SIGTERM"],
+      [1234, "SIGTERM"],
+    ]);
   });
 
   it("Windows 优先 taskkill /T /F（整棵进程树）", () => {
@@ -68,6 +107,55 @@ describe("killChildProcess", () => {
     expect(() => killChildProcess(undefined)).not.toThrow();
   });
 });
+
+it.skipIf(!isPosix)(
+  "killChildProcess 也连孙进程一起结束",
+  async () => {
+    // 父 → 子 → 孙；父把子的 pid 打到 stdout，子再把孙的 pid 打出来
+    const script = `
+        const { spawn } = require("node:child_process");
+        const child = spawn(process.execPath, ["-e", \`
+          const { spawn } = require("node:child_process");
+          const grand = spawn(process.execPath, ["-e", "setTimeout(()=>{}, 60000)"], { stdio: "ignore" });
+          process.stdout.write(String(grand.pid));
+          setTimeout(() => {}, 60000);
+        \`], { stdio: ["ignore", "pipe", "ignore"] });
+        child.stdout.on("data", (d) => process.stdout.write(d));
+        setTimeout(() => {}, 60000);
+      `;
+    const parent = spawn(process.execPath, ["-e", script], {
+      stdio: ["ignore", "pipe", "ignore"],
+    });
+    if (parent.pid) spawned.push(parent.pid);
+
+    const grandchildPid = await new Promise<number>((resolve, reject) => {
+      let buf = "";
+      const timer = setTimeout(() => reject(new Error("没拿到孙进程 pid")), 10_000);
+      parent.stdout.on("data", (d) => {
+        buf += d.toString();
+        const n = Number.parseInt(buf, 10);
+        if (Number.isInteger(n) && n > 0) {
+          clearTimeout(timer);
+          resolve(n);
+        }
+      });
+      parent.on("error", reject);
+    });
+    spawned.push(grandchildPid);
+
+    const parentPid = parent.pid as number;
+    expect(isAlive(parentPid)).toBe(true);
+    expect(descendantPids(parentPid)).toContain(grandchildPid);
+
+    killChildProcess(parent);
+
+    // SIGTERM 后轮询，退出得快就不等满 800ms；给内核回收一点时间。
+    await new Promise((r) => setTimeout(r, 300));
+    expect(isAlive(parentPid)).toBe(false);
+    expect(isAlive(grandchildPid)).toBe(false);
+  },
+  20_000,
+);
 
 describe("killProcessTrees", () => {
   it("Windows 对每个存活 pid 各调一次 taskkill，并跳过已死/重复的", () => {

@@ -6,7 +6,7 @@ import { resolvePresetByName, type ResolvedAgent } from "../agents/brain-agents.
 import type { PromptImage } from "../acp/prompt-media.js";
 import { acquire, drop, release, poolSummary } from "./worker-pool.js";
 import { STATUS_ICON, STATUS_LABEL, since } from "./task-table.js";
-import type { WorkerConn, WorkerProgressEvent } from "./worker-acp.js";
+import { dropSessionRecord, type WorkerConn, type WorkerProgressEvent } from "./worker-acp.js";
 import {
   emptyTaskStore,
   loadTaskStore,
@@ -539,16 +539,17 @@ async function runTask(
     task.status = "waiting";
     persist();
     emitState(); // → waiting（task-list 可见「等你回复」）
+    // 「等你回复」不占并发名额：先把连接还回池里，再等用户回话；下一轮再 acquire，会话由 worker-sessions.json 恢复。
+    // 顺序很重要：先还再等，3 条任务同时等待时才不会占满池子，把第 4 条任务挡在外面。
+    if (task.conn) {
+      release(task.conn);
+      task.conn = undefined;
+    }
     payload = await waitForInject(task); // null = stop
     if (tasks.get(task.id) === task) {
       task.status = "running";
       persist();
       emitState();
-    }
-    // 「等你回复」不占并发名额：把连接还回池里，下一轮再 acquire；会话由 worker-sessions.json 恢复。
-    if (task.conn) {
-      release(task.conn);
-      task.conn = undefined;
     }
   }
   // 收尾：连接还给进程池（活着才有复用价值；被 stop 时可能已经死了，release 会就地清掉空壳）。
@@ -800,6 +801,10 @@ export function stopTask(to: string, id?: number | "all", ackId?: string): strin
         else drop(conn); // 正在跑的那条：回合没法「优雅取消」，只能杀掉（正在做的动作就此作罢）
         t.conn = undefined;
       }
+    } else if (t.ag) {
+      // 等回复时连接已经还回进程池（没有连接对象）；会话记录仍要清，否则下次同名 key 会接上旧上下文。
+      // 清理函数自己只记日志不抛：连接早已归还，不能因为写盘失败把「结束任务」也搞崩。
+      dropSessionRecord(t.ag, t.key, storeDir);
     }
   }
   persist();

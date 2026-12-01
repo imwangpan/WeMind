@@ -141,4 +141,21 @@ describe("AcpProcess", () => {
     expect(errors[0]).toBeInstanceOf(Error);
     expect(errors[0].message).toBe("boom");
   });
+
+  it("stdin 出错（EPIPE）回调 onStdinError，不变成未捕获异常", async () => {
+    const stdinErrors: Error[] = [];
+    const { child } = make({ onStdinError: (error) => stdinErrors.push(error) });
+    child.stdin.emit("error", Object.assign(new Error("write EPIPE"), { code: "EPIPE" }));
+    await flush();
+    expect(stdinErrors).toHaveLength(1);
+    expect(stdinErrors[0].message).toBe("write EPIPE");
+  });
+
+  it("stdin 不可写时 write 返回 false 并回调 onError（不抛）", () => {
+    const { proc, child } = make();
+    Object.defineProperty(child.stdin, "writable", { value: false });
+    const onError = vi.fn();
+    expect(() => proc.write({ jsonrpc: "2.0", id: 1 }, onError)).not.toThrow();
+    expect(onError).toHaveBeenCalledWith(expect.objectContaining({ message: "stdin 不可写" }));
+  });
 });

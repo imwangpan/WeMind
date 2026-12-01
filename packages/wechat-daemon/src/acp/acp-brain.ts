@@ -38,6 +38,7 @@ import {
   drainAcpReplay,
   endAcpTurn,
   handleAcpFrame,
+  isExplicitAcpError,
   newTurnState,
   promptAcp,
   requestAcp,
@@ -48,6 +49,16 @@ import {
 } from "./protocol/acp-connection.js";
 import { AcpProcess } from "./protocol/acp-process.js";
 const log = createLogger("wechat-daemon/acp");
+
+/**
+ * 连接级失败（超时 / 无进程 / 写帧失败）后进程状态不可信，必须 reset 重建；
+ * agent 明确回的带 code 的 JSON-RPC error 只代表这次请求被拒，进程还能用。
+ */
+function resetOnConnectionError(e: unknown, where: string): void {
+  if (isExplicitAcpError(e)) return;
+  log.warn(`${where} FAIL (${String(e)}) -> rebuild`);
+  reset();
+}
 
 /**
  * ACP 大脑：维护一个常驻的 ACP agent 进程（JSON-RPC over stdio，换行分隔）。
@@ -187,7 +198,9 @@ async function waitWhileSwitching(): Promise<boolean> {
 /** 切换期间到达的消息在门口等；等到上限仍未完成就如实报错，不能带着旧进程继续跑。 */
 async function waitForBrainSwitch(): Promise<void> {
   if (await waitWhileSwitching()) return;
-  throw new Error("大脑切换还没完成（等了 120 秒），这条消息没有处理，请稍后再发。");
+  throw new Error(
+    `大脑切换还没完成（等了 ${Math.round(SWITCH_WAIT_MS / 1000)} 秒），这条消息没有处理，请稍后再发。`,
+  );
 }
 
 async function drainSwitch(timeoutMs: number): Promise<boolean> {
@@ -204,7 +217,7 @@ function isAlive(): boolean {
 }
 
 /** 杀进程（按 PID 进程树）并清空内部态；不清磁盘 session 映射（留给重建后 load）。 */
-function reset(): void {
+function reset(reason = "acp process reset"): void {
   // 进程被重建就等于配置已生效：无论起因是切脑、排队重载还是回合失败自愈，都不能留着旧标记。
   pendingReload = false;
   clearReloadPending();
@@ -216,7 +229,7 @@ function reset(): void {
   writePidRecords(BRAIN_PID_FILE, []); // 没有进程 = 没有记录
   for (const p of pending.values()) {
     p.clear();
-    p.reject(new Error("acp process reset"));
+    p.reject(new Error(reason));
   }
   pending.clear();
   userSessions.clear();
@@ -269,6 +282,11 @@ async function ensureProcess(ag: ResolvedAgent): Promise<void> {
     onFrame: (frame) => handleAcpFrame(frame, host),
     onStderr: () => {
       /* ignore */
+    },
+    onStdinError: (error) => {
+      const message = `stdin 写入失败：${error.message}`;
+      log.error(`${message} -> rebuild`);
+      if (brainProcess === proc) reset(message); // 同时 reject 所有 pending，避免请求等到超时
     },
     // 只在"退出的就是当前进程"时才重置，避免旧进程迟到的 exit 误杀新进程
     onExit: ({ code }) => {
@@ -338,13 +356,10 @@ async function ensureSession(ag: ResolvedAgent, userId: string): Promise<string>
         log.warn(`session/${method} failed (${String(e)})`);
         continue;
       }
-      // 恢复已经成功：模型设置失败只记日志，不能退回 session/new——那会丢掉刚恢复的上下文。
-      // （applyModel 自己会记 `model set failed`，这里只负责不让它把恢复判成失败。）
-      try {
-        await applyAcpModel(host, ag, saved, REQ_TIMEOUT);
-      } catch {
-        /* 已在 applyModel 内记日志 */
-      }
+      // 恢复已经成功：模型设置失败不能退回 session/new——那会丢掉刚恢复的上下文。
+      // applyAcpModel 只吞 agent 明确回的带 code 的 JSON-RPC error；超时/写帧失败是连接级问题，
+      // 必须抛给上层 reset 重建进程，否则会留下 initialized=true 的卡死大脑。
+      await applyAcpModel(host, ag, saved, REQ_TIMEOUT);
       await applyAcpSessionMode(host, ag, saved, availableAcpModes(restored), REQ_TIMEOUT);
       // 先完成所有可能抛错的持久化，再改内存指针：写盘失败不能留下「当前会话已变」的假象。
       if (!savedCwd) setSessionCwd(ag.name, saved, cwd);
@@ -428,8 +443,15 @@ async function runTurn(
   onProgress?: (ev: ProgressEvent) => void,
   images?: Array<{ data: string; mimeType: string }>,
 ): Promise<string> {
-  await ensureProcess(ag);
-  const sid = await ensureSession(ag, userId);
+  let sid: string;
+  try {
+    await ensureProcess(ag);
+    sid = await ensureSession(ag, userId);
+  } catch (e) {
+    // 握手/建会话失败后进程可能已经半死（initialize 超时、stdin 断开），不能留着 initialized=true 卡住。
+    resetOnConnectionError(e, "ensure");
+    throw e;
+  }
   beginAcpTurn(turn, sid, onProgress);
   const t0 = Date.now();
   const prompt: unknown[] = [];
@@ -488,8 +510,13 @@ export async function newSession(userId: string, opts: { deadline?: number } = {
     delete map[keyOf(ag, userId)]; // 只清当前 agent 的；换大脑前那个 agent 的上下文仍保留
     saveSessionMap(map);
     userSessions.delete(userId);
-    await ensureProcess(ag);
-    await ensureSession(ag, userId);
+    try {
+      await ensureProcess(ag);
+      await ensureSession(ag, userId);
+    } catch (e) {
+      resetOnConnectionError(e, "new session ensure");
+      throw e;
+    }
   });
 }
 
@@ -509,7 +536,12 @@ export async function resumeSession(
     if (expired(opts.deadline)) throw new Error(EXPIRED_MSG);
     const ag = getAgent("brain");
     const short = sessionId.slice(0, 8);
-    await ensureProcess(ag);
+    try {
+      await ensureProcess(ag);
+    } catch (e) {
+      resetOnConnectionError(e, "resume ensure");
+      throw e;
+    }
     const rt = agentRuntime("brain", ag);
     const mcpServers = activeMcpServers(ag, rt);
     const savedCwd = getSessionCwd(ag.name, sessionId);
@@ -517,6 +549,7 @@ export async function resumeSession(
     const methods: Array<"load" | "resume"> =
       ag.restore === "resume" ? ["resume"] : ["load", "resume"];
     let lastErr = "";
+    let connectionError: unknown;
     for (const method of methods) {
       try {
         const restored = await requestAcp(
@@ -538,9 +571,12 @@ export async function resumeSession(
         return { ok: true };
       } catch (e) {
         lastErr = String(e);
+        // 任一连接级失败都说明进程不可信（超时可能已卡死，写帧失败可能 stdin 已断）。
+        if (!isExplicitAcpError(e)) connectionError = e;
         log.error(`resume session/${method} failed (${lastErr})`);
       }
     }
+    if (connectionError) reset(); // 两次都接不上（或一次明确拒绝、一次连接故障）→ 下条重建，别留卡死进程
     return {
       ok: false,
       problem: `接不上会话 ${short}（该 agent 不支持恢复，或这条会话已被它自己清理）。当前会话没变，可以继续用；要开新的就发「新会话」。${lastErr ? `\n（原因：${lastErr.slice(0, 120)}）` : ""}`,

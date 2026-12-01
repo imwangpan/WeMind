@@ -24,7 +24,7 @@ WeMind 把个人微信接到本机的 AI agent（Claude Code、Codex、Kiro、Op
 
 ## 目录（只列顶层）
 
-`packages/wechat-daemon/src/`：`index.ts` 主流程；`daemon/` 路由与媒体；`acp/` 大脑与协议；`agents/` 定义与配置；`tasks/` 任务与进程池；`sessions/` 会话；`cli/` 命令；`ipc/` 控制桥；`shared/` 工具。
+`packages/wechat-daemon/src/`：`daemon/boot/index.ts` 启动装配、`daemon/loops/` 三个循环、`daemon/turn/` 回合；`daemon/` 路由与媒体；`acp/` 大脑与协议；`agents/` 定义与配置；`tasks/` 任务与进程池；`sessions/` 会话；`cli/` 命令；`ipc/` 控制桥；`shared/` 工具。
 `scripts/`：构建、检查、发布与文档守卫。`docs/`：索引见 [`docs/README.md`](docs/README.md)。
 
 ## 常用命令

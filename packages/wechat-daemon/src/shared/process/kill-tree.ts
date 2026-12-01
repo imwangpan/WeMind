@@ -18,7 +18,16 @@ export type KillTreeOptions = {
   taskkill?: (pid: number) => boolean;
   /** 仅单测用：替换进程探活。 */
   alive?: (pid: number | null | undefined) => boolean;
+  /** 仅单测用：替换后代收集。 */
+  descendants?: (pid: number) => number[];
+  /** 仅单测用：替换发信号（默认 `process.kill`），方便用假 pid 测树杀顺序。 */
+  signal?: (pid: number, signal: NodeJS.Signals) => void;
+  /** 仅单测用：替换 SIGTERM 后的等待，避免真睡、也避免假 pid 永远探活为真时卡住。 */
+  sleep?: (ms: number) => void;
 };
+
+const TERM_GRACE_MS = 800;
+const TERM_POLL_MS = 50;
 
 function sleepSync(ms: number): void {
   try {
@@ -53,6 +62,11 @@ export function killChildProcess(
   try {
     if (platform === "win32" && child.pid) {
       killed = taskkill(child.pid);
+    } else if (platform !== "win32" && child.pid) {
+      // POSIX 的 child.kill() 只结束直接子进程，孙进程会带着继承的 stdio 活下来（管道永远不关）。
+      // 走与停 daemon 同一套树杀：叶子→根 SIGTERM，等一会儿再补 SIGKILL。
+      killProcessTrees([child.pid], opts);
+      killed = true;
     } else {
       child.kill("SIGKILL");
       killed = true;
@@ -134,25 +148,33 @@ export function killProcessTrees(pids: number[], opts: KillTreeOptions = {}): vo
     }
     return;
   }
+  const descendants = opts.descendants ?? descendantPids;
+  const signal =
+    opts.signal ??
+    ((pid: number, sig: NodeJS.Signals) => {
+      process.kill(pid, sig);
+    });
   // 先收集所有后代（按叶子优先排序：后出现的更深，反过来就是叶子先）
   const targets: number[] = [];
-  for (const pid of unique) targets.push(...descendantPids(pid).reverse(), pid);
+  for (const pid of unique) targets.push(...descendants(pid).reverse(), pid);
   const all = [...new Set(targets)].filter((p) => alive(p));
-  for (const pid of all) {
+  const send = (pid: number, sig: NodeJS.Signals) => {
     try {
-      process.kill(pid, "SIGTERM");
+      signal(pid, sig);
     } catch {
       /* ignore */
     }
+  };
+  for (const pid of all) send(pid, "SIGTERM");
+  // 给 SIGTERM 处理器一点时间；死得快就不必等满 800ms（ACP 进程每次 kill 都要走这里）。
+  const wait = opts.sleep ?? sleepSync;
+  for (let waited = 0; waited < TERM_GRACE_MS; waited += TERM_POLL_MS) {
+    if (!all.some((pid) => alive(pid))) return;
+    wait(TERM_POLL_MS);
   }
-  sleepSync(800); // 给 SIGTERM 处理器一点时间（daemon 会清 pid 文件、关子进程）
   for (const pid of all) {
     if (!alive(pid)) continue;
-    try {
-      process.kill(pid, "SIGKILL");
-    } catch {
-      /* ignore */
-    }
+    send(pid, "SIGKILL");
   }
 }
 
