@@ -1,4 +1,3 @@
-import { spawnSync, type ChildProcessWithoutNullStreams } from "node:child_process";
 import path from "node:path";
 
 import { createLogger, DATA_DIR } from "@wemind/wechat-ilink-core";
@@ -16,7 +15,6 @@ import { clearReloadPending, markReloadPending } from "../agents/config/home-mod
 import { getAgent } from "../agents/agent-slot.js";
 import { acpArgsHint, agentEnv, prepareAgent, type ResolvedAgent } from "../agents/brain-agents.js";
 import { pidRecordOf, writePidRecords } from "../shared/process/pid-record.js";
-import { spawnAgent } from "../shared/process/spawn-agent.js";
 import {
   backupCorruptSessionMap,
   brainSessionMapPath,
@@ -39,17 +37,16 @@ import {
   clearAcpTurn,
   drainAcpReplay,
   endAcpTurn,
-  feedAcpStdout,
   handleAcpFrame,
   newTurnState,
   promptAcp,
   requestAcp,
+  writeRequestFrame,
   type AcpHost,
   type AcpPending,
   type AcpProgressEvent,
 } from "./protocol/acp-connection.js";
-import { writeAcpFrame } from "./protocol/write-frame.js";
-import { LineDecoder } from "../shared/io/line-decoder.js";
+import { AcpProcess } from "./protocol/acp-process.js";
 const log = createLogger("wechat-daemon/acp");
 
 /**
@@ -85,7 +82,7 @@ function firstFrameMs(ag: ResolvedAgent): number {
   return Number(process.env.WECHAT_BRAIN_FIRST_FRAME_MS) || ag.firstFrameMs || 25_000;
 }
 
-let child: ChildProcessWithoutNullStreams | null = null;
+let brainProcess: AcpProcess | null = null;
 let initialized = false;
 let configFp = "";
 let idCounter = 0;
@@ -102,24 +99,15 @@ const host: AcpHost = {
   pending,
   turn,
   state: rpcState,
-  hasProcess: () => !!child,
+  hasProcess: () => !!brainProcess,
   noProcessMessage: "no acp process",
   nextId: () => ++idCounter,
   write: (payload) => {
-    const c = child;
-    if (!c) return;
-    writeAcpFrame(c.stdin, payload, (error) => {
-      const id = (payload as { id?: unknown }).id;
-      if (typeof id !== "number") {
-        log.warn(`写入 ACP 帧失败：${error.message}`);
-        return;
-      }
-      const p = pending.get(id);
-      if (!p) return;
-      pending.delete(id);
-      p.clear();
-      p.reject(new Error(`写入 ACP 帧失败：${error.message}`));
-    });
+    const proc = brainProcess;
+    if (!proc) return;
+    writeRequestFrame(proc, payload, pending, (error) =>
+      log.warn(`写入 ACP 帧失败：${error.message}`),
+    );
   },
   log: (message, level) =>
     level === "error"
@@ -212,7 +200,7 @@ async function drainSwitch(timeoutMs: number): Promise<boolean> {
 }
 
 function isAlive(): boolean {
-  return !!child && child.exitCode === null && !child.killed;
+  return !!brainProcess?.alive;
 }
 
 /** 杀进程（按 PID 进程树）并清空内部态；不清磁盘 session 映射（留给重建后 load）。 */
@@ -220,22 +208,11 @@ function reset(): void {
   // 进程被重建就等于配置已生效：无论起因是切脑、排队重载还是回合失败自愈，都不能留着旧标记。
   pendingReload = false;
   clearReloadPending();
-  const c = child;
-  child = null;
+  const proc = brainProcess;
+  brainProcess = null;
   initialized = false;
   configFp = "";
-  if (c?.pid) {
-    try {
-      if (process.platform === "win32")
-        spawnSync("taskkill", ["/PID", String(c.pid), "/T", "/F"], {
-          stdio: "ignore",
-          windowsHide: true, // 避免瞬时闪出控制台窗口
-        });
-      else c.kill();
-    } catch {
-      /* ignore */
-    }
-  }
+  proc?.kill();
   writePidRecords(BRAIN_PID_FILE, []); // 没有进程 = 没有记录
   for (const p of pending.values()) {
     p.clear();
@@ -285,32 +262,33 @@ async function ensureProcess(ag: ResolvedAgent): Promise<void> {
   if (kept.length) log.info(`env defaults kept from parent: ${kept.join(",")}`); // 部署方显式设置的审批类开关
   prepareAgent(ag); // 启动前落盘 agent 需要的派生配置（DSH 的 session-root patch）
   const fp = configFingerprint(ag, rt);
-  const proc = spawnAgent(ag, { cwd: rt.cwd, env });
-  const stdoutLines = new LineDecoder(); // 每个进程一份，避免旧进程残留数据污染新进程
-  child = proc;
+  const proc = new AcpProcess({
+    agent: ag,
+    cwd: rt.cwd,
+    env,
+    onFrame: (frame) => handleAcpFrame(frame, host),
+    onStderr: () => {
+      /* ignore */
+    },
+    // 只在"退出的就是当前进程"时才重置，避免旧进程迟到的 exit 误杀新进程
+    onExit: ({ code }) => {
+      // A：握手前就退出时，把「args 可能漏了 ACP 模式参数」直接写进日志（比只报一行 exited 好查）
+      const hint = brainProcess === proc && !initialized ? acpArgsHint(ag) : "";
+      (code === 0 ? log.info : log.warn)(`acp exited code=${code}${hint}`);
+      if (brainProcess === proc) reset();
+    },
+    onError: (e) => {
+      log.error(`acp error ${String(e)}`);
+      if (brainProcess === proc) reset();
+    },
+  });
+  proc.spawn();
+  brainProcess = proc;
   log.info(
     `spawn ${ag.name} acp pid=${proc.pid} cwd=${rt.cwd} home=${rt.home} bin=${ag.bin} args=[${ag.args.join(" ")}]`,
   );
   // 身份记录（JSON）：manage.ts 据此算进程特征串与展示 live 状态，不必猜「配置里的 agent 是不是正在跑的那个」
   writePidRecords(BRAIN_PID_FILE, [pidRecordOf(proc.pid!, ag)]);
-  proc.stdout.on("data", (d) => {
-    if (child !== proc) return;
-    feedAcpStdout(stdoutLines, d, (f) => handleAcpFrame(f, host));
-  });
-  proc.stderr.on("data", () => {
-    /* ignore */
-  });
-  // 只在"退出的就是当前 child"时才重置，避免旧进程迟到的 exit 误杀新进程
-  proc.on("exit", (code) => {
-    // A：握手前就退出时，把「args 可能漏了 ACP 模式参数」直接写进日志（比只报一行 exited 好查）
-    const hint = child === proc && !initialized ? acpArgsHint(ag) : "";
-    (code === 0 ? log.info : log.warn)(`acp exited code=${code}${hint}`);
-    if (child === proc) reset();
-  });
-  proc.on("error", (e) => {
-    log.error(`acp error ${String(e)}`);
-    if (child === proc) reset();
-  });
   try {
     await requestAcp(
       host,

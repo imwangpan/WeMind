@@ -1,4 +1,3 @@
-import { spawnSync, type ChildProcessWithoutNullStreams } from "node:child_process";
 import path from "node:path";
 import fs from "node:fs";
 
@@ -15,7 +14,6 @@ import {
   usableSessionCwd,
 } from "../agents/config/session-cwd.js";
 import { ensureWorkspace } from "../agents/config/workspace.js";
-import { spawnAgent } from "../shared/process/spawn-agent.js";
 import {
   backupCorruptSessionMap,
   normalizeSessionMap,
@@ -39,17 +37,16 @@ import {
   clearAcpTurn,
   drainAcpReplay,
   endAcpTurn,
-  feedAcpStdout,
   handleAcpFrame,
   newTurnState,
   promptAcp,
   requestAcp,
+  writeRequestFrame,
   type AcpHost,
   type AcpPending,
   type AcpProgressEvent,
 } from "../acp/protocol/acp-connection.js";
-import { writeAcpFrame } from "../acp/protocol/write-frame.js";
-import { LineDecoder } from "../shared/io/line-decoder.js";
+import { AcpProcess } from "../acp/protocol/acp-process.js";
 const log = createLogger("wechat-daemon/worker");
 
 /**
@@ -128,7 +125,7 @@ export class WorkerConn {
   /** 池用来标注「这条连接现在跑的是哪个任务」（空闲时为 undefined）。 */
   taskId?: number;
 
-  private child: ChildProcessWithoutNullStreams | null = null;
+  private proc: AcpProcess | null = null;
   private initialized = false;
   private configFp = "";
   private idCounter = 0;
@@ -151,7 +148,7 @@ export class WorkerConn {
       pending: this.pending,
       turn: this.turn,
       state: this.rpcState,
-      hasProcess: () => !!this.child,
+      hasProcess: () => !!this.proc,
       noProcessMessage: "no worker process",
       nextId: () => ++this.idCounter,
       write: (payload) => this.write(payload),
@@ -165,11 +162,11 @@ export class WorkerConn {
   }
 
   isAlive(): boolean {
-    return !!this.child && this.child.exitCode === null && !this.child.killed;
+    return !!this.proc?.alive;
   }
 
   pid(): number | null {
-    return this.child?.pid ?? null;
+    return this.proc?.pid ?? null;
   }
 
   /** 设置本任务的工作目录（下次 spawn 生效）。 */
@@ -187,22 +184,11 @@ export class WorkerConn {
 
   /** 杀掉本连接的进程（按 PID 进程树）并清空内存态；不清磁盘 session 映射（留给重建后 load）。 */
   kill(): void {
-    const c = this.child;
-    this.child = null;
+    const proc = this.proc;
+    this.proc = null;
     this.initialized = false;
     this.configFp = "";
-    if (c?.pid) {
-      try {
-        if (process.platform === "win32")
-          spawnSync("taskkill", ["/PID", String(c.pid), "/T", "/F"], {
-            stdio: "ignore",
-            windowsHide: true, // 避免瞬时闪出控制台窗口
-          });
-        else c.kill();
-      } catch {
-        /* ignore */
-      }
-    }
+    proc?.kill();
     const reason = this.spawnError
       ? `进程启动失败：${this.spawnError.message}`
       : "worker conn killed";
@@ -316,20 +302,11 @@ export class WorkerConn {
   }
 
   private write(payload: Record<string, unknown>): void {
-    const c = this.child;
-    if (!c) return;
-    writeAcpFrame(c.stdin, payload, (error) => {
-      const id = (payload as { id?: unknown }).id;
-      if (typeof id !== "number") {
-        log.warn(`${this.id}(${this.agent.name}) 写入 ACP 帧失败：${error.message}`);
-        return;
-      }
-      const p = this.pending.get(id);
-      if (!p) return;
-      this.pending.delete(id);
-      p.clear();
-      p.reject(new Error(`写入 ACP 帧失败：${error.message}`));
-    });
+    const proc = this.proc;
+    if (!proc) return;
+    writeRequestFrame(proc, payload, this.pending, (error) =>
+      log.warn(`${this.id}(${this.agent.name}) 写入 ACP 帧失败：${error.message}`),
+    );
   }
 
   private async ensureProcess(): Promise<void> {
@@ -359,36 +336,34 @@ export class WorkerConn {
     if (kept.length) log.info(`${this.id} env defaults kept from parent: ${kept.join(",")}`);
     prepareAgent(this.agent); // 启动前落盘 agent 需要的派生配置（DSH 的 session-root patch）
     const cwd = rt.cwd;
-    const proc = spawnAgent(this.agent, {
+    const proc = new AcpProcess({
+      agent: this.agent,
       cwd, // 任务工作目录（本地派发可指定，否则默认 WORKER_CWD），区别于副本
       env,
+      onFrame: (frame) => handleAcpFrame(frame, this.host),
+      onStderr: () => {
+        /* ignore */
+      },
+      onExit: ({ code }) => {
+        // A：握手前就退出时附上 args 诊断（与 brain 侧同一提示，见 brain-agents.ts 的 acpArgsHint）
+        const hint = this.proc === proc && !this.initialized ? acpArgsHint(this.agent) : "";
+        (code === 0 ? log.info : log.warn)(
+          `${this.id}(${this.agent.name}) exited code=${code}${hint}`,
+        );
+        if (this.proc === proc) this.kill();
+      },
+      onError: (e) => {
+        this.spawnError = e;
+        log.error(`${this.id}(${this.agent.name}) error ${String(e)}`);
+        if (this.proc === proc) this.kill();
+      },
     });
-    this.child = proc;
-    const stdoutLines = new LineDecoder(); // 每个进程一份，避免旧进程残留数据污染新进程
+    proc.spawn();
+    this.proc = proc;
     log.info(
       `${this.id} spawn ${this.agent.name} worker pid=${proc.pid} cwd=${cwd} home=${rt.home} task=${this.taskId ?? "-"}`,
     );
     this.onSpawn?.(this); // 立刻落 pid 身份记录（在握手之前，`wemind stop` 才来得及找到它）
-    proc.stdout.on("data", (d) => {
-      if (this.child !== proc) return;
-      feedAcpStdout(stdoutLines, d, (f) => handleAcpFrame(f, this.host));
-    });
-    proc.stderr.on("data", () => {
-      /* ignore */
-    });
-    proc.on("exit", (code) => {
-      // A：握手前就退出时附上 args 诊断（与 brain 侧同一提示，见 brain-agents.ts 的 acpArgsHint）
-      const hint = this.child === proc && !this.initialized ? acpArgsHint(this.agent) : "";
-      (code === 0 ? log.info : log.warn)(
-        `${this.id}(${this.agent.name}) exited code=${code}${hint}`,
-      );
-      if (this.child === proc) this.kill();
-    });
-    proc.on("error", (e) => {
-      this.spawnError = e instanceof Error ? e : new Error(String(e));
-      log.error(`${this.id}(${this.agent.name}) error ${String(e)}`);
-      if (this.child === proc) this.kill();
-    });
     try {
       await requestAcp(
         this.host,

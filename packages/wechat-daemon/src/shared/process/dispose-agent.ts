@@ -1,5 +1,5 @@
-import { spawnSync } from "node:child_process";
 import type { ChildProcessWithoutNullStreams } from "node:child_process";
+import { killChildProcess } from "./kill-tree.js";
 
 /**
  * 结束 ACP 子进程并主动断掉三路 stdio。
@@ -14,29 +14,7 @@ export function disposeAgentProcess(
     "pid" | "kill" | "stdin" | "stdout" | "stderr" | "unref"
   >,
 ): void {
-  let killed = false;
-  try {
-    if (process.platform === "win32" && proc.pid) {
-      const result = spawnSync("taskkill", ["/PID", String(proc.pid), "/T", "/F"], {
-        stdio: "ignore",
-        windowsHide: true,
-      });
-      killed = result.status === 0;
-    } else {
-      proc.kill("SIGKILL");
-      killed = true;
-    }
-  } catch {
-    /* 已退出 / 无权限：继续关管道 */
-  }
-  if (!killed) {
-    // taskkill 失败或测试替身没有 pid 时，再给 Node 的 kill 一次机会。
-    try {
-      proc.kill();
-    } catch {
-      /* 已退出：继续关管道 */
-    }
-  }
+  killChildProcess(proc);
   for (const stream of [proc.stdin, proc.stdout, proc.stderr]) {
     try {
       stream.destroy();

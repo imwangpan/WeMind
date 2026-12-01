@@ -2,6 +2,16 @@ import fs from "node:fs";
 import path from "node:path";
 
 import { DATA_DIR } from "@wemind/wechat-ilink-core";
+import {
+  atomicWriteJson,
+  awaitBridgeResponse,
+  clearBridgeDirs,
+  isSafeFileId,
+  newBridgeId,
+  pruneBridgeResponses,
+  readJsonDir,
+  writeBridgeResponse,
+} from "./file-bridge.js";
 
 /**
  * CLI ↔ daemon 的控制桥（文件式）：CLI 写 `control-inbox/<ts>-<id>.json` 请求，daemon 扫描执行后写
@@ -83,42 +93,22 @@ export function controlOutDir(dir: string = DATA_DIR): string {
 
 /** 请求 id：带时间戳（文件名排序即时间序）+ 随机后缀（同一毫秒内不发重）。 */
 export function newRequestId(now: number = Date.now()): string {
-  return `${now}-${Math.random().toString(36).slice(2, 8)}`;
-}
-
-/** 文件 id 只允许安全字符：它直接拼进 `control-out/<id>.json`，不能让 `../`、盘符或路径分隔符逃出目录。 */
-function isSafeFileId(id: string): boolean {
-  return /^[A-Za-z0-9._-]+$/.test(id) && !id.includes("..") && !id.includes(":");
+  return newBridgeId(now);
 }
 
 /** 写请求（原子：tmp + rename，避免 daemon 读到半截 JSON）。 */
 export function writeControlRequest(req: ControlRequest, dir: string = DATA_DIR): void {
-  const d = controlInboxDir(dir);
-  fs.mkdirSync(d, { recursive: true });
-  const tmp = path.join(d, `${req.at}-${req.id}.json.tmp`);
-  fs.writeFileSync(tmp, JSON.stringify(req, null, 2) + "\n", "utf-8");
-  fs.renameSync(tmp, path.join(d, `${req.at}-${req.id}.json`));
+  atomicWriteJson(path.join(controlInboxDir(dir), `${req.at}-${req.id}.json`), req);
 }
 
 /** 读收件箱（按文件名升序 = 时间序）；`req` 为 null 表示坏文件/非法 kind（调用方直接丢弃）。 */
 export function readControlInbox(
   dir: string = DATA_DIR,
 ): { file: string; req: ControlRequest | null }[] {
-  let files: string[];
-  try {
-    files = fs.readdirSync(controlInboxDir(dir)).filter((f) => f.endsWith(".json"));
-  } catch {
-    return [];
-  }
-  files.sort();
-  return files.map((file) => {
-    try {
-      const raw = JSON.parse(fs.readFileSync(path.join(controlInboxDir(dir), file), "utf-8"));
-      return { file, req: parseControlRequest(raw) };
-    } catch {
-      return { file, req: null };
-    }
-  });
+  return readJsonDir<unknown>(controlInboxDir(dir)).map(({ file, value }) => ({
+    file,
+    req: value === null ? null : parseControlRequest(value),
+  }));
 }
 
 /** 入口校验：只有已知 kind + 字符串/数字字段能通过（**没有** bin/args/shell 这类字段的位置）。 */
@@ -149,27 +139,27 @@ export function parseControlRequest(raw: unknown): ControlRequest | null {
   return req;
 }
 
-/** 写应答（原子）。 */
+/** 写应答（原子；不安全 id 静默不写——应答文件名由请求 id 拼成，不能让 `../` 覆盖账号数据）。 */
 export function writeControlResponse(res: ControlResponse, dir: string = DATA_DIR): void {
-  if (!isSafeFileId(res.id)) return; // 应答文件名由请求 id 拼成：不安全就不写（否则可借 ../ 覆盖账号数据）
-  const d = controlOutDir(dir);
-  fs.mkdirSync(d, { recursive: true });
-  const tmp = path.join(d, `${res.id}.json.tmp`);
-  fs.writeFileSync(tmp, JSON.stringify(res, null, 2) + "\n", "utf-8");
-  fs.renameSync(tmp, path.join(d, `${res.id}.json`));
+  writeBridgeResponse(controlOutDir(dir), res.id, res);
+}
+
+function parseControlResponse(raw: unknown, id: string): ControlResponse | null {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return null;
+  const j = raw as Record<string, unknown>;
+  return {
+    id: String(j.id ?? id),
+    at: Number(j.at) || 0,
+    ok: j.ok === true,
+    text: typeof j.text === "string" ? j.text : "",
+  };
 }
 
 export function readControlResponse(id: string, dir: string = DATA_DIR): ControlResponse | null {
   if (!isSafeFileId(id)) return null;
   try {
-    const j = JSON.parse(fs.readFileSync(path.join(controlOutDir(dir), `${id}.json`), "utf-8"));
-    if (!j || typeof j !== "object") return null;
-    return {
-      id: String(j.id ?? id),
-      at: Number(j.at) || 0,
-      ok: j.ok === true,
-      text: typeof j.text === "string" ? j.text : "",
-    };
+    const raw = JSON.parse(fs.readFileSync(path.join(controlOutDir(dir), `${id}.json`), "utf-8"));
+    return parseControlResponse(raw, id);
   } catch {
     return null;
   }
@@ -193,22 +183,8 @@ export async function awaitControlResponse(
   timeoutMs: number = CONTROL_TIMEOUT_DEFAULT_MS,
   pollMs = 100,
 ): Promise<ControlResponse | null> {
-  const deadline = Date.now() + timeoutMs;
-  for (;;) {
-    const r = readControlResponse(id, dir);
-    if (r) {
-      if (isSafeFileId(id)) {
-        try {
-          fs.unlinkSync(path.join(controlOutDir(dir), `${id}.json`));
-        } catch {
-          /* ignore */
-        }
-      }
-      return r;
-    }
-    if (Date.now() >= deadline) return null;
-    await new Promise((r2) => setTimeout(r2, pollMs));
-  }
+  const raw = await awaitBridgeResponse<unknown>(controlOutDir(dir), id, timeoutMs, pollMs);
+  return raw === null ? null : parseControlResponse(raw, id);
 }
 
 /** 清掉没人再读的旧应答（CLI 崩了/超时放弃留下的；按 mtime，默认 1 小时）。返回删除条数。 */
@@ -217,41 +193,12 @@ export function sweepControlOut(
   now: number = Date.now(),
   dir: string = DATA_DIR,
 ): number {
-  let files: string[];
-  try {
-    files = fs.readdirSync(controlOutDir(dir)).filter((f) => f.endsWith(".json"));
-  } catch {
-    return 0;
-  }
-  let removed = 0;
-  for (const f of files) {
-    const p = path.join(controlOutDir(dir), f);
-    try {
-      if (now - fs.statSync(p).mtimeMs > maxAgeMs) {
-        fs.unlinkSync(p);
-        removed++;
-      }
-    } catch {
-      /* ignore */
-    }
-  }
-  return removed;
+  return pruneBridgeResponses(controlOutDir(dir), maxAgeMs, now);
 }
 
 /** daemon 启动时清空桥目录（作废重启前的残留命令，防重放）。 */
 export function clearControlDirs(dir: string = DATA_DIR): void {
-  for (const d of [controlInboxDir(dir), controlOutDir(dir)]) {
-    try {
-      fs.rmSync(d, { recursive: true, force: true });
-    } catch {
-      /* ignore */
-    }
-    try {
-      fs.mkdirSync(d, { recursive: true });
-    } catch {
-      /* ignore */
-    }
-  }
+  clearBridgeDirs([controlInboxDir(dir), controlOutDir(dir)]);
 }
 
 /**

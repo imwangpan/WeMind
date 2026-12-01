@@ -375,6 +375,40 @@ wemind brain set acme --restart          # 写入 brain.json 并重启 daemon
 | `isolateSessions`  | 否   | DSH 专用（`true`）：启动前落盘 `<数据目录>/agent-sessions/deepseek/session-root-<brain\|worker>.patch.yml`，用 `--patch` 把 `session-persistence-jsonl.root` 指到 `agent-sessions/deepseek/<role>`，避免与 kiro/pi 共用 managed 根时把其它 agent 写进 `sessions/` 的平铺文件当成自己的会话库；用户 `--args` 自带 `--patch` 时不再追加。`direct` 下不启用                                                                                                                                                                                                                                                                                                                |
 | `notes`            | 否   | 给维护者的说明（一段一条：为什么这么写、踩过什么坑）。只作文档用途，不改变行为；`wemind agent show` 会打印                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                              |
 
+### 4.3.1 最小定义
+
+只保留能启动一个 ACP agent 的字段：
+
+```json
+{
+  "name": "my-agent",
+  "bin": "my-agent",
+  "args": ["acp"],
+  "images": true,
+  "restore": "load"
+}
+```
+
+其余字段按需补；`mcpFormat` / `adapter` / `realProfile` 这类只在有对应差异时出现。
+
+### 4.3.2 字段分组
+
+不改 JSON 结构，只用于阅读和排查：
+
+| 分组            | 字段                                                                                    |
+| --------------- | --------------------------------------------------------------------------------------- |
+| 身份与启动      | `name`、`bin`、`binWin`、`requiresBins`、`args`、`shell`、`fallbackBinPaths`            |
+| 配置目录        | `homeEnvVar`、`realHome`、`configSubdir`、`extraConfigFiles`                            |
+| MCP             | `mcpFormat`、`mcpConfigFile`、`catalogFile`、`acpMcpServers`、`mcpDelivery`             |
+| 会话            | `restore`、`sessionMode`、`replayOnLoad`、`images`、`firstFrameMs`、`heartbeatMs`       |
+| 模型与提示      | `model`、`modelArg`、`realProfile`、`settingsBase`、`settingsDefaults`                  |
+| managed 专属    | `inheritDirs`、`inheritFiles`、`env`、`envDefaults`、`credentialFiles`、`identityFiles` |
+| 平台/agent 专用 | `kiroEngine`、`isolateSessions`                                                         |
+| 代码逃生舱      | `adapter`                                                                               |
+| 元数据          | `probe`、`notes`                                                                        |
+
+`adapter` 的 `apiVersion: 1` 接口冻结：hook 名称、参数、返回值不再增加；需要新能力先评估定义字段，真要加 hook 走 `apiVersion: 2` 并保留 v1 加载路径。
+
 ---
 
 ## 5. 内置 agent

@@ -3,7 +3,13 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 
-import { addAllowFrom, isAllowed, readAllowFrom, removeAllowFrom } from "./allow-from.js";
+import {
+  addAllowFrom,
+  addAllowFromAsync,
+  isAllowed,
+  readAllowFrom,
+  removeAllowFrom,
+} from "./allow-from.js";
 
 const dirs: string[] = [];
 function tmpDir(): string {
@@ -50,6 +56,24 @@ describe("allowFrom（登录者白名单，兜底安全闸）", () => {
     expect(readAllowFrom(dir)).toEqual([]);
     expect(isAllowed("u1", dir)).toBe(false);
     expect(fs.readdirSync(dir).some((f) => f.startsWith("allowFrom.json.corrupt-"))).toBe(true);
+  });
+
+  it("addAllowFromAsync 与同步 API 共用锁，并发写入不丢", async () => {
+    const dir = tmpDir();
+    await Promise.all(Array.from({ length: 10 }, (_, i) => addAllowFromAsync(`u${i}`, dir)));
+    expect(readAllowFrom(dir).sort()).toEqual([
+      "u0",
+      "u1",
+      "u2",
+      "u3",
+      "u4",
+      "u5",
+      "u6",
+      "u7",
+      "u8",
+      "u9",
+    ]);
+    expect(fs.existsSync(path.join(dir, "allowFrom.json.lock"))).toBe(false);
   });
 
   it("读-改-写走跨进程锁：陈旧锁自动清理后照常写入", () => {

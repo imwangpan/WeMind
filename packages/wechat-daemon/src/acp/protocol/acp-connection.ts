@@ -1,6 +1,7 @@
 import { handleReverseRequest } from "./acp-reverse.js";
 import { waitForFrameQuiet } from "./acp-quiet.js";
 import type { ResolvedAgent } from "../../agents/brain-agents.js";
+import type { AcpProcess } from "./acp-process.js";
 import { LineDecoder } from "../../shared/io/line-decoder.js";
 
 /**
@@ -311,6 +312,31 @@ export function handleAcpFrame(f: Record<string, any>, host: AcpHost): void {
       }
     }
   }
+}
+
+/**
+ * 发一帧并处理写失败：按 id 清掉对应 pending、清定时器、reject。
+ * brain / worker 共用，避免"写失败只打日志、请求挂到超时"的两套写法。
+ * 没有数字 id 的帧（反向请求的应答）没人等，交给 `onUnhandledError` 记日志。
+ */
+export function writeRequestFrame(
+  proc: Pick<AcpProcess, "write">,
+  payload: Record<string, unknown>,
+  pending: Map<number, AcpPending>,
+  onUnhandledError?: (error: Error) => void,
+): boolean {
+  return proc.write(payload, (error) => {
+    const id = payload.id;
+    if (typeof id !== "number") {
+      onUnhandledError?.(error);
+      return;
+    }
+    const p = pending.get(id);
+    if (!p) return;
+    p.clear();
+    pending.delete(id);
+    p.reject(new Error(`写入 ACP 帧失败：${error.message}`));
+  });
 }
 
 /** 普通请求（initialize / session/new / load / resume / set_*）。 */

@@ -110,6 +110,32 @@ describe("scanTaskInbox：命令分发编排", () => {
     expect(h.acks).toEqual([{ id: "a1", text: "❌ 命令执行出错：Error: 起进程失败" }]);
   });
 
+  it("过期命令不执行，写回过期回执；后面的命令继续处理", () => {
+    const h = setup();
+    const stale = Date.now() - 1000;
+    writeCmd(h.dir, "001-expired-dispatch.json", {
+      kind: "dispatch",
+      text: "旧任务",
+      ack: "a1",
+      expiresAt: stale,
+    });
+    writeCmd(h.dir, "002-expired-reply.json", {
+      kind: "reply",
+      id: 5,
+      text: "旧追问",
+      ack: "a2",
+      expiresAt: stale,
+    });
+    writeCmd(h.dir, "003-fresh.json", { kind: "dispatch", text: "新任务", ack: "a3" });
+    scanTaskInbox(h.dir, "owner", h.ops);
+    expect(h.calls).toEqual(["dispatch:新任务:::a3"]);
+    expect(h.acks).toEqual([
+      { id: "a1", text: "❌ 这条命令已过期（CLI 已经不等了）" },
+      { id: "a2", text: "❌ 这条命令已过期（CLI 已经不等了）" },
+    ]);
+    expect(remaining(h.dir)).toEqual([]);
+  });
+
   it("收件箱目录不存在 → 静默跳过", () => {
     const h = setup();
     fs.rmSync(taskInboxDir(h.dir), { recursive: true, force: true });

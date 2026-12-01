@@ -44,6 +44,10 @@
 - [docs/repowiki/10-部署与运维.md](docs/repowiki/10-部署与运维.md): 常驻、自愈、运维与排障速查
 - [docs/repowiki/11-开发指南.md](docs/repowiki/11-开发指南.md): 构建拓扑、测试、CI 与守卫、端到端验收
 - [docs/设计文档/文档守卫设计.md](docs/设计文档/文档守卫设计.md): 文档守卫做什么、不做什么
+- [docs/设计文档/daemon-index拆分设计.md](docs/设计文档/daemon-index拆分设计.md): index.ts 的职责边界、状态归属与迁移顺序
+- [docs/设计文档/acp连接层统一设计.md](docs/设计文档/acp连接层统一设计.md): ACP 进程层收敛、杀树统一、core 导出审计与迁移顺序
+- [docs/设计文档/文件通道统一设计.md](docs/设计文档/文件通道统一设计.md): 控制桥/任务收件箱的公共文件原语、过期与清理、异步文件锁
+- [docs/设计文档/agent定义字段整理设计.md](docs/设计文档/agent定义字段整理设计.md): agent 定义字段分组、最小示例与 adapter 冻结
 
 ## 现行设计
 

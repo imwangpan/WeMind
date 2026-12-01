@@ -3,7 +3,7 @@ import fs from "node:fs";
 import path from "node:path";
 
 import { DATA_DIR } from "./account.js";
-import { withFileLock } from "./file-lock.js";
+import { withFileLock, withFileLockAsync } from "./file-lock.js";
 const log = createLogger("wechat-ilink-core/allow-from");
 
 /**
@@ -70,6 +70,23 @@ export function addAllowFrom(userId: string, dir: string = DATA_DIR): string[] {
     writeAllowFrom(list, dir);
     return list;
   });
+}
+
+/**
+ * 异步版 `addAllowFrom`：给本来就是 async 的调用方（daemon 启动时种入登录者）用，等锁期间不阻塞事件循环。
+ * 同步 API 保持不变：CLI 的同步启动路径继续用 `addAllowFrom`。
+ */
+export async function addAllowFromAsync(userId: string, dir: string = DATA_DIR): Promise<string[]> {
+  return withFileLockAsync(
+    `${filePath(dir)}.lock`,
+    async () => {
+      const list = readAllowFrom(dir);
+      if (userId && !list.includes(userId)) list.push(userId);
+      writeAllowFrom(list, dir);
+      return list;
+    },
+    { subject: "登录者白名单" },
+  );
 }
 
 /** 从清单里移除某个 userId。返回更新后的清单。 */

@@ -1,0 +1,162 @@
+import { spawnSync, type ChildProcess } from "node:child_process";
+import { isAlive } from "./proc-identity.js";
+
+/**
+ * 杀进程的统一入口：单看「进程 + 进程树」两件事，所有调用方（brain / worker / 探针 / 停 daemon）共用。
+ *
+ * Windows 用 `taskkill /T /F`，它自己会走进程树；POSIX 的 `kill()` 只结束目标本身，
+ * 拉起的孙进程会继承 stdio 继续占着管道，所以要先收集后代、叶子往根 SIGTERM，再补 SIGKILL。
+ */
+
+/** 只依赖 pid/kill 的最小接口：真实子进程、测试替身都能传。 */
+export type KillableChild = Pick<ChildProcess, "pid" | "kill">;
+
+export type KillTreeOptions = {
+  /** 仅单测用：替换平台判断。 */
+  platform?: NodeJS.Platform;
+  /** 仅单测用：替换 taskkill 调用，返回是否成功。 */
+  taskkill?: (pid: number) => boolean;
+  /** 仅单测用：替换进程探活。 */
+  alive?: (pid: number | null | undefined) => boolean;
+};
+
+function sleepSync(ms: number): void {
+  try {
+    Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
+  } catch {
+    /* ignore */
+  }
+}
+
+function defaultTaskkill(pid: number): boolean {
+  const result = spawnSync("taskkill", ["/PID", String(pid), "/T", "/F"], {
+    stdio: "ignore",
+    windowsHide: true, // 避免瞬时闪出控制台窗口
+  });
+  return result.status === 0;
+}
+
+/**
+ * 结束一个 ACP 子进程（连带它的进程树）。
+ *
+ * `taskkill` 失败（权限、进程刚退出、测试替身没有 pid）时再用 Node 的 `kill()` 兜一次底；
+ * 管道由调用方决定是否 destroy——这里只负责进程。
+ */
+export function killChildProcess(
+  child: KillableChild | null | undefined,
+  opts: KillTreeOptions = {},
+): void {
+  if (!child) return;
+  const platform = opts.platform ?? process.platform;
+  const taskkill = opts.taskkill ?? defaultTaskkill;
+  let killed = false;
+  try {
+    if (platform === "win32" && child.pid) {
+      killed = taskkill(child.pid);
+    } else {
+      child.kill("SIGKILL");
+      killed = true;
+    }
+  } catch {
+    /* 已退出 / 无权限：继续兜底 */
+  }
+  if (!killed) {
+    try {
+      child.kill();
+    } catch {
+      /* 已退出 */
+    }
+  }
+}
+
+/**
+ * 某 pid 的全部后代（POSIX）。Windows 不需要——`taskkill /T` 自己会走进程树。
+ * 用 `ps -A -o pid=,ppid=` 一次取全表再在内存里建树，比逐层 `pgrep -P` 少起进程。
+ */
+export function descendantPids(pid: number): number[] {
+  try {
+    // procps（Linux）与 BSD/macOS 的 ps 都认 `-A`；个别精简环境（BusyBox）只有 `-e`，故兜底一次。
+    const psArgs = [
+      ["-A", "-o", "pid=,ppid="],
+      ["-e", "-o", "pid=,ppid="],
+    ];
+    let stdout = "";
+    for (const args of psArgs) {
+      const r = spawnSync("ps", args, { encoding: "utf8", timeout: 5000 });
+      if (r.status === 0 && r.stdout) {
+        stdout = r.stdout;
+        break;
+      }
+    }
+    const childrenOf = new Map<number, number[]>();
+    for (const line of stdout.split(/\r?\n/)) {
+      const m = line.trim().match(/^(\d+)\s+(\d+)$/);
+      if (!m) continue;
+      const child = Number(m[1]);
+      const parent = Number(m[2]);
+      const bucket = childrenOf.get(parent);
+      if (bucket) bucket.push(child);
+      else childrenOf.set(parent, [child]);
+    }
+    const out: number[] = [];
+    const walk = (p: number): void => {
+      for (const c of childrenOf.get(p) ?? []) {
+        out.push(c);
+        walk(c);
+      }
+    };
+    walk(pid);
+    return out;
+  } catch {
+    return [];
+  }
+}
+
+/**
+ * 杀一批 pid 及其整棵进程树。
+ *
+ * POSIX 先把所有目标的后代收集齐（同一时刻只发一轮信号、只等一次），
+ * 避免多个目标共用子树时重复等待；Windows 逐个 `taskkill /T /F`。
+ */
+export function killProcessTrees(pids: number[], opts: KillTreeOptions = {}): void {
+  const platform = opts.platform ?? process.platform;
+  const alive = opts.alive ?? isAlive;
+  const unique = [...new Set(pids.filter((p) => alive(p)))];
+  if (!unique.length) return;
+  if (platform === "win32") {
+    const taskkill = opts.taskkill ?? defaultTaskkill;
+    for (const pid of unique) {
+      try {
+        taskkill(pid);
+      } catch {
+        /* 已退出 / 无权限：其它目标继续 */
+      }
+    }
+    return;
+  }
+  // 先收集所有后代（按叶子优先排序：后出现的更深，反过来就是叶子先）
+  const targets: number[] = [];
+  for (const pid of unique) targets.push(...descendantPids(pid).reverse(), pid);
+  const all = [...new Set(targets)].filter((p) => alive(p));
+  for (const pid of all) {
+    try {
+      process.kill(pid, "SIGTERM");
+    } catch {
+      /* ignore */
+    }
+  }
+  sleepSync(800); // 给 SIGTERM 处理器一点时间（daemon 会清 pid 文件、关子进程）
+  for (const pid of all) {
+    if (!alive(pid)) continue;
+    try {
+      process.kill(pid, "SIGKILL");
+    } catch {
+      /* ignore */
+    }
+  }
+}
+
+/** 杀单个 pid 及其整棵进程树（见 `killProcessTrees`）。 */
+export function killProcessTree(pid: number, opts: KillTreeOptions = {}): void {
+  killProcessTrees([pid], opts);
+}

@@ -1,6 +1,5 @@
 import fs from "node:fs";
 import path from "node:path";
-import { spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { print, accountDir } from "@wemind/wechat-ilink-core";
 import { pm2Start, pm2Stop } from "./pm2-runner.js";
@@ -17,6 +16,10 @@ import { loadBrainConfig } from "../agents/brain-config.js";
 import { readPid } from "./cli-context.js";
 import { readPidRecords, recordMarkers } from "../shared/process/pid-record.js";
 import { BRAIN_RUNTIME_FILE } from "../agents/brain-state.js";
+import { killProcessTrees } from "../shared/process/kill-tree.js";
+
+// 进程树操作已收敛到 shared/process/kill-tree.ts；保留 re-export，manage.test 仍从 manage 取 descendantPids。
+export { descendantPids } from "../shared/process/kill-tree.js";
 
 /**
  * 账号 daemon 的进程生命周期：启停、身份校验、整棵进程树清理。
@@ -38,98 +41,6 @@ export function brainRecord(dir: string): {
   if (!rec) return { pid: null, markers: null, agent: "" };
   const markers = recordMarkers(rec);
   return { pid: rec.pid, markers: markers.length ? markers : null, agent: rec.agent };
-}
-/** 阻塞式 sleep（CLI 是同步流程；Atomics.wait 不占 CPU、不比 spawn 一个进程贵）。 */
-function sleepSync(ms: number): void {
-  try {
-    Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
-  } catch {
-    /* ignore */
-  }
-}
-
-/**
- * 某 pid 的全部后代（POSIX）。Windows 不需要——`taskkill /T` 自己会走进程树。
- * 用 `ps -A -o pid=,ppid=` 一次取全表再在内存里建树，比逐层 `pgrep -P` 少起进程。
- * （导出仅供单测；CLI 内部不对外。）
- */
-export function descendantPids(pid: number): number[] {
-  try {
-    // procps（Linux）与 BSD/macOS 的 ps 都认 `-A`；个别精简环境（BusyBox）只有 `-e`，故兜底一次。
-    const psArgs = [
-      ["-A", "-o", "pid=,ppid="],
-      ["-e", "-o", "pid=,ppid="],
-    ];
-    let stdout = "";
-    for (const args of psArgs) {
-      const r = spawnSync("ps", args, { encoding: "utf8", timeout: 5000 });
-      if (r.status === 0 && r.stdout) {
-        stdout = r.stdout;
-        break;
-      }
-    }
-    const childrenOf = new Map<number, number[]>();
-    for (const line of stdout.split(/\r?\n/)) {
-      const m = line.trim().match(/^(\d+)\s+(\d+)$/);
-      if (!m) continue;
-      const child = Number(m[1]);
-      const parent = Number(m[2]);
-      const bucket = childrenOf.get(parent);
-      if (bucket) bucket.push(child);
-      else childrenOf.set(parent, [child]);
-    }
-    const out: number[] = [];
-    const walk = (p: number): void => {
-      for (const c of childrenOf.get(p) ?? []) {
-        out.push(c);
-        walk(c);
-      }
-    };
-    walk(pid);
-    return out;
-  } catch {
-    return [];
-  }
-}
-
-/**
- * 杀「pid 及其整棵进程树」。
- *
- * Windows：`taskkill /T /F` 本来就连带子树。
- * POSIX：`process.kill(pid)` **只**结束该进程，不动它的子进程——daemon 被停后，它拉起的 ACP 大脑 / worker 会留下来继续占着会话与文件句柄（Windows 的 `taskkill /T` 会连带子树，所以这个缺陷只在 POSIX 暴露）。
- * 所以这里先收集后代、由叶子往根 SIGTERM（daemon 的 SIGTERM 处理器会自己清 pid 文件），等一小会儿再对仍存活的补 SIGKILL。
- */
-function killProcessTrees(pids: number[]): void {
-  const unique = [...new Set(pids.filter((p) => isAlive(p)))];
-  if (!unique.length) return;
-  if (process.platform === "win32") {
-    for (const pid of unique)
-      spawnSync("taskkill", ["/PID", String(pid), "/T", "/F"], {
-        stdio: "ignore",
-        windowsHide: true, // 避免瞬时闪出控制台窗口
-      });
-    return;
-  }
-  // 先收集所有后代（按叶子优先排序：后出现的更深，反过来就是叶子先）
-  const targets: number[] = [];
-  for (const pid of unique) targets.push(...descendantPids(pid).reverse(), pid);
-  const all = [...new Set(targets)].filter((p) => isAlive(p));
-  for (const pid of all) {
-    try {
-      process.kill(pid, "SIGTERM");
-    } catch {
-      /* ignore */
-    }
-  }
-  sleepSync(800); // 给 SIGTERM 处理器一点时间（daemon 会清 pid 文件、关子进程）
-  for (const pid of all) {
-    if (!isAlive(pid)) continue;
-    try {
-      process.kill(pid, "SIGKILL");
-    } catch {
-      /* ignore */
-    }
-  }
 }
 /** 启动某账号的 daemon（方案 a：委托 pm2 常驻，跑 `wemind daemon`，注入 WECHAT_ACCOUNT）。 */
 export function startDaemon(key: string, runner?: string): { ok: boolean; msg: string } {

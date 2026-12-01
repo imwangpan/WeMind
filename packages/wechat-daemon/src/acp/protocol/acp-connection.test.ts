@@ -15,6 +15,7 @@ import {
   newTurnState,
   promptAcp,
   requestAcp,
+  writeRequestFrame,
   type AcpHost,
   type AcpPending,
 } from "./acp-connection.js";
@@ -570,5 +571,60 @@ describe("feedAcpStdout", () => {
       { id: 1, result: {} },
       { id: 2, result: {} },
     ]);
+  });
+});
+
+describe("writeRequestFrame（brain / worker 共用的写失败处理）", () => {
+  function pendingEntry() {
+    return {
+      resolve: vi.fn(),
+      reject: vi.fn(),
+      clear: vi.fn(),
+      method: "session/prompt",
+    };
+  }
+
+  it("写成功：返回 true，pending 保留", () => {
+    const pending = new Map<number, AcpPending>();
+    const entry = pendingEntry();
+    pending.set(1, entry);
+    const proc = { write: vi.fn(() => true) };
+    expect(writeRequestFrame(proc, { jsonrpc: "2.0", id: 1 }, pending)).toBe(true);
+    expect(pending.get(1)).toBe(entry);
+    expect(entry.reject).not.toHaveBeenCalled();
+  });
+
+  it("写失败：按 id 清 pending、清定时器、reject 带原始错误", () => {
+    const pending = new Map<number, AcpPending>();
+    const entry = pendingEntry();
+    pending.set(1, entry);
+    const proc = {
+      write: vi.fn((_payload: unknown, onError: (error: Error) => void) => {
+        onError(new Error("EPIPE"));
+        return false;
+      }),
+    };
+    expect(writeRequestFrame(proc, { jsonrpc: "2.0", id: 1 }, pending)).toBe(false);
+    expect(pending.has(1)).toBe(false);
+    expect(entry.clear).toHaveBeenCalledTimes(1);
+    expect(entry.reject).toHaveBeenCalledWith(
+      expect.objectContaining({ message: "写入 ACP 帧失败：EPIPE" }),
+    );
+  });
+
+  it("没有数字 id 的帧（反向请求应答）交给 onUnhandledError，不动 pending", () => {
+    const pending = new Map<number, AcpPending>();
+    const onUnhandledError = vi.fn();
+    const proc = {
+      write: vi.fn((_payload: unknown, onError: (error: Error) => void) => {
+        onError(new Error("closed"));
+        return false;
+      }),
+    };
+    expect(writeRequestFrame(proc, { jsonrpc: "2.0", result: {} }, pending, onUnhandledError)).toBe(
+      false,
+    );
+    expect(onUnhandledError).toHaveBeenCalledWith(expect.objectContaining({ message: "closed" }));
+    expect(pending.size).toBe(0);
   });
 });

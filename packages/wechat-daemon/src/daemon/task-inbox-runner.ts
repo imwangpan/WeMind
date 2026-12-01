@@ -42,6 +42,7 @@ export function scanTaskInbox(dataDir: string, owner: string, ops: TaskInboxOps)
       agent?: string;
       id?: number | string;
       ack?: string;
+      expiresAt?: number;
     };
     try {
       cmd = JSON.parse(fs.readFileSync(fp, "utf-8"));
@@ -59,6 +60,20 @@ export function scanTaskInbox(dataDir: string, owner: string, ops: TaskInboxOps)
       /* ignore */
     } // 先删，避免重复处理
     try {
+      // CLI 已超过自己的等待上限：不要再执行（否则 CLI 说没等到、daemon 却照做）。
+      // 老 CLI 不传 expiresAt = 不设截止，与以前完全一样。
+      if (
+        typeof cmd.expiresAt === "number" &&
+        Number.isFinite(cmd.expiresAt) &&
+        Date.now() > cmd.expiresAt
+      ) {
+        ops.log("warn", "task-inbox: 命令已过期，跳过执行:", cmd.kind, f);
+        ops.writeAck(
+          cmd.ack === undefined ? undefined : String(cmd.ack),
+          "❌ 这条命令已过期（CLI 已经不等了）",
+        );
+        continue;
+      }
       if (cmd.kind === "dispatch") {
         // 答复由 task-manager 在**起进程有结果之后**发（达上限/起不来都是那时才知道），这里只把 ack id 递进去
         ops.log(
