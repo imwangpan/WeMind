@@ -176,7 +176,7 @@ worker 的微信侧路由在 `fastWorkerLoop` 的任务分支（详见 [5. daemo
 | `回到大脑` / `/to-brain`                                | 退出收件人模式，之后的文字和附件重新交给对话大脑                                                                                               |
 | 任何无前缀消息（含 worker 刚问你后）                    | **默认走对话大脑**——任务不接管（例外：设了收件人时交给它，裸「继续」类短句交给任务）                                                           |
 
-**结束任务的回执前缀**：真正结束/清掉记录的成功回执以 `🛑` 或 `🧹` 开头（`task-manager.ts` 的 `stopTask`），控制 MCP 的 `wemind_task_stop` 据此判断 `isError`；「没有可结束的任务」不算成功。
+**结束任务的结果判断**：`task-manager.ts` 的 `stopTask` 通过 `onOutcome` 回调返回结构化成功/失败；`🛑` / `🧹` 仍用于用户可见回执，但控制 MCP 不再靠文案前缀判断 `isError`。`dispatchTask` 同样通过 `onOutcome` 返回派发结果。
 
 行为约定：
 

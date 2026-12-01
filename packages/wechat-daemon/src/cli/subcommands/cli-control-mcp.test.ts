@@ -2,7 +2,13 @@ import path from "node:path";
 
 import { describe, expect, it } from "vitest";
 
-import { renderControlConfig } from "./cli-control-mcp.js";
+import {
+  cmdControlMcp,
+  controlDataDir,
+  controlProxyEnv,
+  renderControlConfig,
+} from "./cli-control-mcp.js";
+import { CONTROL_MCP_GUIDE } from "../../control-mcp/shared/instructions.js";
 import type { ControlRuntime } from "../../control-mcp/shared/protocol.js";
 
 const runtime: ControlRuntime = {
@@ -55,6 +61,62 @@ describe("control-mcp print-config", () => {
     ]);
   });
 
+  it("stdio 配置带上 --key，避免客户端退回默认账号", () => {
+    const cfg = JSON.parse(
+      renderControlConfig(null, "stdio", {
+        cliEntry: "C:/wemind/dist/cli.js",
+        accountKey: "account-b",
+      }),
+    );
+    expect(cfg.mcpServers.wemind_control.args).toEqual([
+      path.resolve("C:/wemind/dist/cli.js"),
+      "control-mcp",
+      "proxy",
+      "--key",
+      "account-b",
+    ]);
+  });
+
+  it("stdio 配置带上自定义数据目录和 runtime 路径", () => {
+    const cfg = JSON.parse(
+      renderControlConfig(null, "stdio", {
+        cliEntry: "C:/wemind/dist/cli.js",
+        env: {
+          WEMIND_HOME: "C:/wemind/home",
+          WECHAT_DATA_DIR: "C:/wemind/data",
+          WEMIND_CONTROL_RUNTIME: "C:/wemind/runtime.json",
+        },
+      }),
+    );
+    expect(cfg.mcpServers.wemind_control.env).toEqual({
+      WEMIND_HOME: "C:/wemind/home",
+      WECHAT_DATA_DIR: "C:/wemind/data",
+      WEMIND_CONTROL_RUNTIME: "C:/wemind/runtime.json",
+    });
+  });
+
+  it("显式 WECHAT_DATA_DIR 优先于 --key 的账号目录", () => {
+    expect(controlDataDir("account-b", { WECHAT_DATA_DIR: "C:/wemind/data" })).toBe(
+      "C:/wemind/data",
+    );
+    expect(controlDataDir(undefined, {})).toBeUndefined();
+  });
+
+  it("stdio env 带上自定义根目录、数据目录与 runtime 路径", () => {
+    expect(
+      controlProxyEnv({
+        WEMIND_HOME: "C:/wemind/home",
+        WECHAT_DATA_DIR: "C:/wemind/data",
+        WEMIND_CONTROL_RUNTIME: "C:/wemind/runtime.json",
+      }),
+    ).toEqual({
+      WEMIND_HOME: "C:/wemind/home",
+      WECHAT_DATA_DIR: "C:/wemind/data",
+      WEMIND_CONTROL_RUNTIME: "C:/wemind/runtime.json",
+    });
+    expect(controlProxyEnv({})).toBeUndefined();
+  });
+
   it("拿不到 JS 入口时回落到 wemind 命令", () => {
     const cfg = JSON.parse(
       renderControlConfig(runtime, "stdio", { cliEntry: "C:/wemind/src/cli.ts" }),
@@ -63,5 +125,9 @@ describe("control-mcp print-config", () => {
       command: "wemind",
       args: ["control-mcp", "proxy"],
     });
+  });
+
+  it("instructions 打印共享说明", async () => {
+    await expect(cmdControlMcp(["instructions"])).resolves.toBe(CONTROL_MCP_GUIDE);
   });
 });

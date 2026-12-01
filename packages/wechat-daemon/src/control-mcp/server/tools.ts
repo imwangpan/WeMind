@@ -29,6 +29,8 @@ export type ControlToolDeps = {
   isBrainTurn?: () => boolean;
   /** 账号设置是否允许 brain 自动派活（delegation: auto）。 */
   delegationEnabled?: () => boolean;
+  /** 结束任务后清理与它绑定的收件人指针和暂存附件；返回丢弃的附件数。 */
+  onTaskStopped?: (id: number | "all" | undefined) => number;
 };
 
 const INSTRUCTION_MAX = 4_000;
@@ -213,6 +215,7 @@ export function registerControlTools(server: McpServer, deps: ControlToolDeps): 
         );
       }
       let created: number | undefined;
+      let ok = false;
       try {
         const text = dispatchTask(owner, instruction, {
           agentKey: agent,
@@ -222,13 +225,16 @@ export function registerControlTools(server: McpServer, deps: ControlToolDeps): 
           onTaskId: (id) => {
             created = id;
           },
+          onOutcome: (value) => {
+            ok = value;
+          },
         });
-        const ok = !text.startsWith("❌");
+        const succeeded = ok && created !== undefined;
         return textResult(
-          ok && created
+          succeeded
             ? `${text}\n\n${jsonText({ ok: true, task_id: created, status: "running" })}`
             : `${text}\n\n${jsonText({ ok: false, task_id: created ?? null })}`,
-          !ok,
+          !succeeded,
         );
       } catch (e) {
         deps.log("warn", "control-mcp: dispatch failed:", String(e));
@@ -287,9 +293,18 @@ export function registerControlTools(server: McpServer, deps: ControlToolDeps): 
         if (typeof task_id === "number" && deps.delegation?.cancelForTask(owner, task_id)) {
           return textResult(`🧹 已取消 #${task_id} 号任务（还没开始）。`);
         }
-        const result = stopTask(owner, task_id);
-        const ok = result.startsWith("🛑") || result.startsWith("🧹");
-        return textResult(result, !ok);
+        let ok = false;
+        const result = stopTask(owner, task_id, undefined, {
+          onOutcome: (value) => {
+            ok = value;
+          },
+        });
+        const dropped = deps.onTaskStopped?.(task_id) ?? 0;
+        const text =
+          dropped > 0
+            ? `${result}\n（还有 ${dropped} 个暂存的附件没有提交，已一并丢弃。）`
+            : result;
+        return textResult(text, !ok);
       } catch (e) {
         deps.log("warn", "control-mcp: stop failed:", String(e));
         return textResult(`结束任务失败：${String(e)}`, true);

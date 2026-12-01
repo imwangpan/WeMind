@@ -27,6 +27,7 @@ export type ControlMcpOptions = {
   delegation?: TaskDelegation;
   isBrainTurn?: () => boolean;
   delegationEnabled?: () => boolean;
+  onTaskStopped?: (id: number | "all" | undefined) => number;
 };
 
 export type ControlMcpHandle = {
@@ -54,6 +55,7 @@ function createControlServer(opts: ControlMcpOptions): McpServer {
     delegation: opts.delegation,
     isBrainTurn: opts.isBrainTurn,
     delegationEnabled: opts.delegationEnabled,
+    onTaskStopped: opts.onTaskStopped,
   });
   return server;
 }

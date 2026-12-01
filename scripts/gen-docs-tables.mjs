@@ -83,6 +83,11 @@ export function extractDefault(line, name) {
   return value.replace(/_/g, "");
 }
 
+/** 同一变量多次出现时保留最早位置，但后出现的可解析默认值要补上（例如 CLI 先读、core 才声明默认）。 */
+export function mergeEnvVarEntry(current, next) {
+  return current.defaultValue === null && next.defaultValue !== null ? next : current;
+}
+
 /** 枚举 packages/* /src 下所有被读取的环境变量。 */
 export function collectEnvVars() {
   const seen = new Map();
@@ -101,13 +106,13 @@ export function collectEnvVars() {
         for (const m of line.matchAll(/(?:process\.env|parentEnv)\.([A-Za-z_][A-Za-z0-9_]*)/g)) {
           const name = m[1];
           if (RUNTIME_ENV.has(name)) continue;
-          if (!seen.has(name)) {
-            seen.set(name, {
-              name,
-              defaultValue: extractDefault(line, name),
-              location: `${rel}:${index + 1}`,
-            });
-          }
+          const next = {
+            name,
+            defaultValue: extractDefault(line, name),
+            location: `${rel}:${index + 1}`,
+          };
+          const current = seen.get(name);
+          seen.set(name, current ? mergeEnvVarEntry(current, next) : next);
         }
       });
     }

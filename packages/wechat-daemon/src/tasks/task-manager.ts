@@ -478,16 +478,20 @@ export function dispatchTask(
     context?: string;
     /** 大于 0 时先进入 pending，给用户一个拒绝窗口。 */
     graceMs?: number;
+    /** 结构化结果；控制 MCP 不再靠中文/emoji 前缀判断成功。 */
+    onOutcome?: (ok: boolean) => void;
   } = {},
 ): string {
   const text = (instruction ?? "").trim();
   if (!text) {
+    opts.onOutcome?.(false);
     const r = "要派发的任务正文是空的。";
     ackIf(opts.ackId, r);
     return r;
   }
   const got = resolveTaskAgent(opts.agentKey);
   if (!got.ok) {
+    opts.onOutcome?.(false);
     const r = `❌ 不能用「${opts.agentKey}」执行任务：${got.problem}`;
     ackIf(opts.ackId, r);
     return r;
@@ -516,8 +520,12 @@ export function dispatchTask(
   opts.onTaskId?.(id);
   persist();
   emitState();
-  if (grace > 0) return pendingAck(task);
+  if (grace > 0) {
+    opts.onOutcome?.(true);
+    return pendingAck(task);
+  }
   void runTask(task, prompt, opts.images);
+  opts.onOutcome?.(true);
   return ackFor(task);
 }
 
@@ -845,8 +853,14 @@ function purgeInterrupted(list: Task[]): number[] {
   return purged;
 }
 
-export function stopTask(to: string, id?: number | "all", ackId?: string): string {
-  const done = (r: string): string => {
+export function stopTask(
+  to: string,
+  id?: number | "all",
+  ackId?: string,
+  opts: { onOutcome?: (ok: boolean) => void } = {},
+): string {
+  const done = (r: string, ok = false): string => {
+    opts.onOutcome?.(ok);
     ackIf(ackId, r);
     return r;
   };
@@ -892,7 +906,7 @@ export function stopTask(to: string, id?: number | "all", ackId?: string): strin
       if (!purged.length) return done("没有要结束的任务：当前没有正在运行的任务，也没有待继续的。");
       persist();
       emitState();
-      return done(`🧹 已清掉 ${purged.length} 条待继续的任务记录（${listIds(purged)}）。`);
+      return done(`🧹 已清掉 ${purged.length} 条待继续的任务记录（${listIds(purged)}）。`, true);
     }
     const t = tasks.get(id);
     if (t && t.userId === to && t.status === "interrupted") {
@@ -900,7 +914,10 @@ export function stopTask(to: string, id?: number | "all", ackId?: string): strin
       removeStoredTask(store, id);
       persist();
       emitState();
-      return done(`🧹 已清掉 #${id} 号任务的记录（它没有完成，之后不会再出现在任务列表里）。`);
+      return done(
+        `🧹 已清掉 #${id} 号任务的记录（它没有完成，之后不会再出现在任务列表里）。`,
+        true,
+      );
     }
     return done(`没有 #${id} 号正在运行的任务。发「任务列表」看现有编号。`);
   }
@@ -937,12 +954,14 @@ export function stopTask(to: string, id?: number | "all", ackId?: string): strin
       const extra = purged.length ? ` 另清掉 ${purged.length} 条待继续的记录。` : "";
       return done(
         `🛑 已取消 ${pendingTargets.length} 条还没开始的任务，当前没有正在运行的任务。${extra}`,
+        true,
       );
     }
     return done(
       pendingTargets.length === 1
         ? `🧹 已取消 #${pendingTargets[0].id} 号任务（还没开始）。`
         : `🧹 已取消 ${pendingTargets.length} 条还没开始的任务。`,
+      true,
     );
   }
   if (id === "all") {
@@ -953,10 +972,11 @@ export function stopTask(to: string, id?: number | "all", ackId?: string): strin
     const held = pendingTargets.length ? `，并取消 ${pendingTargets.length} 条还没开始的任务` : "";
     return done(
       `🛑 已结束全部任务（${targets.length} 条${held}），当前没有正在运行的任务。${extra}`,
+      true,
     );
   }
   const one = targets[0];
-  return done(targets.length === 1 ? `🛑 任务 #${one.id} 已结束。` : "🛑 任务已结束。");
+  return done(targets.length === 1 ? `🛑 任务 #${one.id} 已结束。` : "🛑 任务已结束。", true);
 }
 
 /** 测试用：清空内存任务表与写入磁盘路径（不写入磁盘、不杀进程由调用方决定）。 */

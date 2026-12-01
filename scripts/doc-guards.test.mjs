@@ -30,6 +30,7 @@ import {
   collectWechatCommands,
   extractBlock,
   extractDefault,
+  mergeEnvVarEntry,
   normalizeTableBlock,
   parsePresetRows,
   renderEnvVarsTable,
@@ -296,6 +297,13 @@ describe("gen-docs-tables", () => {
     expect(extractDefault("const a = Number(process.env.X) || 120_000;", "X")).toBe("120000");
     expect(extractDefault('const a = process.env.X ?? "";', "X")).toBe("");
     expect(extractDefault('const a = process.env.X?.trim() || read() || "";', "X")).toBeNull();
+  });
+
+  it("同一变量多处出现时补上后出现的默认值", () => {
+    const first = { name: "WECHAT_ACCOUNT", defaultValue: null, location: "cli.ts:1" };
+    const declaration = { name: "WECHAT_ACCOUNT", defaultValue: "default", location: "core.ts:2" };
+    expect(mergeEnvVarEntry(first, declaration)).toEqual(declaration);
+    expect(mergeEnvVarEntry(declaration, first)).toEqual(declaration);
   });
 
   it("CLI 命令过滤 flag 别名", () => {

@@ -1,8 +1,9 @@
 import { Client, StreamableHTTPClientTransport } from "@modelcontextprotocol/client";
-import { Server } from "@modelcontextprotocol/server";
+import { Server, type Transport } from "@modelcontextprotocol/server";
 import { StdioServerTransport } from "@modelcontextprotocol/server/stdio";
 import { createLogger } from "@wemind/wechat-ilink-core";
 
+import { CONTROL_MCP_GUIDE } from "../shared/instructions.js";
 import { CLI_VERSION } from "../../shared/version.js";
 import { resolveProxyBackend, type ControlBackend } from "./proxy-backend.js";
 
@@ -41,14 +42,18 @@ export type ControlProxy = {
  * 懒连接：daemon 重启后 token 会变，下一次请求重新读 runtime 文件并重连；tools/list 可安全重试一次，
  * tools/call 失败只重置连接、由调用方重试，避免网络中断后自动重放导致重复派发任务。
  */
-export async function startProxy(loadBackend: () => ControlBackend): Promise<ControlProxy> {
+export async function startProxy(
+  loadBackend: () => ControlBackend | Promise<ControlBackend>,
+  transport: Transport = new StdioServerTransport(),
+): Promise<ControlProxy> {
   const server = new Server(
     { name: "wemind_control_proxy", version: CLI_VERSION },
-    { capabilities: { tools: {} } },
+    { capabilities: { tools: {} }, instructions: CONTROL_MCP_GUIDE },
   );
 
   let client: Client | null = null;
   let connecting: Promise<Client> | null = null;
+  let closed = false;
 
   const drop = async (): Promise<void> => {
     const old = client;
@@ -57,10 +62,16 @@ export async function startProxy(loadBackend: () => ControlBackend): Promise<Con
   };
 
   const current = async (): Promise<Client> => {
+    if (closed) throw new Error("控制 MCP proxy 已关闭");
     if (client) return client;
     if (!connecting) {
-      connecting = connectBackend(loadBackend())
-        .then((next) => {
+      connecting = Promise.resolve(loadBackend())
+        .then((backend) => connectBackend(backend))
+        .then(async (next) => {
+          if (closed) {
+            await next.close().catch(() => undefined);
+            throw new Error("控制 MCP proxy 已关闭");
+          }
           client = next;
           return next;
         })
@@ -81,18 +92,15 @@ export async function startProxy(loadBackend: () => ControlBackend): Promise<Con
     }
   };
 
-  // 启动时先连一次：daemon 没跑就立刻报错退出，而不是等客户端发 tools/list 才失败。
-  await current();
-
   server.setRequestHandler("tools/list", async (request) =>
     forward((c) => c.listTools(request.params), true),
   );
   server.setRequestHandler("tools/call", async (request) =>
     forward((c) => c.callTool(request.params), false),
   );
-  await server.connect(new StdioServerTransport());
+  // 不在这里连 daemon：MCP 客户端可能先启动、daemon 后启动；首次工具调用再连接并给出可操作错误。
+  await server.connect(transport);
 
-  let closed = false;
   const close = async (): Promise<void> => {
     if (closed) return;
     closed = true;
@@ -110,7 +118,7 @@ export async function startProxy(loadBackend: () => ControlBackend): Promise<Con
  */
 export async function runControlProxy(dataDir?: string): Promise<void> {
   const proxy = await startProxy(() => resolveProxyBackend(process.env, dataDir));
-  log.info(`桥接就绪 v${CLI_VERSION}；等待 MCP 客户端请求`);
+  log.info(`stdio 桥接就绪 v${CLI_VERSION}；首次工具调用时连接 daemon`);
 
   let closing = false;
   await new Promise<void>((resolve) => {

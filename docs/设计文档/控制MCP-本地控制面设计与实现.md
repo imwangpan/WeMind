@@ -51,7 +51,7 @@ WeMind 的两种已有形态是：
 │    ├─ wemind_task_list / status / dispatch / inject / stop    │
 │    └─ wemind_help                                             │
 │                                                              │
-│  runtime: <账号>/control-mcp.json（0600）                      │
+│  runtime: <账号>/control-mcp.json（POSIX 0600）                │
 └──────────────────────────────────────────────────────────────┘
         ▲
         │ 可选：HTTP 客户端直连
@@ -169,7 +169,7 @@ HTTP 直连仍然保留，适合明确支持 Streamable HTTP、且能接受 toke
 
 ### 5.3 `control-mcp.json`
 
-位置：`<账号目录>/control-mcp.json`；`0600`；daemon 启动时写入，正常退出时删除。
+位置：`<账号目录>/control-mcp.json`；POSIX `0600`（Windows 的 `chmod` 是 no-op，依赖用户目录 ACL）；daemon 启动时写入，正常退出时删除。
 
 ```json
 {
@@ -190,14 +190,14 @@ HTTP 直连仍然保留，适合明确支持 Streamable HTTP、且能接受 toke
 
 ### 5.4 账号发现
 
-不设 `WECHAT_DATA_DIR` / `WECHAT_ACCOUNT` 时，proxy 按以下顺序找 runtime：
+不设 `WECHAT_DATA_DIR` / `WECHAT_ACCOUNT` 时，proxy 在 `WEMIND_HOME`（默认 `~/.wemind`）下按以下顺序找 runtime：
 
 1. `WECHAT_DATA_DIR`
-2. `WECHAT_ACCOUNT` 或 `accounts.json` 的 default key
-3. `WEMIND_ROOT` 下唯一含 `control-mcp.json` 的账号目录
-4. 最后回落 `DATA_DIR`（`~/.wemind/default`）
+2. `WECHAT_ACCOUNT`
+3. 扫描 `WEMIND_ROOT` 下所有 `control-mcp.json`，用文件里的 pid 筛掉已退出的进程；只有一个活着就用它，多个活着报错要求 `--key`
+4. 最后回落 `accounts.json` 的 default key / `DATA_DIR`，只用于给出可读错误
 
-多个账号同时跑且都有 runtime 时，不猜，提示用 `--key` / 环境变量指定。
+多个账号同时跑且都有 runtime 时，不猜，报错并提示用 `--key` / 环境变量指定；多个 runtime 文件但进程都不在时也给出明确错误，不会拿默认账号覆盖真正运行的账号。
 
 ---
 
@@ -215,15 +215,15 @@ wemind control-mcp status --agent <name> [--json]
 ### `print-config`
 
 - 默认 `--http`：打印 `mcpServers.wemind_control` 的 URL + Authorization。
-- `--stdio`：打印 `command: process.execPath`、`args: [<cli.js>, "control-mcp", "proxy"]`；开发态入口不是 `.js` 时回退到 `wemind control-mcp proxy`。
+- `--stdio`：打印 `command: process.execPath`、`args: [<cli.js>, "control-mcp", "proxy", ...]`；指定账号时把 `--key <key>` 一并写进 args，`WEMIND_HOME` / `WECHAT_DATA_DIR` / `WEMIND_CONTROL_RUNTIME` 写进 `env`；开发态入口不是 `.js` 时回退到 `wemind control-mcp proxy`。
 - `--key` 指定账号；`--label` 会被 `runManage` 的全局参数解析吃掉，所以统一用 `--key`。
-- daemon 没跑时直接报错，不打印过期 token。
+- HTTP 模式会探活 `/health` 并核对 pid；daemon 没跑或 runtime 文件过期时直接报错，不打印过期 token。
 
 ### `proxy`
 
 - 长驻 stdio 转发进程；由 MCP 客户端拉起，不需要用户手动开终端。
 - `--key` 可指定账号；不指定时按 §5.4 发现。
-- 不启动 daemon；daemon 没跑就退出。
+- 不启动 daemon，也不在启动时连接 daemon：首次 `tools/list` / `tools/call` 才连接；daemon 没跑时由该次调用返回可操作错误。
 
 ### `instructions`
 
@@ -264,11 +264,12 @@ client/
 shared/
   protocol.ts    # ControlRuntime 类型、CONTROL_RUNTIME_FILE、CONTROL_PROTOCOL
   instructions.ts # CONTROL_MCP_GUIDE
+  runtime.ts     # runtime 文件路径与只读解析（server/client/CLI 共用）
 ```
 
 - `boundaries.test.ts` 静态检查 import 方向；新增文件不能破坏。
-- `cli-control-mcp.ts` 只静态 import `server/runtime`、`shared/*`；proxy 用动态 import。
-- 构建：`tsdown` 只构建 `src/cli.ts`；proxy 被切成独立 chunk，`wemind daemon` 启动时不加载 `@modelcontextprotocol/client`。
+- `cli-control-mcp.ts` 只静态 import `shared/*`；proxy 与 proxy-backend 用动态 import。
+- 构建：`tsdown` 只构建 `src/cli.ts`；proxy 被切成独立 chunk；daemon 的 control MCP 启动也改成动态 import，普通 `wemind` 命令不加载 MCP server SDK。
 - 包形态：仍然是三个包（core / wechat-mcp / cli）、两个正式发布包（wechat-mcp / cli）；控制 MCP 不单独发布。
 
 ---
@@ -277,9 +278,10 @@ shared/
 
 单元/集成测试：
 
-- `server.test.ts`：runtime `0600`、`/health`、无 token/错 token 401、非本机 Origin 403、`tools/list` 7 个工具、dispatch 的 cwd 校验、status/inject 不存在任务、stop 成功、close 删除 runtime、`WEMIND_CONTROL_MCP=0` 返回 null、`WEMIND_CONTROL_AUTH=0` 可无 token 连接。
-- `cli-control-mcp.test.ts`：HTTP 带 token、auth=false 不带 headers、stdio 用 node + cli.js、`instructions`。
-- `proxy-backend.test.ts`：env 优先、只给一个 env 报错、读文件、缺文件提示、拒绝远程 URL、账号发现。
+- `server.test.ts`：runtime `0600`（Windows 跳过断言）、`/health`、无 token/错 token 401、非本机 Origin 403、`tools/list` 7 个工具、stop 后媒体清理回调、close 删除 runtime、`WEMIND_CONTROL_MCP=0` 返回 null、`WEMIND_CONTROL_AUTH=0` 可无 token 连接。
+- `cli-control-mcp.test.ts`：HTTP 带 token、auth=false 不带 headers、stdio 用 node + cli.js 且带 `--key`/`env`、`instructions`。
+- `proxy-backend.test.ts`：env 优先、只给一个 env 报错、读文件、缺文件提示、拒绝远程 URL、账号发现、/health 探活。
+- `proxy.test.ts`：启动不连 daemon、把 instructions 交给 MCP 客户端。
 - `boundaries.test.ts`：目录 import 边界 + CLI 动态 import。
 - 手工 smoke：真实 daemon + 真实 stdio proxy，`tools/list` 与 `wemind_daemon_status` 正常。
 

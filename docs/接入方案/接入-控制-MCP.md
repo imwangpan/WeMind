@@ -30,12 +30,12 @@ wemind control-mcp proxy  ── 127.0.0.1 + Bearer ──►  daemon 内的控�
 2. 控制端点默认开启；如果设过 `WEMIND_CONTROL_MCP=0`，先去掉。
 3. 需要访问**登录者自己的任务**：工具只操作当前 daemon 的 `owner`，不能跨账号。
 
-`print-config --stdio` 只生成配置，不需要 daemon 在跑；真正启动 proxy 时才需要。
+`print-config --stdio` 只生成配置，不需要 daemon 在跑；proxy 本身也可以先启动，首次工具调用时才需要 daemon。
 
 daemon 启动后会在账号目录写：
 
 ```text
-<账号目录>/control-mcp.json   # {protocol,pid,url,token,auth,version,startedAt}，0600
+<账号目录>/control-mcp.json   # {protocol,pid,url,token,auth,version,startedAt}；POSIX 0600，Windows 依赖用户目录 ACL
 ```
 
 daemon 退出时删除。bridge 默认读这个文件；也可以手动指定 URL/token。daemon 重启后 token 会变，bridge 在下一次调用时重新读取并重连；失败的那一次调用重试即可。
@@ -55,7 +55,7 @@ wemind control-mcp remove --agent pi     # 卸载
 wemind control-mcp print-config --key <key|label>  # 指定账号；省略用默认账号
 ```
 
-输出可以直接贴进支持 `mcpServers` 的客户端配置。`WEMIND_CONTROL_AUTH=0` 时 HTTP 配置会自动省略 `Authorization`。
+输出可以直接贴进支持 `mcpServers` 的客户端配置。`WEMIND_CONTROL_AUTH=0` 时 HTTP 配置会自动省略 `Authorization`。HTTP 模式会先探活 `/health` 并核对 pid；runtime 文件还在但 daemon 已退出时直接报错，不会打印旧 token。`--stdio --key <key|label>` 会把账号写进 proxy 的 `args`；当前 shell 的 `WEMIND_HOME` / `WECHAT_DATA_DIR` / `WEMIND_CONTROL_RUNTIME` 会写进配置的 `env`，避免客户端启动 proxy 时丢失账号上下文。
 
 ## 3. 接法一：stdio proxy（兼容性最好）
 
@@ -74,16 +74,17 @@ wemind control-mcp print-config --key <key|label>  # 指定账号；省略用默
 
 也可以直接写 `command: "wemind", args: ["control-mcp", "proxy"]`。Windows 上让客户端启动 `node.exe` + JS 文件，不要直接启动 `.cmd` / `.bat`；`print-config --stdio` 会优先打印 `process.execPath` + 当前 CLI 的 JS 入口。
 
-proxy 只在客户端启动时连一次 daemon；daemon 重启后下一次 `tools/list` 会自动重读 `control-mcp.json` 并重连。
+proxy 启动时**不连接** daemon：MCP 客户端可以先起、daemon 后起；首次 `tools/list` / `tools/call` 才会连接并在失败时返回可操作错误。daemon 重启后下一次 `tools/list` 会自动重读 `control-mcp.json` 并重连；失败的 `tools/call` 重试一次即可。
 
 bridge 的环境变量（可选）：
 
-| 变量                     | 说明                                             |
-| ------------------------ | ------------------------------------------------ |
-| `WEMIND_CONTROL_URL`     | 完整 MCP 地址，如 `http://127.0.0.1:54321/mcp`   |
-| `WEMIND_CONTROL_TOKEN`   | 与 URL 配套的 Bearer token；**两个必须同时设置** |
-| `WEMIND_CONTROL_RUNTIME` | 直接指定 `control-mcp.json` 路径，优先于账号目录 |
-| `WECHAT_DATA_DIR`        | 账号数据目录；不设时按 `WECHAT_ACCOUNT` 推导     |
+| 变量                     | 说明                                                  |
+| ------------------------ | ----------------------------------------------------- |
+| `WEMIND_CONTROL_URL`     | 完整 MCP 地址，如 `http://127.0.0.1:54321/mcp`        |
+| `WEMIND_CONTROL_TOKEN`   | 与 URL 配套的 Bearer token；**两个必须同时设置**      |
+| `WEMIND_CONTROL_RUNTIME` | 直接指定 `control-mcp.json` 路径，优先于账号目录      |
+| `WEMIND_HOME`            | WeMind 数据根目录；自定义账号根目录时随配置传给 proxy |
+| `WECHAT_DATA_DIR`        | 账号数据目录；不设时按 `WECHAT_ACCOUNT` 推导          |
 
 ### 3.1 brain 自动注入（默认开启）
 
@@ -165,7 +166,7 @@ brain 回合内的派发默认进入 10 秒 `pending`：用户回「拒绝」会
 
 ## 6. 安全边界（本地同用户，从简但不裸奔）
 
-- 只监听 `127.0.0.1`；Bearer token 每次 daemon 启动随机生成，写在 `0600` 的 `control-mcp.json`。
+- 只监听 `127.0.0.1`；Bearer token 每次 daemon 启动随机生成，写在 `control-mcp.json`（POSIX 0600；Windows 依赖用户目录 ACL）。
 - 本机同用户、只想省掉 token 时，给 **daemon** 设 `WEMIND_CONTROL_AUTH=0`（`false`/`off`/`no` 等价）：关闭 Bearer，只保留 Host/Origin 校验；`print-config` 不再输出 `Authorization`。bridge 仍然可以带 token，服务端会忽略。
 - 校验 Host 为 `127.0.0.1` / `localhost` / `[::1]`，Origin 为本地或 `null`；请求体上限 4 MiB。
 - 工具只接收纯数据：没有 `user` / `bin` / `args` / `shell` 参数；操作对象永远是 daemon 的 `owner`。
