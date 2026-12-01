@@ -124,8 +124,8 @@ type PendingBatch = {
 | 指令                                                       | 现状       | 变更                                          |
 | ---------------------------------------------------------- | ---------- | --------------------------------------------- |
 | `任务：正文` / `任务 <agent>：正文` / `/task …` / `> 正文` | 派发新任务 | 只派发，**不**自动设收件人（`task.toWorker`） |
-| `#N 正文` / `/reply N 正文`                                | 回话给 #N  | 回话**并**设为收件人（`task.reply`）          |
-| `继续` 类短句（有可续跑任务）                              | 续跑       | 续跑**并**设为收件人                          |
+| `#N 正文` / `/reply N 正文`                                | 回话给 #N  | 只回话，**不**自动设收件人（`task.reply`）    |
+| `继续` 类短句（有可续跑任务）                              | 续跑       | 只续跑，**不**自动设收件人                    |
 
 ### 5.2 新增
 
@@ -226,7 +226,7 @@ switch (route.kind) {
 - `TaskCommand { kind:"recipient" }`：解析目标任务 → `armAndFlush()` → 回执（§11）。
 - `QueuedMsg.toRecipientTaskId`：`takePending()` → `deliverPending()`（内部 `prepareInboundMedia()` + `injectTask(..., { images })`）→ 视情况回执。
 - `ChatCommand { kind:"toBrain" }`：§8.2 的清退流程 → 回执。
-- 既有 `任务 / reply / 继续` 分支：在成功解析出目标任务后 `armAndFlush()`（同一函数里顺带把换收件人前的旧附件交回原任务）。
+- 只有显式 `#N` / `发给任务 N` 的收件人分支调用 `armAndFlush()`（同一函数里顺带把换收件人前的旧附件交回原任务）；`任务 / reply / 继续` 分支只派发/追加/续跑，不设收件人。
 
 `workerLoop()` 的 `parseBrainEscape` / `shouldResumeInBrainQueue` 保持原样（逃逸前缀自动获得新写法，因为仍是同一个函数）。
 
