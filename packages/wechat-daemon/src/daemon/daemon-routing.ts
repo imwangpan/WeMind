@@ -239,6 +239,15 @@ export function contentlessNotice(parts: {
   return notes.length ? notes.join("\n") : null;
 }
 
+/**
+ * 工具步骤文案要短：无论来源是 purpose、rawInput detail 还是 title，都压成一行并截断，
+ * 避免 pi 这类 agent 把整段 shell 命令/脚本塞进微信进度消息。
+ */
+function clipSummary(s: string, max = 60): string {
+  const text = s.replace(/\s+/g, " ").trim();
+  return text.length > max ? `${text.slice(0, max - 1)}…` : text;
+}
+
 /** 工具标题中文化（无 purpose 时的兜底）。 */
 export function zhTool(t: string): string {
   return t
@@ -271,13 +280,13 @@ export function toolSummary(
   detail?: string,
 ): string {
   const p = purpose?.trim();
-  if (p) return zhTool(p);
+  if (p) return clipSummary(zhTool(p));
   const d = detail?.trim();
   if (d) {
     const verb = TOOL_VERB[kind ?? ""];
-    return verb ? `${verb} ${d}` : d;
+    return clipSummary(verb ? `${verb} ${d}` : d);
   }
-  if (title?.trim()) return zhTool(title.trim());
+  if (title?.trim()) return clipSummary(zhTool(title.trim()));
   return "调用工具";
 }
 

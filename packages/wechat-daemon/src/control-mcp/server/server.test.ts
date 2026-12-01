@@ -367,7 +367,11 @@ describe("brain 回合的派发", () => {
       delegation: {
         dispatch: async (_owner: string, input: unknown) => {
           calls.push(input);
-          return { ok: true, text: "⏳ 已安排后台任务 #7", taskId: 7 };
+          return {
+            ok: true,
+            text: "⏳ 已安排后台任务 #7：10 秒内回复「拒绝」，我就自己接着做。",
+            taskId: 7,
+          };
         },
       } as never,
       isBrainTurn: () => true,
@@ -380,8 +384,10 @@ describe("brain 回合的派发", () => {
       arguments: { instruction: "写一份报告", context: "用户想明天看" },
     });
     expect(result.isError).not.toBe(true);
+    expect(textOf(result)).toContain("MUST_SEND_VERBATIM:");
     expect(textOf(result)).toContain("已安排后台任务 #7");
-    expect(textOf(result)).toContain('"status": "pending"');
+    expect(textOf(result)).toContain("10 秒");
+    expect(textOf(result)).not.toContain('"status": "pending"');
     expect(calls).toEqual([
       {
         instruction: "写一份报告",

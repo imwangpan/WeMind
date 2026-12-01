@@ -741,8 +741,12 @@ async function handleMessage(
   if (delegationDispatched && delegation && ok) {
     const id = delegation.pendingTaskId(to);
     const note = delegation.pendingText(to);
-    if (note && id !== undefined && !answer.includes(`#${id}`)) {
-      answer = [answer, note].filter(Boolean).join("\n\n");
+    if (note && id !== undefined) {
+      if (!answer.includes(`#${id}`)) {
+        answer = [answer, note].filter(Boolean).join("\n\n");
+      } else if (!answer.includes("拒绝")) {
+        answer = [answer, delegation.rejectHint()].filter(Boolean).join("\n\n");
+      }
     }
   }
   // 发图 / 发文件：先各自作为独立消息发出，余下正文再发（与 worker 任务推送共用同一套口子）

@@ -160,9 +160,9 @@ export function registerControlTools(server: McpServer, deps: ControlToolDeps): 
   server.registerTool(
     "wemind_task_dispatch",
     {
-      title: "Dispatch a WeMind task",
+      title: "Dispatch a WeMind background task",
       description:
-        "Start a background task with the worker agent. Write a self-contained instruction: the worker does not see the current chat; pass context for the part it needs. In a brain turn this becomes a 10-second pending task that the user can reject; outside a brain turn it starts immediately. In a brain turn, send the returned `user_message` as your final reply: the daemon does not send a separate dispatch notification.",
+        "Start a WeMind background task with the worker agent. Write a self-contained instruction: the worker does not see the current chat; pass context for the part it needs. This task survives the current turn, appears in wemind_task_list as #N, and has a 10-second reject window. It is different from a temporary subtask you may run inside the current turn (if your agent supports one): that temporary subtask does not create a WeMind #N task. In a brain turn, copy the block under the MUST_SEND_VERBATIM marker into your final reply; the daemon does not send a separate dispatch notification.",
       inputSchema: z.object({
         instruction: z
           .string()
@@ -207,12 +207,9 @@ export function registerControlTools(server: McpServer, deps: ControlToolDeps): 
           cwd,
         });
         const head = result.ok
-          ? `user_message（请把下面这段原样作为你的最终回复，daemon 不会再单独发，也不要另补一条“已派给后台”的确认）：\n\n${result.text}`
+          ? `MUST_SEND_VERBATIM:\n${result.text}\n\n（把标记下方这一段原样放进最终回复；必须保留 #N 和拒绝规则，可以前后加自己的话，但不要发送本行标记。）`
           : result.text;
-        return textResult(
-          `${head}\n\n${jsonText({ ok: result.ok, task_id: result.taskId ?? null, status: result.ok ? "pending" : "none" })}`,
-          !result.ok,
-        );
+        return textResult(head, !result.ok);
       }
       let created: number | undefined;
       let ok = false;

@@ -145,8 +145,8 @@ daemon：任务 #12 真正启动 worker
 brain 调 wemind_task_dispatch
   → task-manager 创建 Task（status=pending, origin=brain）
   → 注册 PendingDelegation { taskId, instruction, agent, cwd, deadline, text }
-  → 返回工具结果 { task_id, status: "pending", user_message }
-  → brain 把 user_message 作为最终回复发出
+  → 返回工具结果（带 MUST_SEND_VERBATIM 标记的文本，含 #N 与拒绝规则）
+  → brain 把标记下方那段作为最终回复发出
   → daemon 在最终回复发出后 armAfterReply()，开始 10 秒窗
 
 10 秒内收到「拒绝」
@@ -293,8 +293,8 @@ class TaskDelegation {
 
 - 参数为 `instruction` / `context?` / `agent?` / `cwd?`；`instruction` 和 `context` 各限 4000 字。
 - 当调用发生在活跃 brain 回合中：
-  - 走 `TaskDelegation.dispatch(...)` 创建 pending，返回 `{ task_id, status: "pending", user_message }`；
-  - daemon 不直接发通知；brain 把 `user_message` 作为最终回复发出后，daemon 调 `armAfterReply()` 开始 10 秒窗。
+  - 走 `TaskDelegation.dispatch(...)` 创建 pending，返回带 `MUST_SEND_VERBATIM` 标记的文本（含 #N 与拒绝规则）；
+  - daemon 不直接发通知；brain 把标记下方那段作为最终回复发出后，daemon 调 `armAfterReply()` 开始 10 秒窗。
 - 当调用来自 brain 空闲时的外部 MCP：
   - 走普通 `dispatchTask`，立即启动，不开拒绝窗（外部 Agent 自己负责交互）。
 - 工具 description 更新：
@@ -410,7 +410,7 @@ If you are the brain:
 
 - `task-manager.test.ts`：`graceMs` 创建 `pending`、不立即跑、到期启动、窗口内取消。
 - `task-delegation.test.ts`：
-  - 派发只创建 pending、返回 `#N` 和 `user_message`，不直接发通知；
+  - 派发只创建 pending、返回 `#N` 和 `MUST_SEND_VERBATIM` 标记下方那段，不直接发通知；
   - 最终回复发出后 `armAfterReply()` 才启动计时；
   - 10 秒内拒绝 → 取消 + 回执 + 触发 brain；
   - 超过 10 秒拒绝 → 不取消，回“已开始”；
@@ -498,7 +498,7 @@ If you are the brain:
 - 拒绝窗：`daemon/task-delegation.ts` 的 `TaskDelegation`；快车道 `isDelegationReject()` 在收件人模式之前处理。
 - brain 接入：`agents/managed/mcp-brain.ts` 的 `controlBrainServer()` / `withControlBrain()`；`acp-brain.ts` 的 `BRAIN_SYSTEM_HINT` 加派活规则。
 - 真机修正：worker 结果头部固定为 `🤖【任务 #N】` 并另起一行，避免 worker 正文的 Markdown `#` 被误认成任务编号；pi worker 的 `## Skills` / `## Extensions` 前缀由 `stripWorkerContextEcho()` 剥掉。
-- 通知收敛（2026-12-01）：daemon 不再在派发时发通知；`TaskDelegation.dispatch()` 只建 pending 并返回 `user_message`，brain 的最终回复是唯一出口；最终回复发出后 `armAfterReply()` 才启动 10 秒窗。这样不需要 `isDelegationAckOnly()` / `stripDelegationAck()` 这类事后抑制。
+- 通知收敛（2026-12-01）：daemon 不再在派发时发通知；`TaskDelegation.dispatch()` 只建 pending 并返回 `MUST_SEND_VERBATIM` 标记下方那段，brain 的最终回复是唯一出口；最终回复发出后 `armAfterReply()` 才启动 10 秒窗。这样不需要 `isDelegationAckOnly()` / `stripDelegationAck()` 这类事后抑制。
 - 控制 MCP：`wemind_task_dispatch` 增加 `context`，brain 回合内走 `TaskDelegation`，`delegation: off` 时拒绝 brain 派发。
 - 配置：`wechat-settings.json` 的 `delegation: "auto"|"off"`；`wemind config delegation [auto|off]`。
 - 测试：`task-manager.test.ts`、`task-delegation.test.ts`、`task-store.test.ts`、`task-table.test.ts`、`daemon-routing.test.ts`、`control-mcp/server/server.test.ts`、`agents/managed/mcp-brain-control.test.ts`、`cli-config.test.ts`、`wechat-settings.test.ts`。

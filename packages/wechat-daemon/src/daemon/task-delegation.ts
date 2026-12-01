@@ -84,6 +84,11 @@ export class TaskDelegation {
     return this.pending.get(owner)?.text;
   }
 
+  /** 用户已经看到任务编号时，至少补上拒绝窗口的提示。 */
+  rejectHint(): string {
+    return "10 秒内回复「拒绝」，我就自己接着做。";
+  }
+
   /** 本回合是否派过任务：用于判断最终回复后要不要启动拒绝窗。 */
   dispatchedSince(at: number): boolean {
     return this.lastDispatchAt >= at;

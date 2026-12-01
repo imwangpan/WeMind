@@ -190,6 +190,20 @@ describe("toolSummary（步骤文案可读性）", () => {
     expect(toolSummary("other", "custom_tool", undefined, undefined)).toBe("custom_tool");
     expect(toolSummary("other", undefined, undefined, undefined)).toBe("调用工具");
   });
+
+  it("长标题/多行命令只保留一行并截断，避免微信里刷出整段命令", () => {
+    const noisy = "cd C:/very/long/path && node script.js --foo bar\n&& npm test -- --watch=false";
+    const fromTitle = toolSummary("execute", noisy, undefined, undefined);
+    expect(fromTitle).not.toContain("\n");
+    expect(fromTitle.length).toBeLessThanOrEqual(60);
+    const fromDetail = toolSummary("execute", "bash", undefined, noisy);
+    expect(fromDetail).toContain("执行");
+    expect(fromDetail).not.toContain("\n");
+    expect(fromDetail.length).toBeLessThanOrEqual(60);
+    expect(
+      toolSummary("execute", noisy, "跑测试并检查输出，不要漏掉任何错误", undefined),
+    ).not.toContain("\n");
+  });
 });
 
 describe("三档进度提示（快 / 中 / 慢）", () => {
