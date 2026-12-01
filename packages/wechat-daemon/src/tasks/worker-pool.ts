@@ -311,8 +311,9 @@ export function sweep(limits: PoolLimits = poolLimits()): void {
 }
 
 /**
- * 杀掉池里**全部**连接——只给「daemon 退出」用（`index.ts` 的 `cleanupAll()`，`wemind stop` / 进程退出时触发）。
- * 结束单条任务**不经过这里**：那条路走 `task-manager.ts` 的「等回复的 `release()` 留着复用 / 正在跑的 `drop()` 杀一条」。
+ * 杀掉池里**全部**连接——只给「daemon 退出」用（`daemon/boot/instance.ts` 的
+ * `registerDaemonCleanup()`，`wemind stop` / 进程退出时触发）。
+ * 结束单条任务**不经过这里**：那条路走 `task-manager.ts` 的「进入等回复时 `release()` / 正在跑的 `drop()` 杀一条」。
  */
 export function killAll(): void {
   for (const e of entries.values()) e.conn.kill();

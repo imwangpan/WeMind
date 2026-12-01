@@ -237,7 +237,9 @@ export function watchdogStart(
   child.unref();
   // wrapper 的 pid 活着只能说明「启动命令没失败」，daemon 可能还在 preload/校验大脑，甚至已经退出。
   // 以 daemon 自己写的 daemon.pid（单实例锁）为准；wrapper 或 spawn 先失败则不必等满超时。
-  const deadline = now() + (opts.timeoutMs ?? START_TIMEOUT_MS);
+  const timeoutMs = opts.timeoutMs ?? START_TIMEOUT_MS;
+  const deadline = now() + timeoutMs;
+  const logFile = path.join(dir, "daemon.log");
   let daemonPid: number | null = null;
   for (;;) {
     daemonPid = readPidFile(pidFile);
@@ -246,14 +248,39 @@ export function watchdogStart(
     if (now() >= deadline) break;
     wait(START_POLL_MS);
   }
-  if (spawnError || !daemonPid || !alive(daemonPid)) {
+  if (spawnError) {
     return {
       ok: false,
-      msg: `后台守护进程没有起来（账号 ${key}${spawnError ? `：${spawnError.message}` : ""}）。看日志：${path.join(dir, "daemon.log")}`,
+      msg: `没能启动后台进程（账号 ${key}）：${spawnError.message}。日志：${logFile}`,
+    };
+  }
+  if (!child.pid) {
+    return {
+      ok: false,
+      msg: `没能启动后台进程（账号 ${key}）：系统没有返回启动结果。日志：${logFile}`,
+    };
+  }
+  if (!alive(child.pid)) {
+    return {
+      ok: false,
+      msg: `后台进程启动后很快退出了（账号 ${key}）。日志：${logFile}`,
+    };
+  }
+  if (!daemonPid) {
+    const seconds = Math.max(1, Math.ceil(timeoutMs / 1000));
+    return {
+      ok: false,
+      msg: `已发出启动命令（账号 ${key}），但 ${seconds} 秒内还没等到它就绪。它可能还在启动，稍后用 wemind list 查看状态；日志：${logFile}`,
+    };
+  }
+  if (!alive(daemonPid)) {
+    return {
+      ok: false,
+      msg: `后台进程启动后很快退出了（账号 ${key}）。日志：${logFile}`,
     };
   }
   return {
     ok: true,
-    msg: `已启动自带后台守护进程（账号 ${key}，pid ${child.pid}）。日志：${path.join(dir, "daemon.log")}`,
+    msg: `后台守护进程已启动（账号 ${key}，pid ${child.pid}）。日志：${logFile}`,
   };
 }

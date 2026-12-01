@@ -5,7 +5,13 @@ import { isAlive } from "./proc-identity.js";
  * 杀进程的统一入口：单看「进程 + 进程树」两件事，所有调用方（brain / worker / 探针 / 停 daemon）共用。
  *
  * Windows 用 `taskkill /T /F`，它自己会走进程树；POSIX 的 `kill()` 只结束目标本身，
- * 拉起的孙进程会继承 stdio 继续占着管道，所以要先收集后代、叶子往根 SIGTERM，再补 SIGKILL。
+ * 拉起的孙进程会继承 stdio 继续占着管道，所以要先收集后代再整棵树一起杀。
+ *
+ * 两个入口的等待策略不同：
+ * - `killChildProcess()` 给 ACP 的回合重置 / 进程重建 / 探针收尾用。ACP 回合无法优雅取消，
+ *   直接 SIGKILL 整棵树，不在热路径上等 SIGTERM 宽限期；
+ * - `killProcessTrees()` 给 `wemind stop` 等需要给进程清理机会的路径用，先 SIGTERM，
+ *   800ms 后仍存活的再 SIGKILL。
  */
 
 /** 只依赖 pid/kill 的最小接口：真实子进程、测试替身都能传。 */
@@ -24,6 +30,8 @@ export type KillTreeOptions = {
   signal?: (pid: number, signal: NodeJS.Signals) => void;
   /** 仅单测用：替换 SIGTERM 后的等待，避免真睡、也避免假 pid 永远探活为真时卡住。 */
   sleep?: (ms: number) => void;
+  /** SIGTERM 后的等待时间；0 = 直接 SIGKILL。`killChildProcess` 默认 0，`killProcessTrees` 默认 800ms。 */
+  graceMs?: number;
 };
 
 const TERM_GRACE_MS = 800;
@@ -64,8 +72,8 @@ export function killChildProcess(
       killed = taskkill(child.pid);
     } else if (platform !== "win32" && child.pid) {
       // POSIX 的 child.kill() 只结束直接子进程，孙进程会带着继承的 stdio 活下来（管道永远不关）。
-      // 走与停 daemon 同一套树杀：叶子→根 SIGTERM，等一会儿再补 SIGKILL。
-      killProcessTrees([child.pid], opts);
+      // ACP 回合不能优雅取消，热路径直接 SIGKILL 整棵树；`wemind stop` 才走 SIGTERM→等待→SIGKILL。
+      killProcessTrees([child.pid], { ...opts, graceMs: opts.graceMs ?? 0 });
       killed = true;
     } else {
       child.kill("SIGKILL");
@@ -165,10 +173,15 @@ export function killProcessTrees(pids: number[], opts: KillTreeOptions = {}): vo
       /* ignore */
     }
   };
+  const graceMs = Math.max(0, opts.graceMs ?? TERM_GRACE_MS);
+  if (graceMs === 0) {
+    for (const pid of all) send(pid, "SIGKILL");
+    return;
+  }
   for (const pid of all) send(pid, "SIGTERM");
-  // 给 SIGTERM 处理器一点时间；死得快就不必等满 800ms（ACP 进程每次 kill 都要走这里）。
+  // 给 SIGTERM 处理器一点时间；死得快就不必等满宽限期（`wemind stop` 等路径用）。
   const wait = opts.sleep ?? sleepSync;
-  for (let waited = 0; waited < TERM_GRACE_MS; waited += TERM_POLL_MS) {
+  for (let waited = 0; waited < graceMs; waited += TERM_POLL_MS) {
     if (!all.some((pid) => alive(pid))) return;
     wait(TERM_POLL_MS);
   }

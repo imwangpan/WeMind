@@ -1,6 +1,8 @@
 # daemon/index.ts 拆分设计
 
-> 状态：设计稿（2026-11-30，第 2 版）｜对应 CHECKLIST 6.1｜评审通过后再改代码。
+> 状态：文件拆分已实施（2026-12-01）；§2.1 的状态对象化未实施，类型脚手架已删除（2026-12-01 复核）。
+>
+> 本文保留设计与实施记录；现行代码以 `packages/wechat-daemon/src/daemon/` 为准。
 
 ## 1. 为什么要拆
 
@@ -53,6 +55,8 @@ src/
 `daemon/` 下已有 `daemon-routing.ts`、`daemon-control.ts`、`media-route.ts`、`messaging/*`，新文件只放“从 index 搬出来的东西”，不重复它们。
 
 ### 2.1 状态与配置归属
+
+> 2026-12-01 复核：本节是**未实施的设计目标**。文件拆分（步骤 3–8）已经完成，但运行期状态仍在 `daemon/boot/context.ts` 的模块级变量里，`handleMessage()` 也仍接收单独参数；`daemon-context.ts` 只保留实际被引用的 `QueuedMsg`。完整的对象化迁移涉及所有循环和回合状态，另立 A1 设计再做。
 
 现在的 8 个模块级**可变**状态：
 
@@ -237,4 +241,8 @@ export {
 
 ## 实施结果
 
-2026-12-01 已按 8 步完成：`index.ts` 只剩入口与 re-export（14 行），`daemon/turn/turn-policy.ts`、`queues.ts`、`daemon-context.ts`、`turn-reply.ts`、`reply-media.ts`、`turn.ts`、`worker-loop.ts`、`fast-lane.ts`、`poller.ts`、`boot.ts` 各自落位。实际拆成 `daemon/boot/context.ts`（166 行，模块级共享状态 + 媒体投递）、`daemon/boot/instance.ts`（109 行，单实例/adapter 预加载/大脑与账号校验）、`daemon/boot/index.ts`（298 行，`runDaemon` 装配），`index.ts` 14 行；没有新增行为。没有新增行为，typecheck/lint/127 个测试文件通过。
+2026-12-01 已按 8 步完成**文件拆分**：`index.ts` 只剩入口与 re-export（14 行），`daemon/turn/turn-policy.ts`、`queues.ts`、`daemon-context.ts`、`turn-reply.ts`、`reply-media.ts`、`turn.ts`、`worker-loop.ts`、`fast-lane.ts`、`poller.ts`、`boot.ts` 各自落位。实际拆成 `daemon/boot/context.ts`（模块级共享状态 + 媒体投递）、`daemon/boot/instance.ts`（单实例/adapter 预加载/大脑与账号校验）、`daemon/boot/index.ts`（`runDaemon` 装配），`index.ts` 14 行。
+
+但**状态对象化没有实施**：§2.1 的 `DaemonContext` / `RuntimeConfig` / 共享 `TurnState` 只在 `daemon-context.ts` 里留了类型定义，没有任何调用方；运行期配置仍是 `boot/context.ts` 的模块常量（`fast-lane.ts` 还另读了一份媒体常量），回合状态仍是 `turn.ts` 的 `activeTurn` 加模块级告警去重。2026-12-01 复核后已删除这三个未接入的类型，避免把设计目标误当现行结构；要完成对象化需单独立项。
+
+拆分过程中还发生过一次行为回归：`daemon.pid` 的退出清理在搬 `runDaemon()` 时丢失，已在 2026-12-01 恢复并加单测（见 `daemon/boot/instance.ts` 与 `instance.test.ts`）。因此「只搬代码、行为不变」只对最终修复后的代码成立，不能作为拆分当时的事实描述。

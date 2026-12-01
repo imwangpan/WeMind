@@ -18,10 +18,12 @@ afterEach(() => {
   tmpDirs.length = 0;
 });
 
-function fakeSpawn(pid = 4242) {
+function fakeSpawn(pid = 4242, spawnError?: Error) {
   return vi.fn(() => ({
     pid,
-    once: vi.fn(),
+    once: vi.fn((event: string, cb: (error: Error) => void) => {
+      if (event === "error" && spawnError) cb(spawnError);
+    }),
     unref: vi.fn(),
   })) as unknown as typeof import("node:child_process").spawn;
 }
@@ -65,7 +67,7 @@ describe("watchdogStart（等 daemon.pid，不只看 wrapper 存活）", () => {
     expect(r.msg).toContain(path.join(dir, "daemon.log"));
   });
 
-  it("wrapper 活着但 daemon.pid 一直没出现 → 超时报「没有起来」", () => {
+  it("wrapper 活着但 daemon.pid 一直没出现 → 说清只是还没就绪，不冒充启动失败", () => {
     const dir = tmpDir();
     let clock = 0;
     const r = watchdogStart("acct", "/cli.js", {
@@ -79,7 +81,35 @@ describe("watchdogStart（等 daemon.pid，不只看 wrapper 存活）", () => {
       timeoutMs: 300,
     });
     expect(r.ok).toBe(false);
-    expect(r.msg).toContain("没有起来");
+    expect(r.msg).toContain("还没等到它就绪");
+    expect(r.msg).toContain("wemind list");
+    expect(r.msg).toContain(path.join(dir, "daemon.log"));
+  });
+
+  it("spawn 报错 → 直接说没能启动，并带出原因", () => {
+    const dir = tmpDir();
+    const r = watchdogStart("acct", "/cli.js", {
+      dir,
+      spawn: fakeSpawn(4242, new Error("ENOENT")),
+      alive: () => true,
+      wait: () => {},
+    });
+    expect(r.ok).toBe(false);
+    expect(r.msg).toContain("没能启动后台进程");
+    expect(r.msg).toContain("ENOENT");
+    expect(r.msg).toContain(path.join(dir, "daemon.log"));
+  });
+
+  it("wrapper 启动后很快退出 → 如实说早退，不让人空等 10 秒", () => {
+    const dir = tmpDir();
+    const r = watchdogStart("acct", "/cli.js", {
+      dir,
+      spawn: fakeSpawn(4242),
+      alive: () => false,
+      wait: () => {},
+    });
+    expect(r.ok).toBe(false);
+    expect(r.msg).toContain("启动后很快退出了");
     expect(r.msg).toContain(path.join(dir, "daemon.log"));
   });
 

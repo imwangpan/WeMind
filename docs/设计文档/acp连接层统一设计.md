@@ -96,7 +96,7 @@ export function killProcessTrees(
 export function descendantPids(pid: number): number[];
 ```
 
-- `killChildProcess`：Windows 有 pid 就 `taskkill /PID <pid> /T /F`，失败或没有 pid 回退 Node 的 `child.kill()`；POSIX 直接 `SIGKILL`。
+- `killChildProcess`：Windows 有 pid 就 `taskkill /PID <pid> /T /F`，失败或没有 pid 回退 Node 的 `child.kill()`；POSIX 收集后代后直接整棵树 `SIGKILL`。ACP 回合无法优雅取消，热路径不等 SIGTERM 的 800ms 宽限期。
 - `killProcessTrees`：先按 `alive` 过滤、去重；Windows 逐 pid `taskkill /T /F`；POSIX 用 `descendantPids()` 收集后代（叶子到根）再带上自己，先 `SIGTERM`，等 800ms，仍存活的补 `SIGKILL`。
 - `killProcessTree(pid)` 是单 pid 的转调；`descendantPids()` 从 `cli/process-lifecycle.ts` 搬来，`process-lifecycle` 继续 re-export 给 `manage.test.ts`。
 - `KillTreeOptions` 的 `platform` / `taskkill` / `alive` 只用于单测注入，生产调用不传。
@@ -143,7 +143,7 @@ export function descendantPids(pid: number): number[];
 - 单测：`kill-tree.test.ts`（Windows taskkill 分支、回退、POSIX 真子进程树）、`acp-process.test.ts`（写失败、残留帧、dispose 幂等）、`acp-connection.test.ts`（`writeRequestFrame`）；
 - 回归：`brain-switch`、`brain-check`、`worker-pool`、`task-manager`、`agent-probe`、`manage` 全过；
 - Windows 真机：`taskkill /T /F` 分支在单测里用注入替身覆盖，本机未用真实残留进程树验证；
-- POSIX：孙进程是否被 `SIGTERM`/`SIGKILL` 收掉由 `kill-tree.test.ts` 的真子进程用例覆盖（Windows 上跳过）；
+- POSIX：孙进程是否被整棵树 `SIGKILL` 收掉由 `kill-tree.test.ts` 的真子进程用例覆盖（Windows 上跳过）；`wemind stop` 的 `SIGTERM→SIGKILL` 路径由注入信号用例覆盖；
 - `npm run typecheck`、`npm run lint`、`npm run format:check`、`npm test`、`npm run verify` 全绿。
 
 ## 6. 实施结果

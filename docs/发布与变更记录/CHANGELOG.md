@@ -25,6 +25,12 @@
 
 ### Fixed
 
+- **ACP 进程重置不再同步等 800ms（2026-12-01）**：`killChildProcess()` 只服务 ACP 回合重置、进程重建与探针收尾，而这些回合本来就不能优雅取消；POSIX 现在收集后代后直接整棵树 `SIGKILL`，不再先 `SIGTERM` 再阻塞事件循环等宽限期。`wemind stop` 仍走 `killProcessTrees()` 的 `SIGTERM→800ms→SIGKILL`，给进程留清理会话的机会。
+- **启动失败文案区分超时、启动失败与早退（2026-12-01）**：`wemind start` 不再把三种情况都说成「后台守护进程没有起来」。超时提示「还没等到它就绪，可能还在启动」，并建议 `wemind list` 查看；`spawn` 失败带出真实原因；wrapper 很快退出则如实说早退，不再让人空等 10 秒。
+- **拆分设计不再把未实施的对象化写成已完成（2026-12-01）**：`daemon-context.ts` 里没有调用方的 `DaemonContext` / `RuntimeConfig` / 共享 `TurnState` 脚手架已删除；设计文档标注文件拆分已完成、§2.1 状态对象化未实施，并记录拆分期间丢失退出清理的回归。
+- **拆分后 daemon 退出清理丢失（2026-12-01）**：`daemon/boot/instance.ts` 恢复 `exit` / `SIGINT` / `SIGTERM` 钩子：删 `daemon.pid` 并 `killAll()` worker 池；新增 `instance.test.ts` 覆盖注册、幂等与杀池失败不阻断退出。此前常驻循环 fatal exit、崩溃、watchdog 重拉都会留下占着会话的孤儿 ACP 进程，文档却已宣称会清理。
+- **等待任务不再占并发名额（2026-12-01）**：`task-manager.ts` 在任务进入 `waiting` 时 `release(conn)`，连接回到池里，超过 `WEMIND_WORKER_REAP_MS` 或空闲数超 `WEMIND_IDLE_MAX` 可被回收；用户回话时重新取连接并按任务键恢复会话。README、新手教程、使用指南、repowiki 07/10 与设计文档已按新语义改写。
+- **`WEMIND_MAX_WORKER_PROCS` 从未实现（2026-12-01）**：该变量只出现在生成器与两份配置表，代码没有读取；已从 `gen-docs-tables.mjs` 和文档移除，并在 2026-11-29 审计记录加复核注记。等待任务释放连接后，进程数天然受 `WEMIND_MAX_WORKERS + WEMIND_IDLE_MAX` 约束。
 - **三种运行时不再被写死成 Node（2026-11-25）**：`wemind version` 以前直接打 `process.versions.node`，Bun 会把该字段伪装成兼容版本号（1.4.4 报 26.3.0），于是 Bun 下显示成 `node 26.3.0`——现在按 `process.versions.bun` 判断，如实打印 `bun 1.4.4`；`stack-map.ts` 只认 Node 的 `{lineNumber,columnNumber}`，而 Bun 的 `SourceMap.findOrigin()` 返回 `{line,column}`，堆栈因此停在 dist 行号——现在两种字段都接；pm2 的 `interpreter` 写死 `"node"`，会把从别的运行时启动的 daemon 悄悄换回去——改用 `process.execPath`。官方仍只支持 Node ≥ 24.11，Bun 不在支持范围内。
 - **CI 上真实系统调用类测试的默认 5s 不够（2026-11-24）**：`proc-identity.test.ts` 的「另一个我们自己进程 → 返回 pid」在 windows-latest 上以 `TestTimeoutError: Test timed out in 5000ms` 失败（同一次 ubuntu 通过）。原因不是逻辑：Windows 每次身份判定都要起一次 PowerShell 查 CIM（正常 1–2s），CI runner 只有 4 核、127 个测试文件并发时进程启动会排队。现在 `vitest.config.ts` 的 `testTimeout` 统一为 15s，该文件两组真实系统调用用例单独给 20s（`OS_QUERY_TIMEOUT`），纯逻辑用例仍按默认预算；失败仍然会失败，只是不再因为机器慢而误报。
 

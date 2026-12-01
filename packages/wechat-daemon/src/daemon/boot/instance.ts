@@ -13,7 +13,61 @@ import { getAgent, seedSlots } from "../../agents/agent-slot.js";
 import { writeBrainState } from "../../agents/brain-state.js";
 import { CLI_PID_MARKERS, findOtherOurProcess } from "../../shared/process/proc-identity.js";
 import { DAEMON_ALREADY_RUNNING_EXIT_CODE } from "../../cli/watchdog-runner.js";
+import { killAll as killWorkerPool } from "../../tasks/worker-pool.js";
 import { log } from "./context.js";
+
+export type CleanupEvent = "exit" | "SIGINT" | "SIGTERM";
+
+export type DaemonCleanupDeps = {
+  unlink?: (file: string) => void;
+  killAll?: () => void;
+  on?: (event: CleanupEvent, handler: () => void) => void;
+  exit?: (code: number) => void;
+};
+
+/**
+ * daemon 退出时清 pid 并收掉 worker 池。
+ *
+ * Windows 上 ACP 子进程不会随父进程退出；漏掉这一步会在崩溃、watchdog 重拉、
+ * 常驻循环 fatal exit 时留下一堆占着会话的孤儿进程。`exit` 处理器负责所有
+ * `process.exit()` 路径，SIGINT/SIGTERM 再显式补一次（信号默认不会触发 `exit`）。
+ */
+export function registerDaemonCleanup(pidFile: string, deps: DaemonCleanupDeps = {}): () => void {
+  const unlink = deps.unlink ?? ((file: string) => fs.unlinkSync(file));
+  const killAll = deps.killAll ?? killWorkerPool;
+  const on =
+    deps.on ??
+    ((event, handler) => {
+      if (event === "exit") process.on("exit", handler);
+      else process.on(event, handler);
+    });
+  const exit = deps.exit ?? ((code: number) => process.exit(code));
+  let cleaned = false;
+  const cleanup = (): void => {
+    if (cleaned) return;
+    cleaned = true;
+    try {
+      unlink(pidFile);
+    } catch {
+      /* 文件已删/无权限：退出路径上尽力而为 */
+    }
+    try {
+      killAll();
+    } catch (e) {
+      log.warn("cleanup worker pool failed:", describeError(e, import.meta.url));
+    }
+  };
+  on("exit", cleanup);
+  on("SIGINT", () => {
+    cleanup();
+    exit(0);
+  });
+  on("SIGTERM", () => {
+    cleanup();
+    exit(0);
+  });
+  return cleanup;
+}
 
 function readPidFile(file: string): number | null {
   try {
@@ -92,6 +146,7 @@ export async function prepareBoot(): Promise<{
   }
   // 退出时连带收掉池里的全部 worker：Windows 上子进程不会随父进程退出，漏掉就是一堆孤儿 agent 进程。
   // （任务表不在这里改状态：下次启动统一标「已中断」——那才是它真实的处境。）
+  registerDaemonCleanup(pidFile);
   // 防御：任何未捕获的 promise 拒绝/异常（多为瞬时网络 fetch failed 或回合内 send 被拒）只记录、不退出，避免 daemon 崩溃丢掉在途回合、用户卡在心跳。此前的 code=1 崩溃即源于此类未捕获拒绝。
   process.on("unhandledRejection", (reason) => {
     log.error("unhandledRejection:", describeError(reason, import.meta.url));

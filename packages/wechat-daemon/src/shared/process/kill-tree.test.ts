@@ -26,7 +26,7 @@ function fakeChild(pid?: number) {
 }
 
 describe("killChildProcess", () => {
-  it("POSIX 走树杀：叶子→根 SIGTERM，仍未退出再补 SIGKILL", () => {
+  it("POSIX 走树杀：ACP 热路径直接叶子→根 SIGKILL，不等 SIGTERM", () => {
     const child = fakeChild(1234);
     const signals: Array<[number, NodeJS.Signals]> = [];
     const alive = new Set([1234, 200, 300]);
@@ -37,12 +37,11 @@ describe("killChildProcess", () => {
       signal: (pid, sig) => {
         signals.push([pid, sig]);
       },
-      sleep: () => {}, // 单测不等真时间
+      sleep: () => {
+        throw new Error("ACP 热路径不应等待");
+      },
     });
     expect(signals).toEqual([
-      [300, "SIGTERM"],
-      [200, "SIGTERM"],
-      [1234, "SIGTERM"],
       [300, "SIGKILL"],
       [200, "SIGKILL"],
       [1234, "SIGKILL"],
@@ -51,7 +50,7 @@ describe("killChildProcess", () => {
     expect(child.kill).not.toHaveBeenCalled();
   });
 
-  it("POSIX 目标收到 SIGTERM 就退出时不再补 SIGKILL", () => {
+  it("POSIX 传 graceMs 时仍可走 SIGTERM→SIGKILL（供需要宽限期的调用方）", () => {
     const child = fakeChild(1234);
     const alive = new Set([1234, 200]);
     const signals: Array<[number, NodeJS.Signals]> = [];
@@ -63,6 +62,7 @@ describe("killChildProcess", () => {
         signals.push([pid, sig]);
         if (sig === "SIGTERM") alive.delete(pid);
       },
+      graceMs: 800,
       sleep: () => {},
     });
     expect(signals).toEqual([
@@ -149,7 +149,7 @@ it.skipIf(!isPosix)(
 
     killChildProcess(parent);
 
-    // SIGTERM 后轮询，退出得快就不等满 800ms；给内核回收一点时间。
+    // 直接 SIGKILL 后给内核回收一点时间。
     await new Promise((r) => setTimeout(r, 300));
     expect(isAlive(parentPid)).toBe(false);
     expect(isAlive(grandchildPid)).toBe(false);
@@ -158,6 +158,43 @@ it.skipIf(!isPosix)(
 );
 
 describe("killProcessTrees", () => {
+  it("POSIX 默认先 SIGTERM，宽限期后补 SIGKILL", () => {
+    const signals: Array<[number, NodeJS.Signals]> = [];
+    const alive = new Set([11, 200]);
+    killProcessTrees([11], {
+      platform: "linux",
+      descendants: () => [200],
+      alive: (pid) => pid != null && alive.has(pid),
+      signal: (pid, sig) => {
+        signals.push([pid, sig]);
+      },
+      sleep: () => {},
+    });
+    expect(signals).toEqual([
+      [200, "SIGTERM"],
+      [11, "SIGTERM"],
+      [200, "SIGKILL"],
+      [11, "SIGKILL"],
+    ]);
+  });
+
+  it("graceMs=0 时直接 SIGKILL", () => {
+    const signals: Array<[number, NodeJS.Signals]> = [];
+    killProcessTrees([11], {
+      platform: "linux",
+      descendants: () => [200],
+      alive: () => true,
+      signal: (pid, sig) => {
+        signals.push([pid, sig]);
+      },
+      graceMs: 0,
+    });
+    expect(signals).toEqual([
+      [200, "SIGKILL"],
+      [11, "SIGKILL"],
+    ]);
+  });
+
   it("Windows 对每个存活 pid 各调一次 taskkill，并跳过已死/重复的", () => {
     const taskkill = vi.fn((_pid: number) => true);
     killProcessTrees([11, 11, 22, 33], {
@@ -215,7 +252,7 @@ describe("killProcessTrees", () => {
 
       killProcessTree(parentPid);
 
-      // POSIX 路径先 SIGTERM、800ms 后再 SIGKILL；给内核回收一点时间。
+      // `killProcessTrees` 默认先 SIGTERM、800ms 后再 SIGKILL；给内核回收一点时间。
       await new Promise((r) => setTimeout(r, 300));
       expect(isAlive(parentPid)).toBe(false);
       expect(isAlive(grandchildPid)).toBe(false);

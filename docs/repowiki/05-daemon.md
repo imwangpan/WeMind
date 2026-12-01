@@ -10,7 +10,7 @@ daemon 是 WeMind 的「完全体」：一个脱离任何 IDE、自己长轮询�
 
 <!-- BEGIN:auto daemon-files -->
 
-`src/` 是 **8 个一级目录及其二级目录**下的 126 个非测试源文件（另有 105 个与源码同目录的测试）。
+`src/` 是 **8 个一级目录及其二级目录**下的 126 个非测试源文件（另有 106 个与源码同目录的测试）。
 <!-- END:auto daemon-files -->
 
 下表按目录给出每个文件的职责。分层设计与迁移记录见 [`docs/设计文档/源码目录分层设计.md`](../设计文档/源码目录分层设计.md)。
@@ -24,7 +24,7 @@ packages/wechat-daemon/src/
 │   ├── loops/                # poller / 快车道 / worker 三个循环
 │   ├── turn/                 # 回合编排、回复、媒体、进度策略
 │   ├── queues.ts             # WorkQueue（push/take 防丢唤醒）
-│   ├── daemon-context.ts     # DaemonContext / TurnState / RuntimeConfig
+│   ├── daemon-context.ts     # QueuedMsg（队列消息类型）
 ├── daemon/                   # 微信侧本体：路由、控制、收件箱
 │   ├── daemon-routing.ts     # 纯路由判定：入站 item 解析（文本/附件/引用）、快车道 / 控制与任务指令 / 错误分类与提示
 │   ├── daemon-control.ts     # 微信控制指令与控制桥请求的分派（两入口共用实现）
