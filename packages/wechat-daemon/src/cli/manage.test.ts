@@ -142,7 +142,13 @@ describe("CLI 参数校验（缺值 / 非法编号 / 未知 runner）", () => {
   it("control-mcp 的 --agent 留给子命令，不被全局 --agent 抽走", async () => {
     const out = vi.spyOn(console, "log").mockImplementation(() => {});
     try {
-      await runManage(["control-mcp", "status", "--agent", "pi", "--json"]);
+      const accounts = await import("@wemind/wechat-ilink-core");
+      const spy = vi.spyOn(accounts, "getDefaultKey").mockReturnValue("test-key");
+      try {
+        await runManage(["control-mcp", "status", "--agent", "pi", "--json"]);
+      } finally {
+        spy.mockRestore();
+      }
       const text = out.mock.calls.map((c) => String(c[0])).join("\n");
       expect(text).toContain('"agent": "pi"');
     } finally {
