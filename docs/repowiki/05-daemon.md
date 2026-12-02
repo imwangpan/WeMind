@@ -4,7 +4,7 @@
 >
 > **最后核对**：2026-12-02
 
-daemon 是 WeMind 的「完全体」：一个脱离任何 IDE、自己长轮询收消息、调用常驻 AI 大脑生成回复、自动回发的后台进程。本章聚焦 daemon 本体（`daemon/boot/index.ts` 与 `daemon/loops/`、`daemon/turn/`）的运行逻辑；大脑、worker、副本在后续章节展开。
+daemon 是 WeMind 的「完全体」：一个不依赖任何客户端、自己长轮询收消息、调用常驻 AI 大脑生成回复、自动回发的后台进程。本章聚焦 daemon 本体（`daemon/boot/index.ts` 与 `daemon/loops/`、`daemon/turn/`）的运行逻辑；大脑、worker、副本在后续章节展开。
 
 ## 5.1 模块全景
 
