@@ -59,7 +59,7 @@
 - 提示注入可能诱导 Agent 修改真实配置、项目文件、凭据或执行命令。
 - yolo 意味着大多数工具调用不会逐次询问。
 
-因此，`direct` + yolo 只适合可信的单机单人环境。想少让微信侧的改动碰到终端配置，可以用 `managed`（账号副本）；真正的安全隔离只能靠独立 OS 用户、容器或虚拟机——本设计的“工作区”“overlay”“账号副本”都不是安全边界。
+因此，`direct` + yolo 只适合可信的单机单人环境。想少让微信侧的改动碰到终端配置，可以用 `managed`（账号副本）；真正的安全隔离只能靠独立 OS 用户、容器或虚拟机。本设计的“工作区”“overlay”“账号副本”都不是安全边界。
 
 ---
 
@@ -267,7 +267,7 @@ AgentHomeResolver ──► Agent 进程
 - **技能/记忆**按 `inheritDirs` / `inheritFiles` 做 junction/复制，清单记在 `.wemind-inherited.json`；链入/拷贝失败（如无 symlink 权限）只告警、不抛异常，副本会缺这份内容（副本漂移）。
 - **MCP** 按角色生成：brain 默认空 + 激活集，worker 真实全量减 `wechat`；坏 MCP 由 Agent 自己报错，WeMind 只记数量。
 
-**账号副本不是安全边界**：它只是“同一 OS 用户下的一份配置副本”。Agent 仍以当前用户身份运行、仍能读写真实文件（如 `pi-acp` 读真实 `~/.pi/pi-acp/session-map.json` 与 `~/.agents/skills`）。真正的隔离需要独立 OS 用户、容器或虚拟机——这条与 §2.2 的结论一致，别因为 WeMind 管它叫“账号副本”就当成隔离边界。
+**账号副本不是安全边界**：它只是“同一 OS 用户下的一份配置副本”。Agent 仍以当前用户身份运行、仍能读写真实文件（如 `pi-acp` 读真实 `~/.pi/pi-acp/session-map.json` 与 `~/.agents/skills`）。真正的隔离需要独立 OS 用户、容器或虚拟机。这条与 §2.2 的结论一致，别因为 WeMind 管它叫“账号副本”就当成隔离边界。
 
 **同角色、空 `configSubdir` 的 Agent 共用一个副本根**：`kiro` / `copilot` / `deepseek` / `pi` / `codex` 的 `configSubdir` 为空，都落在 `brain-home` / `worker-home` 根上。热切换 Agent 时靠 `.wemind-inherited.json` 清单清理上一个 Agent 链入/拷贝的项，避免“切到 pi 了，但回答仍按 kiro 的记忆来”。
 
@@ -332,7 +332,7 @@ AgentHomeResolver ──► Agent 进程
 | 微信自然语言（admin MCP，**已取消**） | 原计划由 WeMind 自带 admin MCP 暴露 `wechat_config` / `agent_config` 工具，调用 daemon 内部配置服务做校验、备份、原子写与 idle reload。**2026-11-14 决定不实施**（见 §17「已取消」）；顺带记一条事实：ACP 没有“宿主注册工具”的标准方法，真要做得落成一个本地 MCP server |
 | 默认配置修改                          | 用户没有说“微信侧”时，Agent 直接改真实配置；这是默认语义。CLI 提供 `wemind config agent show                                                                                                                                                                            | get                                             | set | unset | edit`；微信侧的 Agent 可在 YOLO 下直接调用这组 CLI，写入层做备份、并发校验与原子写 |
 
-因此“能不能直接跟大模型说‘把模型改成 X’”——可以，且默认就是改真实配置。只有用户明确说“微信侧 / 仅微信 / 这边”时，才写 overlay；而 overlay 只接受 MCP 增删，不接模型/权限/settings。自然语言修改走受控入口，不让模型猜路径：由 Agent 调用 `wemind config` CLI（聊天侧只有只读查看）。写入层负责校验、备份、原子写、触发 idle reload，并回复“下一次新会话生效”。admin MCP 工具**已取消**（见 §17「已取消」）。
+因此，能不能直接跟大模型说“把模型改成 X”？可以，且默认就是改真实配置。只有用户明确说“微信侧 / 仅微信 / 这边”时，才写 overlay；而 overlay 只接受 MCP 增删，不接模型/权限/settings。自然语言修改走受控入口，不让模型猜路径：由 Agent 调用 `wemind config` CLI（聊天侧只有只读查看）。写入层负责校验、备份、原子写、触发 idle reload，并回复“下一次新会话生效”。admin MCP 工具**已取消**（见 §17「已取消」）。
 
 ### 7.6.1 “Agent 调用 `wechat_config`”的实现链（已取消）
 
@@ -573,7 +573,7 @@ wemind env capture [--key <key>] [--dry-run]
 
 合并顺序固定为：daemon 环境 → 快照中的白名单键覆盖 → Agent 预设的 `env`（显式要求）→ `envDefaults`（仅缺省时补）。快照对白名单键是权威的；没捕获的变量继续继承 daemon。若用户不想保存任何环境信息，保持默认“继承 daemon 环境”即可。
 
-为什么放在账号目录：不同账号可能使用不同的 Node 版本、代理或 locale；快照按账号隔离，daemon 重启 / 开机自启后不需要重新打开交互终端。它保存的是**环境形状**，不是密钥——API key、token、密码仍由系统环境或密钥链提供，禁止落盘。PATH 里可能含用户名或私有安装路径（不是密钥，但属于本机信息），因此 `env.json` 仍按 0600 保存。
+为什么放在账号目录：不同账号可能使用不同的 Node 版本、代理或 locale；快照按账号隔离，daemon 重启 / 开机自启后不需要重新打开交互终端。它保存的是**环境形状**，不是密钥。API key、token、密码仍由系统环境或密钥链提供，禁止落盘。PATH 里可能含用户名或私有安装路径（不是密钥，但属于本机信息），因此 `env.json` 仍按 0600 保存。
 
 ### 10.3 版本管理器与登录 shell（通用）
 
@@ -686,7 +686,7 @@ wemind env capture [--key <key>] [--dry-run]
 1. 在该 Agent 的接入文档里**用文字写明**这个限制，提示用户显式选择 `managed`（或独立 OS 用户/虚拟机），**不悄悄改变账号的默认 `direct`**；
 2. 不因为单个 Agent 影响其他 Agent 的 parity 默认。
 
-**2026-11-14 决定**：原计划的 `sharedHome: unsupported` 代码标记**已取消**——不新增预设字段、不做代码层能力标记与自动回退；这是"接受代价、默认 `direct`"的必然结果，限制写在文档里就够。
+**2026-11-14 决定**：原计划的 `sharedHome: unsupported` 代码标记**已取消**。不新增预设字段、不做代码层能力标记与自动回退；这是"接受代价、默认 `direct`"的必然结果，限制写在文档里就够。
 
 ---
 
@@ -726,7 +726,7 @@ wemind env capture [--key <key>] [--dry-run]
 
 **迁移范围仅此两步**：不迁移旧 Agent 会话文件，也不改写 `brain-sessions.json` / `worker-sessions.json`（旧副本会话在 `direct` 下可能无法 `load/resume`，此时如实报错，用户在微信发 `新会话` 即可）；不迁移 `brain-mcps.json`（它只在 `managed` 下有语义）；不生成 `workspace.json` / `session-cwd.json` / per-agent overlay（都按需创建）。
 
-迁移在 daemon 启动时自动执行（`migrateLegacyHomes()`），`migrateLegacyHomes()` 用 `readPersistedHomeMode()` 只读磁盘持久值、不看 `WEMIND_HOME_MODE` 的一次性覆盖，避免持久 `managed` 账号的 `brain-home` / `worker-home` 被误备份；没有对应的 CLI 子命令，也没有启动后的微信迁移通知；`.bak-<时间>` 备份不自动删除，由用户确认后清理。
+迁移在 daemon 启动时自动执行（`migrateLegacyHomes()`），`migrateLegacyHomes()` 用 `readPersistedHomeMode()` 只读磁盘持久值、不看 `WEMIND_HOME_MODE` 的一次性覆盖，避免持久 `managed` 账号的 `brain-home` / `worker-home` 被误备份。没有对应的 CLI 子命令，也没有启动后的微信迁移通知；`.bak-<时间>` 备份不自动删除，由用户确认后清理。
 
 ---
 
@@ -931,11 +931,11 @@ wemind env capture [--key <key>] [--dry-run]
 | pi          | `~/.pi/agent/sessions/<slug>/<时间戳>_<sessionId>.jsonl`        | 文件名 = sessionId                                       |
 | opencode    | `~/.local/share/opencode/opencode.db`（`session_v2.directory`） | 66 条 `directory like '%wemind%'`                        |
 
-各 Agent 会按自己的规则把工作区路径转成目录名（如 `C--Users-…-wemind-…-workspace-worker`），所以同一条会话既能被微信侧写入，也能在终端用各家自己的 `/resume` 看到——这就是「会话可见性」要的终态。
+各 Agent 会按自己的规则把工作区路径转成目录名（如 `C--Users-…-wemind-…-workspace-worker`），所以同一条会话既能被微信侧写入，也能在终端用各家自己的 `/resume` 看到。这就是「会话可见性」要的终态。
 
 ### 18.6 生效时机：权限 / 模型 / MCP
 
-方法：`scripts/acp-probe.mjs`，宿主 `ACP_AUTO_ALLOW=1`（与 WeMind 默认一致）；每家两轮 prompt + 重启后 load；只在临时 cwd 与各自真实会话库里新建测试会话，**不改任何配置、不发微信消息**。
+方法：`scripts/acp-probe.mjs`，宿主 `ACP_AUTO_ALLOW=1`（与 WeMind 默认一致）。每家两轮 prompt + 重启后 load；只在临时 cwd 与各自真实会话库里新建测试会话，**不改任何配置、不发微信消息**。
 
 **权限（`ACP_TEST_TOOL=1`，强制一次真实工具调用）**
 
@@ -961,9 +961,9 @@ kiro 的那 1 次来自 v3 的免审批走 `settings/permissions.yaml`，探针�
 
 DSH 额外约束：`mcpServers[].command` 必须是**绝对路径**，传裸名会 `-32602 Invalid params`。
 
-**cline 的凭据桥**：独立探针不带 WeMind 的凭据桥时，`session/new` 报 `-32000 Authentication required`——这是 Cline ACP 的已知限制（只自动恢复 `cline` / `cline-pass` / `openai-codex` 三种登录，自定义 provider 必须由进程环境提供 `CLINE_PROVIDER` + `CLINE_API_KEY`）。按 `agents/cline-credentials.ts` 的同一规则注入后会话可正常建立。
+**cline 的凭据桥**：独立探针不带 WeMind 的凭据桥时，`session/new` 报 `-32000 Authentication required`。这是 Cline ACP 的已知限制（只自动恢复 `cline` / `cline-pass` / `openai-codex` 三种登录，自定义 provider 必须由进程环境提供 `CLINE_PROVIDER` + `CLINE_API_KEY`）。按 `agents/cline-credentials.ts` 的同一规则注入后会话可正常建立。
 
-**qoder 的网关不稳定（排查指引）**：一次表现为 0 帧——`~/.qoder/logs/runs/<run>/qodercli.log` 显示 `turn.started model="magpie/qoder/dfmodel"` 后没有模型返回，期间直连 `http://127.0.0.1:3425/v1` 用该模型发最小 `chat/completions`（流式/非流式）也无响应，而 `auto/deepseek-v4.1-flash`、`auto/hy4free` 都是 200；网关恢复后 prompt、`session/set_config_option` 切模型（`magpie/qoder/dfmodel` → `magpie/auto/deepseek-v4.1-flash`）、MCP 加载、技能可见全部通过。属**模型路由侧不稳定**（Agent/provider 侧），不是 WeMind/ACP 问题：遇到同样现象先看 `qodercli.log` 与网关路由，WeMind 只告警、不代改。
+**qoder 的网关不稳定（排查指引）**：一次表现为 0 帧。`~/.qoder/logs/runs/<run>/qodercli.log` 显示 `turn.started model="magpie/qoder/dfmodel"` 后没有模型返回，期间直连 `http://127.0.0.1:3425/v1` 用该模型发最小 `chat/completions`（流式/非流式）也无响应，而 `auto/deepseek-v4.1-flash`、`auto/hy4free` 都是 200；网关恢复后 prompt、`session/set_config_option` 切模型（`magpie/qoder/dfmodel` → `magpie/auto/deepseek-v4.1-flash`）、MCP 加载、技能可见全部通过。属**模型路由侧不稳定**（Agent/provider 侧），不是 WeMind/ACP 问题：遇到同样现象先看 `qodercli.log` 与网关路由，WeMind 只告警、不代改。
 
 ### 18.7 managed 抽测（副本行为）
 

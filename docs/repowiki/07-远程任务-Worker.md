@@ -4,7 +4,7 @@
 >
 > **最后核对**：2026-12-01
 
-除了「对话大脑」，daemon 还能把**漫长任务**交给**受控的 ACP worker 进程**跑 —— 你在电脑上派发任务后离开，它在「需要你决策」（列方案让你选）或「中断」时把情况推到微信，你回一句就能让它续跑。这就是**远程 human-in-the-loop（人在回路）**。
+除了「对话大脑」，daemon 还能把**漫长任务**交给**受控的 ACP worker 进程**跑。你在电脑上派发任务后离开，它在「需要你决策」（列方案让你选）或「中断」时把情况推到微信，你回一句就能让它续跑。这就是**远程 human-in-the-loop（人在回路）**。
 
 1.2.0 起任务侧从「单任务单进程」升级为**多任务 + 进程池**：每条任务一条独立 ACP 连接，agent 在派发时决定（`任务 <agent 名>：正文`），进程常驻复用、空闲回收，任务中断后**重启可续跑**。
 
@@ -39,7 +39,7 @@
 
 关键洞察：`askWorker(prompt)`「发一个 prompt、等这一轮结束、返回拼接文本」恰好就是「一轮」的天然单元。ACP 模式下 agent 每响应完一轮就明确进入「等待下一条指令」状态，daemon 一清二楚，无需抓屏猜测。
 
-**为什么是进程池而不是「一条任务一个临时进程」**：ACP agent 的冷启动要几秒到几十秒（`initialize` + `session/new` + 副本准备），任务往往是「派发 → 等很久 → 来回几轮」的节奏。进程跑完即杀会让每一轮都付一次冷启动；常驻复用则把成本摊到第一次。代价是内存——用**并发上限 + 空闲上限 + 空闲回收**三把闸控制（见 §7.3、§7.8）。
+**为什么是进程池而不是「一条任务一个临时进程」**：ACP agent 的冷启动要几秒到几十秒（`initialize` + `session/new` + 副本准备），任务往往是「派发 → 等很久 → 来回几轮」的节奏。进程跑完即杀会让每一轮都付一次冷启动；常驻复用则把成本摊到第一次。代价是内存，用**并发上限 + 空闲上限 + 空闲回收**三把闸控制（见 §7.3、§7.8）。
 
 ## 7.3 组件构成
 
@@ -102,11 +102,11 @@ stateDiagram-v2
 - `interrupted`：**不在 liveTasks 里**——daemon 重启后的遗留任务，或一轮失败于模型/账号侧问题（`providerIssue()`：余额/额度、密钥鉴权、计费、模型不存在）。续跑要用户显式回 `#n 继续`（可续跑任务唯一时裸「继续」也行；多条时任务侧回编号清单，见 `shouldResumeTask()`；§7.4「重启后续跑」）。
 - `runTask` 是后台异步循环：`conn.ask()` → 推送 `🤖【任务】<输出>` → typing 保活（每 5s）→ 等用户回话 → 续跑。**绝不在消息循环里 await 它**，否则长任务会阻塞 poller 入队（含用户回话）。
 
-**brain 主动派活（2026-12-01）**：brain 的 ACP 会话自动挂 `wemind_control`（`WEMIND_CONTROL_BRAIN=0` 关闭），工具 `wemind_task_dispatch` 在 brain 回合内先建 10 秒 `pending`，返回 `MUST_SEND_VERBATIM` 标记下方那段；brain 把它作为最终回复发出后，daemon 才启动拒绝窗。用户回「拒绝」走快车道取消、不占收件人；同一回合派多条时每条各自保留窗口，`拒绝` 只取消最后一条；超时才启动 worker。`wechat-settings.json` 的 `delegation:"off"` 只关 brain 自动派发，外部 MCP 仍可直接派。**通知只发一条**：daemon 不在派发时直接发，brain 的最终回复是唯一出口；不要再加事后抑制。任务结果头部固定为 `🤖【任务 #N】` 并另起一行，避免 worker 正文的 Markdown `#` 被误读成任务编号；pi worker 的 `## Skills`/`## Extensions` 前缀由 `stripWorkerContextEcho()` 剥掉。
+**brain 主动派活（2026-12-01）**：brain 的 ACP 会话自动挂 `wemind_control`（`WEMIND_CONTROL_BRAIN=0` 关闭），工具 `wemind_task_dispatch` 在 brain 回合内先建 10 秒 `pending`，返回 `MUST_SEND_VERBATIM` 标记下方那段；brain 把它作为最终回复发出后，daemon 才启动拒绝窗。用户回「拒绝」走快车道取消、不占收件人。同一回合派多条时每条各自保留窗口，`拒绝` 只取消最后一条；超时才启动 worker。`wechat-settings.json` 的 `delegation:"off"` 只关 brain 自动派发，外部 MCP 仍可直接派。**通知只发一条**：daemon 不在派发时直接发，brain 的最终回复是唯一出口；不要再加事后抑制。任务结果头部固定为 `🤖【任务 #N】` 并另起一行，避免 worker 正文的 Markdown `#` 被误读成任务编号；pi worker 的 `## Skills`/`## Extensions` 前缀由 `stripWorkerContextEcho()` 剥掉。
 
-**无编号消息的归属（2026-11-02 改）**：**默认给对话大脑**——`waiting` 不再接管任意无前缀消息（真机踩过：任务出完结果还躺在 waiting，把用户找大脑的消息吞掉）。只有「继续 / 接着跑 / continue」这类短句 + 有可续跑任务（有 waiting；或没有活跃任务时存在 interrupted；多条时由 `injectTask` 回编号清单）才交给任务表。任务追问用 `#<编号> 正文`（收件人模式下的无前缀文字也行）；**`任务：` / `>` 自 2026-11-17 起一律新建任务、不再追加**，所以「接着某条说」只剩这两条显式通道——此前它兼任「有活跃任务就发给它」，而活跃与否是用户看不见的状态（`waiting` 也算活跃），同一句话时而新建时而被旧任务吞掉，改成一律新建；并行发生时回执里会带上「#N 还在跑，两条并行；要接着它说就发「#N 正文」」的教学句（`parallelTaskHint()`）。`injectTask` 不指定编号时的内部顺序仍是「唯一 waiting → 唯一 live → 0 活跃且 1 条 interrupted → 否则编号清单」，现在只服务于 `#<编号> 正文` 之外的内部调用与无前缀文字入口。**任务输入不再限于纯文本（2026-11-16 起）**：把任务设为**收件人**（只有 `#2`、`发给任务 2`；`任务：`/`#2 正文`/`继续` 都不会自动设置）后，不带前缀的文字、图片、文件、视频、无转写语音都交给它。附件先入待投递队列，下一句文字或 `好了`/`就这样` 时一起提交（提交前等队列安静 700ms 并批，`WEMIND_MEDIA_FLUSH_DEBOUNCE_MS`，0 = 关闭，总上限 3s）；3 分钟无活动（`WEMIND_MEDIA_RECIPIENT_TTL_MS`）滑动超时自动退出，`回到大脑` 主动退出，`问大脑：…` 只逃逸一句。附件投递成功与否看 `injectTask` 的 `onOutcome`（`task-manager.ts`）——返回值里既有错误也有「⏳ 正在按 #N 号任务续跑」这类人话回执，**不能拿「返回值非空」当失败**；续跑这种正常回执记 `media-route: deliver to #N note:` 并照常续期收件人 TTL，只有真的没交出去才记 `failed` 并清指针。没有收件人时，带附件（图片/语音/文件/视频）的消息仍一律交给对话大脑（`isFastLane(text, facts, attachmentCount)` 与 `shouldResumeInBrainQueue(text, mediaCount, …)` 都会拒绝）。
+**无编号消息的归属（2026-11-02 改）**：**默认给对话大脑**。`waiting` 不再接管任意无前缀消息（真机踩过：任务出完结果还躺在 waiting，把用户找大脑的消息吞掉）。只有「继续 / 接着跑 / continue」这类短句 + 有可续跑任务（有 waiting；或没有活跃任务时存在 interrupted；多条时由 `injectTask` 回编号清单）才交给任务表。任务追问用 `#<编号> 正文`（收件人模式下的无前缀文字也行）；**`任务：` / `>` 自 2026-11-17 起一律新建任务、不再追加**，所以「接着某条说」只剩这两条显式通道。此前它兼任「有活跃任务就发给它」，而活跃与否是用户看不见的状态（`waiting` 也算活跃），同一句话时而新建时而被旧任务吞掉，改成一律新建；并行发生时回执里会带上「#N 还在跑，两条并行；要接着它说就发「#N 正文」」的教学句（`parallelTaskHint()`）。`injectTask` 不指定编号时的内部顺序仍是「唯一 waiting → 唯一 live → 0 活跃且 1 条 interrupted → 否则编号清单」，现在只服务于 `#<编号> 正文` 之外的内部调用与无前缀文字入口。**任务输入不再限于纯文本（2026-11-16 起）**：把任务设为**收件人**（只有 `#2`、`发给任务 2`；`任务：`/`#2 正文`/`继续` 都不会自动设置）后，不带前缀的文字、图片、文件、视频、无转写语音都交给它。附件先入待投递队列，下一句文字或 `好了`/`就这样` 时一起提交（提交前等队列安静 700ms 并批，`WEMIND_MEDIA_FLUSH_DEBOUNCE_MS`，0 = 关闭，总上限 3s）；3 分钟无活动（`WEMIND_MEDIA_RECIPIENT_TTL_MS`）滑动超时自动退出，`回到大脑` 主动退出，`问大脑：…` 只逃逸一句。附件投递成功与否看 `injectTask` 的 `onOutcome`（`task-manager.ts`）。返回值里既有错误也有「⏳ 正在按 #N 号任务续跑」这类人话回执，**不能拿「返回值非空」当失败**；续跑这种正常回执记 `media-route: deliver to #N note:` 并照常续期收件人 TTL，只有真的没交出去才记 `failed` 并清指针。没有收件人时，带附件（图片/语音/文件/视频）的消息仍一律交给对话大脑（`isFastLane(text, facts, attachmentCount)` 与 `shouldResumeInBrainQueue(text, mediaCount, …)` 都会拒绝）。
 
-**任务级指定 agent**：`任务 <agent 名>：正文`（冒号前必须是**已知 agent 名**，且整串锚定）永远**派发新任务**，不往在跑的任务里塞；冒号前不是 agent 名时**不当成指定 agent**——`任务 明天：去买菜` 整句仍是正文，照旧派给任务侧（想只跟大脑说话用「问大脑 …」）；`任务`/`任务：`（不带 agent 名）同样**一律新建任务**（2026-11-17 起，此前是「已有任务就发给它」），并行发生时回执会提示怎么接着旧任务说。指定的 agent **只对这条任务生效**，不会改变「默认任务大脑」（要改默认用 `切换任务大脑` / CLI `--worker`）。**派发回执一律带编号**（2026-11-18 起）：`✅ 已派发任务 #N（agent 执行）。你可以继续和大脑对话，需要你决策或中断时我会主动找你；看进展发「任务列表」。` 另起一行给「回这条任务发「#N 正文」，想连续发消息先发「#N」设为收件人，结束发「结束任务 N」」。——早期的「单任务免编号」版本（`✅ 已派给工作机执行…`）已删除：编号不复位，必须让用户看到 `#N`；派发**不会**自动设收件人，回执里明确说「可以继续和大脑对话」并给出追加/设收件人/结束的写法。
+**任务级指定 agent**：`任务 <agent 名>：正文`（冒号前必须是**已知 agent 名**，且整串锚定）永远**派发新任务**，不往在跑的任务里塞；冒号前不是 agent 名时**不当成指定 agent**。`任务 明天：去买菜` 整句仍是正文，照旧派给任务侧（想只跟大脑说话用「问大脑 …」）；`任务`/`任务：`（不带 agent 名）同样**一律新建任务**（2026-11-17 起，此前是「已有任务就发给它」），并行发生时回执会提示怎么接着旧任务说。指定的 agent **只对这条任务生效**，不会改变「默认任务大脑」（要改默认用 `切换任务大脑` / CLI `--worker`）。**派发回执一律带编号**（2026-11-18 起）：`✅ 已派发任务 #N（agent 执行）。你可以继续和大脑对话，需要你决策或中断时我会主动找你；看进展发「任务列表」。` 另起一行给「回这条任务发「#N 正文」，想连续发消息先发「#N」设为收件人，结束发「结束任务 N」」。——早期的「单任务免编号」版本（`✅ 已派给工作机执行…`）已删除：编号不复位，必须让用户看到 `#N`；派发**不会**自动设收件人，回执里明确说「可以继续和大脑对话」并给出追加/设收件人/结束的写法。
 
 **默认任务大脑（本次运行内一直生效）**：`worker.agent ?? agent`（配置文件里的 `worker` 段优先，否则跟对话大脑同一个）。微信 `切换任务大脑 [名]` / `/ai task`、CLI `wemind brain switch <agent 名> --worker` 可在**进程内**改它，**不写 `brain.json`**（重启回到配置值，答复里写明）；若已有空闲进程属于别的 agent，会被重启以保证后续任务用新 agent。
 
@@ -114,7 +114,7 @@ stateDiagram-v2
 
 ### worker-pool.ts —— 进程池
 
-策略与 IO 分离：`planAcquire(poolState, agent, limits, now)` / `planReap(...)` / `planSweep(...)` 是**纯函数**（单独测），`acquire/release/drop/sweep/killAll/killIdle/poolSummary` 负责 IO。`planSweep` 只收「空闲且已死」的空壳；**busy 的死连接保留**——任务可能还会在原连接里复活进程，池里若先删了 entry，复活进程就脱离池管理（`release` 找不到它、pid 记录也写不了），由 `release`/`drop` 在任务结束时摘除。
+策略与 IO 分离：`planAcquire(poolState, agent, limits, now)` / `planReap(...)` / `planSweep(...)` 是**纯函数**（单独测），`acquire/release/drop/sweep/killAll/killIdle/poolSummary` 负责 IO。`planSweep` 只收「空闲且已死」的空壳；**busy 的死连接保留**。任务可能还会在原连接里复活进程，池里若先删了 entry，复活进程就脱离池管理（`release` 找不到它、pid 记录也写不了），由 `release`/`drop` 在任务结束时摘除。
 
 取用顺序：**同 agent 的空闲命中** → **回收最旧空闲腾位** → spawn。三把闸：
 
@@ -132,7 +132,7 @@ stateDiagram-v2
 
 ### worker-acp.ts —— 独立 ACP 客户端（已类化）
 
-`class WorkerConn`：每实例自己的 `child` / `sessionId` / `cwd` / `pid` 记录 / 进度回调，`createConn(ag, onSpawn)` 建一条连接。**模块级全局状态已全部下沉**——这是多任务并行的前提（在此之前 `child`/`taskSessions`/`pendingCwd` 都是模块级，物理上只能有一个 worker）。
+`class WorkerConn`：每实例自己的 `child` / `sessionId` / `cwd` / `pid` 记录 / 进度回调，`createConn(ag, onSpawn)` 建一条连接。**模块级全局状态已全部下沉**。这是多任务并行的前提（在此之前 `child`/`taskSessions`/`pendingCwd` 都是模块级，物理上只能有一个 worker）。
 
 与 brain 侧的差异：
 
@@ -151,7 +151,7 @@ spawn 失败（cwd 不存在/权限不足）时，`WorkerConn` 把 `error` 事�
 
 ### worker 配置
 
-默认 `homeMode=direct`：`ensureWorkerHome()` 不写任何文件，Agent 直接用真实配置目录（`claude-code` / `cline` / `qoder` / Codex 分别用 `~/.claude` / `~/.cline` / `~/.qoder` / `~/.codex`）。`managed` 模式才使用 `WORKER_HOME`（默认 `<数据目录>/worker-home`），并走 `syncSettings` / `linkRealKnowledge` 的选择性继承。与 brain **策略相反**：worker 是无人值守的任务执行机，`managed` 下默认加载 catalog 的**全量 MCP**（仅排除 `wechat` 防它把消息发回自己，外加 `WEMIND_WORKER_MCP_EXCLUDE`，跳过 `disabled:true` 的）——因为没人在旁边逐个加载工具，任务需要开箱即用的完整能力；`direct` 由 Agent 自己加载真实配置，WeMind 不重发 catalog。`managed` 下 overlay 的 `mcp.disable` / `mcp.extra` 生效；`direct` 下只有 `acpMcpServers` 的 Agent 能收到 `mcp.extra`，文件式 Agent 由自己读配置。写入磁盘方式按 agent：`managed` 下文件式 MCP（含 Copilot 的 `mcp-config.json`）由 `applyWorkerCopy` 写副本配置文件；`mcpDelivery: "acp"` 的 agent（DSH / Claude Code / Codex）不写文件，由 `workerMcpServers()` 转成 ACP 声明随 `session/new|resume` 下发（仍排除 `wechat`）。DSH 的 profile 副本在 `syncProfilePatch` 时先剥离全部 MCP 条目，避免与 ACP 注入重复。预设的 `settingsDefaults`（如 pi 的 `quietStartup: true`）只补缺失键、用户显式设过就保留。
+默认 `homeMode=direct`：`ensureWorkerHome()` 不写任何文件，Agent 直接用真实配置目录（`claude-code` / `cline` / `qoder` / Codex 分别用 `~/.claude` / `~/.cline` / `~/.qoder` / `~/.codex`）。`managed` 模式才使用 `WORKER_HOME`（默认 `<数据目录>/worker-home`），并走 `syncSettings` / `linkRealKnowledge` 的选择性继承。与 brain **策略相反**：worker 是无人值守的任务执行机，`managed` 下默认加载 catalog 的**全量 MCP**（仅排除 `wechat` 防它把消息发回自己，外加 `WEMIND_WORKER_MCP_EXCLUDE`，跳过 `disabled:true` 的）。因为没人在旁边逐个加载工具，任务需要开箱即用的完整能力；`direct` 由 Agent 自己加载真实配置，WeMind 不重发 catalog。`managed` 下 overlay 的 `mcp.disable` / `mcp.extra` 生效；`direct` 下只有 `acpMcpServers` 的 Agent 能收到 `mcp.extra`，文件式 Agent 由自己读配置。写入磁盘方式按 agent：`managed` 下文件式 MCP（含 Copilot 的 `mcp-config.json`）由 `applyWorkerCopy` 写副本配置文件；`mcpDelivery: "acp"` 的 agent（DSH / Claude Code / Codex）不写文件，由 `workerMcpServers()` 转成 ACP 声明随 `session/new|resume` 下发（仍排除 `wechat`）。DSH 的 profile 副本在 `syncProfilePatch` 时先剥离全部 MCP 条目，避免与 ACP 注入重复。预设的 `settingsDefaults`（如 pi 的 `quietStartup: true`）只补缺失键、用户显式设过就保留。
 
 配置按**这条任务的 agent** 准备：daemon 启动时只按默认任务大脑备一次；`worker-pool.ts` 的 `acquire` 在复用/起进程前会再调 `ensureWorkerHome(ag)`，否则派到别的 agent（如 `--agent pi`）时它自己的 settings/凭据/MCP 还没进副本，agent 会拿空配置跑。准备失败不会带着旧配置起进程：`ensureWorkerHome` 抛错时 `acquire` 返回失败，任务直接报「准备 worker 配置失败（agent）：…」。`direct` 下不写 MCP/settings；`managed` 副本里的 `wechat` 条目会先被剔除。
 
@@ -209,11 +209,11 @@ worker 的微信侧路由在 `fastWorkerLoop` 的任务分支（详见 [5. daemo
 - **续跑带上「上次说到哪」**：`resumeTask()` 会把该任务 `lastOutput` 的摘要（≤800 字，`recapForResume()`）拼进续跑首条指令——会话恢复带回的是历史，最后那轮的结论常常不在里面，不给它就得从头猜；没有输出时这段整段省略。
 - 用户回「继续」/`#n` 才拉进程 + 按配置里的 `restore` 试 `session/load` → `session/resume` 续跑。
 
-两条诚实失败必须照实说：① agent 不支持 load/resume 或该会话已被 agent 自己清理 →「这次接不上」（重试还是同一结果；要重来就「结束任务 n」后重新派一条——会话记录留着但也救不回来，**别**劝「把进展重述一遍」，重述走的还是同一条恢复路径）；② 半截回合的副作用可能已发生（改到一半的文件）→ 续跑前提示「可能有重复动作，注意核对」。表损坏 → 降级为空表，**不阻塞启动**。
+两条诚实失败必须照实说：① agent 不支持 load/resume 或该会话已被 agent 自己清理 →「这次接不上」（重试还是同一结果；要重来就「结束任务 n」后重新派一条。会话记录留着但也救不回来，**别**劝「把进展重述一遍」，重述走的还是同一条恢复路径）；② 半截回合的副作用可能已发生（改到一半的文件）→ 续跑前提示「可能有重复动作，注意核对」。表损坏 → 降级为空表，**不阻塞启动**。
 
 > **不做历史归档**：微信聊天记录本身就是每条任务输出的归档，另存历史收益低、维护面大。
 
-**「继续」的三种含义**：daemon 里「继续」现在有三个可能含义 —— 连续发送上限的等待段恢复（`budgetOf.awaiting`）、发给在跑/在等的任务、**续跑「待继续」的任务**。判定顺序保证它们不互相吞掉。
+**「继续」的三种含义**：daemon 里「继续」现在有三个可能含义，连续发送上限的等待段恢复（`budgetOf.awaiting`）、发给在跑/在等的任务、**续跑「待继续」的任务**。判定顺序保证它们不互相吞掉。
 
 ## 7.5 双入口：task-inbox（派活） 与 控制桥（会话/大脑）
 

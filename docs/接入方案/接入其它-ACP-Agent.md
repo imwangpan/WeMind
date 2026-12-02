@@ -109,7 +109,7 @@ agent：  WEMIND_BRAIN(env)  >  brain.json 的 agent  >  auto（自动探测）
 
 ### 3.2 环境变量（一次性覆盖，优先级最高）
 
-临时试别的 agent 用它；**别写进 profile**——那等于把隐式默认换成另一个值固定死，换个入口重启仍会变。给 daemon 进程设这些变量，优先级高于 brain.json 与内置默认值：
+临时试别的 agent 用它；**别写进 profile**。那等于把隐式默认换成另一个值固定死，换个入口重启仍会变。给 daemon 进程设这些变量，优先级高于 brain.json 与内置默认值：
 
 | 环境变量                    | 作用                                                                                                                                                                                                                                          | 默认                                                                                                         |
 | --------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------ |
@@ -479,13 +479,13 @@ ACP agent 分两类，接入方式不同：
 | 路径判定     | 按精确文件名（Windows 上是 `<bin>.cmd`） | 走 `npx` 裸名，PATH 上永远「有」→ **不能用来判断装没装**        |
 
 `npx` 只作为「不想装、且能接受每次联网」的兜底：`wemind brain set <agent 名> --bin npx --args "-y <包名>" --shell`。
-WeMind 侧的落点：找不到适配器二进制时，`agentProblem()` 会**直接给出可粘贴的 `npm i -g …` 命令**（内置 adapter 的 `hints.install`）。原生 ACP 的 agent（如 Cline）不需要适配器——`cline-acp` 已归档，直接用 `cline --acp`。
+WeMind 侧的落点：找不到适配器二进制时，`agentProblem()` 会**直接给出可粘贴的 `npm i -g …` 命令**（内置 adapter 的 `hints.install`）。原生 ACP 的 agent（如 Cline）不需要适配器。`cline-acp` 已归档，直接用 `cline --acp`。
 
 ---
 
 ## 6. 配置来源与 MCP 策略（重要差异点）
 
-自 2026-11-13 起默认 `homeMode=direct`：WeMind 在 daemon 启动/运行期**不自动写 Agent 配置**（显式 `wemind config agent ...` 例外），Agent 直接读真实 home。技能、记忆、规则、MCP、会话库与终端完全同一份；文件式 Agent 由自己加载 MCP，`acpMcpServers` 的 Agent 也先由自己读真实配置——WeMind 只补 `overlay.mcp.extra`（并减去 `mcp.disable`），**不重发 catalog**。微信里的 `加载 / 卸载 MCP` 在 `direct` 下原样转给 Agent，由它自己决定是否/如何改配置。
+自 2026-11-13 起默认 `homeMode=direct`：WeMind 在 daemon 启动/运行期**不自动写 Agent 配置**（显式 `wemind config agent ...` 例外），Agent 直接读真实 home。技能、记忆、规则、MCP、会话库与终端完全同一份；文件式 Agent 由自己加载 MCP，`acpMcpServers` 的 Agent 也先由自己读真实配置。WeMind 只补 `overlay.mcp.extra`（并减去 `mcp.disable`），**不重发 catalog**。微信里的 `加载 / 卸载 MCP` 在 `direct` 下原样转给 Agent，由它自己决定是否/如何改配置。
 
 `homeMode=managed` 是显式隔离选项：它使用 `BRAIN_HOME` / `<账号>/brain-home`（由 `WECHAT_BRAIN_HOME` 决定）完整复制配置，适合需要强隔离的场景。下文未特别说明时，`配置根` 指 managed 根。
 
@@ -504,7 +504,7 @@ WeMind 侧的落点：找不到适配器二进制时，`agentProblem()` 会**直
 - `configSubdir` 决定 agent 配置目录相对副本根的位置（kiro 与 pi 空=根；opencode `opencode`；claude-code `claude`；gemini `.gemini`——它的 `GEMINI_CLI_HOME` 是「家目录」，配置目录在 `<它>/.gemini`）；
 - `mcpFormat` / `mcpConfigFile` / `catalogFile` 决定 MCP 文件的结构与路径（`mcpFormat: "mcpServers"`：顶层 `mcpServers`，如 kiro 的 `settings/mcp.json`、pi 的 `mcp.json`、gemini 的 `settings.json`；`mcpFormat: "mcp.servers"`：嵌套 `mcp.servers`，如 opencode 的 `opencode.json`）。
 
-因此：**kiro、opencode、qoder、cline、pi、gemini、Copilot 在 `managed` 下开箱支持「微信里动态加载/卸载 MCP」**（qoder 用 `QODER_CONFIG_DIR` + `settings.json` 的 `mcpServers`；cline 用 `CLINE_MCP_SETTINGS_PATH` → `cline/mcp.json`；pi 用 `<副本根>/mcp.json`；gemini 用 `<副本>/.gemini/settings.json`；Copilot 用副本的 `mcp-config.json`）；**DSH、Claude Code 与 Codex 用 `acpMcpServers: true` + `mcpDelivery: "acp"`**——不写配置文件，集合由 `toAcpMcpServers()` 转成 ACP 声明随 `session/new|resume` 下发（DSH 已真机验证；Claude Code 与 Codex 探针实测 stdio MCP 可用）。`direct` 下这些动态指令原样转给 Agent，由 Agent 自己处理；WeMind 不重发 catalog。
+因此：**kiro、opencode、qoder、cline、pi、gemini、Copilot 在 `managed` 下开箱支持「微信里动态加载/卸载 MCP」**（qoder 用 `QODER_CONFIG_DIR` + `settings.json` 的 `mcpServers`；cline 用 `CLINE_MCP_SETTINGS_PATH` → `cline/mcp.json`；pi 用 `<副本根>/mcp.json`；gemini 用 `<副本>/.gemini/settings.json`；Copilot 用副本的 `mcp-config.json`）；**DSH、Claude Code 与 Codex 用 `acpMcpServers: true` + `mcpDelivery: "acp"`**。不写配置文件，集合由 `toAcpMcpServers()` 转成 ACP 声明随 `session/new|resume` 下发（DSH 已真机验证；Claude Code 与 Codex 探针实测 stdio MCP 可用）。`direct` 下这些动态指令原样转给 Agent，由 Agent 自己处理；WeMind 不重发 catalog。
 
 - 若该 agent 也用「某个 HOME 环境变量 + 兼容结构」，设对 `homeEnvVar` 即可，MCP 挂载大概率可用；
 - 该 agent 完全不需要配置目录时，把 `homeEnvVar` 留空，仅做隔离 cwd。

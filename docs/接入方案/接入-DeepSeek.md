@@ -131,8 +131,8 @@
     - `deepseek-account/deepseek-flash` / `deepseek-v4-pro`：rc.2 及更早可用（桌面端登录态）；**rc.3 已从模型目录移除**，不要再把它当默认路由。
     - 用户自建的其它 provider 路由：是否存在、需要什么凭据，由本机 `settings.yaml` 与你的 profile 决定（§7.6）。
   - **切换模型**：`session/set_config_option` 的参数是 `{ sessionId, configId: "model", value: "[\"<provider>\",\"<model>\"]" }`；成功后 configOptions 的 `currentValue` 立即变化，`resume` 会保留这个选择。
-    2026-10-29 在 `0.2.1-rc.3` 上复测出三条关键事实：① `session/new` 报的 `deepseek-official/deepseek-v4-flash` 来自 **ACP 桥插件自己的 bundle patch**——`resources/app.asar` 里 `@deepseek-ai/dsh-acp-app` 的 `cordis.patch.yml` 有 `- id: acp`、`config: {provider: deepseek-official, model: deepseek-v4-flash}`，而用户 profile 只覆盖 `llm-pi-ai` / `agent-default-model` / `web-search-deepseek`，**不覆盖 `- id: acp`**（`agent-default-model` 是另一个服务的键，桥不读它）；该插件的 README 也写明「The shipped row creates sessions with `deepseek-official` and `deepseek-v4-flash`; **a later patch can replace that row's complete config**」——即后面的 patch 层就是设计好的覆盖点、由用户自己写；② 在 profile 里补一条 `- id: acp`（provider/model 填用户自己在用的值）后，**不发 `set_config_option` 也**让 `session/new` 的 `currentValue` 直接变成该值、prompt 正常答出、`resume` 后保持；③ 只要该 provider 的凭据/依赖就绪（如桌面端在运行、自建网关已启动），prompt 即可成功；WeMind 不判断某条路由需要什么。
-    WeMind 因此**跟随用户日常 dsh，但不替用户改配置**：预设 `realProfile: "acp"`。`direct` 完全使用真实 `~/.dsh`；只有显式 `homeMode=managed` 才把它复制进副本：provider/模型条目原样、**MCP 条目全部剥离**（副本里的集合由 WeMind 按 brain 激活集 / worker 全量集经 ACP 注入，避免重复），不追加条目；真实文件不动、只记日志。文件里缺 `- id: acp` 时，`wemind brain` 会给出一段可粘贴的 YAML（值取自 `agent-default-model`），让你补到**真实 profile**——补完终端 dsh 与微信大脑才是同一个模型。默认模型由 `profile-model.ts` 读（**优先 `- id: acp`，否则 `agent-default-model`**），会话建立后按它发一次 `set_config_option`（agent 自己的 ACP 接口；幂等）。读不到才回退预设兜底 `deepseek-account/deepseek-flash`——**rc.3 已失效，只会记 WARN**。显式换模型：`wemind brain set deepseek --model '…'`（或 `brain.json` 的 `presets.deepseek.model`）；`--model auto` = 跟随真实 profile 的默认（读不到就不下发）。
+    2026-10-29 在 `0.2.1-rc.3` 上复测出三条关键事实：① `session/new` 报的 `deepseek-official/deepseek-v4-flash` 来自 **ACP 桥插件自己的 bundle patch**。`resources/app.asar` 里 `@deepseek-ai/dsh-acp-app` 的 `cordis.patch.yml` 有 `- id: acp`、`config: {provider: deepseek-official, model: deepseek-v4-flash}`，而用户 profile 只覆盖 `llm-pi-ai` / `agent-default-model` / `web-search-deepseek`，**不覆盖 `- id: acp`**（`agent-default-model` 是另一个服务的键，桥不读它）；该插件的 README 也写明「The shipped row creates sessions with `deepseek-official` and `deepseek-v4-flash`; **a later patch can replace that row's complete config**」，即后面的 patch 层就是设计好的覆盖点、由用户自己写；② 在 profile 里补一条 `- id: acp`（provider/model 填用户自己在用的值）后，**不发 `set_config_option` 也**让 `session/new` 的 `currentValue` 直接变成该值、prompt 正常答出、`resume` 后保持；③ 只要该 provider 的凭据/依赖就绪（如桌面端在运行、自建网关已启动），prompt 即可成功；WeMind 不判断某条路由需要什么。
+    WeMind 因此**跟随用户日常 dsh，但不替用户改配置**：预设 `realProfile: "acp"`。`direct` 完全使用真实 `~/.dsh`；只有显式 `homeMode=managed` 才把它复制进副本：provider/模型条目原样、**MCP 条目全部剥离**（副本里的集合由 WeMind 按 brain 激活集 / worker 全量集经 ACP 注入，避免重复），不追加条目；真实文件不动、只记日志。文件里缺 `- id: acp` 时，`wemind brain` 会给出一段可粘贴的 YAML（值取自 `agent-default-model`），让你补到**真实 profile**。补完终端 dsh 与微信大脑才是同一个模型。默认模型由 `profile-model.ts` 读（**优先 `- id: acp`，否则 `agent-default-model`**），会话建立后按它发一次 `set_config_option`（agent 自己的 ACP 接口；幂等）。读不到才回退预设兜底 `deepseek-account/deepseek-flash`，**rc.3 已失效，只会记 WARN**。显式换模型：`wemind brain set deepseek --model '…'`（或 `brain.json` 的 `presets.deepseek.model`）；`--model auto` = 跟随真实 profile 的默认（读不到就不下发）。
   - **实测首帧**：简单 prompt 约 2.26s；工具 prompt 首帧 1.23s、正文 3.86s；`session/update` 出现 `agent_thought_chunk` / `tool_call` / `tool_call_update` / `usage_update` / `agent_message_chunk`。
   - 未观察到 `session/request_permission` 等反向请求（本轮 3 次 prompt）。
   - stdio `mcpServers` 被 `session/new` 接受（用一个假 stdio MCP 验证）；HTTP 能力已声明。
@@ -611,7 +611,7 @@ wemind brain check                  # 握手 + session/new
 node scripts/acp-probe.mjs          # 看 session/new.configOptions.currentValue
 ```
 
-`currentValue` 应与真实 profile 的 `- id: acp`（没有则 `agent-default-model`）一致；发一次 prompt 能答出、`session/resume` 后模型不变，即说明微信侧与终端用的是同一份配置。若 prompt 报凭据/连接错误，那是该 provider 自己的配置或依赖没就绪——按 DSH / 该 provider 的文档排查，WeMind 不介入。
+`currentValue` 应与真实 profile 的 `- id: acp`（没有则 `agent-default-model`）一致；发一次 prompt 能答出、`session/resume` 后模型不变，即说明微信侧与终端用的是同一份配置。若 prompt 报凭据/连接错误，那是该 provider 自己的配置或依赖没就绪。按 DSH / 该 provider 的文档排查，WeMind 不介入。
 
 其他既有差异不变：`image:false`（微信侧拒图）、只有 `session/resume` 没有 `session/load`、`DSH_PERMISSION_MODE=danger-full-access` 的免审批默认值、以及 `wechat` MCP 永远被剔除。
 
@@ -696,7 +696,7 @@ node scripts/acp-probe.mjs          # 看 session/new.configOptions.currentValue
 
 **记忆 / 技能**（§5.3 M4）：`direct` 直接使用真实 `~/.dsh` 的 `skills` 与 `AGENTS.md`；`managed` 才按 `inheritDirs` / `inheritFiles` 复制。共享根 `~/.agents` 默认不受影响。
 
-**MCP**（§5.3 M3）：不写任何 MCP 配置文件；`direct` 由 DSH 自己读 profile（WeMind 不重发）；`managed` 副本剥离全部 MCP 条目后，由 `toAcpMcpServers()` 把 brain 激活集 / worker 全量集转成 `session/new|resume` 的 `mcpServers`；catalog 默认读真实 profile，`WEMIND_MCP_CATALOG` 可覆盖为任意路径；`wechat` 永久排除。
+**MCP**（§5.3 M3）：不写任何 MCP 配置文件；`direct` 由 DSH 自己读 profile（WeMind 不重发）；`managed` 副本剥离全部 MCP 条目后，由 `toAcpMcpServers()` 把 brain 激活集 / worker 全量集转成 `session/new|resume` 的 `mcpServers`。catalog 默认读真实 profile，`WEMIND_MCP_CATALOG` 可覆盖为任意路径；`wechat` 永久排除。
 
 ## 13. 限制
 

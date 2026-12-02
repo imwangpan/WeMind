@@ -10,7 +10,7 @@
 >
 > 三套的**设计思想相同**（外层后台守护进程 + 5s 重拉 + 单实例守卫 + pid 链），只是实现语言不同。**同一账号只能用一套**。
 
-本文详细说明 WeMind daemon 如何做到「开机自启 + 一直在后台收发微信 + 崩了自动恢复」。常驻不是单一机制，而是**三层进程 + 一个后台守护进程循环 + 一套保活/隔离细节**的组合。
+本文详细说明 WeMind daemon 如何做到「开机自启 + 一直在后台收发微信 + 崩了自动恢复」。常驻靠**三层进程 + 一个后台守护进程循环 + 一套保活/隔离细节**组合实现。
 
 > 📄 **只想速查？** 进程树、pid 文件表、故障恢复表、运维命令见 [repowiki 10. 部署与运维](../repowiki/10-部署与运维.md)——那篇是摘要，本文是详解，正文不重复。
 
@@ -118,7 +118,7 @@ for (;;) {
 2. 选账号：`-Account <key>` > `WECHAT_ACCOUNT` > CLI 默认账号；`-All` 传 `start --all`；
 3. 执行 `node dist/cli.js start [<key>|--all]` 后退出。
 
-常驻、5s 重拉、连续崩溃上限、单实例守卫全部由 `watchdog-runner.ts` 的 `_watchdog` 负责——源码开发者与发布版**跑的是同一条代码路径**，只保留一份 watchdog 实现。`-DryRun` 只打印将执行的命令，不启动进程（自检与测试用）。
+常驻、5s 重拉、连续崩溃上限、单实例守卫全部由 `watchdog-runner.ts` 的 `_watchdog` 负责。源码开发者与发布版**跑的是同一条代码路径**，只保留一份 watchdog 实现。`-DryRun` 只打印将执行的命令，不启动进程（自检与测试用）。
 
 ### 2.2 shell：旧的 PowerShell 监督循环
 
@@ -197,7 +197,7 @@ if (-not $createdNew) { 记日志「已有实例在跑」; exit 0 }   # 抢不�
 
 ## 5. 第③层：大脑（ACP 子进程）的生命周期
 
-大脑不是随 daemon 一起起的，而是**懒启动**：第一条消息到来、worker 调用 `askBrain` 时才 `spawn` 一个 ACP agent 进程（用哪个 agent 由账号 `brain.json` / `WEMIND_BRAIN` 决定，未配置则 `auto` 探测；见 [`接入其它-ACP-Agent.md`](../接入方案/接入其它-ACP-Agent.md)），之后**常驻复用**（每用户一个 ACP session，原生多轮记忆）。
+大脑是**懒启动**的：第一条消息到来、worker 调用 `askBrain` 时才 `spawn` 一个 ACP agent 进程（用哪个 agent 由账号 `brain.json` / `WEMIND_BRAIN` 决定，未配置则 `auto` 探测；见 [`接入其它-ACP-Agent.md`](../接入方案/接入其它-ACP-Agent.md)），之后**常驻复用**（每用户一个 ACP session，原生多轮记忆）。
 
 自愈：`session/prompt` 超时或失败 → 杀掉可能假死的 agent 进程 → 下一条消息重建，并用 `session/load`（不支持时 `session/resume`）按持久化的 sessionId 恢复上下文。agent 两者都不支持时只能新建会话；这不是「模型记性差」，是能力缺口。
 
@@ -205,7 +205,7 @@ if (-not $createdNew) { 记日志「已有实例在跑」; exit 0 }   # 抢不�
 
 ## 6. 第〇层：开机自启（怎么第一次被拉起）
 
-**现行做法（所有平台、安装版与源码版一致）：`wemind autostart install`**——默认给所有已登记账号装；`--key` / `--label` 只装一个。它按平台生成触发器，检测到 PM2 时优先用 PM2：
+**现行做法（所有平台、安装版与源码版一致）：`wemind autostart install`**。默认给所有已登记账号装；`--key` / `--label` 只装一个。它按平台生成触发器，检测到 PM2 时优先用 PM2：
 
 | 平台             | 触发器                                                                            | 触发后执行                                              | 谁负责重拉                  |
 | ---------------- | --------------------------------------------------------------------------------- | ------------------------------------------------------- | --------------------------- |
@@ -275,7 +275,7 @@ foreach ($key in $accounts) {
 | `logout <key>`                               | 停整条链（后台守护进程→daemon→brain/worker）+ iLink 下线 + 清凭证，**保留目录**                                                |
 | `delete <key>`                               | 停整条链 + 删数据目录 + 注销注册表；**停完仍发现 daemon 活着就不删目录**（避免删掉它正在用的文件），提示先 `stop`              |
 
-停止由 `stopDaemon()` 一次完成（不再需要手工分步）：先 `pm2Stop` 兜底，再读 `wrapper/daemon/brain/worker` 四个 pid 文件、**逐个核验命令行身份**，通过校验的进程一次性交给 `killProcessTrees()`——Windows 用 `taskkill /T /F` 连带子树；POSIX 先收集后代再 SIGTERM→SIGKILL。最后清掉全部 pid 文件。
+停止由 `stopDaemon()` 一次完成（不再需要手工分步）：先 `pm2Stop` 兜底，再读 `wrapper/daemon/brain/worker` 四个 pid 文件、**逐个核验命令行身份**，通过校验的进程一次性交给 `killProcessTrees()`。Windows 用 `taskkill /T /F` 连带子树；POSIX 先收集后代再 SIGTERM→SIGKILL。最后清掉全部 pid 文件。
 
 ---
 

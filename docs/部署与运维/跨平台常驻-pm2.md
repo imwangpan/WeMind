@@ -117,7 +117,7 @@ pm2 save                       # 保存当前列表（改动后记得存，否�
 
 ## 7. 与其它常驻方案的互斥（重要）
 
-**不要对同一账号同时跑两套常驻**（pm2 / builtin `_watchdog` / `run-daemon.ps1 -Mode shell` 任意两套）——会出现两个 daemon 抢同一 token、互相打架。二选一：
+**不要对同一账号同时跑两套常驻**（pm2 / builtin `_watchdog` / `run-daemon.ps1 -Mode shell` 任意两套）。会出现两个 daemon 抢同一 token、互相打架。二选一：
 
 - 用 pm2 → 先 `wemind stop <账号>`（它会杀掉 builtin 后台守护进程），并确保没有 `run-daemon.ps1 -Mode shell` 在跑、原计划任务「wemind-daemon」已删除；`run-daemon.ps1` 默认的 cli 薄壳最终也走 builtin，与 `wemind start` 等价；
 - 用 builtin 或原 PowerShell 方案 → 不要 `pm2 start`。
@@ -138,7 +138,7 @@ builtin 的 `wrapper.pid` 单实例守卫与 PowerShell（`-Mode shell`）的命
 
 ### 日志轮转（必须配）
 
-pm2 只是把 stdout/err 写进 `daemon.log`，**不会自己轮转**——`ecosystem.config.cjs` 里没有 `max_size`/`retain`，长期跑会把磁盘写满。装一次 pm2-logrotate 即可（与 builtin 的 `RotatingLog` 等价）：
+pm2 只是把 stdout/err 写进 `daemon.log`，**不会自己轮转**。`ecosystem.config.cjs` 里没有 `max_size`/`retain`，长期跑会把磁盘写满。装一次 pm2-logrotate 即可（与 builtin 的 `RotatingLog` 等价）：
 
 ```bash
 pm2 install pm2-logrotate

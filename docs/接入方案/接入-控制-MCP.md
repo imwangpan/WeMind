@@ -99,7 +99,7 @@ brain 是 daemon 启动的 ACP Agent。daemon 在建立 ACP 会话时，会通�
 
 brain 回合内调用 `wemind_task_dispatch` 会先进入 **10 秒 `pending`**，工具返回 `MUST_SEND_VERBATIM` 标记下方那段；brain 把它作为最终回复发出后 daemon 才开始计时，用户回「拒绝」就取消任务并让 brain 在当前对话继续；不回则自动开始。`wechat-settings.json` 的 `delegation: "off"` 只关 brain 自动派发，外部 MCP 仍可正常派发。
 
-如果不想用 ACP 自动注入，仍可手动配置：用 `wemind control-mcp print-config --stdio` 生成条目，按 Agent 的 MCP 配置方式加进去，重开会话后让它先调 `wemind_help`。不要把 `wemind-mcp` 配给 brain——那是另一个微信 poller。
+如果不想用 ACP 自动注入，仍可手动配置：用 `wemind control-mcp print-config --stdio` 生成条目，按 Agent 的 MCP 配置方式加进去，重开会话后让它先调 `wemind_help`。不要把 `wemind-mcp` 配给 brain。那是另一个微信 poller。
 
 ### 3.2 配置型 Agent（direct 下写一次）
 

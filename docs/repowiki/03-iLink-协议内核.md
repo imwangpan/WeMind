@@ -35,7 +35,7 @@ packages/wechat-ilink-core/src/
     └── media.ts          # 通用入站媒体下载（语音/文件/视频，按 media.aes_key）
 ```
 
-`index.ts` 是一个 barrel 文件，把 `config` / `pkg-version` / `qr` / `api/*` / `store/account` / `store/accounts` / `store/allow-from` / `cdn/image` / `cdn/media` / `messaging/send-item` 统一导出，依赖方只需 `import { ... } from "@wemind/wechat-ilink-core"`。注意 **`store/file-lock.ts` 不在 barrel 里**——它只供 core 内部（`accounts.ts` / `allow-from.ts`）使用，外部拿不到 `withFileLock`。新增的 `api/message-id.ts`、`cdn/media.ts`、`messaging/send-item.ts` 都有与源码同目录的测试；core 的测试文件与源码平铺，`api/error-codes.ts` 没有独立测试（由 `client.test.ts` 间接覆盖）。
+`index.ts` 是一个 barrel 文件，把 `config` / `pkg-version` / `qr` / `api/*` / `store/account` / `store/accounts` / `store/allow-from` / `cdn/image` / `cdn/media` / `messaging/send-item` 统一导出，依赖方只需 `import { ... } from "@wemind/wechat-ilink-core"`。注意 **`store/file-lock.ts` 不在 barrel 里**。它只供 core 内部（`accounts.ts` / `allow-from.ts`）使用，外部拿不到 `withFileLock`。新增的 `api/message-id.ts`、`cdn/media.ts`、`messaging/send-item.ts` 都有与源码同目录的测试；core 的测试文件与源码平铺，`api/error-codes.ts` 没有独立测试（由 `client.test.ts` 间接覆盖）。
 
 ## 3.2 HTTP 客户端（api/client.ts）
 
@@ -50,7 +50,7 @@ iLink-App-Id:            bot          （ILINK_APP_ID，env 可覆盖）
 iLink-App-ClientVersion: <uint32>     （由客户端版本字符串编码）
 ```
 
-客户端版本默认 `2.4.3`（模仿官方 openclaw-weixin，避免因版本过低被拒/二维码秒过期），可用 `ILINK_CLIENT_VERSION` 覆盖。版本字符串按 `0x00MMNNPP`（`major<<16 | minor<<8 | patch`）编码成 uint32 放进头里 —— 这个编码方式借鉴自官方实现。
+客户端版本默认 `2.4.3`（模仿官方 openclaw-weixin，避免因版本过低被拒/二维码秒过期），可用 `ILINK_CLIENT_VERSION` 覆盖。版本字符串按 `0x00MMNNPP`（`major<<16 | minor<<8 | patch`）编码成 uint32 放进头里。这个编码方式借鉴自官方实现。
 
 POST 请求还会带：`Content-Type: application/json`、`AuthorizationType: ilink_bot_token`、随机 `X-WECHAT-UIN`，以及登录后 `Authorization: Bearer <token>`。
 
@@ -90,7 +90,7 @@ POST 请求还会带：`Content-Type: application/json`、`AuthorizationType: il
 
 **`MessageState` 的关键约定**：文本进度/中间消息必须用 `GENERATING`，仅最终答案用 `FINISH`。因为 `FINISH` 会结束当前回合（关闭该 context 的发送窗口），如果文本进度也用 `FINISH` 会提前关掉会话。这是排查「重任务收不到结果」时纠正的关键认知（详见 [5. daemon](05-daemon.md)）。**结构化工具 item 是例外**：它们用 `FINISH`（官方实现如此，真机用 `GENERATING` 时客户端不显示）。
 
-**工具进度 item 的状态**：官方 `@tencent-weixin/openclaw-weixin@2.4.10` 的协议里有 `TOOL_CALL_START=11` / `TOOL_CALL_RESULT=12`，其示例与实现都用 `FINISH`，并给同一回合的所有外发消息带同一个 `run_id`。但真机实测**微信客户端不渲染**：服务端返回 200/空响应、不分配 `message_id`；`weixin-agent-sdk-rs`（2026-08-13）穷举多种 wire 变体均无效，`run_id` 只影响服务端关联。WeMind 因此**默认只发文本「步骤 N」**，`WECHAT_TOOL_PROGRESS_ITEMS=1` 才发 item（代码已对齐 `FINISH` + `run_id`，且不占连发额度、不顶替固定提示；item 发送失败回退的文本按可见消息计一条额度；等微信端开放即可切回默认）。
+**工具进度 item 的状态**：官方 `@tencent-weixin/openclaw-weixin@2.4.10` 的协议里有 `TOOL_CALL_START=11` / `TOOL_CALL_RESULT=12`，其示例与实现都用 `FINISH`，并给同一回合的所有外发消息带同一个 `run_id`。但真机实测**微信客户端不渲染**：服务端返回 200/空响应、不分配 `message_id`。`weixin-agent-sdk-rs`（2026-08-13）穷举多种 wire 变体均无效，`run_id` 只影响服务端关联。WeMind 因此**默认只发文本「步骤 N」**，`WECHAT_TOOL_PROGRESS_ITEMS=1` 才发 item（代码已对齐 `FINISH` + `run_id`，且不占连发额度、不顶替固定提示；item 发送失败回退的文本按可见消息计一条额度；等微信端开放即可切回默认）。
 
 ### `context_token`：最易被误解的字段
 
@@ -104,11 +104,11 @@ POST 请求还会带：`Content-Type: application/json`、`AuthorizationType: il
 
 `WeixinMessage` 是统一消息体（收发都用）。一条消息的 `item_list` 是 `MessageItem[]`，每项是 text/image/voice/file/video/工具进度之一。**ID 字段是 uint64**（`WeixinMessage.message_id`、部分回包的 `msg_id`/`svr_id`），JS 里必须按字符串处理（见 §3.2）。
 
-**`ref_msg`（引用/回复的原消息）挂在 `MessageItem` 上，不在 `WeixinMessage` 上** —— 上游原实现读 `WeixinMessage.ref_msg` 恒为 `undefined`（死代码），本项目修复为逐项查找。当前支持**内联引用**：`title` + `message_item` 的文本拼成 `[引用消息] …`；只有 `svr_id` 时给「引用消息内容未缓存」占位，不查缓存。
+**`ref_msg`（引用/回复的原消息）挂在 `MessageItem` 上，不在 `WeixinMessage` 上**。上游原实现读 `WeixinMessage.ref_msg` 恒为 `undefined`（死代码），本项目修复为逐项查找。当前支持**内联引用**：`title` + `message_item` 的文本拼成 `[引用消息] …`；只有 `svr_id` 时给「引用消息内容未缓存」占位，不查缓存。
 
 ### 消息 ID（api/message-id.ts）
 
-iLink 的 `message_id` 会到 `7525…` 量级（超过 `Number.MAX_SAFE_INTEGER`），直接 `JSON.parse` 会把相邻 ID 舍入成同一个数。`parseJsonWithLosslessIds()` 在解析前只给 `message_id` / `msg_id` / `svr_id` 的**裸整数**加引号（不碰字符串内容、不碰 `seq` 等普通数字；按完整 JSON number token 读取，`1.5`/`7.0e2` 这类非整数原样保留；改写失败时退回原始文本解析以免通道停摆，且仅当「原文合法、改写后反而非法」时打一条 warn，避免把改写逻辑的 bug 藏起来）；`compareMessageIds()` / `maxMessageId()` 用 BigInt 比较（非数字串退化为字典序），`normalizeMessageId()` 迁移旧版数字游标，`rememberMessageId()` 维护有上限的去重环。`state.json` 的 `lastMessageId` 现在是字符串、`seenMessageIds` 是字符串数组。
+iLink 的 `message_id` 会到 `7525…` 量级（超过 `Number.MAX_SAFE_INTEGER`），直接 `JSON.parse` 会把相邻 ID 舍入成同一个数。`parseJsonWithLosslessIds()` 在解析前只给 `message_id` / `msg_id` / `svr_id` 的**裸整数**加引号（不碰字符串内容、不碰 `seq` 等普通数字；按完整 JSON number token 读取，`1.5`/`7.0e2` 这类非整数原样保留；改写失败时退回原始文本解析以免通道停摆，且仅当「原文合法、改写后反而非法」时打一条 warn，避免把改写逻辑的 bug 藏起来）。`compareMessageIds()` / `maxMessageId()` 用 BigInt 比较（非数字串退化为字典序），`normalizeMessageId()` 迁移旧版数字游标，`rememberMessageId()` 维护有上限的去重环。`state.json` 的 `lastMessageId` 现在是字符串、`seenMessageIds` 是字符串数组。
 
 ### 本地（非协议）类型
 
@@ -116,7 +116,7 @@ iLink 的 `message_id` 会到 `7525…` 量级（超过 `Number.MAX_SAFE_INTEGER
 
 ## 3.4 错误码体系（api/error-codes.ts）
 
-iLink 有两个语义不同的错误字段，**它们不是按接口划分的**——同一个响应体里可能同时出现：
+iLink 有两个语义不同的错误字段，**它们不是按接口划分的**。同一个响应体里可能同时出现：
 
 - `ret`：RPC 返回码，发送/上传类（`sendmessage` / `getuploadurl`）最常见；
 - `errcode`：会话类错误码，`getupdates` 最常见，`sendTyping` / `getConfig` 的响应类型也声明了它。
@@ -131,7 +131,7 @@ iLink 有两个语义不同的错误字段，**它们不是按接口划分的**�
 | `-2`  | ret     | 参数错误（Parameter error） | 检查请求参数                          |
 | `-14` | errcode | 会话过期（Session expired） | 重新登录（本项目对该账号冷却 1 小时） |
 
-**关于 `-2` 的重要澄清**：官方定义是「参数错误」，**不是**「context_token 按时间过期」。常见诱因是 context_token 失效/不匹配，或被复用为**发送限流**（短时连续发送过多）。真正「按会话过期」的是 `-14`。**daemon 重启后** `state.contextTokens` 里是上次运行留下的 token，用户下一条消息之前它必然失效——这类「必须送达」的推送由 daemon 挂起、等新 token 到达再补发（见 [05-daemon](05-daemon.md#串行发送链)）。
+**关于 `-2` 的重要澄清**：官方定义是「参数错误」，**不是**「context_token 按时间过期」。常见诱因是 context_token 失效/不匹配，或被复用为**发送限流**（短时连续发送过多）。真正「按会话过期」的是 `-14`。**daemon 重启后** `state.contextTokens` 里是上次运行留下的 token，用户下一条消息之前它必然失效。这类「必须送达」的推送由 daemon 挂起、等新 token 到达再补发（见 [05-daemon](05-daemon.md#串行发送链)）。
 
 模块提供：`classifyILinkCode`（归类为 `ok`/`param_error`/`session_expired`/`unknown`）、`describeILinkCode`（返回可读标签 + 处理建议）、`ILinkError` 类（携带 `code` + `kind`，消息可读如「参数错误(-2) — 检查请求参数」）。
 
@@ -166,9 +166,9 @@ API：`pauseSession` / `isSessionPaused` / `getRemainingPauseMs` / `clearSession
 1. `WECHAT_DATA_DIR`：显式指定完整路径（最高优先级）；
 2. 否则 `path.join(WEMIND_ROOT, ACCOUNT_KEY)` —— `WEMIND_ROOT` 定义在 `store/accounts.ts`：`WEMIND_HOME` 非空则用它，否则 `~/.wemind`；`ACCOUNT_KEY` 取自 `WECHAT_ACCOUNT`（默认 `default`）。
 
-多账号即「不同 `WECHAT_ACCOUNT`（或不同 `WECHAT_DATA_DIR`）→ 不同目录 → 互相隔离」。**设了 `WEMIND_HOME` 时凭证不在 `~/.wemind`**——按 `<WEMIND_HOME>/<账号>` 找。
+多账号即「不同 `WECHAT_ACCOUNT`（或不同 `WECHAT_DATA_DIR`）→ 不同目录 → 互相隔离」。**设了 `WEMIND_HOME` 时凭证不在 `~/.wemind`**，按 `<WEMIND_HOME>/<账号>` 找。
 
-**原子写**：`account.ts` 的写入用「先写临时文件再 rename」（同盘 rename 原子），避免写途崩溃/并发产生半截损坏文件，写/rename 失败时会 `rmSync(tmp, { force: true })` 清掉临时文件。`accounts.ts` 与 `allow-from.ts` 也用同一套「临时文件 + rename」，但**没有失败清理**，异常时会留下 `*.tmp-<pid>-<时间戳>`（跨进程并发写由 `store/file-lock.ts` 的 `withFileLock` 串行化，锁文件为 `accounts.json.lock` / `allowFrom.json.lock`，带陈旧锁清理与超时）。**坏文件处理**：读取时若解析失败，不静默清空，而是备份坏文件（`.corrupt-<时间戳>`）+ 记日志，便于人工恢复。**错误不吞**：只有 `ENOENT`（文件不存在）才当作「首次运行」返回空；权限等 fs 错误会向上抛——否则调用方下一步 save 会覆盖掉真实凭证。删除类函数（`clearAccount` / `clearQrState`）返回布尔值表示是否真的删掉了；`clearAccount` 对非 ENOENT 的删除失败会**抛错**（调用方据此如实报告，不能把「删失败」与「本来就没登录」混为一谈），`clearQrState` 仍只记日志并返回 false。
+**原子写**：`account.ts` 的写入用「先写临时文件再 rename」（同盘 rename 原子），避免写途崩溃/并发产生半截损坏文件，写/rename 失败时会 `rmSync(tmp, { force: true })` 清掉临时文件。`accounts.ts` 与 `allow-from.ts` 也用同一套「临时文件 + rename」，但**没有失败清理**，异常时会留下 `*.tmp-<pid>-<时间戳>`（跨进程并发写由 `store/file-lock.ts` 的 `withFileLock` 串行化，锁文件为 `accounts.json.lock` / `allowFrom.json.lock`，带陈旧锁清理与超时）。**坏文件处理**：读取时若解析失败，不静默清空，而是备份坏文件（`.corrupt-<时间戳>`）+ 记日志，便于人工恢复。**错误不吞**：只有 `ENOENT`（文件不存在）才当作「首次运行」返回空；权限等 fs 错误会向上抛。否则调用方下一步 save 会覆盖掉真实凭证。删除类函数（`clearAccount` / `clearQrState`）返回布尔值表示是否真的删掉了；`clearAccount` 对非 ENOENT 的删除失败会**抛错**（调用方据此如实报告，不能把「删失败」与「本来就没登录」混为一谈），`clearQrState` 仍只记日志并返回 false。
 
 **文件权限**：`account.json`（bot token）、`state.json`（`context_token`）、`qr_login.json`（扫码态）在 POSIX 下都由原子写在 rename **之前**收紧为 `600`，不会出现先 0644 再 chmod 的窗口。**Windows 权限提示**：`chmod` 是 no-op，文件以明文存放；保存凭证时会有一次性告警，提示用文件夹权限或磁盘加密保护。
 

@@ -273,7 +273,7 @@ M3 实际导航在 M2 最小集上扩展，不挂空链接：
 
 ### 5.1 叙事结构
 
-首页不是功能列表，而是一条**消息的旅程**：
+首页讲的是一条**消息的旅程**：
 
 > 你在微信里发一句话 → WeMind 接住 → 交给本机 Agent → Agent 用工具干活 → 结果回到微信。
 
@@ -520,7 +520,7 @@ M2 已落地：
 - 英文文档有 `/en/` URL，可以有 `hreflang`、canonical、独立 sitemap 条目；`/en/` 跳转页不收录。
 - 首页 `<html lang>` 运行时切换；爬虫看到的是默认中文首页，不宣称英文首页 SEO。
 
-**当前状态**：M4 已完成——M3 的 15 篇中文 + 7 篇英文、全站侧栏/折叠/高亮/整体收起均已落地；`vp check` 26 文件格式/23 文件 lint+type、`vp test` 7 个用例、默认/base 构建、CDP 抽检通过。GitHub Pages 已按 `DOCS_BASE=/WeMind/`、`DOCS_CLEAN_URLS=false` 部署，线上首页、`/guide/getting-started.html`、`/en/guide/`、`/en/` 跳转和 CSS/JS 均 200；`cleanUrls=false` 为 GitHub Pages 结论。Cloudflare Pages 仍为可选后补。下一步 M5（SEO/OG、可访问性、Lighthouse、搜索/分析）。
+**当前状态**：M4 已完成。M3 的 15 篇中文 + 7 篇英文、全站侧栏/折叠/高亮/整体收起均已落地；`vp check` 26 文件格式/23 文件 lint+type、`vp test` 7 个用例、默认/base 构建、CDP 抽检通过。GitHub Pages 已按 `DOCS_BASE=/WeMind/`、`DOCS_CLEAN_URLS=false` 部署，线上首页、`/guide/getting-started.html`、`/en/guide/`、`/en/` 跳转和 CSS/JS 均 200；`cleanUrls=false` 为 GitHub Pages 结论。Cloudflare Pages 仍为可选后补。下一步 M5（SEO/OG、可访问性、Lighthouse、搜索/分析）。
 
 ### 7.5 组件职责
 

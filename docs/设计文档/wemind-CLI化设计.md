@@ -96,9 +96,9 @@
 
 ## 10. 方案 b（自带后台守护进程）— 阶段 1 已实现 ✅
 
-去掉 pm2 依赖：`wemind start` 默认用自带的跨平台 Node 后台守护进程常驻；与 pm2（方案 a）**共存**，靠 runner 选择——`wemind start [--runner builtin|pm2]`（或环境变量 `WEMIND_RUNNER`，默认 `builtin`）。
+去掉 pm2 依赖：`wemind start` 默认用自带的跨平台 Node 后台守护进程常驻；与 pm2（方案 a）**共存**，靠 runner 选择，`wemind start [--runner builtin|pm2]`（或环境变量 `WEMIND_RUNNER`，默认 `builtin`）。
 
-**阶段 1（已实现，Windows 真机验证通过）**——核心后台守护进程：
+**阶段 1（已实现，Windows 真机验证通过）**，核心后台守护进程：
 
 - `watchdog-runner.ts`：`runWatchdog()`（后台守护进程循环本体，由 `cli.js _watchdog` 调用——单实例守卫 → `for(;;)` 拉起 `cli.js daemon`、退出 5s 重拉、stdout/err 并入 `daemon.log`）；`watchdogStart()`（detached spawn + unref 脱离启动）。移植自 `run-daemon.ps1` 的 while 逻辑。
 - `cli.ts`：新增 `_watchdog` 子命令分发。
@@ -106,4 +106,4 @@
 - **单实例**：`wrapper.pid` + 存活检查（`process.kill(pid,0)`），零依赖、复用现有停止句柄；竞态由「start 前先 stop」压低（选型对比 pid 文件 vs proper-lockfile：前者零依赖且一份文件兼作停止句柄，后者原子但加依赖且仍需额外 pid，本场景竞态罕见，故选 pid 文件）。
 - `stop`/`list` 无需改：现有 `stopDaemon`（pm2 delete + 杀 wrapper/daemon/brain pid）与 `daemon.pid` 存活检查同时覆盖两种 runner。
 
-**阶段 2（开机自启 — 文档化方案已落实）**——跨平台开机自启**采用文档方案**而非自研：新手教程给出 Windows 启动文件夹 / 计划任务、Linux systemd user service、macOS launchd 三平台的配置。**写法按平台不同**：Windows 启动项用 `wemind start`（内部 builtin 后台守护进程负责崩溃重拉，自启层只需开机拉起一次）；Linux systemd / macOS launchd 必须用 `wemind daemon`（前台常驻）——`wemind start` 会拉起后台守护进程后立刻退出，systemd/launchd 会当成服务挂了反复重启。（2026-11-05 按现行教程更正：原文把三平台都写成调 `wemind start`。）自研 `wemind service install` 自动化留按需排期 + 对应系统实测。
+**阶段 2（开机自启 — 文档化方案已落实）**。跨平台开机自启**采用文档方案**而非自研：新手教程给出 Windows 启动文件夹 / 计划任务、Linux systemd user service、macOS launchd 三平台的配置。**写法按平台不同**：Windows 启动项用 `wemind start`（内部 builtin 后台守护进程负责崩溃重拉，自启层只需开机拉起一次）；Linux systemd / macOS launchd 必须用 `wemind daemon`（前台常驻）。`wemind start` 会拉起后台守护进程后立刻退出，systemd/launchd 会当成服务挂了反复重启。（2026-11-05 按现行教程更正：原文把三平台都写成调 `wemind start`。）自研 `wemind service install` 自动化留按需排期 + 对应系统实测。

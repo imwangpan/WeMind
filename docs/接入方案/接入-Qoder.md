@@ -38,7 +38,7 @@
 
 ## 2. M0 探针结果
 
-探针：[`scripts/acp-probe.mjs`](../../scripts/acp-probe.mjs)（修复了「`session/load` 成功后仍去调 `resume`，导致第二问不发」的缺陷——DSH 无 load，此前没暴露）。
+探针：[`scripts/acp-probe.mjs`](../../scripts/acp-probe.mjs)（修复了「`session/load` 成功后仍去调 `resume`，导致第二问不发」的缺陷。DSH 无 load，此前没暴露）。
 
 ```powershell
 $env:ACP_BIN = "$env:USERPROFILE\.qoder\bin\qodercli\qodercli.exe"
@@ -150,7 +150,7 @@ syncSettings():
 
 `brain-check.ts` 也把这两类文件复制进临时副本，否则 `wemind brain check` 会误报「未登录」。
 
-兜底：daemon 进程环境里设 `QODER_PERSONAL_ACCESS_TOKEN`（PAT）也能认证，不依赖文件同步；**不写进 agent / `brain.json`**（AGENTS.md 约束 9）。**假设/待实测**：这条是按 Qoder 官方文档的变量名写的兜底建议，本项目**没有** PAT 路线的实测记录——优先用 `.auth/user` + `.auth/machine_id` 文件同步（M0–M3 全程验证过）。
+兜底：daemon 进程环境里设 `QODER_PERSONAL_ACCESS_TOKEN`（PAT）也能认证，不依赖文件同步；**不写进 agent / `brain.json`**（AGENTS.md 约束 9）。**假设/待实测**：这条是按 Qoder 官方文档的变量名写的兜底建议，本项目**没有** PAT 路线的实测记录。优先用 `.auth/user` + `.auth/machine_id` 文件同步（M0–M3 全程验证过）。
 
 ### 4.4 协议层（`acp-brain.ts` + `worker-acp.ts`）
 
@@ -179,7 +179,7 @@ syncSettings():
 | 早先（≤ 2026-11-13）      | 剥掉 `providers` / `model` | 大脑用不了你配的 BYOK 模型；`model.name` 指向被剥供应商时大脑起不来或静默回退                          |
 | **现在（2026-11-14 起）** | **整份复制，只剥 MCP 段**  | 明文 `apiKey` 多出 2 份 × 账号数（仅 `managed` 的 `brain-home` / `worker-home`）；账号副本不是安全边界 |
 
-改口径的理由与全局一致（[设计文档 §4.9 / §7.3](../设计文档/WeMind-接入本机-Agent-工作模式设计与实现.md)）：**剥键等于替用户改配置**，上游一改键名就静默剥错，表现成「终端能用、微信不能用」；而凭据本来也会随 `credentialFiles` 进副本（Cline 的 `providers.json` 就是这样），单独剥 Qoder 的 `providers` 口径不一致。**要避免密钥副本**：别把 BYOK 密钥写进 `~/.qoder/settings.json`，或者不用 `managed` 模式——默认 `direct` 完全不复制任何配置文件。
+改口径的理由与全局一致（[设计文档 §4.9 / §7.3](../设计文档/WeMind-接入本机-Agent-工作模式设计与实现.md)）：**剥键等于替用户改配置**，上游一改键名就静默剥错，表现成「终端能用、微信不能用」；而凭据本来也会随 `credentialFiles` 进副本（Cline 的 `providers.json` 就是这样），单独剥 Qoder 的 `providers` 口径不一致。**要避免密钥副本**：别把 BYOK 密钥写进 `~/.qoder/settings.json`，或者不用 `managed` 模式。默认 `direct` 完全不复制任何配置文件。
 
 换模型仍用 `session/set_config_option`（Q6 只证明 `configOptions` 里有 `model` 这一项，**实际下发尚未实测**，用时先 `wemind brain check` 看日志有没有 `model set failed`）。
 
@@ -244,8 +244,8 @@ syncSettings():
 
 > **日志格式说明（2026-11-11，历史实测记录不改正文）**：本文记录的日志线索沿用当时的写法；现行运行日志统一由 `core/logging.ts` 的 `createLogger(scope)` 输出为 `[wemind/<scope>][INFO|WARN|ERROR|DEBUG] …`，全部 stderr。ACP 帧级关键线索（`spawn` / `initialized` / `session/new` / `prompt ok`）归 **INFO**（排障必须可见），`prompt FAIL` 与自愈归 **WARN**。CLI 用户输出走 stdout 的 `print()`，无前缀无级别；`wemind log --errors` 精确认 `[ERROR]/[WARN]` 标记，升级前写入的旧日志仍按关键词兼容。详见 [`AGENTS.md`](../../AGENTS.md) 与 [`repowiki/11`](../repowiki/11-开发指南.md)。
 
-**2026-11-14 实测补充（`direct`）**：会话可见性 ✅ ——存量会话在 `~/.qoder/projects/<工作区 slug>/*.jsonl` 与 `logs/sessions/<slug>/...` 里（slug 由 WeMind 工作区路径转成）。技能/记忆与写回项**本轮没测到**：Qoder 经本机模型网关 `127.0.0.1:3425`，该端口当时未监听，`session/prompt` 空闲超时 180s、0 帧；属 Agent/provider 侧依赖，网关可用后已复测通过（见下条；它 2026-11-12 的 prompt E2E 也通过）。来源：设计文档 §18.5。
+**2026-11-14 实测补充（`direct`）**：会话可见性 ✅。存量会话在 `~/.qoder/projects/<工作区 slug>/*.jsonl` 与 `logs/sessions/<slug>/...` 里（slug 由 WeMind 工作区路径转成）。技能/记忆与写回项**本轮没测到**：Qoder 经本机模型网关 `127.0.0.1:3425`，该端口当时未监听，`session/prompt` 空闲超时 180s、0 帧；属 Agent/provider 侧依赖，网关可用后已复测通过（见下条；它 2026-11-12 的 prompt E2E 也通过）。来源：设计文档 §18.5。
 
-**2026-11-15 复测：全部通过（`direct`）** ——prompt 正常返回；`session/set_config_option` 在会话内切模型（`magpie/qoder/dfmodel` → `magpie/auto/deepseek-v4.1-flash`）被接受且随后 prompt 正常；MCP 加载 ✅（本地最小 MCP server 的工具返回 `PROBE_ECHO:OK`）；技能可见 ✅（列表含 `magpie-skills`，两轮一致）；权限 0 次请求、工具直接落盘。来源：设计文档 §18.5、§18.6。
+**2026-11-15 复测：全部通过（`direct`）**。prompt 正常返回；`session/set_config_option` 在会话内切模型（`magpie/qoder/dfmodel` → `magpie/auto/deepseek-v4.1-flash`）被接受且随后 prompt 正常；MCP 加载 ✅（本地最小 MCP server 的工具返回 `PROBE_ECHO:OK`）；技能可见 ✅（列表含 `magpie-skills`，两轮一致）；权限 0 次请求、工具直接落盘。来源：设计文档 §18.5、§18.6。
 
 **同日早些时候的 0 帧（已排除，留作排查指引）**：当时 `session/prompt` 120s 超时、只收到 `available_commands_update`、0 帧；`~/.qoder/logs/runs/<run>/qodercli.log` 显示 `turn.started model="magpie/qoder/dfmodel"` 后没有模型返回，期间直连 `http://127.0.0.1:3425/v1` 用该模型发最小 `chat/completions`（流式/非流式）也无响应，而 `auto/deepseek-v4.1-flash`、`auto/hy4free` 都是 200。属**模型路由侧不稳定**（Agent/provider 侧）：遇到同样现象先看 `qodercli.log` 和网关路由，WeMind 只告警、不代改。来源：设计文档 §18.6。

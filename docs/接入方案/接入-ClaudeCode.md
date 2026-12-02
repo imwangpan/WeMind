@@ -59,7 +59,7 @@ claude-agent-acp --version     # 0.99.1
   $env:CLAUDE_CODE_EXECUTABLE = "C:\Users\<你>\...\node_modules\@anthropic-ai\claude-code\bin\claude.exe"
   ```
 
-  这是适配器**自己的**环境变量（`claudeCliPath()` 优先读它），不是 WeMind 发明的。和 `CODEX_PATH` 一样，它要设在 **daemon 进程的环境**里才影响微信大脑（`wemind start` 前在同一个 shell 里设，或写进服务定义，设完重启 daemon）——在别的窗口里设只对那个窗口有效。
+  这是适配器**自己的**环境变量（`claudeCliPath()` 优先读它），不是 WeMind 发明的。和 `CODEX_PATH` 一样，它要设在 **daemon 进程的环境**里才影响微信大脑（`wemind start` 前在同一个 shell 里设，或写进服务定义，设完重启 daemon）。在别的窗口里设只对那个窗口有效。
 
 ### 2.2 认证
 
@@ -68,7 +68,7 @@ claude-agent-acp --version     # 0.99.1
 - `claude` 登录（OAuth）：登录态在 `~/.claude/.credentials.json`（macOS 可能在 Keychain）；默认 `direct` 直接共用真实 `~/.claude`（WeMind 只读，不改写真实配置；没有 `homeEnvVar`，MCP 由 ACP 全量下发、overlay 的 disable/extra 仍可用），`managed` 下才把 `.credentials.json` 同步进副本。
 - 环境变量：`ANTHROPIC_API_KEY` / `ANTHROPIC_AUTH_TOKEN`；自定义网关再加 `ANTHROPIC_BASE_URL`。这些变量要对 **daemon 进程**生效（`AGENTS.md` 的「密钥不进代码和 agent 定义」）。
 
-**WeMind 不复制 `settings.json`**：这份文件经常把网关 token 放在 `env` 里；按仓库纪律，凭据由 daemon 环境提供，不写进 agent 配置。因此你在 Claude Code 里设的 `hooks` / `permissions` 也不会带进微信大脑——权限由 `sessionMode`（见 §3）负责。**模型不由 WeMind 下发**（预设没有 `model` 字段，`applyAcpModel()` 见 `!ag.model` 就直接返回），跟随 Claude Code 自身配置与 daemon 环境；要固定就 `wemind brain set claude-code --model "…"` 再 `wemind brain switch claude-code` 应用。
+**WeMind 不复制 `settings.json`**：这份文件经常把网关 token 放在 `env` 里；按仓库纪律，凭据由 daemon 环境提供，不写进 agent 配置。因此你在 Claude Code 里设的 `hooks` / `permissions` 也不会带进微信大脑。权限由 `sessionMode`（见 §3）负责。**模型不由 WeMind 下发**（预设没有 `model` 字段，`applyAcpModel()` 见 `!ag.model` 就直接返回），跟随 Claude Code 自身配置与 daemon 环境；要固定就 `wemind brain set claude-code --model "…"` 再 `wemind brain switch claude-code` 应用。
 
 ---
 
@@ -242,6 +242,6 @@ node scripts/acp-probe.mjs
 3. **任务派发**：派一条任务（`任务 claude-code：…`）→ 跑通、结果送达（§5.2）。
 4. **长任务**：>30s 不因首帧误杀；进度不刷屏（§5.2）。
 5. **图片**：能力声明 `image: true`，本机用网关时 1×1 PNG 被上游以 `400 WorkBuddy: … replace the image` 拒绝，需换正常模型/网关再验（§4）。
-   **2026-11-14 实测补充（`direct`）**：会话可见性 ✅ ——存量会话在 `~/.claude/projects/<工作区 slug>/*.jsonl`。技能/记忆与写回项**本轮没测到**：claude-code 经本机模型网关 `127.0.0.1:3425`，该端口当时未监听，`session/prompt` 直接回 `424 upstream rate-limited`；属 Agent/provider 侧依赖，网关可用后已复测通过（见下条）。来源：设计文档 §18.5。
+   **2026-11-14 实测补充（`direct`）**：会话可见性 ✅。存量会话在 `~/.claude/projects/<工作区 slug>/*.jsonl`。技能/记忆与写回项**本轮没测到**：claude-code 经本机模型网关 `127.0.0.1:3425`，该端口当时未监听，`session/prompt` 直接回 `424 upstream rate-limited`；属 Agent/provider 侧依赖，网关可用后已复测通过（见下条）。来源：设计文档 §18.5。
 
-**2026-11-15 复测（`direct`，网关已起）**：prompt 恢复 ✅ ——两轮 prompt 都拿到技能列表（`magpie-skills` 等在列），`session/prompt` 正常 `end_turn`、`session/load` 成功，技能可见性成立；**记忆写回 ✅** ——让它把标记文件写进真实 `~/.claude` 成功落盘，说明微信侧写的记忆与终端共用同一份文件。来源：设计文档 §18.5。
+**2026-11-15 复测（`direct`，网关已起）**：prompt 恢复 ✅。两轮 prompt 都拿到技能列表（`magpie-skills` 等在列），`session/prompt` 正常 `end_turn`、`session/load` 成功，技能可见性成立；**记忆写回 ✅**。让它把标记文件写进真实 `~/.claude` 成功落盘，说明微信侧写的记忆与终端共用同一份文件。来源：设计文档 §18.5。

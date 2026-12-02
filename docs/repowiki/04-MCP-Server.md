@@ -31,7 +31,7 @@ packages/wechat-mcp/src/
 2. 若已登录（`loadAccount()` 有 token），打印连接信息并 `notifyStart` 通知上线；否则提示先调 `login_qrcode`；
 3. 注册 `SIGINT`/`SIGTERM` 优雅关停 —— 退出前 `notifyStop` 通知下线（best-effort）。
 
-`version.ts` 是个 3 行的薄适配层：调 core 的 `readOwnVersion(import.meta.url, "@wemind/wechat-mcp")`，从**本包**的 `package.json` 读 version。查找逻辑与 CLI 包（`@wemind/cli`）共用同一份（都在 core），并且带 `name` 校验——只认自己包的 `package.json`，绝不会静默返回别人的版本。dev（`src/`）、tsc 产物（`dist/`）、tsdown 单文件打包三种布局下都能命中正确的版本号。
+`version.ts` 是个 3 行的薄适配层：调 core 的 `readOwnVersion(import.meta.url, "@wemind/wechat-mcp")`，从**本包**的 `package.json` 读 version。查找逻辑与 CLI 包（`@wemind/cli`）共用同一份（都在 core），并且带 `name` 校验，只认自己包的 `package.json`，绝不会静默返回别人的版本。dev（`src/`）、tsc 产物（`dist/`）、tsdown 单文件打包三种布局下都能命中正确的版本号。
 
 ## 4.3 六个 MCP 工具
 
@@ -44,7 +44,7 @@ packages/wechat-mcp/src/
 | `send_text_message`   | 发文本消息（`state="generating"` 发进度、默认 `finish` 发最终答复）                           | Send a text message to a WeChat user. … iLink bots cannot initiate conversations: if you have never received a message from that user, this call fails.                                                                                                     |
 | `send_typing`         | 打字状态（`typing` 显示 / `cancel` 取消）                                                     | Show or cancel the "typing..." indicator for a WeChat user. … Re-send status `typing` every 15-20 seconds while still working, because the indicator expires on its own.                                                                                    |
 
-每个工具用 `zod` schema 声明参数，工具描述（description）里写明用法与约束 —— 这些描述是引导 MCP 客户端正确编排的关键。6 个 description 统一为「做什么 → 何时调用/返回什么 → 硬约束」的空行分段格式（表格里是简写转述、以 `…` 标省略，完整原文见 `index.ts`），且**一律写英文**：MCP 生态惯例，且模型对 `MUST` / `wait=true` 这类强制约束的英文原文遵循度更高。用户能看到的提示文案在 `tools/*.ts` 的 `message` 字段，均为中文。
+每个工具用 `zod` schema 声明参数，工具描述（description）里写明用法与约束。这些描述是引导 MCP 客户端正确编排的关键。6 个 description 统一为「做什么 → 何时调用/返回什么 → 硬约束」的空行分段格式（表格里是简写转述、以 `…` 标省略，完整原文见 `index.ts`），且**一律写英文**：MCP 生态惯例，且模型对 `MUST` / `wait=true` 这类强制约束的英文原文遵循度更高。用户能看到的提示文案在 `tools/*.ts` 的 `message` 字段，均为中文。
 
 ### 入参与返回体
 
@@ -126,13 +126,13 @@ sequenceDiagram
 
 **`send_text_message`**：从 `state.contextTokens[botId:to]` 取该用户的 context_token，**没有则报错**（iLink 不能主动发起对话，必须先收到对方消息）。组装 `BOT` + `TEXT` 消息发出；`state="generating"` 用于进度消息，默认 `finish` 表示最终答复（每次调用都是一条独立消息）。`ret=-2` 退避重试一次，仍失败给出可操作错误。
 
-**`send_typing`**：先 `getConfig` 取 `typing_ticket`（缺失视为失败、不带空 ticket 继续），再 `sendTyping` —— `status=1` 显示打字、`status=2` 取消。
+**`send_typing`**：先 `getConfig` 取 `typing_ticket`（缺失视为失败、不带空 ticket 继续），再 `sendTyping`，`status=1` 显示打字、`status=2` 取消。
 
 > **两个发送类工具的共同前置条件**：必须先收到该用户的消息（`context_token` 只从收到的消息里来），否则报 `InvalidParams`；`send_typing` 另外先检查会话冷却（`-14` 期间不发）。**会话过期（`-14`）的恢复**：`logout` 后重新 `login_qrcode`，或重启 MCP 客户端让它重新走登录流程；冷却期内任何发送都会失败。
 
 ## 4.7 接入示例
 
-用户向的安装与客户端配置**只维护一份**：见 [`packages/wechat-mcp/README.md`](../../packages/wechat-mcp/README.md)。本节只保留维护者需要知道的打包事实（4.8）与形态选择（4.9），不再复制配置示例——两处维护必然漂移。
+用户向的安装与客户端配置**只维护一份**：见 [`packages/wechat-mcp/README.md`](../../packages/wechat-mcp/README.md)。本节只保留维护者需要知道的打包事实（4.8）与形态选择（4.9），不再复制配置示例。两处维护必然漂移。
 
 一句话版本：`npx -y @wemind/wechat-mcp` 即可接入（该包只有一个 bin `wemind-mcp`，npx 按「唯一 bin」规则自动解析）；也可先 `npm i -g @wemind/wechat-mcp` 再在配置里指向 `wemind-mcp`（Windows 为 `wemind-mcp.cmd`）。GUI 客户端的 PATH 常不含 npm 全局 bin，所以推荐 `npx` 写法。
 
@@ -155,9 +155,9 @@ MCP server 用 [tsdown](https://tsdown.dev/)（rolldown + oxc，tsup 的继任�
 
 > ⚠️ **同一个 bot token 只能有一个程序收消息**（同一份登录凭证不能同时被两个程序使用）：两种形态**二选一**，不能同时跑——否则互相抢消息、互相回环。装了 MCP 客户端又起了 daemon 的机器，先把其中一个停掉。
 
-MCP 形态是**不主动轮询的请求驱动**：没有后台进程，靠 MCP 客户端按工具描述自己编排长轮询和打字状态；多轮记忆、回复生成都由 MCP 客户端背后的模型负责。但**它并非无状态**——登录凭证、消息游标（`state.json`）、`context_token` 都持久化在数据目录里（见 4.5），同账号多个 MCP 客户端共用同一份 `DATA_DIR` 时会共享这些状态并可能互相干扰。
+MCP 形态是**不主动轮询的请求驱动**：没有后台进程，靠 MCP 客户端按工具描述自己编排长轮询和打字状态；多轮记忆、回复生成都由 MCP 客户端背后的模型负责。但**它并非无状态**。登录凭证、消息游标（`state.json`）、`context_token` 都持久化在数据目录里（见 4.5），同账号多个 MCP 客户端共用同一份 `DATA_DIR` 时会共享这些状态并可能互相干扰。
 
-如果你想要的是「一个自己跑起来、自带 AI 大脑、7×24 自动收发」的机器人，那是 daemon 形态 —— 见 [5. daemon](05-daemon.md)。
+如果你想要的是「一个自己跑起来、自带 AI 大脑、7×24 自动收发」的机器人，那是 daemon 形态，见 [5. daemon](05-daemon.md)。
 
 ---
 
