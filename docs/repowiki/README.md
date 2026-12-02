@@ -61,7 +61,7 @@ WeMind 把「个人微信」变成一个 AI Agent 的输入输出通道。它基
 
 | 项目          | 值                                                                                                                                                                   |
 | ------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| 仓库名        | WeMind（Fork 自 [Howardzhangdqs/mcp-wechat-server](https://github.com/Howardzhangdqs/mcp-wechat-server)）                                                            |
+| 仓库名        | WeMind                                                                                                                                                               |
 | 语言 / 运行时 | TypeScript / Node.js >= 24.11（CI 在 24.11 与 24 上验证；构建同样需 24.11+）                                                                                         |
 | 仓库结构      | npm workspaces monorepo（3 个 package）                                                                                                                              |
 | 后端渠道      | 腾讯 iLink / 微信 ClawBot（`ilinkai.weixin.qq.com`）                                                                                                                 |
