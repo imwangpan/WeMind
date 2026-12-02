@@ -65,7 +65,7 @@ wemind control-mcp proxy|print-config|install|remove|status|instructions  # 本�
 
 1. 在 [`docs/ai/代码地图.md`](docs/ai/代码地图.md) 找入口，读代码，再查 [`docs/ai/已知坑.md`](docs/ai/已知坑.md)。
 2. 同一个提交里完成：代码、测试（正常 + 失败）、受影响的文档。
-3. 用户行为、命令、参数、环境变量、数据文件变了：同步用户文档和 `docs/repowiki/`；新增环境变量或命令跑 `npm run docs:tables`；新增/移动文档同步 `docs/README.md` 和 `llms.txt`。
+3. 用户行为、命令、参数、环境变量、数据文件变了：同步用户文档和 `docs/repowiki/`；新增环境变量或命令跑 `npm run docs:tables`；新增/移动文档同步 `docs/README.md` 和 `llms.txt`。用户能感知的功能新增、修改或删除，还要同步 `docs/功能手册/功能清单.md` 和对应章节，并更新章首的“最后核对”日期。
 4. 只有硬约束本身变了才改本文件；坑写进 `docs/ai/已知坑.md`；变更记录写进 `docs/发布与变更记录/CHANGELOG.md`。
 5. 提交前跑 `npm run verify`；`npm install` 会启用 `.githooks/pre-commit`，它只跑快速检查。
 6. 并行开发用 git worktree，放仓库根的 `.worktrees/<分支名>/`；合并或放弃后先清掉 worktree 里的 `node_modules`/`dist` 等忽略产物（Windows 先用 `cmd /c rmdir /s /q node_modules` 处理 junction），再 `git worktree remove --force`，最后 `git worktree prune` 并删分支；不要只删目录不 prune。

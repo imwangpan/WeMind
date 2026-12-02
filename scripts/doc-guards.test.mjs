@@ -240,7 +240,7 @@ describe("doc-impact 规则匹配", () => {
   const file = (status, p) => ({ status, path: p });
   const rule = (id) => RULES.find((r) => r.id === id);
 
-  it("规则表就是这 15 条，每条都有 why，docs 不指向 AGENTS.md", () => {
+  it("规则表就是这 16 条，每条都有 why，docs 不指向 AGENTS.md", () => {
     expect(RULES.map((r) => r.id)).toEqual([
       "env-var",
       "preset",
@@ -257,6 +257,7 @@ describe("doc-impact 规则匹配", () => {
       "restructure",
       "build-config",
       "new-module",
+      "manual-feature-list",
     ]);
     for (const r of RULES) {
       expect(r.why.length).toBeGreaterThan(0);
@@ -282,7 +283,11 @@ describe("doc-impact 规则匹配", () => {
 
   it("preset：改定义 JSON 触发，要求接入总览、已知坑与两处索引", () => {
     const presetFile = "packages/wechat-daemon/src/agents/definitions/acme.json";
-    expect(triggered([file("A", presetFile)])).toEqual(["preset", "data-file"]);
+    expect(triggered([file("A", presetFile)])).toEqual([
+      "preset",
+      "data-file",
+      "manual-feature-list",
+    ]);
     expect(
       triggered([file("M", "packages/wechat-daemon/src/agents/definitions/README.md")]),
     ).toEqual([]);
@@ -469,6 +474,22 @@ describe("doc-impact 规则匹配", () => {
     );
     expect(missingMentions(rule("new-module"), testFile, root)).toEqual([]);
     expect(missingMentions(rule("new-module"), lines, tempRoot())).toEqual(["new-mod.ts"]);
+  });
+
+  it("manual-feature-list：命令、MCP 工具、内置 Agent 变了要求同步功能清单", () => {
+    expect(ids(["M packages/wechat-daemon/src/ipc/chat-command-specs.ts"])).toEqual([
+      "manual-feature-list",
+    ]);
+    expect(ids(["M packages/wechat-daemon/src/control-mcp/server/tools.ts"])).toEqual([
+      "manual-feature-list",
+    ]);
+    expect(ids(["M packages/wechat-daemon/src/agents/definitions/kiro.json"])).toContain(
+      "manual-feature-list",
+    );
+    expect(ids(["M packages/wechat-mcp/src/tools/send.ts"])).toEqual(["manual-feature-list"]);
+    expect(ids(["M packages/wechat-daemon/src/daemon/turn/turn.ts"])).toEqual([]);
+    const r = rule("manual-feature-list");
+    expect(missingDocs(r, new Set(["docs/功能手册/功能清单.md"]))).toEqual([]);
   });
 
   it("改无关文件或只改注释时不触发任何规则", () => {

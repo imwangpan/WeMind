@@ -226,6 +226,18 @@ export const RULES = [
     },
     docs: ["docs/ai/代码地图.md"],
   },
+  {
+    id: "manual-feature-list",
+    why: "《功能手册》要当功能总目录：命令、MCP 工具、控制 MCP 工具或内置 Agent 变了，功能清单必须同步，否则读者看到的仍是旧功能表。",
+    trigger: (diffLines) =>
+      diffLines.some((line) =>
+        changedPath(
+          line,
+          /^(?:packages\/wechat-daemon\/src\/(?:ipc\/chat-command-specs|control-mcp\/server\/tools|cli\/manage)\.ts|packages\/wechat-daemon\/src\/agents\/definitions\/[^/]+\.json|packages\/wechat-mcp\/src\/(?:index|tools\/[^/]+)\.ts)$/,
+        ),
+      ),
+    docs: ["docs/功能手册/功能清单.md 功能条目"],
+  },
 ];
 
 /**

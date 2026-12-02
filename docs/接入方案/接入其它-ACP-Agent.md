@@ -3,6 +3,8 @@
 > **最后核对**：2026-11-17 ｜ **状态**：内置 10 个预设——kiro/opencode/deepseek/qoder/cline 已实测，**gemini 已探针级实测 + 真机 E2E（0.66.0，2026-11-01）**、**claude-code 已实测（探针级 + 真机微信单轮 E2E）**、**codex 已实测（探针级 + 真机 E2E）**、**pi 已探针级实测 + 真机 E2E（2026-11-01）**、**Copilot CLI 已探针级实测 + 真机 E2E（1.0.108，Windows，2026-11-15）**。P2 起支持用户自助接入：`wemind agent spec` + `probe --draft` + `agent check`，本机定义无需 WeMind 发版。默认 `homeMode=direct`：WeMind 在 daemon 启动/运行期不自动写 Agent 配置（显式 `wemind config agent ...` 例外），Agent 完全使用真实配置/技能/记忆/会话库；`managed` 才是账号副本。
 >
 > 本文说明如何把 WeMind daemon 的「大脑」从默认的 `auto` 换成另一个 ACP agent（默认 `auto` 按 `opencode → cline → qoder → gemini → deepseek → kiro` 探测已安装者，kiro 排最后）。**多数原生 ACP agent 可以零代码接入；但 ACP 不是完全统一的能力集**——缺 `session/load`、会发反向请求、没有 activity 帧或图片能力不同，都需要协议层适配（见 §9）。
+>
+> 只想查“这台机器能选哪些 AI、怎么换”：看[功能手册 11](../功能手册/11-AI-大脑与-Agent.md)；想自己接一个新 Agent 的逐步说明：看[功能手册 12](../功能手册/12-自定义-Agent.md)。本文保留完整的接入与实测细节。
 
 ---
 

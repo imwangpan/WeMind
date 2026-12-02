@@ -5,6 +5,8 @@
 > 适用：WeMind daemon（`wemind`）正在运行，你想让 brain 之外的 Agent——Claude Desktop、Cursor、OpenCode、自己的脚本——查询/派发/回复/结束这台机器上的 WeMind 任务。
 >
 > 不适用：让 Agent 直接收发微信。那种场景用 [`@wemind/wechat-mcp`](接入其它-ACP-Agent.md) 的 `wemind-mcp`，它自己长轮询微信，不需要 daemon。两种形态共用同一个 bot token 时**只能二选一**。
+>
+> 只想查七个工具怎么用、边界是什么：看[功能手册 10](../功能手册/10-控制-MCP.md)。本文只讲“怎么把它接上”。
 
 ## 1. 它是什么
 

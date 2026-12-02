@@ -1,0 +1,170 @@
+# 10 控制 MCP
+
+> 最后核对：2026-12-02
+
+**一句话**：让本机别的 AI（或大脑自己）通过 MCP 接口，管这台机器上正在跑的 WeMind 任务。
+
+**不是什么**：它**不收也不发**微信消息；那是 `@wemind/wechat-mcp` 的活。两个包别装混。
+
+## 10.1 它能干什么
+
+| 能                           | 不能               |
+| ---------------------------- | ------------------ |
+| 查 daemon 在不在、有多少任务 | 收发微信消息       |
+| 列任务、看某条任务详情       | 改账号、改配置     |
+| 派一条后台任务               | 起第二个微信机器人 |
+| 给等待中的任务回话           | 直接操作文件系统   |
+| 停一条或全部任务             |                    |
+
+**边界**：
+
+- 只管理**登录者**的任务，别人的任务看不到。
+- 必须先有 daemon 在跑；daemon 没跑时这套工具直接用不了。
+- 本机服务，只听 `127.0.0.1`。
+
+**依据**：`packages/wechat-daemon/src/control-mcp/shared/instructions.ts`、`packages/wechat-daemon/src/control-mcp/server/server.ts:41`。
+
+## 10.2 怎么让本机 Agent 连上
+
+**一句话**：三种接法，按客户端能力选一种。
+
+### 接法一：HTTP（适合支持 HTTP MCP 的客户端）
+
+```
+wemind control-mcp print-config
+```
+
+输出一段 JSON：URL + `Authorization: Bearer <token>`。
+
+### 接法二：stdio 代理（适合只支持命令行启动的客户端）
+
+```json
+{
+  "mcpServers": {
+    "wemind_control": {
+      "command": "wemind",
+      "args": ["control-mcp", "proxy", "--key", "default"]
+    }
+  }
+}
+```
+
+```
+wemind control-mcp print-config --stdio     # 直接打印这段配置
+```
+
+### 接法三：写进 Agent 自己的配置文件
+
+```
+wemind control-mcp install --agent pi        # direct 模式下显式安装（会先备份）
+wemind control-mcp status --agent pi         # 看装没装
+wemind control-mcp remove --agent pi         # 卸载
+```
+
+**边界**：
+
+- `install` 只对 `mcpDelivery: "config"` 的 Agent 有意义（如 pi、copilot）；`acp` 型不需要写配置。
+- `managed` 模式会自动给副本写一份，不用手动 `install`。
+- `direct` 模式下 WeMind **不会**偷偷改真实配置，必须显式执行上面这条。
+- stdio 配置要带 `--key`，否则客户端启动代理时会退回默认账号。
+- `--dry-run` 可以先看会写什么，不动文件。
+
+**依据**：`packages/wechat-daemon/src/cli/subcommands/cli-control-mcp.ts:USAGE`、`packages/wechat-daemon/src/control-mcp/config-install.ts`。
+
+## 10.3 七个工具
+
+| 工具                   | 参数                                        | 干什么                                                      |
+| ---------------------- | ------------------------------------------- | ----------------------------------------------------------- |
+| `wemind_help`          | 无                                          | 打印使用说明（和 `wemind control-mcp instructions` 同一份） |
+| `wemind_daemon_status` | 无                                          | 版本、pid、登录者、数据目录、各状态任务数                   |
+| `wemind_task_list`     | 无                                          | 列出任务（表格 + JSON）                                     |
+| `wemind_task_status`   | `task_id`                                   | 看一条任务的详情                                            |
+| `wemind_task_dispatch` | `instruction`、`context?`、`agent?`、`cwd?` | 派一条后台任务，返回 `#N`                                   |
+| `wemind_task_inject`   | `task_id`、`text`                           | 给“等你回复”的任务回话                                      |
+| `wemind_task_stop`     | `task_id` 或 `"all"`                        | 停一条或全部                                                |
+
+**边界**：
+
+- `wemind_task_dispatch` 的 `instruction` 要**写全**：worker 看不到你当前的对话；需要背景就放 `context`（有长度上限）。
+- `cwd` 必须是已存在的绝对路径，否则直接报错。
+- `wemind_task_inject` 只对“等你回复”或还在跑的任务有意义；任务不存在会报“没有 #N 号任务”。
+- `wemind_task_stop` 不传 `task_id` 时，只在“恰好一条在跑”时才停；多条会要求指明。
+
+**依据**：`packages/wechat-daemon/src/control-mcp/server/tools.ts`。
+
+## 10.4 派活流程：大脑回合 vs 外部 Agent
+
+**一句话**：大脑派活有 10 秒反悔窗口，还要把一段话原样发给用户；外部 Agent 派活直接开始。
+
+|                  | 大脑回合里                                                    | 外部 Agent（Claude Desktop 等） |
+| ---------------- | ------------------------------------------------------------- | ------------------------------- |
+| 任务什么时候开始 | 先 `pending`，10 秒后开始                                     | 立即开始                        |
+| 用户通知         | 工具结果里有 `MUST_SEND_VERBATIM:` 块，大脑要原样放进最终回复 | daemon 自己发通知               |
+| 用户能反悔吗     | 能，回 `拒绝`                                                 | 不能                            |
+| 关掉自动派活后   | 明确拒绝，让大脑在当前对话做                                  | 不受影响                        |
+
+**为什么有 `MUST_SEND_VERBATIM`**：派活通知要由大脑的**最终回复**发出去，daemon 不再单独发一条；工具说明里要求“把标记下面那段原样放进回复”，就是为了保证 `#N` 和 10 秒规则一定被用户看到。
+
+**边界**：
+
+- 大脑在派活前应先调 `wemind_daemon_status` 确认 daemon 在跑。
+- 临时子任务（Agent 自己支持的 sub-agent）**不是** WeMind 的 `#N` 任务，别混着说。
+- 派活工具在“读微信消息”或“临时小活”上不该用。
+
+**依据**：`packages/wechat-daemon/src/control-mcp/server/tools.ts:wemind_task_dispatch`、`packages/wechat-daemon/src/daemon/task-delegation.ts`。
+
+## 10.5 跟进任务
+
+```
+wemind_task_list          → 拿到 #N 和状态
+wemind_task_status 3      → 看 #3 的详情
+wemind_task_inject 3 "用方案 B"
+wemind_task_stop 3
+wemind_task_stop "all"
+```
+
+**你会看到**：`wemind_task_list` 返回微信里那张任务表（同样的列），外加一份 JSON 方便程序处理。
+
+**边界**：
+
+- `stop` 一个正在跑的任务会**杀进程**；一个“等你回复”的任务只是保留下来，供进程池复用。
+- 停任务时如果还有暂存的附件没提交，会一并丢弃，并在结果里告诉你丢了几个。
+- 这些操作和微信里发 `任务列表`/`结束任务` 是同一套底层逻辑，效果一致。
+
+**依据**：`packages/wechat-daemon/src/control-mcp/server/tools.ts:244-330`、`packages/wechat-daemon/src/tasks/task-manager.ts:stopTask`。
+
+## 10.6 安全与开关
+
+| 项                      | 默认        | 说明                                                                   |
+| ----------------------- | ----------- | ---------------------------------------------------------------------- |
+| 监听地址                | `127.0.0.1` | 只本机可连                                                             |
+| 鉴权                    | 开          | `Authorization: Bearer <token>`；token 在账号目录的 `control-mcp.json` |
+| Host/Origin 检查        | 开          | 只接受本机来源；关了鉴权也仍然检查                                     |
+| `WEMIND_CONTROL_MCP=0`  | —           | 完全关掉本地控制端点                                                   |
+| `WEMIND_CONTROL_AUTH=0` | —           | 关掉 Bearer 鉴权（Host/Origin 仍然生效）                               |
+
+**边界**：
+
+- 关鉴权只适合完全信任的本机环境；同一台机器上的其它程序就能派任务、停任务。
+- `control-mcp.json` 里有 token，别提交到仓库或发给别人。
+- 控制桥只接受 agent 名和纯数据，不接受 `bin`/`args`/`shell`——避免变成任意命令执行。
+
+**依据**：`packages/wechat-daemon/src/control-mcp/server/server.ts:41-180`、`AGENTS.md` 硬约束“控制桥只收 agent 名和纯数据”。
+
+## 10.7 常见问题
+
+| 现象                                   | 原因                             | 怎么办                                    |
+| -------------------------------------- | -------------------------------- | ----------------------------------------- |
+| 工具全报错“daemon 不可达”              | daemon 没跑                      | `wemind start`，再 `wemind_daemon_status` |
+| stdio 代理连到错的账号                 | 没带 `--key`                     | 配置里补 `--key <key                      | label>` |
+| 找到多个 `control-mcp.json` 但都连不上 | 有多个账号，都没在跑             | 先起对应账号，或 `--key` 指定             |
+| 401                                    | token 过期/不匹配                | 重新 `wemind control-mcp print-config`    |
+| 403 forbidden origin                   | 客户端带了非本机 Origin          | 用本机客户端；或检查代理设置              |
+| 派活后用户没看到通知                   | 大脑没照 `MUST_SEND_VERBATIM` 做 | 这是模型遵循度问题；重试或换模型          |
+
+**依据**：`packages/wechat-daemon/src/control-mcp/client/proxy-backend.ts`、`packages/wechat-daemon/src/control-mcp/server/server.ts`。
+
+## 相关文档
+
+- [接入控制 MCP](../接入方案/接入-控制-MCP.md)：给 Cursor、Claude Desktop 等接上的完整步骤。
+- [09 MCP 形态](09-MCP-形态.md)：另一种“让 Agent 收发微信”的形态，两者二选一。
