@@ -24,7 +24,7 @@ import { Trans } from '@lingui/vue/macro'
 
       <article class="form-card form-card--accent">
         <p class="form-index">02</p>
-        <h3>daemon</h3>
+        <h3>@wemind/cli</h3>
         <p class="form-copy">
           <Trans>让 WeMind 常驻本机，自己收消息、调用常驻 Agent，适合长期在线和远程任务。</Trans>
         </p>
@@ -35,17 +35,6 @@ import { Trans } from '@lingui/vue/macro'
     <p class="form-warning">
       <Trans>两种形态不能同时跑：同一个微信 bot 只能有一个程序收消息，否则会互相抢消息。</Trans>
     </p>
-
-    <div class="safety" aria-labelledby="safety-title">
-      <h3 id="safety-title"><Trans>消息留在本机</Trans></h3>
-      <ul>
-        <li><Trans>在本机运行，不经过云端中转</Trans></li>
-        <li><Trans>只处理白名单里的发送者</Trans></li>
-        <li><Trans>敏感文件会被拦下</Trans></li>
-        <li><Trans>附件有大小上限</Trans></li>
-        <li><Trans>账号与数据按账号隔离</Trans></li>
-      </ul>
-    </div>
   </section>
 </template>
 
@@ -143,56 +132,17 @@ import { Trans } from '@lingui/vue/macro'
   line-height: 1.7;
 }
 
-.safety {
-  display: grid;
-  grid-template-columns: minmax(0, 0.6fr) minmax(0, 1.4fr);
-  gap: 32px;
-  margin-top: 56px;
-  padding-top: 28px;
-  border-top: 1px solid var(--wm-line);
-}
-
-.safety h3 {
-  margin: 0;
-  color: var(--wm-ink);
-  font-family: var(--wm-serif);
-  font-size: 24px;
-  font-weight: 500;
-}
-
-.safety ul {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 8px;
-  margin: 0;
-  padding: 0;
-  list-style: none;
-}
-
-.safety li {
-  padding: 6px 10px;
-  border: 1px solid var(--wm-line);
-  border-radius: 999px;
-  color: var(--wm-muted);
-  font-size: 12px;
-}
-
 @media (max-width: 760px) {
   .forms {
     padding: 48px 20px 40px;
   }
 
-  .form-grid,
-  .safety {
+  .form-grid {
     grid-template-columns: 1fr;
   }
 
   .form-card {
     padding: 22px;
-  }
-
-  .safety {
-    gap: 18px;
   }
 }
 </style>

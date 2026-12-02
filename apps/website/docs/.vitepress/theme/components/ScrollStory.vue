@@ -8,14 +8,24 @@ import PhoneFrame from './PhoneFrame.vue'
 
 const { i18n } = useLingui()
 const active = ref(0)
+const mobile = ref(false)
 const storyRoot = ref<HTMLElement | null>(null)
 let observer: IntersectionObserver | undefined
+let mobileQuery: MediaQueryList | undefined
+let mobileListener: ((event: MediaQueryListEvent) => void) | undefined
 
 function tr(message: MessageDescriptor) {
   return i18n.value._(message)
 }
 
 onMounted(() => {
+  mobileQuery = window.matchMedia('(max-width: 860px)')
+  mobile.value = mobileQuery.matches
+  mobileListener = (event: MediaQueryListEvent) => {
+    mobile.value = event.matches
+  }
+  mobileQuery.addEventListener('change', mobileListener)
+
   const steps = storyRoot.value?.querySelectorAll<HTMLElement>('[data-story-step]')
   if (!steps?.length) return
 
@@ -28,20 +38,26 @@ onMounted(() => {
       const index = Number((visible.target as HTMLElement).dataset.storyStep)
       if (!Number.isNaN(index)) active.value = index
     },
-    { rootMargin: '-32% 0px -40% 0px', threshold: [0, 0.25, 0.5, 0.75] },
+    {
+      rootMargin: mobile.value ? '-70% 0px -15% 0px' : '-32% 0px -40% 0px',
+      threshold: [0, 0.25, 0.5, 0.75],
+    },
   )
 
   steps.forEach((step) => observer?.observe(step))
 })
 
-onBeforeUnmount(() => observer?.disconnect())
+onBeforeUnmount(() => {
+  observer?.disconnect()
+  if (mobileQuery && mobileListener) mobileQuery.removeEventListener('change', mobileListener)
+})
 </script>
 
 <template>
   <section ref="storyRoot" class="story" aria-labelledby="story-title">
     <div class="story-intro">
       <p class="section-kicker"><Trans>A MESSAGE'S JOURNEY</Trans></p>
-      <h2 id="story-title"><Trans>一条消息，走完五步</Trans></h2>
+      <h2 id="story-title"><Trans>一条消息的旅程</Trans></h2>
       <p class="section-lead">
         <Trans>从微信到 Agent，再回到微信。你看到的每一步，都是本机在跑。</Trans>
       </p>
@@ -49,7 +65,7 @@ onBeforeUnmount(() => observer?.disconnect())
 
     <div class="story-layout">
       <div class="story-phone" aria-hidden="true">
-        <PhoneFrame :act="active" />
+        <PhoneFrame :act="active" :compact="mobile" />
         <p class="phone-caption"><Trans>演示界面 · 不连接真实微信</Trans></p>
       </div>
 
@@ -64,9 +80,6 @@ onBeforeUnmount(() => observer?.disconnect())
           <p class="step-kicker">{{ tr(act.kicker) }}</p>
           <h3>{{ tr(act.title) }}</h3>
           <p class="step-body">{{ tr(act.body) }}</p>
-          <div class="story-phone-inline" aria-hidden="true">
-            <PhoneFrame :act="index" compact />
-          </div>
         </li>
       </ol>
     </div>
@@ -195,29 +208,51 @@ onBeforeUnmount(() => observer?.disconnect())
 
   .story-layout {
     display: block;
-    margin-top: 40px;
+    margin-top: 28px;
   }
 
   .story-phone {
+    position: sticky;
+    top: var(--vp-local-nav-height, 48px);
+    z-index: 2;
+    display: block;
+    padding: 8px 0 10px;
+    background: var(--wm-paper);
+    box-shadow: 0 14px 24px var(--wm-paper);
+  }
+
+  .story-phone :deep(.phone) {
+    width: min(250px, 100%);
+  }
+
+  .story-phone :deep(.phone--compact .phone-screen) {
+    min-height: 400px;
+  }
+
+  .story-phone :deep(.phone-head) {
+    padding: 12px 14px 8px;
+  }
+
+  .story-phone :deep(.phone-chat) {
+    padding: 8px 10px 12px;
+  }
+
+  .phone-caption {
     display: none;
   }
 
   .story-step {
-    min-height: 0;
+    min-height: 46vh;
     padding: 30px 0;
+    opacity: 0.42;
+  }
+
+  .story-step.is-active {
     opacity: 1;
   }
 
   .story-step h3 {
     font-size: 28px;
-  }
-
-  .story-phone-inline {
-    display: block;
-  }
-
-  .story-phone-inline :deep(.phone) {
-    margin-left: 0;
   }
 }
 

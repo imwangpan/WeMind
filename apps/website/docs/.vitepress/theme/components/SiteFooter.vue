@@ -10,7 +10,11 @@ const githubHref = 'https://github.com/imwangpan/WeMind'
   <footer class="site-footer">
     <div class="footer-main">
       <p class="footer-brand">WeMind</p>
-      <p class="footer-line"><Trans>微信不用换，Agent 随心换。</Trans></p>
+      <p class="footer-line">
+        <span lang="en">Your AI mind, reachable on WeChat.</span>
+        <span class="footer-line-sep" aria-hidden="true">——</span>
+        <span lang="zh-CN">你的 AI 大脑，在微信上随时可达。</span>
+      </p>
       <nav class="footer-links" aria-label="Footer">
         <a :href="docsHref"><Trans>文档</Trans></a>
         <a :href="githubHref" target="_blank" rel="noreferrer">GitHub</a>
@@ -46,9 +50,17 @@ const githubHref = 'https://github.com/imwangpan/WeMind'
 }
 
 .footer-line {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 6px;
   margin: 0;
   color: var(--wm-muted);
-  font-size: 13px;
+  font-size: 12px;
+  line-height: 1.7;
+}
+
+.footer-line-sep {
+  color: var(--wm-line);
 }
 
 .footer-links {
