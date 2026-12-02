@@ -31,13 +31,6 @@ const sidebarStateScript = `(() => {
 
 const zhThemeConfig = {
   logoLink: base,
-  nav: [
-    { text: '快速开始', link: '/guide/getting-started' },
-    { text: '接入 Agent', link: '/agents/' },
-    { text: '参考', link: '/reference/' },
-    { text: 'FAQ', link: '/faq/' },
-    { text: 'GitHub', link: 'https://github.com/imwangpan/WeMind' },
-  ],
   sidebar: [
     {
       text: '开始',
@@ -81,12 +74,6 @@ const zhThemeConfig = {
 
 const enThemeConfig = {
   logoLink: base,
-  nav: [
-    { text: 'Getting Started', link: '/en/guide/getting-started' },
-    { text: 'Agents', link: '/en/guide/agents' },
-    { text: 'FAQ', link: '/en/guide/faq' },
-    { text: 'GitHub', link: 'https://github.com/imwangpan/WeMind' },
-  ],
   sidebar: [
     {
       text: 'Guide',

@@ -49,7 +49,7 @@ onBeforeUnmount(() => {
   align-items: center;
   gap: 2px;
   margin-left: 8px;
-  font-size: 13px;
+  font-size: 14px;
 }
 
 .locale-switch button {

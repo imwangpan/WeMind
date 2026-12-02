@@ -3,6 +3,8 @@ import { onBeforeUnmount, onMounted, useSlots } from 'vue'
 import DefaultTheme from 'vitepress/theme-without-fonts'
 import DocsLink from './components/DocsLink.vue'
 import LocaleSwitch from './components/LocaleSwitch.vue'
+import NavLinks from './components/NavLinks.vue'
+import NavSlogan from './components/NavSlogan.vue'
 import SidebarToggle from './components/SidebarToggle.vue'
 
 const slots = useSlots()
@@ -39,7 +41,12 @@ onBeforeUnmount(() => document.removeEventListener('click', closeOutlineAfterCli
       <slot v-if="!ownSlots.has(name)" :name="name" v-bind="slotProps || {}" />
     </template>
 
+    <template #nav-bar-content-before>
+      <NavSlogan />
+    </template>
+
     <template #nav-bar-content-after>
+      <NavLinks />
       <DocsLink />
       <LocaleSwitch />
     </template>
@@ -49,6 +56,7 @@ onBeforeUnmount(() => document.removeEventListener('click', closeOutlineAfterCli
     </template>
 
     <template #nav-screen-content-before>
+      <NavLinks mobile />
       <DocsLink mobile />
     </template>
 

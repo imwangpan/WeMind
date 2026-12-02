@@ -7,37 +7,45 @@ msgstr ""
 "X-Generator: @lingui/cli\n"
 "Language: en\n"
 
-#: docs/.vitepress/theme/data/story.ts:14
-msgid "01 · 发一句话"
-msgstr "01 · Say it in WeChat"
+#: docs/.vitepress/theme/data/highlights.ts:18
+msgid "02 · 多账号"
+msgstr "02 · Multiple accounts"
 
-#: docs/.vitepress/theme/data/story.ts:20
-msgid "02 · 接住消息"
-msgstr "02 · WeMind catches it"
+#: docs/.vitepress/theme/data/highlights.ts:30
+msgid "03 · 不阻塞"
+msgstr "03 · Non-blocking"
 
-#: docs/.vitepress/theme/data/story.ts:26
-msgid "03 · 换一个 Agent"
-msgstr "03 · Switch agents"
+#: docs/.vitepress/theme/data/highlights.ts:42
+msgid "04 · 指令与 MCP"
+msgstr "04 · Commands & MCP"
 
-#: docs/.vitepress/theme/data/story.ts:32
-msgid "04 · 开始干活"
-msgstr "04 · Get to work"
-
-#: docs/.vitepress/theme/data/story.ts:38
-msgid "05 · 回到微信"
-msgstr "05 · Back to WeChat"
+#: docs/.vitepress/theme/data/highlights.ts:54
+msgid "05 · 数据安全"
+msgstr "05 · Data safety"
 
 #: docs/.vitepress/theme/components/PhoneFrame.vue:93
 msgid "128 KB · 已完成"
 msgstr "128 KB · Done"
 
+#: docs/.vitepress/theme/data/highlights.ts:44
+msgid "20+ 条微信指令，管会话、任务和 Agent；本机 control MCP 让其它 Agent 查任务、派活、回复、结束。"
+msgstr "20+ WeChat commands for sessions, tasks, and agents; the local control MCP lets other agents inspect tasks, assign work, reply, and finish them."
+
+#: docs/.vitepress/theme/components/CommandMCPMap.vue:9
+msgid "20+ 条指令"
+msgstr "20+ commands"
+
 #: docs/.vitepress/theme/components/HomeHero.vue:33
 msgid "5 分钟开始"
 msgstr "Get started in 5 minutes"
 
-#: docs/.vitepress/theme/components/ScrollStory.vue:43
+#: docs/.vitepress/theme/components/ScrollStory.vue:59
 msgid "A MESSAGE'S JOURNEY"
 msgstr "A MESSAGE'S JOURNEY"
+
+#: docs/.vitepress/theme/components/MoreHighlights.vue:45
+msgid "agent spec / probe / add，不用等 WeMind 发版。"
+msgstr "Use agent spec / probe / add without waiting for a WeMind release."
 
 #: docs/.vitepress/theme/components/HomeHero.vue:9
 msgid "Agent 列表"
@@ -48,36 +56,109 @@ msgid "Agent 开始干活"
 msgstr "The agent gets to work"
 
 #: docs/.vitepress/theme/data/story.ts:28
-msgid "Claude Code、Codex、Gemini、Kiro、Pi……想用哪个，随时换。微信入口不变。"
-msgstr "Claude Code, Codex, Gemini, Kiro, Pi…use whichever you like, whenever you like. The WeChat entry stays the same."
+#~ msgid "Claude Code 用得顺手就继续用；想试 Codex、Gemini、Kiro 或 Pi，发条消息就能换。微信还是这个微信。"
+#~ msgstr "Stick with Claude Code if it works for you. Want to try Codex, Gemini, Kiro, or Pi? One message switches. Same WeChat."
 
-#: docs/.vitepress/theme/components/SiteFooter.vue:20
+#: docs/.vitepress/theme/data/story.ts:28
+msgid "Claude Code 用着顺手就继续用；想换 Codex、Gemini 这些，发条消息就行。微信还是这个微信。"
+msgstr "Keep Claude Code if it's working for you. Want Codex, Gemini, or something else? Send one message. Same WeChat."
+
+#: docs/.vitepress/theme/data/story.ts:28
+#~ msgid "Claude Code、Codex、Gemini、Kiro、Pi……想用哪个，随时换。微信入口不变。"
+#~ msgstr "Claude Code, Codex, Gemini, Kiro, Pi…use whichever you like, whenever you like. The WeChat entry stays the same."
+
+#: docs/.vitepress/theme/components/NavLinks.vue:35
+msgid "FAQ"
+msgstr "FAQ"
+
+#: docs/.vitepress/theme/components/NavLinks.vue:37
+msgid "GitHub"
+msgstr "GitHub"
+
+#: docs/.vitepress/theme/components/LocalDataMap.vue:31
+#: docs/.vitepress/theme/components/MoreHighlights.vue:60
+msgid "MIT 开源"
+msgstr "MIT open source"
+
+#: docs/.vitepress/theme/components/MoreHighlights.vue:57
+msgid "PM2、systemd、launchd 或 Windows 计划任务。"
+msgstr "PM2, systemd, launchd, or Windows Task Scheduler."
+
+#: docs/.vitepress/theme/components/MoreHighlights.vue:49
+msgid "UNC、NTFS 数据流、敏感文件、大小上限都先拦。"
+msgstr "Blocks UNC paths, NTFS streams, sensitive files, and oversized attachments."
+
+#: docs/.vitepress/theme/components/SiteFooter.vue:24
 msgid "WeMind 不是腾讯或微信官方产品；相关名称归各自权利人所有。"
 msgstr "WeMind is not an official Tencent or WeChat product. All related names belong to their respective owners."
+
+#: docs/.vitepress/theme/components/LocalDataMap.vue:20
+msgid "WeMind 云端"
+msgstr "WeMind cloud"
 
 #: docs/.vitepress/theme/components/PhoneFrame.vue:37
 msgid "WeMind 已接收"
 msgstr "WeMind has it"
 
 #: docs/.vitepress/theme/data/story.ts:21
-msgid "WeMind 接住这条消息"
-msgstr "WeMind catches the message"
+#~ msgid "WeMind 接住消息"
+#~ msgstr "WeMind picks it up"
+
+#: docs/.vitepress/theme/data/story.ts:21
+#~ msgid "WeMind 接住这条消息"
+#~ msgstr "WeMind catches the message"
+
+#: docs/.vitepress/theme/data/story.ts:21
+msgid "WeMind 收到消息"
+msgstr "WeMind gets the message"
+
+#: docs/.vitepress/theme/components/LocalDataMap.vue:15
+msgid "WeMind 数据目录"
+msgstr "WeMind data directory"
+
+#: docs/.vitepress/theme/data/highlights.ts:56
+msgid "WeMind 没有自己的服务器；账号、会话、任务、附件都保存在你的电脑上。代码 MIT 开源，可以自己审计。"
+msgstr "WeMind has no server of its own; accounts, sessions, tasks, and attachments stay on your computer. The code is MIT-licensed and open to audit."
 
 #: docs/.vitepress/theme/components/HomeHero.vue:18
 msgid "一个微信入口，"
 msgstr "One WeChat entry,"
 
-#: docs/.vitepress/theme/components/ScrollStory.vue:44
-msgid "一条消息，走完五步"
-msgstr "One message. Five steps."
+#: docs/.vitepress/theme/components/ScrollStory.vue:60
+msgid "一条消息的旅程"
+msgstr "A message's journey"
+
+#: docs/.vitepress/theme/components/TaskBoard.vue:36
+msgid "一次派几个，进度、回复、结束都在微信里。"
+msgstr "Send several at once; progress, replies, and completion all stay in WeChat."
 
 #: docs/.vitepress/theme/components/PhoneDemo.vue:88
 msgid "三个固定脚本，按时间出现。只是演示，不会真的发消息。"
 msgstr "Three fixed scripts, revealed over time. A demo only—nothing is actually sent."
 
+#: docs/.vitepress/theme/components/MoreHighlights.vue:65
+msgid "上一项"
+msgstr "Previous"
+
+#: docs/.vitepress/theme/components/MoreHighlights.vue:66
+msgid "下一项"
+msgstr "Next"
+
 #: docs/.vitepress/theme/data/story.ts:16
-msgid "不打开终端，不装新 App。微信就是入口。"
-msgstr "No terminal, no new app. WeChat is the interface."
+#~ msgid "不打开终端，不装新 App。微信就是入口。"
+#~ msgstr "No terminal, no new app. WeChat is the interface."
+
+#: docs/.vitepress/theme/components/LocalDataMap.vue:34
+msgid "不注册云端账号，数据留在你自己的电脑上。"
+msgstr "No cloud account. Your data stays on your computer."
+
+#: docs/.vitepress/theme/data/highlights.ts:57
+msgid "不用注册云端账号"
+msgstr "No cloud account needed"
+
+#: docs/.vitepress/theme/components/AccountLedger.vue:14
+msgid "两个微信号"
+msgstr "Two WeChat accounts"
 
 #: docs/.vitepress/theme/components/FeatureGrid.vue:36
 msgid "两种形态不能同时跑：同一个微信 bot 只能有一个程序收消息，否则会互相抢消息。"
@@ -95,53 +176,182 @@ msgstr "Main chat"
 msgid "今天谁接手？"
 msgstr "Who's taking over today?"
 
-#: docs/.vitepress/theme/components/ScrollStory.vue:45
+#: docs/.vitepress/theme/components/ScrollStory.vue:62
 msgid "从微信到 Agent，再回到微信。你看到的每一步，都是本机在跑。"
 msgstr "From WeChat to the agent, and back. Every step you see runs on your machine."
+
+#: docs/.vitepress/theme/components/MoreHighlights.vue:61
+msgid "代码可查、可改、可自己部署，不锁在云端。"
+msgstr "Read, change, and self-host the code; no cloud lock-in."
+
+#: docs/.vitepress/theme/data/highlights.ts:57
+msgid "代码开源，随时可查"
+msgstr "Open source and auditable"
 
 #: docs/.vitepress/theme/data/demo.ts:68
 msgid "任务 #12 · 完成"
 msgstr "Task #12 · Done"
 
+#: docs/.vitepress/theme/components/MoreHighlights.vue:36
+msgid "任务可回复、续跑、停止"
+msgstr "Reply, resume, stop tasks"
+
+#: docs/.vitepress/theme/components/MoreHighlights.vue:29
+msgid "会话、任务、Agent、工作区，在聊天里直接管。"
+msgstr "Manage sessions, tasks, agents, and workspaces right in chat."
+
+#: docs/.vitepress/theme/components/MoreHighlights.vue:32
+msgid "会话随时恢复"
+msgstr "Resume any session"
+
+#: docs/.vitepress/theme/components/LocalDataMap.vue:17
+msgid "你的 Agent"
+msgstr "Your Agent"
+
+#: docs/.vitepress/theme/components/NavSlogan.vue:6
+msgid "你的 AI 大脑，在微信上随时可达。"
+msgstr "Your AI mind, reachable on WeChat."
+
+#: docs/.vitepress/theme/data/highlights.ts:55
+msgid "你的数据，只存在你的设备上"
+msgstr "Your data stays on your devices"
+
+#: docs/.vitepress/theme/components/LocalDataMap.vue:10
+msgid "你的电脑"
+msgstr "Your computer"
+
+#: docs/.vitepress/theme/data/highlights.ts:31
+msgid "你继续聊，任务在后台跑"
+msgstr "Keep chatting. Tasks run in the background."
+
+#: docs/.vitepress/theme/data/story.ts:40
+msgid "做完的总结、图片、文件、视频，会直接发回微信。不用切回终端，也不用再开一个 App。"
+msgstr "Finished summaries, images, files, and video go straight back to WeChat. No terminal, no second app."
+
+#: docs/.vitepress/theme/data/story.ts:40
+#~ msgid "做完的结果直接发回微信。文字、图片、文件、视频都行，不用切回终端，也不用再开一个 App。"
+#~ msgstr "Finished work comes straight back to WeChat—text, images, files, video. No terminal, no second app."
+
+#: docs/.vitepress/theme/data/story.ts:16
+msgid "像平时聊天一样发出去就行。不用开终端，也不用另装 App。"
+msgstr "Send it like any other message. No terminal, no extra app."
+
+#: docs/.vitepress/theme/components/TaskBoard.vue:14
+msgid "先把这份文档整理一下，顺便查下最新的接入方式。"
+msgstr "Tidy up this doc, and look up the latest setup guide while you're at it."
+
 #: docs/.vitepress/theme/data/demo.ts:52
 msgid "关键点：恢复会话时优先用原 cwd；失败就报错，不要偷偷新建。"
 msgstr "Key point: when resuming a session, use the original cwd first; if that fails, report the error—don't quietly create a new one."
+
+#: docs/.vitepress/theme/data/highlights.ts:46
+msgid "切换 Agent、交接、会话列表、任务列表"
+msgstr "Switch agents, hand off, list sessions, list tasks"
+
+#: docs/.vitepress/theme/components/MoreHighlights.vue:33
+msgid "列表、恢复、重命名、删除，重启后接着聊。"
+msgstr "List, resume, rename, or delete; pick up after a restart."
 
 #: docs/.vitepress/theme/components/PhoneFrame.vue:29
 msgid "刚刚"
 msgstr "Just now"
 
+#: docs/.vitepress/theme/components/NavLinks.vue:32
+msgid "参考"
+msgstr "Reference"
+
 #: docs/.vitepress/theme/components/PhoneFrame.vue:101
 msgid "发消息…"
 msgstr "Message…"
 
-#: docs/.vitepress/theme/components/FeatureGrid.vue:43
-msgid "只处理白名单里的发送者"
-msgstr "Only allowlisted senders are handled"
+#: docs/.vitepress/theme/components/LocalDataMap.vue:27
+msgid "只处理白名单"
+msgstr "Allowlisted senders only"
+
+#: docs/.vitepress/theme/components/AccountLedger.vue:39
+msgid "各自收消息，各自回复；互不打扰。"
+msgstr "Each receives and replies on its own, without interfering."
 
 #: docs/.vitepress/theme/components/FeatureGrid.vue:11
 msgid "同一个微信入口，可以接进已有客户端，也可以让 WeMind 常驻本机。"
 msgstr "One WeChat entry can plug into your existing client, or let WeMind run on your machine."
+
+#: docs/.vitepress/theme/components/AccountLedger.vue:33
+msgid "图片"
+msgstr "Images"
+
+#: docs/.vitepress/theme/components/MoreHighlights.vue:40
+msgid "图片文件视频语音双向"
+msgstr "Media in both directions"
 
 #: docs/.vitepress/theme/components/HomeHero.vue:36
 msgid "在 GitHub 查看"
 msgstr "View on GitHub"
 
 #: docs/.vitepress/theme/data/story.ts:15
-msgid "在微信里，说一句话"
+#~ msgid "在微信里，说一句话"
+#~ msgstr "Say it in WeChat"
+
+#: docs/.vitepress/theme/data/highlights.ts:43
+msgid "在微信里指挥，也让 Agent 指挥 WeMind"
+msgstr "Command from WeChat—or let agents command WeMind"
+
+#: docs/.vitepress/theme/data/story.ts:39
+msgid "在微信里看结果"
+msgstr "See the result in WeChat"
+
+#: docs/.vitepress/theme/data/story.ts:15
+msgid "在微信里说一句"
 msgstr "Say it in WeChat"
 
-#: docs/.vitepress/theme/components/FeatureGrid.vue:42
-msgid "在本机运行，不经过云端中转"
-msgstr "Runs on your machine—no cloud relay"
+#: docs/.vitepress/theme/components/AccountLedger.vue:22
+#: docs/.vitepress/theme/components/AccountLedger.vue:28
+msgid "在线"
+msgstr "Online"
+
+#: docs/.vitepress/theme/data/highlights.ts:32
+msgid "复杂的活会自动转到后台；你也可以直接发「任务：…」，一次派几个，让它们同时跑。微信这边继续聊，不用等。"
+msgstr "Complex work moves to the background automatically. You can also send “Task: …” to start several at once. Keep chatting in WeChat—no waiting."
+
+#: docs/.vitepress/theme/components/CommandMCPMap.vue:26
+msgid "外部 Agent 也能查任务、派活、回复、结束；默认只在本机开放。"
+msgstr "External agents can inspect tasks, assign work, reply, and finish them; local-only by default."
+
+#: docs/.vitepress/theme/data/highlights.ts:47
+msgid "外部 Agent 可以查任务、派活、回复、结束"
+msgstr "External agents can inspect, assign, reply, and finish tasks"
+
+#: docs/.vitepress/theme/data/highlights.ts:19
+msgid "多个微信号，一个地方收发"
+msgstr "Multiple WeChat accounts, one place"
+
+#: docs/.vitepress/theme/components/MoreHighlights.vue:52
+msgid "多账号独立目录"
+msgstr "Separate directories per account"
+
+#: docs/.vitepress/theme/data/story.ts:34
+msgid "它会读文件、跑命令、查资料。任务长也没关系，可以交给另一个 Agent 慢慢做，进度会回到微信。"
+msgstr "It reads files, runs commands, and looks things up. Long job? Hand it to another agent and follow progress back in WeChat."
 
 #: docs/.vitepress/theme/components/PhoneFrame.vue:96
 msgid "完成"
 msgstr "Done"
 
+#: docs/.vitepress/theme/components/AccountLedger.vue:20
+msgid "工作号"
+msgstr "Work"
+
+#: docs/.vitepress/theme/data/highlights.ts:20
+msgid "工作号、生活号可以同时接进来，各自收消息、各自回复；文字、图片、文件、视频、语音都能收发。消息多时自动控制节奏、补发失败，长回复会整理成文件。"
+msgstr "Work and personal accounts can connect at the same time, each receiving and replying on its own. Text, images, files, video, and voice all work. When messages pile up, it paces itself, resends failures, and turns long replies into files."
+
 #: docs/.vitepress/theme/data/demo.ts:63
 msgid "已交给任务 Agent。微信这边可以继续聊，跑完会回来。"
 msgstr "Handed off to the task agent. Keep chatting here in WeChat; it'll come back when it's done."
+
+#: docs/.vitepress/theme/components/TaskBoard.vue:32
+msgid "已完成"
+msgstr "Done"
 
 #: docs/.vitepress/theme/components/PhoneFrame.vue:40
 msgid "已确认是你"
@@ -151,6 +361,10 @@ msgstr "It's you—confirmed"
 #: docs/.vitepress/theme/data/demo.ts:29
 msgid "帮我把 docs 里的接入方案整理成一页说明。"
 msgstr "Summarize the integration docs into a one-page brief."
+
+#: docs/.vitepress/theme/components/MoreHighlights.vue:56
+msgid "开机自启"
+msgstr "Start on boot"
 
 #: docs/.vitepress/theme/components/HomeHero.vue:56
 #: docs/.vitepress/theme/components/HomeHero.vue:66
@@ -170,7 +384,6 @@ msgid "微信不动，Agent 可以换。"
 msgstr "WeChat stays put. Agents can change."
 
 #: docs/.vitepress/theme/components/HomeHero.vue:21
-#: docs/.vitepress/theme/components/SiteFooter.vue:13
 msgid "微信不用换，Agent 随心换。"
 msgstr "Keep WeChat. Switch agents."
 
@@ -178,17 +391,45 @@ msgstr "Keep WeChat. Switch agents."
 msgid "微信入口只有一个，Agent 可以换。"
 msgstr "One WeChat entry. Any agent can take over."
 
+#: docs/.vitepress/theme/components/MoreHighlights.vue:28
+msgid "微信指令 20+ 条"
+msgstr "20+ WeChat commands"
+
+#: docs/.vitepress/theme/components/LocalDataMap.vue:13
+msgid "微信消息"
+msgstr "WeChat messages"
+
+#: docs/.vitepress/theme/data/highlights.ts:58
+msgid "微信消息仍经腾讯 iLink；模型请求会发给对应 Agent 提供商；Windows 凭证明文，建议磁盘加密。"
+msgstr "WeChat messages still go through Tencent iLink; model requests go to the relevant agent provider; Windows credentials are stored in plain text—use disk encryption."
+
+#: docs/.vitepress/theme/components/CommandMCPMap.vue:8
+msgid "微信里直接发"
+msgstr "Send directly in WeChat"
+
+#: docs/.vitepress/theme/components/NavLinks.vue:24
+msgid "快速开始"
+msgstr "Get started"
+
 #: docs/.vitepress/theme/data/story.ts:40
-msgid "总结、图片、文件、视频都能回；不用切回终端，也不用另开一个 App。"
-msgstr "Summaries, images, files, and videos all come back—no terminal, no second app."
+#~ msgid "总结、图片、文件、视频都能回；不用切回终端，也不用另开一个 App。"
+#~ msgstr "Summaries, images, files, and videos all come back—no terminal, no second app."
 
 #: docs/.vitepress/theme/data/demo.ts:18
 msgid "总结文档"
 msgstr "Summarize docs"
 
+#: docs/.vitepress/theme/data/highlights.ts:35
+msgid "手动派发：一句话开新任务"
+msgstr "Manual dispatch: one line starts a task"
+
 #: docs/.vitepress/theme/data/demo.ts:59
 msgid "把这 12 个页面的链接检查一遍，慢一点没关系。"
 msgstr "Check the links on these 12 pages. No rush."
+
+#: docs/.vitepress/theme/components/LocalDataMap.vue:30
+msgid "按账号隔离"
+msgstr "Isolated by account"
 
 #: docs/.vitepress/theme/data/story.ts:27
 msgid "换一个 Agent 接手"
@@ -197,6 +438,10 @@ msgstr "Switch to another agent"
 #: docs/.vitepress/theme/components/PhoneFrame.vue:61
 msgid "换好了。接下来由 Pi 接手。"
 msgstr "Switched. Pi will take it from here."
+
+#: docs/.vitepress/theme/components/NavLinks.vue:28
+msgid "接入 Agent"
+msgstr "Connect an Agent"
 
 #: docs/.vitepress/theme/components/HomeHero.vue:19
 msgid "接入任意 AI Agent"
@@ -218,13 +463,25 @@ msgstr "Any AI agent that supports both CLI and ACP can connect. See the docs fo
 msgid "收到，我先看看这条消息要做什么。"
 msgstr "Got it. Let me see what this message needs."
 
+#: docs/.vitepress/theme/components/TaskBoard.vue:16
+msgid "收到。已交给后台 #12，微信这边继续聊。"
+msgstr "Got it. Handed to background task #12; keep chatting here."
+
 #: docs/.vitepress/theme/data/demo.ts:33
 msgid "收到。我先读目录，再按「接入方式 / 配置 / 常见问题」整理。"
 msgstr "Got it. I'll read the directory first, then organize it as interface / config / FAQ."
 
-#: docs/.vitepress/theme/components/FeatureGrid.vue:44
-msgid "敏感文件会被拦下"
-msgstr "Sensitive files are blocked"
+#: docs/.vitepress/theme/components/MoreHighlights.vue:41
+msgid "收进来落到本机，发出去走附件或图片语法。"
+msgstr "Inbound media lands locally; outbound uses attachments or image syntax."
+
+#: docs/.vitepress/theme/components/LocalDataMap.vue:28
+msgid "敏感文件拦截"
+msgstr "Sensitive files blocked"
+
+#: docs/.vitepress/theme/data/highlights.ts:57
+msgid "数据目录在你自己的电脑上"
+msgstr "Data directory on your computer"
 
 #: docs/.vitepress/theme/components/PhoneFrame.vue:74
 msgid "整理 3 个要点"
@@ -238,17 +495,45 @@ msgstr "Done: 3 key points, 1 flow diagram, with source links at the end."
 msgid "整理好了：一页说明 + 3 个待办。"
 msgstr "Done: a one-page brief + 3 follow-ups."
 
+#: docs/.vitepress/theme/components/TaskBoard.vue:21
+msgid "整理文档"
+msgstr "Tidy docs"
+
+#: docs/.vitepress/theme/components/AccountLedger.vue:34
+msgid "文件"
+msgstr "Files"
+
+#: docs/.vitepress/theme/components/AccountLedger.vue:32
+msgid "文字"
+msgstr "Text"
+
+#: docs/.vitepress/theme/data/story.ts:22
+msgid "文字、图片、文件、语音都能收。消息会留在你自己的电脑上，WeMind 不中转。"
+msgstr "Text, images, files, and voice all come in. Messages stay on your own computer; WeMind doesn't relay them."
+
+#: docs/.vitepress/theme/data/story.ts:22
+#~ msgid "文字、图片、文件、语音都能收。消息落在你自己的电脑上，WeMind 不中转。"
+#~ msgstr "Text, images, files, and voice all come through. Messages land on your computer; WeMind doesn't relay them."
+
 #: docs/.vitepress/theme/components/PhoneFrame.vue:38
 msgid "文本 · 图片 · 文件 · 语音都能进"
 msgstr "Text, images, files, and voice all get in"
 
 #: docs/.vitepress/theme/data/story.ts:22
-msgid "文本、图片、文件、语音都能进；消息留在本机，不用交给云端中转。"
-msgstr "Text, images, files, and voice all get in; messages stay on your machine—no cloud relay."
+#~ msgid "文本、图片、文件、语音都能进；消息留在本机，不用交给云端中转。"
+#~ msgstr "Text, images, files, and voice all get in; messages stay on your machine—no cloud relay."
 
-#: docs/.vitepress/theme/components/SiteFooter.vue:15
+#: docs/.vitepress/theme/components/SiteFooter.vue:19
 msgid "文档"
 msgstr "Docs"
+
+#: docs/.vitepress/theme/components/CommandMCPMap.vue:22
+msgid "本机 control MCP"
+msgstr "Local control MCP"
+
+#: docs/.vitepress/theme/components/LocalDataMap.vue:26
+msgid "本机运行"
+msgstr "Runs locally"
 
 #: docs/.vitepress/theme/components/HomeHero.vue:39
 msgid "本机运行 · 不接云端中转"
@@ -266,6 +551,7 @@ msgstr "Look up how session/resume works in the ACP spec."
 msgid "查到了 3 处相关说明，先看官方文档这一节。"
 msgstr "Found 3 relevant passages. Start with this section of the official docs."
 
+#: docs/.vitepress/theme/components/TaskBoard.vue:26
 #: docs/.vitepress/theme/data/demo.ts:19
 msgid "查资料"
 msgstr "Research"
@@ -282,12 +568,31 @@ msgstr "Working on it"
 msgid "正在等第一条消息…"
 msgstr "Waiting for the first message…"
 
-#: docs/.vitepress/theme/components/FeatureGrid.vue:40
+#: docs/.vitepress/theme/components/MoreHighlights.vue:53
+msgid "每个微信号独立会话、任务、媒体和工作区。"
+msgstr "Each account gets its own sessions, tasks, media, and workspace."
+
+#: docs/.vitepress/theme/data/highlights.ts:22
+msgid "每个微信号独立运行，互不打扰"
+msgstr "Each account runs independently"
+
+#: docs/.vitepress/theme/components/LocalDataMap.vue:21
+msgid "没有"
+msgstr "None"
+
+#: docs/.vitepress/theme/components/MoreHighlights.vue:37
+msgid "派出去的任务，进度、补充、结束都在微信里。"
+msgstr "Follow progress, add input, or finish a task from WeChat."
+
+#: docs/.vitepress/theme/data/highlights.ts:23
+msgid "消息多时自动放慢，失败会补发"
+msgstr "Paces itself when busy; resends failures"
+
 #: docs/.vitepress/theme/components/PhoneFrame.vue:41
 msgid "消息留在本机"
 msgstr "Messages stay on your machine"
 
-#: docs/.vitepress/theme/components/ScrollStory.vue:51
+#: docs/.vitepress/theme/components/ScrollStory.vue:69
 msgid "演示界面 · 不连接真实微信"
 msgstr "Demo UI · not connected to real WeChat"
 
@@ -303,33 +608,117 @@ msgstr "Demo script—nothing is actually sent."
 msgid "生成一页说明"
 msgstr "Generate a one-page brief"
 
+#: docs/.vitepress/theme/components/TaskBoard.vue:31
+msgid "生成报告"
+msgstr "Generate report"
+
+#: docs/.vitepress/theme/components/AccountLedger.vue:26
+msgid "生活号"
+msgstr "Personal"
+
 #: docs/.vitepress/theme/components/PhoneDemo.vue:86
 msgid "看它怎么接住一句话"
 msgstr "See how it catches a message"
 
+#: docs/.vitepress/theme/components/AccountLedger.vue:35
+msgid "视频"
+msgstr "Video"
+
+#: docs/.vitepress/theme/data/story.ts:14
+#~ msgid "第一步 · 发一句话"
+#~ msgstr "Step 1 · Send a message"
+
+#: docs/.vitepress/theme/data/story.ts:14
+msgid "第一步 · 说一句"
+msgstr "Step 1 · Say it"
+
+#: docs/.vitepress/theme/data/story.ts:26
+#~ msgid "第三步 · 换一个 Agent"
+#~ msgstr "Step 3 · Switch agents"
+
+#: docs/.vitepress/theme/data/story.ts:26
+msgid "第三步 · 换个 Agent"
+msgstr "Step 3 · Switch agents"
+
+#: docs/.vitepress/theme/data/story.ts:20
+#~ msgid "第二步 · 接住消息"
+#~ msgstr "Step 2 · Catch the message"
+
+#: docs/.vitepress/theme/data/story.ts:20
+msgid "第二步 · 消息到了"
+msgstr "Step 2 · Message arrives"
+
+#: docs/.vitepress/theme/data/story.ts:20
+#~ msgid "第二步 · 消息进来"
+#~ msgstr "Step 2 · Message in"
+
+#: docs/.vitepress/theme/data/story.ts:38
+#~ msgid "第五步 · 回到微信"
+#~ msgstr "Step 5 · Back to WeChat"
+
+#: docs/.vitepress/theme/data/story.ts:38
+msgid "第五步 · 回微信"
+msgstr "Step 5 · Back to WeChat"
+
+#: docs/.vitepress/theme/data/story.ts:38
+#~ msgid "第五步 · 结果回来"
+#~ msgstr "Step 5 · Results back"
+
+#: docs/.vitepress/theme/data/story.ts:32
+msgid "第四步 · 开始干活"
+msgstr "Step 4 · Get to work"
+
+#: docs/.vitepress/theme/components/TaskBoard.vue:27
+msgid "等你回复"
+msgstr "Waiting for you"
+
 #: docs/.vitepress/theme/data/story.ts:39
-msgid "结果回到微信"
-msgstr "The result comes back to WeChat"
+#~ msgid "结果回到微信"
+#~ msgstr "The result comes back to WeChat"
+
+#: docs/.vitepress/theme/data/highlights.ts:34
+msgid "自动派发：复杂任务交给后台"
+msgstr "Auto-dispatch: complex work goes to the background"
+
+#: docs/.vitepress/theme/components/MoreHighlights.vue:44
+msgid "自定义 Agent 接入"
+msgstr "Bring your own agent"
 
 #: docs/.vitepress/theme/components/FeatureGrid.vue:29
 msgid "让 WeMind 常驻本机，自己收消息、调用常驻 Agent，适合长期在线和远程任务。"
 msgstr "Keep WeMind running on your machine to receive messages and call your agent—good for always-on and remote tasks."
+
+#: docs/.vitepress/theme/components/AccountLedger.vue:36
+msgid "语音"
+msgstr "Voice"
 
 #: docs/.vitepress/theme/components/PhoneFrame.vue:70
 msgid "读取 docs/接入方案.md"
 msgstr "Read docs/integration.md"
 
 #: docs/.vitepress/theme/data/story.ts:34
-msgid "读文件、跑命令、查资料；长任务交给另一个 Agent，进度会回到微信。"
-msgstr "Read files, run commands, look things up; hand long tasks to another agent and watch progress back in WeChat."
+#~ msgid "读文件、跑命令、查资料；长任务交给另一个 Agent，进度会回到微信。"
+#~ msgstr "Read files, run commands, look things up; hand long tasks to another agent and watch progress back in WeChat."
 
-#: docs/.vitepress/theme/components/FeatureGrid.vue:46
-msgid "账号与数据按账号隔离"
-msgstr "Accounts and data are isolated per account"
+#: docs/.vitepress/theme/components/MoreHighlights.vue:25
+msgid "超过 1500 字自动转 Markdown 文件发回微信。"
+msgstr "Replies over 1,500 characters come back as a Markdown file."
 
 #: docs/.vitepress/theme/components/PhoneDemo.vue:96
 msgid "跳过"
 msgstr "Skip"
+
+#: docs/.vitepress/theme/components/TaskBoard.vue:22
+msgid "运行中"
+msgstr "Running"
+
+#: docs/.vitepress/theme/components/MoreHighlights.vue:150
+msgid "还有这些，顺手就好"
+msgstr "A few more, while we're here"
+
+#: docs/.vitepress/theme/data/highlights.ts:36
+msgid "进度、回复、结束都在微信里"
+msgstr "Progress, replies, and completion stay in WeChat"
 
 #: docs/.vitepress/theme/data/demo.ts:20
 msgid "远程任务"
@@ -363,13 +752,25 @@ msgstr "Long tasks can go to another agent; keep chatting in WeChat."
 msgid "长任务已交给另一个 Agent，微信这边可以继续聊。"
 msgstr "Long task handed to another agent. Keep chatting here in WeChat."
 
+#: docs/.vitepress/theme/components/MoreHighlights.vue:24
+msgid "长回复自动成文件"
+msgstr "Long replies become files"
+
+#: docs/.vitepress/theme/data/highlights.ts:24
+msgid "长回复自动整理成文件"
+msgstr "Long replies become files"
+
 #: docs/.vitepress/theme/data/demo.ts:38
 msgid "附件 · 接入方案-一页说明.pdf"
 msgstr "Attachment · integration-brief.pdf"
 
-#: docs/.vitepress/theme/components/FeatureGrid.vue:45
-msgid "附件有大小上限"
-msgstr "Attachments have a size limit"
+#: docs/.vitepress/theme/components/MoreHighlights.vue:48
+msgid "附件敏感路径拦截"
+msgstr "Sensitive attachment paths blocked"
+
+#: docs/.vitepress/theme/components/LocalDataMap.vue:29
+msgid "附件有上限"
+msgstr "Attachment size limits"
 
 #: docs/.vitepress/theme/components/HomeHero.vue:45
 msgid "随时换"
@@ -378,3 +779,7 @@ msgstr "Switch anytime"
 #: docs/.vitepress/theme/components/HomeHero.vue:23
 msgid "随时随地，在微信里切换你想用的 Agent。今天 Claude Code，明天 Codex；长任务交给 Pi，一切尽在微信中！"
 msgstr "Switch agents in WeChat, anytime. Claude Code today, Codex tomorrow; hand long tasks to Pi—all inside WeChat."
+
+#: docs/.vitepress/theme/data/highlights.ts:48
+msgid "默认只在本机开放，带 Bearer 鉴权"
+msgstr "Local-only by default, with Bearer auth"

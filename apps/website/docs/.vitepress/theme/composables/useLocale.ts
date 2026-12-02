@@ -153,6 +153,7 @@ export function useLocale() {
     }
 
     const next = docsPathForTarget(path.value, target)
+    const page = site.value.cleanUrls || next.endsWith('/') ? next : `${next}.html`
     const normalized = normalizePath(path.value)
     const missingPage =
       next === DOCS_HOME[target] &&
@@ -169,7 +170,7 @@ export function useLocale() {
 
     landingLocale.value = target
     writeSavedLocale(browserStorage(), target)
-    void router.go(withBasePath(base.value, next) + route.query + route.hash)
+    void router.go(withBasePath(base.value, page) + route.query + route.hash)
   }
 
   return {

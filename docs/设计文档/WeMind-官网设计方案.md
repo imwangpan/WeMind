@@ -213,7 +213,7 @@ DOCS_BASE=/WeMind/ npm run build
 M3 实际导航在 M2 最小集上扩展，不挂空链接：
 
 - 左侧品牌 `WeMind` → `/`（英文文档页也回 `/`，并把偏好记成 EN）
-- 顶部 nav：快速开始、接入 Agent、参考、FAQ、GitHub；中文/英文各一份，英文只列已翻译入口
+- 顶部 nav 由自定义 `NavLinks.vue` 渲染：快速开始、接入 Agent、参考、FAQ、GitHub；桌面放在右侧，与「文档」和语言开关同一组，字号统一 14px；中文/英文各一份，英文只列已翻译入口。不再使用静态 `themeConfig.nav`，否则 `/` 的英文模式仍会显示中文导航；移动端菜单同样复用 `NavLinks`。
 - 右侧自定义「文档 / Docs」→ 当前语言对应的文档入口（`/guide/` 或 `/en/guide/`）
 - 右侧自定义语言开关（`中文 | EN`）
 - 首页底部：文档、GitHub、免责声明；英文首页同样全英文
@@ -277,23 +277,23 @@ M3 实际导航在 M2 最小集上扩展，不挂空链接：
 
 > 你在微信里发一句话 → WeMind 接住 → 交给本机 Agent → Agent 用工具干活 → 结果回到微信。
 
-滚动时，左侧手机固定，右侧文字逐幕推进；手机屏幕里的聊天内容跟着变。移动端取消 sticky 和视差，改成「文字 + 手机截图/卡片」顺序堆叠。
+滚动时，左侧手机固定，右侧文字逐幕推进；手机屏幕里的聊天内容跟着变。移动端手机也固定在顶部，五段文字从下方滚过，手机画面跟着当前段落切换。
 
 ### 5.2 五幕
 
-| 幕  | 标题（工作稿）      | 画面                                                                             | 文案要点                                               |
-| --- | ------------------- | -------------------------------------------------------------------------------- | ------------------------------------------------------ |
-| 1   | 在微信里，说一句话  | 手机聊天：用户发「帮我把 docs 里的接入方案整理成一页说明」                       | 不打开终端、不装新 App；微信就是入口                   |
-| 2   | WeMind 接住这条消息 | 手机旁出现 daemon/MCP 的接收动画；消息 ID、媒体、白名单                          | 单实例收消息；文本/图片/文件/语音都能进                |
-| 3   | 换一个 Agent 接手   | 微信聊天里点选 Claude Code / Codex / Gemini / Pi，顶部状态从「主聊」换成新 Agent | 主聊的 Agent 随时换；微信入口不变；不解释 CLI/ACP 条件 |
-| 4   | Agent 开始干活      | 工具步骤：读文件、跑命令、查资料；长任务交给任务 Agent                           | 进度会回微信；长任务不阻塞聊天；主聊可以继续           |
-| 5   | 结果回到微信        | 手机收到总结 + 附件；聊天里出现「完成」                                          | 文本、图片、文件、视频都能回；不需要服务器中转         |
+| 幕  | 标题（工作稿）    | 画面                                                                             | 文案要点                                               |
+| --- | ----------------- | -------------------------------------------------------------------------------- | ------------------------------------------------------ |
+| 1   | 在微信里说一句    | 手机聊天：用户发「帮我把 docs 里的接入方案整理成一页说明」                       | 像平时聊天一样发出去；不用开终端、不用另装 App         |
+| 2   | WeMind 收到消息   | 手机旁出现 daemon/MCP 的接收动画；消息 ID、媒体、白名单                          | 文字/图片/文件/语音都能收；消息留在本机，WeMind 不中转 |
+| 3   | 换一个 Agent 接手 | 微信聊天里点选 Claude Code / Codex / Gemini / Pi，顶部状态从「主聊」换成新 Agent | 用着顺手就继续，想换发条消息；微信还是这个微信         |
+| 4   | Agent 开始干活    | 工具步骤：读文件、跑命令、查资料；长任务交给任务 Agent                           | 任务长就交给另一个 Agent；进度会回微信                 |
+| 5   | 在微信里看结果    | 手机收到总结 + 附件；聊天里出现「完成」                                          | 做完的总结/图片/文件/视频直接发回微信；不用切终端      |
 
 S2 远程任务作为第 4 幕的一个分支：任务较长时出现「已交给任务 Agent」卡片，展示进度和「继续/停止」指令；不单独占一整屏。第三幕和「一个入口，多个 Agent」小节只用日常说法，不再重复「必须同时支持 CLI 与 ACP」。
 
 S3「两种形态」与 S4「安全边界」放在五幕之后：
 
-- 两种形态：MCP Server vs daemon，两栏卡片，各自适合谁、怎么启动。
+- 两种形态：MCP Server（`@wemind/wechat-mcp`） vs daemon（`@wemind/cli`），两栏卡片，各自适合谁、怎么启动。
 - 安全边界：本机运行、白名单、敏感文件拦截、附件大小上限、无云端中转；用短句，不堆术语。
 
 ### 5.3 假聊天演示
@@ -312,7 +312,7 @@ S3「两种形态」与 S4「安全边界」放在五幕之后：
 ### 5.4 动效与移动端
 
 - 桌面：手机 `position: sticky`，右侧步骤 `min-height: 62vh`；`IntersectionObserver` 切换 active step；进度线用 CSS 变量。`HomePage` 的横向裁切必须用 `overflow: clip`，不能用 `overflow: hidden`，否则 sticky 会失效。
-- 移动：取消 sticky、视差和大幅位移；手机变成普通卡片，步骤顺序堆叠。
+- 移动：手机改为顶部 sticky，`top` 用 `--vp-local-nav-height`；下面五段文字继续滚动，手机画面随当前段落切换；手机用 `compact` 尺寸，隐藏每段内嵌的重复手机。步骤高度 46vh，底部保留文字可见区；移动浏览器用 `100svh/dvh` 的同类思路避免地址栏跳动。
 - 尊重 `prefers-reduced-motion: reduce`：关闭滚动动画、逐条打字和自动播放，直接显示最终状态。
 - 动效只改 `transform` / `opacity`，不改布局属性；不做无限循环的背景动画。
 - 首版不引入 GSAP/Three.js；如果后续要加 3D，必须作为独立的 `client:only` 岛并做移动端降级。
@@ -328,6 +328,28 @@ VitePress 本身会带 Vue runtime，首页不可能做到 Astro 那种「零 JS
 - 图片用 WebP/AVIF，写明 `width`/`height`，首屏外 `loading="lazy"`。
 - Lingui 额外 JS 实测约 **+4.65KB gzip**（CSS +0.29KB）；M2 五幕/demo/语言整体新增约 **+10.8KB gzip**，全站 JS 约 76KB gzip，仍在 20KB 额外预算内。760B 只是 app chunk，不是全部。
 - 默认主题不要 preload Inter；使用 `vitepress/theme-without-fonts`，首版不加载 Web Font。
+
+### 5.6 重点块、导航 slogan 与页脚（M4 后新增）
+
+2026-12-02 在 M4 首页上增加四块「扫一眼能懂」的重点，放在 Hero 与「一条消息的旅程」之间；更多能力清单放在 Footer 前：
+
+| 块            | 标题                                 | 核心数据/画面                                                                   |
+| ------------- | ------------------------------------ | ------------------------------------------------------------------------------- |
+| 02 多账号     | 多个微信号，一个地方收发             | 两个微信号各自在线、各自收消息；文字/图片/文件/视频/语音横排；每个号独立运行    |
+| 03 不阻塞     | 你继续聊，任务在后台跑               | 微信回执 + #12/#13/#14 任务列表；自动/手动派发，不写最多 3 个                   |
+| 04 指令与 MCP | 在微信里指挥，也让 Agent 指挥 WeMind | 20+ 条微信指令；本机 control MCP 让其它 Agent 查任务、派活、回复、结束          |
+| 05 数据安全   | 你的数据，只存在你的设备上           | 本机数据目录/Agent/没有云端；保留腾讯 iLink、模型提供商、Windows 凭证明文的小字 |
+
+- 视觉组件：`AccountLedger.vue`、`TaskBoard.vue`、`CommandMCPMap.vue`、`LocalDataMap.vue`；每条 `HighlightAct` 一个主视觉焦点，标签横排对齐，说明放底部。
+- 标题字号 `clamp(30px, 3vw, 38px)`，`text-wrap: balance`；38px 让「你的数据，只存在你的设备上」在桌面保持一行，Act 4 在逗号处两行。
+- 顶部导航品牌后增加 `NavSlogan.vue`：「你的 AI 大脑，在微信上随时可达。」，≥1200px 显示；Hero 内旧 slogan 保留。
+- `SiteFooter.vue` 的 slogan 改为双语一行：`Your AI mind, reachable on WeChat. —— 你的 AI 大脑，在微信上随时可达。`
+- `ScrollStory.vue` 标题改为「一条消息的旅程」，步骤文案改「第一步…第五步」。
+- `FeatureGrid.vue` 只保留两种接法与「不能同时跑」提醒；本机、白名单、敏感文件、附件上限等安全边界合并进第五块 `LocalDataMap.vue`。
+- 五块、导航 slogan、页脚、NavLinks 全部走 Lingui；英文 landing 顶部 nav 也随 `i18n.activate` 原地切换。
+- 「更多能力」放在 Footer 前，做成横向卡片轮播：10 张小卡（标题 + 两行描述，超出省略号，圆角，无编号），桌面约 3.5 张可见，移动端 82% 宽单卡 + 右侧露一张；每 4.5 秒自动循环，鼠标或键盘进入暂停，圆形箭头也可手动切换，`scroll-snap` 支持手势；`prefers-reduced-motion` 下不自动播放。
+- 轮播用三份相同的卡片（中间一份为初始位置），到达第三份边界时按一份的宽度瞬时归一化，视觉上最后一张直接接第一张；不是把 `scrollLeft` 从末尾动画拉回 0。
+- 移动端「一条消息的旅程」：手机 sticky 在顶部，五段文字从下方滚过；`IntersectionObserver` 的 `rootMargin` 在移动端改为 `-70% 0px -15% 0px`，避免手机还盖着文字时过早切换。
 
 ## 6. 视觉方向
 
@@ -385,11 +407,21 @@ apps/website/
           SiteFooter.vue
           DocsLink.vue
           LocaleSwitch.vue
+          NavSlogan.vue
+          NavLinks.vue
+          HighlightsSection.vue
+          HighlightAct.vue
+          AccountLedger.vue
+          TaskBoard.vue
+          CommandMCPMap.vue
+          LocalDataMap.vue
+          MoreHighlights.vue
         composables/
           useLocale.ts
         data/
           story.ts
           demo.ts
+          highlights.ts
         locale.ts
         locale.test.ts
         locales/
@@ -520,22 +552,31 @@ M2 已落地：
 - 英文文档有 `/en/` URL，可以有 `hreflang`、canonical、独立 sitemap 条目；`/en/` 跳转页不收录。
 - 首页 `<html lang>` 运行时切换；爬虫看到的是默认中文首页，不宣称英文首页 SEO。
 
-**当前状态**：M4 已完成。M3 的 15 篇中文 + 7 篇英文、全站侧栏/折叠/高亮/整体收起均已落地；`vp check` 26 文件格式/23 文件 lint+type、`vp test` 7 个用例、默认/base 构建、CDP 抽检通过。GitHub Pages 已按 `DOCS_BASE=/WeMind/`、`DOCS_CLEAN_URLS=false` 部署，线上首页、`/guide/getting-started.html`、`/en/guide/`、`/en/` 跳转和 CSS/JS 均 200；`cleanUrls=false` 为 GitHub Pages 结论。Cloudflare Pages 仍为可选后补。下一步 M5（SEO/OG、可访问性、Lighthouse、搜索/分析）。
+**当前状态**：M4 已完成——M3 的 15 篇中文 + 7 篇英文、全站侧栏/折叠/高亮/整体收起均已落地；2026-12-02 又补了首页四块重点、导航 slogan、Footer slogan、自定义 `NavLinks` 与 38px 标题。`vp check` 36 文件格式/33 文件 lint+type、`vp test` 7 个用例、默认/base 构建通过。GitHub Pages 已按 `DOCS_BASE=/WeMind/`、`DOCS_CLEAN_URLS=false` 部署，线上首页、`/guide/getting-started.html`、`/en/guide/`、`/en/` 跳转和 CSS/JS 均 200；`cleanUrls=false` 为 GitHub Pages 结论。Cloudflare Pages 仍为可选后补。下一步 M5（SEO/OG、可访问性、Lighthouse、搜索/分析）。
 
 ### 7.5 组件职责
 
-| 组件               | 职责                                        | 是否客户端交互 |
-| ------------------ | ------------------------------------------- | -------------- |
-| `HomePage.vue`     | 首页骨架，组合各 section；只做横向裁切      | 否             |
-| `HomeHero.vue`     | 标题、副标题、范围小字、CTA、Agent 纸卡     | 否             |
-| `ScrollStory.vue`  | 五幕滚动叙事、active step、桌面 sticky 手机 | 是             |
-| `PhoneFrame.vue`   | 手机外框、状态栏、按幕渲染聊天内容          | 否             |
-| `PhoneDemo.vue`    | 三脚本切换、逐条播放、重播/跳过             | 是             |
-| `ChatBubble.vue`   | 文本/附件/进度气泡的展示                    | 否             |
-| `FeatureGrid.vue`  | 两种形态、不能同时跑的提醒、五条安全边界    | 否             |
-| `SiteFooter.vue`   | 品牌、文档/GitHub、免责声明                 | 否             |
-| `DocsLink.vue`     | 按当前语言指向 `/guide/` 或 `/en/guide/`    | 否             |
-| `LocaleSwitch.vue` | 首页切 Lingui、文档页走 locale 路由         | 是             |
+| 组件                    | 职责                                               | 是否客户端交互 |
+| ----------------------- | -------------------------------------------------- | -------------- |
+| `HomePage.vue`          | 首页骨架，组合各 section；只做横向裁切             | 否             |
+| `HomeHero.vue`          | 标题、副标题、范围小字、CTA、Agent 纸卡            | 否             |
+| `ScrollStory.vue`       | 五幕滚动叙事、active step、桌面 sticky 手机        | 是             |
+| `PhoneFrame.vue`        | 手机外框、状态栏、按幕渲染聊天内容                 | 否             |
+| `PhoneDemo.vue`         | 三脚本切换、逐条播放、重播/跳过                    | 是             |
+| `ChatBubble.vue`        | 文本/附件/进度气泡的展示                           | 否             |
+| `FeatureGrid.vue`       | 两种形态、不能同时跑的提醒（安全边界已并入第五块） | 否             |
+| `SiteFooter.vue`        | 品牌、文档/GitHub、双语 slogan、免责声明           | 否             |
+| `DocsLink.vue`          | 按当前语言指向 `/guide/` 或 `/en/guide/`           | 否             |
+| `LocaleSwitch.vue`      | 首页切 Lingui、文档页走 locale 路由                | 是             |
+| `NavSlogan.vue`         | 顶部导航品牌后的固定 slogan                        | 否             |
+| `NavLinks.vue`          | 顶部/移动导航；按当前语言生成链接与文案            | 是             |
+| `HighlightsSection.vue` | 组合四块重点                                       | 否             |
+| `HighlightAct.vue`      | 重点块两栏布局、编号、标题、正文、小点             | 否             |
+| `AccountLedger.vue`     | 多账号纸卡与消息类型标签                           | 否             |
+| `TaskBoard.vue`         | 后台任务回执与任务列表                             | 否             |
+| `CommandMCPMap.vue`     | 微信指令清单 + 本机 control MCP 图                 | 否             |
+| `LocalDataMap.vue`      | 本机数据路径图 + 安全 chips                        | 否             |
+| `MoreHighlights.vue`    | Footer 前的 10 张能力卡片横向轮播                  | 是             |
 
 数据：
 
@@ -799,11 +840,17 @@ Q4 已定「先用免费子域」。以后买域名时：
 | 2026-11-25 | 侧栏体验修复         | 全站共用完整中文侧栏；分组可折叠；当前页高亮；移动端本页目录点后收起                                     |
 | 2026-11-25 | 整体侧栏收起/展开    | 「开始」分组上方按钮；收起后左边缘展开页签；localStorage 记忆；首页/移动端不显示                         |
 | 2026-11-26 | M4 GitHub Pages 完成 | 线上首页/中文文档/英文文档/`/en/` 跳转/静态资源 200；`base=/WeMind/`、`cleanUrls=false`；Cloudflare 暂缓 |
+| 2026-12-02 | 首页四块重点         | 多账号/不阻塞/指令与 MCP/数据安全；更多能力清单放 Footer 前                                              |
+| 2026-12-02 | 导航与页脚 slogan    | 顶部导航加「你的 AI 大脑，在微信上随时可达。」；Footer 用双语一行                                        |
+| 2026-12-02 | 自定义 NavLinks      | 顶部/移动导航走 Lingui；英文 landing 不再残留中文静态 nav                                                |
+| 2026-12-02 | 标题 38px / 旅程名   | 38px 让 Act 5 保持一行；ScrollStory 改「一条消息的旅程」；安全边界并入第五块                             |
+| 2026-12-02 | 更多能力改轮播       | 10 张小卡横向轮播，标题 + 两行描述；4.5s 自动循环、悬停暂停、圆角、hover 阴影；三份卡片无缝归一化        |
+| 2026-12-02 | 移动端 sticky 手机   | 手机固定在顶部，文字在下方滚动；`compact` 尺寸 + 调整 rootMargin                                         |
 
 ---
 
 ## 附：当前落地状态
 
-- `apps/website` 已是 M4 站点：M2 首页 + 15 篇中文 + 7 篇英文文档；浅色视觉、五幕、手机 mockup、三 tab 假 demo、中英切换、侧栏整体收起/展开、base 与 `cleanUrls:false` 均已落地；
+- `apps/website` 已是 M4 站点 + 2026-12-02 首页重点块：M2 首页 + 15 篇中文 + 7 篇英文文档；浅色视觉、五幕、手机 mockup、三 tab 假 demo、多账号/不阻塞/指令 MCP/数据安全四块、10 张能力卡片轮播、移动端 sticky 手机、导航与 Footer slogan、自定义 NavLinks、中英切换、侧栏整体收起/展开、base 与 `cleanUrls:false` 均已落地；
 - 已通过 `vp check`、`vp test`、默认/base 构建、桌面/移动 CDP 抽检；GitHub Pages 已部署，线上验收通过；
 - 下一步 M5（SEO/OG、可访问性、Lighthouse、搜索/分析可选）；Cloudflare 与自定义域名后补。
