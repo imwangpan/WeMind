@@ -2,7 +2,7 @@
 
 > 上一页：[2. 系统架构](02-系统架构.md) ｜ 下一页：[4. MCP Server](04-MCP-Server.md)
 >
-> **最后核对**：2026-11-10
+> **最后核对**：2026-12-02
 
 协议内核是整个项目的地基：它封装了与腾讯 iLink 服务器通信的全部细节，对上提供纯粹、无状态依赖的 API。MCP server 和 daemon 都只依赖它。
 
@@ -15,6 +15,7 @@ packages/wechat-ilink-core/src/
 ├── index.ts              # barrel 导出（统一出口）
 ├── config.ts             # ILINK_APP_ID 常量
 ├── pkg-version.ts        # 读自身 package.json 的 version（MCP / CLI 的 version 命令都靠它）
+├── qr.ts                 # 登录二维码：uqr 生成矩阵，终端半块字符渲染 + 用 node:zlib 自编码 PNG
 ├── api/
 │   ├── client.ts         # iLink HTTP 客户端（核心）
 │   ├── types.ts          # 完整协议类型定义
@@ -34,7 +35,7 @@ packages/wechat-ilink-core/src/
     └── media.ts          # 通用入站媒体下载（语音/文件/视频，按 media.aes_key）
 ```
 
-`index.ts` 是一个 barrel 文件，把 `config` / `pkg-version` / `api/*` / `store/account` / `store/accounts` / `store/allow-from` / `cdn/image` / `cdn/media` / `messaging/send-item` 统一导出，依赖方只需 `import { ... } from "@wemind/wechat-ilink-core"`。注意 **`store/file-lock.ts` 不在 barrel 里**——它只供 core 内部（`accounts.ts` / `allow-from.ts`）使用，外部拿不到 `withFileLock`。新增的 `api/message-id.ts`、`cdn/media.ts`、`messaging/send-item.ts` 都有与源码同目录的测试；core 的测试文件与源码平铺，`api/error-codes.ts` 没有独立测试（由 `client.test.ts` 间接覆盖）。
+`index.ts` 是一个 barrel 文件，把 `config` / `pkg-version` / `qr` / `api/*` / `store/account` / `store/accounts` / `store/allow-from` / `cdn/image` / `cdn/media` / `messaging/send-item` 统一导出，依赖方只需 `import { ... } from "@wemind/wechat-ilink-core"`。注意 **`store/file-lock.ts` 不在 barrel 里**——它只供 core 内部（`accounts.ts` / `allow-from.ts`）使用，外部拿不到 `withFileLock`。新增的 `api/message-id.ts`、`cdn/media.ts`、`messaging/send-item.ts` 都有与源码同目录的测试；core 的测试文件与源码平铺，`api/error-codes.ts` 没有独立测试（由 `client.test.ts` 间接覆盖）。
 
 ## 3.2 HTTP 客户端（api/client.ts）
 

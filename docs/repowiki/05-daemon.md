@@ -2,7 +2,7 @@
 
 > 上一页：[4. MCP Server](04-MCP-Server.md) ｜ 下一页：[6. ACP 大脑与副本](06-ACP-大脑与副本.md)
 >
-> **最后核对**：2026-11-14
+> **最后核对**：2026-12-02
 
 daemon 是 WeMind 的「完全体」：一个脱离任何 IDE、自己长轮询收消息、调用常驻 AI 大脑生成回复、自动回发的后台进程。本章聚焦 daemon 本体（`daemon/boot/index.ts` 与 `daemon/loops/`、`daemon/turn/`）的运行逻辑；大脑、worker、副本在后续章节展开。
 
@@ -19,19 +19,19 @@ daemon 是 WeMind 的「完全体」：一个脱离任何 IDE、自己长轮询�
 packages/wechat-daemon/src/
 ├── cli.ts                    # bin 入口（wemind）：分发 daemon / _watchdog / 其余给 cli/manage
 ├── index.ts                  # 兼容导出（runDaemon / routing / turn-policy）
-├── daemon/
+├── daemon/                   # 微信侧本体：启动装配、路由、控制、收件箱
 │   ├── boot/                 # runDaemon 装配：context / instance / index
 │   ├── loops/                # poller / 快车道 / worker 三个循环
 │   ├── turn/                 # 回合编排、回复、媒体、进度策略
 │   ├── queues.ts             # WorkQueue（push/take 防丢唤醒）
 │   ├── daemon-context.ts     # QueuedMsg（队列消息类型）
-├── daemon/                   # 微信侧本体：路由、控制、收件箱
 │   ├── daemon-routing.ts     # 纯路由判定：入站 item 解析（文本/附件/引用）、快车道 / 控制与任务指令 / 错误分类与提示
 │   ├── daemon-control.ts     # 微信控制指令与控制桥请求的分派（两入口共用实现）
 │   ├── access.ts             # 发件人兜底鉴权（登录者 + allowFrom）
 │   ├── control-inbox-runner.ts # 控制桥收件箱扫描（单条串行/过期不执行/失败必写应答）
-│   ├── ipc/file-bridge.ts     # 控制桥/任务收件箱公共文件原语
 │   ├── task-inbox-runner.ts  # 任务收件箱扫描（时间序/先删后做/出错回 ack）
+│   ├── task-delegation.ts    # brain 主动派活：10 秒拒绝窗、MUST_SEND_VERBATIM 交接（→ 第 7 章）
+│   ├── media-route.ts        # 任务收件人模式：附件待投递队列、防抖提交、超时退出
 │   └── messaging/            # 外发与回复
 │       ├── send-pipeline.ts  # 外发管线：串行链、节流、连发预算、旧 token 挂起/补发、任务推送让位、媒体/item 发送
 │       ├── pending-push.ts   # 旧 token 期间失败外发的内存挂起队列（下一条消息到达后补发）
@@ -108,8 +108,14 @@ packages/wechat-daemon/src/
 │       └── cli-task.ts       # task* 命令（文件桥写入 + 答复文案）
 ├── ipc/                      # 进程间与文本协议
 │   ├── control-bridge.ts     # CLI↔daemon 控制桥（请求/应答/.bridge 凭据）（→ 第 7 章）
+│   ├── file-bridge.ts        # 控制桥/任务收件箱共用的文件原语：原子写、按时间序读目录、过期清理
 │   ├── chat-command-specs.ts # 微信/CLI 指令表（类型 + 规格 + owner-only 判定）
 │   └── chat-commands.ts      # 整串锚定匹配与帮助渲染（COMMAND_SPECS 在 specs）
+├── control-mcp/              # 本机控制 MCP：daemon 自己在 127.0.0.1 开的端点（→ 10.8）
+│   ├── server/               # server.ts（HTTP/SSE、Host 与 Origin 校验）/ tools.ts（7 个工具）/ runtime.ts
+│   ├── client/               # proxy.ts、proxy-backend.ts：stdio 客户端把调用转给本地端点
+│   ├── shared/               # protocol.ts（control-mcp.json 契约）/ instructions.ts（工具说明）/ runtime.ts
+│   └── config-install.ts     # control-mcp install/remove：给 config 型 Agent 写 MCP 副本
 └── shared/                   # 通用工具
     ├── debug-env.ts          # 摘除 VS Code 调试器注入的 NODE_OPTIONS
     ├── version.ts            # 版本号唯一来源（运行时读 package.json）
@@ -139,7 +145,8 @@ graph TD
     H --> I["clearTaskDirs + 启动 task-inbox 扫描定时器(1s)"]
     I --> J["clearControlDirs + markBridgeReady(自己的 pid)<br/>→ 清控制桥残留、写下「我认识桥」凭据<br/>+ 启动 control-inbox 扫描定时器(1s)"]
     J --> K["initTasks(DATA_DIR)：读回 tasks.json<br/>未完成的标「待继续」（**不**自动 spawn）"]
-    K --> L["syncFromPointerMap：按当前会话表回填会话登记表<br/>（老账号首次迁移，幂等）"]
+    K --> K2["startControlMcpServer：在 127.0.0.1 开本地 HTTP 端点<br/>写 control-mcp.json（url/token/auth）供 CLI proxy 与外部客户端读<br/>启动失败只 WARN，不影响微信收发"]
+    K2 --> L["syncFromPointerMap：按当前会话表回填会话登记表<br/>（老账号首次迁移，幂等）"]
     L --> M["sweepWorkerPool 定时器(30s，unref)"]
     M --> N["pollerLoop（后台）"]
     M --> O["fastWorkerLoop（后台，控制/任务）"]
@@ -371,6 +378,7 @@ graph TD
 
 - **发图**：`extractImages` 从大脑回复里提取 Markdown `![](src)` 或裸图片 URL → `resolveImageBytes` 下载/读取 → `sendImage` 发出，剩余文本另发。下载带 15s 超时 + 浏览器 UA（规避图床热链 403）、10MB 上限；失败的图把原链接附文本发给用户（不静默丢图）。URL 逐跳过安全闸（`image-url.ts` 的 `assertPublicHttpUrl`）：非 http(s)、本机/私网/CGNAT/链路本地/组播（含 IPv6 与 `::ffff:` 映射）以及解析到这些地址的域名都拒绝；重定向手动跟随、每跳复查、最多 3 跳——防大脑输出被提示注入成内网 SSRF。本地文件绝对路径不受影响（那是大脑自己就能读的文件）。
 - **发文件/视频**：大脑必须显式写 `[附件](file:///绝对路径)` / `[文件](...)` / `[视频](...)`（路径含 `)` 时写 `[附件](<路径>)`；普通形式遇到 `(` 或 `<` 不猜、整段保留为正文；没有附件链接时正文原样返回，不 trim、不压缩空行）。`extractAttachments()` 只认这三种标签（普通 Markdown 链接保留在正文，不误发）；`file://` 只接受空 host（`localhost` 会被 WHATWG URL 规范化为空 host，等价 `file:///`），**UNC `\\server\share` 与 `file://host/...` 一律拒绝**（避免 `realpath`/`stat` 触发 SMB 认证；软链接/junction 先看链接目标、再看 realpath 结果），Windows 还拒绝 **NTFS 数据流**（`account.json::$DATA` 可绕过按名规则）；必须是绝对路径；`realpathSync` 后过敏感文件 denylist（数据状态文件、agent 登录态与 `.auth/`、数据目录（含 `brain-home` / `worker-home`）与 preset `realHome` 下的 `settings.json`/`models*.json`、密钥，见 `AGENTS.md` 的「收发文件和图片」与 `attachments.test.ts`）与单文件 `WECHAT_OUTBOUND_FILE_MAX_MB`（默认 25MB）；按标签或扩展名判 `file`/`video`，`sendFileOrdered` 逐条发出。失败/额度不足的原因会归并成附注写进最终文本（`attachmentFailureNote`），用户仍能看到原路径。需要临时外发敏感文件时，登录者发微信指令 `允许敏感文件 [分钟]`（默认 2 分钟、上限 30）：`sensitive-allow.ts` 在**本进程内**记一个截止时间，窗口内 `resolveAttachment` 只跳过敏感名单，UNC/数据流/大小上限照旧；日志会写「敏感文件已临时放行」。被拦下的附件会按用户记进内存队列（30 分钟 TTL、最多 20 条），回这条指令时先开窗再补发，所以**先开后发、先拦后放两种顺序都成立**。窗口与队列都不落盘，重启即失效。
+- **代码块里的不算**：提取前先过 `maskCodeRegions()`（`messaging/markdown-code.ts`），把围栏代码块与行内代码遮成等长空白。大脑或 worker 只是举例说「视频写 `[视频](file:///…)` 这样」时，不会被当成真要发的文件去读盘/下载。
 - **发语音**：不做。微信语音回复需要 TTS + SILK，且体验通常不如文本；大脑要表达「语音」时按文件发。
 - **发工具进度**：默认发文本「步骤 N」。结构化 item（`TOOL_CALL_START=11` / `TOOL_CALL_RESULT=12`）需 `WECHAT_TOOL_PROGRESS_ITEMS=1` 才启用；代码已对齐官方 2.4.10（`FINISH` + 本回合 `run_id`，不占连发额度、不顶替固定提示；回退文本计额度），但**微信客户端目前不渲染**（服务端 200/空响应/不分配 `message_id`，多家第三方实测一致），所以默认关闭。等微信端开放后改回默认开启即可。真机异常见 [`docs/ai/已知坑.md`](../ai/已知坑.md) 的「工具进度 item」条。
 
