@@ -23,7 +23,7 @@ const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const TARGETS = {
   "env-vars": ["docs/repowiki/09-配置项与环境变量.md", "docs/使用指南/速查-数据目录与环境变量.md"],
   presets: ["docs/接入方案/接入其它-ACP-Agent.md"],
-  "cli-commands": ["docs/使用指南/命令一览.md"],
+  "cli-commands": ["docs/使用指南/命令参考.md"],
   "daemon-files": ["docs/repowiki/05-daemon.md"],
 };
 
@@ -160,6 +160,65 @@ export function collectCliCommands(source) {
   return [...new Set(filtered)].sort();
 }
 
+/**
+ * helpText() 里没写的命令，补一条「写法 + 做什么」。
+ * 生成器发现 case 分支没有对应文案会直接报错，逼着补这里或补 helpText。
+ */
+const CLI_NOTES = {
+  version: { usage: "version", desc: "打印版本号（`--version` / `-v` 同效）" },
+  help: { usage: "help", desc: "打印这份帮助" },
+  finalize: { usage: "finalize", desc: "旧流程兼容：把暂存的登录收进账号目录" },
+  session: {
+    usage: "session <list|new|resume|rename|delete> [参数]",
+    desc: "会话列表 / 新建 / 恢复 / 重命名 / 删除，与微信里的指令等价",
+  },
+  task: {
+    usage: 'task "<任务描述>" [--cwd 目录] [--agent <名字>] [<key|label>]',
+    desc: "把一条任务交给后台 agent 跑",
+  },
+  "task-list": { usage: "task-list [<key|label>]", desc: "列出该账号的后台任务" },
+  "task-status": {
+    usage: "task-status [<key|label>]",
+    desc: "任务表；没有 tasks.json 时退回旧的单任务状态文件",
+  },
+  "task-reply": {
+    usage: 'task-reply "#编号 正文" [<key|label>]',
+    desc: "给正在等你的任务回一句话",
+  },
+  "task-resume-all": {
+    usage: "task-resume-all [<key|label>]",
+    desc: "把所有「待继续」的任务接着跑起来",
+  },
+  "task-stop": { usage: "task-stop <编号|all> [<key|label>]", desc: "结束一条任务，或全部" },
+};
+
+/**
+ * 从 helpText() 里抽出「写法 + 做什么」：两空格缩进是新条目，更深的缩进是上一条的续行。
+ * 这样命令表与 `wemind help` 用同一段文案，不会各写一份。
+ */
+export function collectCliHelp(source) {
+  const from = source.indexOf("export function helpText");
+  const to = source.indexOf("// 入口由 cli.ts 调用", from);
+  const block = source.slice(from, to < 0 ? undefined : to);
+  const rows = [];
+  let current;
+  for (const raw of block.split("\n")) {
+    const line = raw.replace(/\s+$/, "");
+    const entry = /^ {2}(\S.*)$/.exec(line);
+    if (entry) {
+      const parts = entry[1].split(/ {3,}/);
+      const name = parts[0].split(/\s+/)[0];
+      // 跳过模板串里的 `return \`...` 这类行，只认真正的命令名。
+      if (parts[0].includes("`") || !/^[a-z][a-z0-9-]*$/i.test(name)) continue;
+      current = { usage: parts[0].trim(), desc: (parts[1] ?? "").trim() };
+      rows.push(current);
+    } else if (current && /^ {3,}\S/.test(line)) {
+      current.desc = current.desc ? `${current.desc} ${line.trim()}` : line.trim();
+    }
+  }
+  return rows;
+}
+
 /** 微信指令（chat-commands.ts 的 COMMAND_SPECS：zh + brief）。 */
 export function collectWechatCommands(source) {
   const rows = [];
@@ -194,13 +253,33 @@ export function renderPresetsTable(rows) {
   return lines.join("\n");
 }
 
-export function renderCliTable(cliCommands, wechatCommands) {
+export function renderCliTable(cliCommands, helpRows, wechatCommands) {
+  const covered = new Set(helpRows.map((r) => r.usage.split(/\s+/)[0]));
+  const missing = cliCommands.filter((c) => !covered.has(c));
+  for (const name of missing) {
+    if (!CLI_NOTES[name])
+      throw new Error(
+        `命令「${name}」没有帮助文案：请在 manage.ts 的 helpText() 里加一行，或补 gen-docs-tables.mjs 的 CLI_NOTES`,
+      );
+  }
+  // 同一命令的多条帮助（如 config 的五个子命令）合并成一行，免得表格里重复命令名。
+  const grouped = new Map();
+  for (const row of helpRows) {
+    const name = row.usage.split(/\s+/)[0];
+    if (!name || !row.desc) continue;
+    const desc = row.desc.replace(/\$\{WEMIND_ROOT\}/g, "<根目录>");
+    grouped.set(name, grouped.has(name) ? `${grouped.get(name)}；${desc}` : desc);
+  }
+  for (const name of missing) {
+    const note = CLI_NOTES[name];
+    grouped.set(name, note.desc.replace(/\$\{WEMIND_ROOT\}/g, "<根目录>"));
+  }
   const lines = [
     "**CLI 子命令**（`wemind <命令>`）",
     "",
-    "| 命令 |",
-    "|:---|",
-    ...cliCommands.map((c) => `| \`${c}\` |`),
+    "| 命令 | 做什么 |",
+    "|:---|:---|",
+    ...[...grouped].map(([name, desc]) => `| \`${name}\` | ${escapeCell(desc)} |`),
     "",
     "**微信指令**",
     "",
@@ -214,14 +293,16 @@ export function renderCliTable(cliCommands, wechatCommands) {
 export function generateAll() {
   const envVars = collectEnvVars();
   const presets = parsePresetRows(readBuiltinDefinitions(ROOT));
-  const cli = collectCliCommands(readText("packages/wechat-daemon/src/cli/manage.ts"));
+  const manageSource = readText("packages/wechat-daemon/src/cli/manage.ts");
+  const cli = collectCliCommands(manageSource);
+  const helpRows = collectCliHelp(manageSource);
   const wechat = collectWechatCommands(
     readText("packages/wechat-daemon/src/ipc/chat-command-specs.ts"),
   );
   return {
     "env-vars": renderEnvVarsTable(envVars),
     presets: renderPresetsTable(presets),
-    "cli-commands": renderCliTable(cli, wechat),
+    "cli-commands": renderCliTable(cli, helpRows, wechat),
     "daemon-files": renderDaemonFileCount(countDaemonSources()),
   };
 }

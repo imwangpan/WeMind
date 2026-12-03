@@ -93,7 +93,7 @@ export const RULES = [
         if (!/^\+packages\/wechat-daemon\/src\/(?:[\w-]+\/)*manage\.ts\t/.test(line)) return false;
         return /case\s+["'][\w-]+["']/.test(line);
       }),
-    docs: ["docs/使用指南/命令一览.md 命令一览"],
+    docs: ["docs/使用指南/命令参考.md 命令参考"],
   },
   {
     id: "data-file",
@@ -186,7 +186,20 @@ export const RULES = [
       const adCount = diffLines.filter(
         (line) => /^[AD] /.test(line) && statusPath(line).startsWith("packages/wechat-daemon/src/"),
       ).length;
-      return diffLines.some((line) => line.startsWith("R ")) || adCount > 5;
+      // 只认代码路径的重命名；把 `docs/` 下的文档挪个名字，不会让代码地图过期。
+      const codeRename = diffLines
+        .filter((line) => line.startsWith("R "))
+        .some((line) => {
+          const cells = line
+            .split("\t")
+            .slice(1)
+            .map((cell) => cell.trim())
+            .filter(Boolean);
+          // 带旧路径的形式（`R100\t旧\t新` 或 `R 旧 -> 新`）看两边；只给新路径时看 statusPath。
+          const paths = cells.length > 1 ? cells : [statusPath(line)];
+          return paths.some((p) => /^(packages|scripts)\//.test(p));
+        });
+      return codeRename || adCount > 5;
     },
     anyOf: true,
     docs: ["docs/ai/代码地图.md", "docs/repowiki/02-系统架构.md", "docs/repowiki/05-daemon.md"],

@@ -455,7 +455,7 @@ const BRAIN_ESCAPE =
 - `packages/wechat-daemon/README.md`（随包发布，必改）。
 - `docs/ai/README.md`（事实状态表 / 任务地图）；本文件（设计与实现）加入 `docs/README.md` 与 `llms.txt`。
 - `docs/repowiki/05-daemon.md`（路由图 + 「带附件一律给 brain」的口径要改成「未设收件人时给 brain」）、`docs/repowiki/07-远程任务-Worker.md`。
-- `docs/使用指南/使用指南-远程任务（worker）.md`（新用法示例）。
+- `docs/使用指南/远程任务（worker）.md`（新用法示例）。
 - `docs/ai/已知坑.md` / `docs/ai/README.md` 按需。
 - `AGENTS.md` 的「微信连发额度」（额度文案）和「收发文件和图片」（入站媒体，worker 用同一套落盘规则）；路由相关的坑写进 `docs/ai/已知坑.md` 的「路由与文案」。
 - `docs/发布与变更记录/CHANGELOG.md` 记一条。

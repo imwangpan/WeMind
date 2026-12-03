@@ -37,7 +37,7 @@ wemind login|list|start|stop|log|brain|agent|task ...  # 常用子命令
 wemind control-mcp proxy|print-config|install|remove|status|instructions  # 本机控制 MCP
 ```
 
-完整命令表见 [`docs/使用指南/命令一览.md`](docs/使用指南/命令一览.md)。
+完整命令表见 [`docs/使用指南/命令参考.md`](docs/使用指南/命令参考.md)。
 
 ## 硬约束
 

@@ -37,6 +37,7 @@ import {
 } from "./check-doc-refs.mjs";
 import {
   collectCliCommands,
+  collectCliHelp,
   collectWechatCommands,
   countDaemonSources,
   extractBlock,
@@ -45,6 +46,7 @@ import {
   normalizeTableBlock,
   parsePresetRows,
   renderDaemonFileCount,
+  renderCliTable,
   renderEnvVarsTable,
   replaceBlock,
 } from "./gen-docs-tables.mjs";
@@ -129,7 +131,7 @@ describe("doc-impact 解析", () => {
     expect(docPathOf("docs/repowiki/05-daemon.md（会话管理章节）")).toBe(
       "docs/repowiki/05-daemon.md",
     );
-    expect(docPathOf("docs/使用指南/命令一览.md 命令一览")).toBe("docs/使用指南/命令一览.md");
+    expect(docPathOf("docs/使用指南/命令参考.md 命令参考")).toBe("docs/使用指南/命令参考.md");
     expect(docPathOf("docs/使用指南/速查-数据目录与环境变量.md 环境变量表")).toBe(
       "docs/使用指南/速查-数据目录与环境变量.md",
     );
@@ -312,7 +314,7 @@ describe("doc-impact 规则匹配", () => {
     ]);
   });
 
-  it("cli-command：manage.ts 里新增 case 触发，要求改命令一览", () => {
+  it("cli-command：manage.ts 里新增 case 触发，要求改命令参考", () => {
     expect(ids(['+packages/wechat-daemon/src/cli/manage.ts\t    case "doctor":'])).toEqual([
       "cli-command",
     ]);
@@ -321,8 +323,8 @@ describe("doc-impact 规则匹配", () => {
     expect(
       ids(['+packages/wechat-daemon/src/ipc/chat-command-specs.ts\t    id: "doctor"']),
     ).toEqual([]);
-    expect(missingDocs(rule("cli-command"), new Set())).toEqual(["docs/使用指南/命令一览.md"]);
-    expect(missingDocs(rule("cli-command"), new Set(["docs/使用指南/命令一览.md"]))).toEqual([]);
+    expect(missingDocs(rule("cli-command"), new Set())).toEqual(["docs/使用指南/命令参考.md"]);
+    expect(missingDocs(rule("cli-command"), new Set(["docs/使用指南/命令参考.md"]))).toEqual([]);
   });
 
   it("data-file：store / *-store.ts / 路径与安装文件 / 定义 JSON 触发", () => {
@@ -413,8 +415,12 @@ describe("doc-impact 规则匹配", () => {
     ]);
   });
 
-  it("restructure：重命名或 src 下增删合计 >5 触发", () => {
+  it("restructure：代码重命名或 src 下增删合计 >5 触发", () => {
     expect(triggered([file("R", "packages/wechat-daemon/src/daemon/new.ts")])).toContain(
+      "restructure",
+    );
+    // 只挪文档不改结构：不要求更新代码地图。
+    expect(triggered([file("R", "docs/使用指南/远程任务（worker）.md")])).not.toContain(
       "restructure",
     );
     const many = Array.from({ length: 6 }, (_, i) =>
@@ -633,6 +639,40 @@ describe("gen-docs-tables", () => {
   it("CLI 命令过滤 flag 别名", () => {
     const source = 'case "version":\ncase "--version":\ncase "brain":';
     expect(collectCliCommands(source)).toEqual(["brain", "version"]);
+  });
+
+  it("命令表从 helpText() 取写法与作用，续行会拼上", () => {
+    const source = `export function helpText() {
+  return \`用法: wemind <command>
+
+  login [--label 名] [--start]   一条命令完成扫码登录
+  log [key|label] [--lines N]
+                                 看日志尾部
+\`;
+}
+// 入口由 cli.ts 调用`;
+    const rows = collectCliHelp(source);
+    expect(rows[0]).toEqual({
+      usage: "login [--label 名] [--start]",
+      desc: "一条命令完成扫码登录",
+    });
+    expect(rows[1]).toEqual({ usage: "log [key|label] [--lines N]", desc: "看日志尾部" });
+  });
+
+  it("同一命令的多条帮助合并成一行", () => {
+    const table = renderCliTable(
+      ["config"],
+      [
+        { usage: "config show", desc: "查看配置" },
+        { usage: "config agent", desc: "改 Agent 配置" },
+      ],
+      [],
+    );
+    expect(table).toContain("| `config` | 查看配置；改 Agent 配置 |");
+  });
+
+  it("case 分支没有帮助文案时报错，避免命令表悄悄漏项", () => {
+    expect(() => renderCliTable(["mystery"], [], [])).toThrow(/mystery/);
   });
 
   it("微信指令取 zh 与 brief", () => {
