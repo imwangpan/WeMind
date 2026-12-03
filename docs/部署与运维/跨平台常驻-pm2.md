@@ -38,7 +38,7 @@ npm install -g pm2      # 全局装 pm2
 npm run build           # 仅源码路线：在仓库根构建出 packages/wechat-daemon/dist
 ```
 
-前提：**至少登录过一个账号**（`~/.wemind/accounts.json` 存在）。没有注册表时配置会回退到单账号 `default`（数据目录 `~/.wemind/default`）。登录见 [新手教程](../使用指南/新手教程.md) 或 `wemind login`。
+前提：**至少登录过一个账号**（`~/.wemind/accounts.json` 存在）。没有注册表时配置会回退到单账号 `default`（数据目录 `~/.wemind/default`）。登录见 [新手教程](../使用指南/01-安装与登录.md) 或 `wemind login`。
 
 `agent 二进制要在 PATH 上`：pm2 不像 PowerShell 版守护进程那样兜底找 `%LOCALAPPDATA%\Kiro-Cli`。确保 `kiro-cli`（或你选的 ACP agent）在 PATH，或在 `ecosystem.config.cjs` 的 `env` 里加 `WEMIND_BRAIN_BIN`（见 docs/接入方案/接入其它-ACP-Agent.md）。更好的做法：`wemind brain set <agent 名> --bin <绝对路径>` 落到账号 `brain.json`，各启动方式通吃。
 

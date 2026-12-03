@@ -147,7 +147,7 @@ daemon 默认在 `127.0.0.1` 上开一个 Streamable HTTP MCP 端点，把任务
 ## 文档
 
 - 完整文档：<https://github.com/imwangpan/WeMind>
-- 新手一步步教程：[docs/使用指南/新手教程.md](../../docs/使用指南/新手教程.md)
+- 新手一步步教程：[docs/使用指南/01-安装与登录.md](../../docs/使用指南/01-安装与登录.md)
 - 发布与版本规则：[docs/发布与变更记录/如何发布新版本.md](../../docs/发布与变更记录/如何发布新版本.md)
 - AI 协作者入口：[AGENTS.md](../../AGENTS.md)
 - 接入其它 ACP agent：[docs/接入方案/接入其它-ACP-Agent.md](../../docs/接入方案/接入其它-ACP-Agent.md)

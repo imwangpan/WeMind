@@ -23,12 +23,18 @@
 
 ## 使用
 
-- [docs/使用指南/新手教程.md](docs/使用指南/新手教程.md): 从扫码登录到微信聊天
+- [docs/使用指南/01-安装与登录.md](docs/使用指南/01-安装与登录.md): 选形态、准备、扫码登录、启动与验证
+- [docs/使用指南/02-日常使用.md](docs/使用指南/02-日常使用.md): 聊天节奏、能发什么、图片文件、会话
+- [docs/使用指南/03-远程任务.md](docs/使用指南/03-远程任务.md): 派活、跟进、续跑、结束
+- [docs/使用指南/04-多账号.md](docs/使用指南/04-多账号.md): 多个微信号、启停、数据隔离
+- [docs/使用指南/05-换大脑与接入新-Agent.md](docs/使用指南/05-换大脑与接入新-Agent.md): 换 AI、接入未内置的 agent
+- [docs/使用指南/06-配置与数据.md](docs/使用指南/06-配置与数据.md): 数据在哪、换位置、备份、工作区
+- [docs/使用指南/07-安全与权限.md](docs/使用指南/07-安全与权限.md): 默认权限、白名单、敏感文件
+- [docs/使用指南/08-排障与升级.md](docs/使用指南/08-排障与升级.md): 症状、日志、升级、卸载
 - [docs/使用指南/命令参考.md](docs/使用指南/命令参考.md): CLI 子命令的写法、参数说明、作用与示例（由代码生成）
 - [docs/使用指南/微信指令参考.md](docs/使用指南/微信指令参考.md): 微信里能发的指令、全部等价写法与谁能用（由代码生成）
 - [docs/功能手册/README.md](docs/功能手册/README.md): 按功能查“有哪些功能、怎么用”；先看 [功能清单](docs/功能手册/功能清单.md)
-- [docs/使用指南/远程任务（worker）.md](docs/使用指南/远程任务（worker）.md): 远程任务：多任务、指定 agent、续跑
-- [docs/使用指南/速查-数据目录与环境变量.md](docs/使用指南/速查-数据目录与环境变量.md): 数据目录与环境变量（自动生成的表）
+- [docs/使用指南/速查-数据目录与环境变量.md](docs/使用指南/速查-数据目录与环境变量.md): 数据目录、文件清单与环境变量（自动生成的表）
 - [packages/wechat-daemon/README.md](packages/wechat-daemon/README.md): `@wemind/cli` 用法
 - [packages/wechat-mcp/README.md](packages/wechat-mcp/README.md): `@wemind/wechat-mcp` 用法
 
