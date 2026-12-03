@@ -1,6 +1,8 @@
 import {
   spawn,
+  type ChildProcess,
   type ChildProcessWithoutNullStreams,
+  type SpawnOptions,
   type SpawnOptionsWithoutStdio,
 } from "node:child_process";
 
@@ -99,6 +101,27 @@ export function spawnAgent(
   };
   if (!agent.shell) return spawn(agent.bin, agent.args, base);
   const shellOpts: SpawnOptionsWithoutStdio = { ...base, shell: true };
+  const env = shellEnv(process.platform, base.env);
+  if (env !== base.env) shellOpts.env = env;
+  return spawn(buildShellLine(agent.bin, agent.args), shellOpts);
+}
+
+/**
+ * 启动需要接管终端的前台程序（TUI、编辑器等）：stdio 直接继承，不走管道。
+ * 与 spawnAgent 分开是因为管道会让全屏程序拿不到 TTY，无法正确画界面/读按键。
+ */
+export function spawnAgentInteractive(
+  agent: SpawnableAgent,
+  opts: Omit<SpawnOptions, "stdio"> = {},
+): ChildProcess {
+  const base: SpawnOptions = {
+    stdio: "inherit",
+    windowsHide: false,
+    ...opts,
+    env: spawnEnv(opts.env),
+  };
+  if (!agent.shell) return spawn(agent.bin, agent.args, base);
+  const shellOpts: SpawnOptions = { ...base, shell: true };
   const env = shellEnv(process.platform, base.env);
   if (env !== base.env) shellOpts.env = env;
   return spawn(buildShellLine(agent.bin, agent.args), shellOpts);

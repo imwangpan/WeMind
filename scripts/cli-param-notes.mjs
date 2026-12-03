@@ -49,6 +49,12 @@ export const PARAM_NOTES = {
   "control-mcp --stdio":
     "生成 stdio 代理配置：客户端启动 wemind control-mcp proxy，由它把请求转给 daemon。生成时不需要 daemon 在跑。",
   "control-mcp --agent": "要对哪个 Agent 的真实配置动手：装、删、查都按这个名字找。",
+  "tui --install": "打开面板前先安装；不写时如果还没装，会先告诉你装哪条命令。",
+  "tui --version":
+    "要安装/删除的 TUI 版本，默认跟当前 wemind 版本走。离线包和主包版本不一致时用它指定。",
+  "tui --from-file": "从本地 .tgz 安装，不联网。包名要匹配当前平台，版本由 --version 指定。",
+  "tui --keep": "保留最近几个版本，默认 2；旧版本删掉能省几十 MB。",
+  "tui --all": "删掉本机所有 TUI 缓存版本；不写时用 --version 指定一个。",
   "task --agent": "这条任务交给哪个 agent 跑；不写就用当前的默认任务大脑。",
   "task --cwd":
     "这条任务在哪个目录里跑。不写就用该账号 worker 的默认工作区，不会拿你终端当前目录顶替。",

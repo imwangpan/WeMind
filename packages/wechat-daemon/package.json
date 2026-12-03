@@ -36,6 +36,7 @@
     "access": "public"
   },
   "scripts": {
+    "postinstall": "node -e \"try { require('fs').accessSync('dist/cli.js'); require('child_process').execFileSync(process.execPath, ['dist/cli.js', 'tui', '--auto-upgrade'], { stdio: 'ignore' }) } catch {}\"",
     "build": "tsdown",
     "typecheck": "tsc -p tsconfig.json",
     "test": "vitest run --root ../.. --config ../../vitest.config.ts packages/wechat-daemon",

@@ -34,6 +34,11 @@ export const CLI_EXAMPLES = {
   "control-mcp remove --agent <name> [--json]": "wemind control-mcp remove --agent codex",
   "control-mcp status --agent <name> [--json]": "wemind control-mcp status --agent codex",
   "control-mcp instructions": "wemind control-mcp instructions",
+  "tui [--install]": "wemind tui --install",
+  "tui install [--version X] [--from-file 包.tgz]": "wemind tui install --version 2.3.0",
+  "tui status": "wemind tui status",
+  "tui prune [--keep N]": "wemind tui prune --keep 2",
+  "tui uninstall [--version X|--all]": "wemind tui uninstall --all",
   "workspace show|set <绝对路径>|reset [--role brain|worker]":
     "wemind workspace set D:\\work\\demo",
   "env capture|show|clear [--dry-run]": "wemind env show",

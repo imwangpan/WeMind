@@ -18,6 +18,7 @@ import { cmdAutostart } from "./subcommands/autostart.js";
 import { cmdLog, LOG_USAGE, parseLogArgs } from "./subcommands/cli-log.js";
 import { cmdConfig, cmdEnv, cmdMcp, cmdWorkspace } from "./subcommands/cli-config.js";
 import { cmdControlMcp } from "./subcommands/cli-control-mcp.js";
+import { cmdTui } from "./subcommands/cli-tui.js";
 import { pickKey, resolveKey } from "./cli-context.js";
 import {
   cmdTask,
@@ -137,6 +138,12 @@ export async function runManage(argv: string[]): Promise<void> {
     case "control-mcp": {
       const out = await cmdControlMcp(rest);
       // proxy 是长期 stdio 服务，结束时 stdout 不能多写换行（会污染 MCP 帧）。
+      if (out) print(out);
+      break;
+    }
+    case "tui": {
+      const out = await cmdTui(rest);
+      // 打开面板时 TUI 直接接管终端；结束时不能再补一行输出。
       if (out) print(out);
       break;
     }
@@ -300,6 +307,13 @@ export function helpText(): string {
   control-mcp status --agent <name> [--json]
                                  查看 wemind_control 是否已写入该 Agent 的配置
   control-mcp instructions     打印给 Agent 看的使用/配置说明
+  tui [--install]               打开 TUI 运维面板（未安装时提示；--install 先装再开）
+  tui install [--version X] [--from-file 包.tgz]
+                                安装原生 TUI（默认当前 CLI 版本；--from-file 用离线包）
+  tui status                    查看已安装版本、平台与占用空间
+  tui prune [--keep N]          只保留最近 N 个版本（默认 2）
+  tui uninstall [--version X|--all]
+                                删除指定版本或全部 TUI 缓存
   workspace show|set <绝对路径>|reset [--role brain|worker]
                                  查看/设置默认工作区；已有会话不变，新会话生效
   env capture|show|clear [--dry-run]   非敏感环境快照（PATH/代理/locale；不含密钥）
