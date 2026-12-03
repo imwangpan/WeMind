@@ -46,6 +46,7 @@ import {
   normalizeTableBlock,
   parsePresetRows,
   renderDaemonFileCount,
+  renderCliIndex,
   renderCliTable,
   renderWechatTable,
   assertWechatParamNotesCovered,
@@ -714,6 +715,19 @@ describe("gen-docs-tables", () => {
 
   it("case 分支没有帮助文案时报错，避免命令表悄悄漏项", () => {
     expect(() => renderCliTable(["mystery"], [])).toThrow(/mystery/);
+  });
+
+  it("命令清单覆盖所有命令，多一个少一个都报错", () => {
+    const index = renderCliIndex(["login", "start"], [{ usage: "log [--errors]", desc: "看日志" }]);
+    expect(index).toContain("| 分组 | 命令 |");
+    expect(index).toContain("`login`");
+    expect(index).toContain("`log`");
+    // 少一条：命令没分组
+    expect(() => renderCliIndex(["mystery"], [], { strict: true })).toThrow(/没有分组/);
+    // 多一条：分组里写了不存在的命令
+    expect(() => renderCliIndex([], [{ usage: "log", desc: "看日志" }], { strict: true })).toThrow(
+      /不存在/,
+    );
   });
 
   it("微信指令收集全部写法，并带出 ownerOnly", () => {

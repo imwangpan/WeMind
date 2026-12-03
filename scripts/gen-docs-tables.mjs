@@ -29,6 +29,7 @@ const TARGETS = {
   "cli-commands": ["docs/使用指南/命令参考.md"],
   "wechat-commands": ["docs/使用指南/微信指令参考.md"],
   "daemon-files": ["docs/repowiki/05-daemon.md"],
+  "cli-index": ["docs/使用指南/06-配置与数据.md"],
 };
 
 function readText(rel) {
@@ -400,6 +401,43 @@ export function renderCliTable(cliCommands, helpRows, options = {}) {
 }
 
 /** 说明里写了、代码里已经没有这个参数：提醒删掉，防止文档教人用一个不存在的开关。 */
+/**
+ * 命令分组只用于「全部命令」的折叠清单：只列名字，参数与说明仍在命令参考。
+ * 分组必须覆盖 CLI 里所有命令，多一个少一个都会报错，避免清单慢慢过期。
+ */
+const CLI_GROUPS = [
+  ["账号", ["login", "logout", "list", "delete", "label", "set-default", "adopt"]],
+  ["运行与日志", ["start", "stop", "log", "autostart", "env", "version", "help", "finalize"]],
+  ["AI 与工作区", ["brain", "agent", "workspace"]],
+  ["配置与 MCP", ["config", "mcp", "control-mcp"]],
+  ["权限", ["allow", "allowlist", "revoke"]],
+  [
+    "会话与任务",
+    ["session", "task", "task-list", "task-status", "task-reply", "task-resume-all", "task-stop"],
+  ],
+];
+
+export function renderCliIndex(cliCommands, helpRows, options = {}) {
+  const names = new Set(cliCommands);
+  for (const row of helpRows) names.add(row.usage.trim().split(/\s+/)[0]);
+  const grouped = new Set(CLI_GROUPS.flatMap(([, group]) => group));
+  const missing = [...names].filter((name) => !grouped.has(name));
+  if (options.strict && missing.length > 0) {
+    throw new Error(`这些命令没有分组：${missing.join("、")}`);
+  }
+  for (const [label, group] of CLI_GROUPS) {
+    for (const name of group) {
+      if (options.strict && !names.has(name)) {
+        throw new Error(`命令分组「${label}」里的 ${name} 在 CLI 里不存在，删掉它`);
+      }
+    }
+  }
+  const rows = CLI_GROUPS.map(
+    ([label, group]) => `| ${label} | ${group.map((name) => `\`${name}\``).join(" ")} |`,
+  );
+  return ["| 分组 | 命令 |", "| --- | --- |", ...rows].join("\n");
+}
+
 export function assertParamNotesCovered(used) {
   for (const key of Object.keys(PARAM_NOTES)) {
     if (key === "<key|label>" || used.has(key)) continue;
@@ -422,6 +460,7 @@ export function generateAll() {
     "cli-commands": renderCliTable(cli, helpRows, { strict: true }),
     "wechat-commands": renderWechatTable(wechat, { strict: true }),
     "daemon-files": renderDaemonFileCount(countDaemonSources()),
+    "cli-index": renderCliIndex(cli, helpRows, { strict: true }),
   };
 }
 
