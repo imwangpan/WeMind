@@ -1,6 +1,6 @@
 # 控制 MCP（本地控制面）设计与实现
 
-> **状态**：已实施（2026-12-01；实验功能，未随版本发布） ｜ **最后核对**：2026-12-01
+> **状态**：已实施（2026-12-01；实验功能，未随版本发布） ｜ **最后核对**：2026-12-03
 >
 > **一句话**：在 `wemind` daemon 里托管一个只绑本机的 Streamable HTTP MCP 端点，让本机 Agent 能查询任务、派发任务、给任务回话；只支持 stdio 的客户端通过 `wemind control-mcp proxy` 接进来；配置型 Agent 用 `install` 写一次。
 >
@@ -101,6 +101,14 @@ packages/wechat-daemon/src/control-mcp/
 - 每个请求由 `createMcpHandler` 的 factory 新建一个 `McpServer`，请求结束回收；不在请求之间共享会话状态。
 - 请求体上限 4 MiB；超限由 SDK 返回 413。
 - `WEMIND_CONTROL_MCP=0` 时不启动；启动失败只记 WARN，不影响微信主流程。
+
+#### 为什么默认随机端口
+
+- 控制 MCP 是**每个账号的 daemon 各自托管**的本地服务，不是全局单例。多账号同时运行时，每个 daemon 都需要自己的端点。
+- 固定端口会让多个 daemon 抢同一个端口：第一个绑上，后面的绑定失败，只能记  WARN；端口还可能和本机其它服务冲突。随机端口由操作系统在 `listen(0)` 时分配当前空闲端口，天然做到每个 daemon 唯一，不需要端口段、回退或自动递增。
+- 端点地址不靠固定端口约定，靠 `<账号>/control-mcp.json` 发现。客户端读 runtime 文件拿 URL，具体端口是多少无所谓；`wemind control-mcp proxy` 每次启动都重读，daemon 重启换了端口也能接上。
+- 需要稳定 URL 的场景（手工 curl、固定配置）再用 `WEMIND_CONTROL_PORT` 显式固定；这时要自己保证同一时间只有一个 daemon 用这个端口。固定端口不是默认值，也不做自动 +1：自动递增会让实际端口不可预测，配置和排障反而更复杂。
+- 随机端口不改变安全边界：仍然只绑 `127.0.0.1`，仍然校验 Host/Origin 并要求 Bearer token。端口随机不是安全措施，只是避免冲突和配置负担。
 
 ### 3.2 客户端侧：stdio proxy
 
@@ -328,6 +336,7 @@ npm run verify
 | HTTP 还是 stdio    | 两者都支持                                                  | HTTP 适合常驻/多客户端；stdio proxy 兼容只支持 stdio 的客户端                 |
 | 默认认证           | Bearer 默认开                                               | 成本低，挡误调和跨用户 loopback；本地同用户不是强边界                         |
 | 默认绑定           | `127.0.0.1`                                                 | 不暴露到局域网；远程以后再说                                                  |
+| 端口策略           | 默认随机（`listen(0)`），需要时 `WEMIND_CONTROL_PORT` 固定  | 每个账号一个 daemon，固定端口会互相抢；runtime 文件负责发现                   |
 | 工具面             | 任务读写都开                                                | 用户明确要求；先不做 config/session                                           |
 | brain 注入         | ACP 自动；config 型 managed 自动写副本、direct 显式 install | 会话创建时注入最省事；不自动改 direct 真实配置；`WEMIND_CONTROL_BRAIN=0` 关闭 |
 | 配置型 Agent 投递  | 不引入 `mcpSessionArgs`                                     | 会话参数逐 Agent 适配、转义和测试成本高；统一 proxy + install 更通用          |
