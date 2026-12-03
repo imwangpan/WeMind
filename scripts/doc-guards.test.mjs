@@ -47,6 +47,9 @@ import {
   parsePresetRows,
   renderDaemonFileCount,
   renderCliTable,
+  renderWechatTable,
+  assertWechatParamNotesCovered,
+  assertParamNotesCovered,
   renderEnvVarsTable,
   replaceBlock,
 } from "./gen-docs-tables.mjs";
@@ -659,27 +662,136 @@ describe("gen-docs-tables", () => {
     expect(rows[1]).toEqual({ usage: "log [key|label] [--lines N]", desc: "看日志尾部" });
   });
 
-  it("同一命令的多条帮助合并成一行", () => {
+  it("每条帮助占一行：命令、参数说明、作用、示例四列齐全", () => {
+    const usage = "log [key|label] [--lines N] [--errors] [--file N]";
+    const table = renderCliTable(["log"], [{ usage, desc: "看日志尾部" }]);
+    expect(table).toContain("| 命令 | 参数 | 作用 | 示例 |");
+    expect(table).toContain("| `log [key\\|label] [--lines N] [--errors] [--file N]` |");
+    expect(table).toContain("`--errors`：");
+    expect(table).toContain("`--lines`：");
+    expect(table).toContain("| 看日志尾部 |");
+    expect(table).toContain("wemind log --errors --lines 200");
+  });
+
+  it("参数说明按命令拆分，同名的 --label 各写各的", () => {
     const table = renderCliTable(
-      ["config"],
+      ["login", "adopt"],
       [
-        { usage: "config show", desc: "查看配置" },
-        { usage: "config agent", desc: "改 Agent 配置" },
+        { usage: "login [--label 名] [--start]", desc: "登录" },
+        { usage: "adopt <key> [--label 名]", desc: "登记" },
       ],
-      [],
     );
-    expect(table).toContain("| `config` | 查看配置；改 Agent 配置 |");
+    expect(table).toContain("`--label`：给这次登录");
+    expect(table).toContain("`--label`：给登记进来");
+  });
+
+  it("代码里有参数但没写说明时报错", () => {
+    expect(() => renderCliTable(["log"], [{ usage: "log [--mystery]", desc: "看日志" }])).toThrow(
+      /--mystery/,
+    );
+  });
+
+  it("缺示例时报错，避免表格留空", () => {
+    expect(() =>
+      renderCliTable(["log"], [{ usage: "log [--errors] [--json]", desc: "看日志" }]),
+    ).toThrow(/示例/);
+  });
+
+  it("说明里写了代码里没有的参数时报错", () => {
+    expect(() => assertParamNotesCovered(new Set())).toThrow(/找不到对应参数/);
+  });
+
+  it("同一段写法出现两次只留一行", () => {
+    const table = renderCliTable(
+      ["list"],
+      [
+        { usage: "list", desc: "列出账号" },
+        { usage: "list", desc: "列出账号" },
+      ],
+    );
+    expect(table.match(/\| `list` \|/g)).toHaveLength(1);
   });
 
   it("case 分支没有帮助文案时报错，避免命令表悄悄漏项", () => {
-    expect(() => renderCliTable(["mystery"], [], [])).toThrow(/mystery/);
+    expect(() => renderCliTable(["mystery"], [])).toThrow(/mystery/);
   });
 
-  it("微信指令取 zh 与 brief", () => {
-    const source = 'id: "mcp.add",\n section: "mcp",\n zh: "加载 <名字>",\n brief: "加载一个 MCP",';
+  it("微信指令收集全部写法，并带出 ownerOnly", () => {
+    const source = [
+      '    id: "mcp.add",',
+      '    section: "mcp",',
+      '    zh: "加载 <名字>",',
+      '    brief: "加载一个 MCP",',
+      '    variants: ["加载 <名字>", "load <名字>"],',
+      "    match: (t) => null,",
+    ].join("\n");
     expect(collectWechatCommands(source)).toEqual([
-      { id: "mcp.add", zh: "加载 <名字>", brief: "加载一个 MCP" },
+      {
+        id: "mcp.add",
+        section: "mcp",
+        ownerOnly: false,
+        zh: "加载 <名字>",
+        cli: undefined,
+        brief: "加载一个 MCP",
+        variants: ["加载 <名字>", "load <名字>"],
+      },
     ]);
+  });
+
+  it("微信指令表把每种写法都列出来，并标出权限", () => {
+    const table = renderWechatTable([
+      {
+        id: "brain.handoff",
+        section: "brain",
+        ownerOnly: true,
+        brief: "生成摘要",
+        variants: ["交接", "会话交接", "/handoff"],
+      },
+    ]);
+    expect(table).toContain("`交接`、`会话交接`、`/handoff`");
+    expect(table).toContain("生成摘要（仅登录者）");
+    expect(table).toContain("### 大脑");
+    expect(table).toContain("| 写法（任选一种，整条消息要完全一致） | 参数 | 作用 |");
+  });
+
+  it("微信指令表把参数说明排进同一行", () => {
+    const table = renderWechatTable([
+      {
+        id: "misc.allowSensitive",
+        section: "misc",
+        ownerOnly: true,
+        brief: "临时放行",
+        variants: ["允许敏感文件", "允许敏感文件 <分钟>"],
+      },
+      {
+        id: "workspace.reset",
+        section: "brain",
+        ownerOnly: true,
+        brief: "恢复默认",
+        variants: ["重置工作区"],
+      },
+    ]);
+    expect(table).toContain("### 安全");
+    expect(table).toContain("`<分钟>`：放行窗口");
+    expect(table).toContain("| — | 恢复默认（仅登录者） |");
+  });
+
+  it("占位符没写说明时报错", () => {
+    expect(() =>
+      renderWechatTable([
+        { id: "x", section: "misc", ownerOnly: false, brief: "", variants: ["做 <怪东西>"] },
+      ]),
+    ).toThrow(/<怪东西>/);
+  });
+
+  it("说明里写了代码里没有的占位符时报错", () => {
+    expect(() => assertWechatParamNotesCovered(new Set())).toThrow(/找不到对应写法/);
+  });
+
+  it("微信指令没写 variants 时报错", () => {
+    expect(() =>
+      renderWechatTable([{ id: "x", section: "misc", ownerOnly: false, brief: "", variants: [] }]),
+    ).toThrow(/variants/);
   });
 
   it("表格比较忽略 oxfmt 的单元格填充与分隔行宽度", () => {

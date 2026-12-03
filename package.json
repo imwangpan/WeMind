@@ -39,7 +39,7 @@
     "verify:publish": "npm run build && npm run check:version && npm run pack:check",
     "verify:docs": "npm run check:user-copy && npm run check:agent-docs && npm run check:doc-refs && npm run check:tables && npm run check:impact && npm run check:links && npm run check:manual",
     "verify": "npm run verify:publish && npm run verify:code && npm run verify:docs",
-    "hook:check": "npm run --silent format:check && node scripts/doc-impact.mjs --check --staged && npm run --silent check:user-copy && npm run --silent check:agent-docs",
+    "hook:check": "npm run --silent format:check && npm run --silent check:tables && node scripts/doc-impact.mjs --check --staged && npm run --silent check:user-copy && npm run --silent check:agent-docs",
     "docs:tables": "node scripts/gen-docs-tables.mjs",
     "doc-impact": "node scripts/doc-impact.mjs",
     "prepare": "node scripts/install-git-hooks.mjs",

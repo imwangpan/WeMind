@@ -1,0 +1,59 @@
+/**
+ * 命令参考里的「示例」列。
+ *
+ * 为什么单独一份：示例不是从代码能推出来的，只能人写；但写漏、写错又不会被发现。
+ * 所以按 `helpText()` 的写法原文做键，缺一条 `npm run docs:tables` 直接报错；
+ * 改写法原文会连带提醒改示例，防止示例和真实参数脱节。
+ */
+export const CLI_EXAMPLES = {
+  "login [--label 名] [--start]": "wemind login --label 工作号 --start",
+  list: "wemind list",
+  "log [key|label] [--lines N] [--errors] [--file N]": "wemind log --errors --lines 200",
+  "start [key|label]": "wemind start 工作号",
+  "start --all | <key1> <key2>…": "wemind start --all",
+  "stop [key|label]": "wemind stop 工作号",
+  "autostart install [--all|--key <key>|--label 名]": "wemind autostart install --all",
+  "autostart status": "wemind autostart status",
+  "autostart uninstall": "wemind autostart uninstall",
+  'brain set <agent 名|auto> [--bin X] [--args "…"] [--extra-args "…"] [--shell|--no-shell] [--model X|auto] [--restart] [<key|label>]':
+    "wemind brain set claude-code --model auto --restart 工作号",
+  "brain unset|check|show [<key|label>]": "wemind brain check 工作号",
+  "agent list|show|spec|probe|check [...]": "wemind agent show claude-code --explain",
+  "config show|home-mode|reload [--key <key|label>]": "wemind config reload",
+  "config reply-style [concise|off] [--key <key|label>]": "wemind config reply-style concise",
+  "config delegation [auto|off] [--key <key|label>]": "wemind config delegation off",
+  "config agent show|get|set|unset|edit <agent> [<file#键路径>] [值] [--file <相对路径>]":
+    "wemind config agent set codex model gpt-5",
+  "config wechat show|edit <agent>": "wemind config wechat show codex",
+  "mcp list|enable|disable|add|remove [--key <key|label>]": "wemind mcp list",
+  "control-mcp print-config [--http|--stdio] [--key <key|label>]":
+    "wemind control-mcp print-config --http",
+  "control-mcp proxy [--key <key|label>]": "wemind control-mcp proxy",
+  "control-mcp install --agent <name> [--key <key|label>] [--dry-run] [--json]":
+    "wemind control-mcp install --agent codex --dry-run",
+  "control-mcp remove --agent <name> [--json]": "wemind control-mcp remove --agent codex",
+  "control-mcp status --agent <name> [--json]": "wemind control-mcp status --agent codex",
+  "control-mcp instructions": "wemind control-mcp instructions",
+  "workspace show|set <绝对路径>|reset [--role brain|worker]":
+    "wemind workspace set D:\\work\\demo",
+  "env capture|show|clear [--dry-run]": "wemind env show",
+  "logout <key|label>": "wemind logout 工作号",
+  "delete <key|label>": "wemind delete 工作号",
+  "label <key|label> <新别名>": "wemind label 工作号 主力号",
+  "set-default <key|label>": "wemind set-default 工作号",
+  "adopt <key> [--label 名]": "wemind adopt default --label 工作号",
+  "allowlist <key|label>": "wemind allowlist 工作号",
+  "allow <key|label> <userId>": "wemind allow 工作号 wxid_abc",
+  "revoke <key|label> <userId>": "wemind revoke 工作号 wxid_abc",
+  version: "wemind version",
+  help: "wemind help",
+  finalize: "wemind finalize",
+  "session <list|new|resume|rename|delete> [参数]": "wemind session list --page 2",
+  'task "<任务描述>" [--cwd 目录] [--agent <名字>] [<key|label>]':
+    'wemind task "检查登录页" --agent codex --cwd D:\\work\\demo',
+  "task-list [<key|label>]": "wemind task-list",
+  "task-status [<key|label>]": "wemind task-status",
+  'task-reply "#编号 正文" [<key|label>]': 'wemind task-reply "#3 先别改样式"',
+  "task-resume-all [<key|label>]": "wemind task-resume-all",
+  "task-stop <编号|all> [<key|label>]": "wemind task-stop 3",
+};

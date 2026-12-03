@@ -91,6 +91,11 @@ export type CommandSpec<C> = {
   /** 等价的 CLI 命令（`wemind help` 与文档用）。 */
   cli?: string;
   brief: string;
+  /**
+   * 文档里要列出的全部等价写法。必须都是 `match` 认得的写法（占位符换成真值后要能解析），
+   * 文档表格由它生成；漏写别名只会让文档少列，不影响解析。
+   */
+  variants: string[];
   match: (t: string) => C | null;
 };
 
@@ -110,6 +115,7 @@ export const COMMAND_SPECS: CommandSpec<ChatCommand>[] = [
     zh: "mcp",
     slash: "/mcp",
     brief: "列出可选/已激活的 MCP",
+    variants: ["mcp", "/mcp", "列出 mcp", "mcp list"],
     match: (t) => (/^(?:\/?mcp|列出\s*mcp|mcp\s*list)$/i.test(t) ? { kind: "list" } : null),
   },
   {
@@ -117,6 +123,7 @@ export const COMMAND_SPECS: CommandSpec<ChatCommand>[] = [
     section: "mcp",
     zh: "加载 <名字>",
     brief: "加载一个 MCP（managed：下条消息生效；direct：原样转给 Agent 处理）",
+    variants: ["加载 <名字>", "load <名字>"],
     match: (t) => {
       const m = t.match(/^(?:加载|load)\s+(\S+)$/i);
       return m ? { kind: "add", name: m[1] } : null;
@@ -127,6 +134,7 @@ export const COMMAND_SPECS: CommandSpec<ChatCommand>[] = [
     section: "mcp",
     zh: "卸载 <名字>",
     brief: "卸载一个 MCP（managed：下条消息生效；direct：原样转给 Agent 处理）",
+    variants: ["卸载 <名字>", "unload <名字>"],
     match: (t) => {
       const m = t.match(/^(?:卸载|unload)\s+(\S+)$/i);
       return m ? { kind: "remove", name: m[1] } : null;
@@ -139,6 +147,16 @@ export const COMMAND_SPECS: CommandSpec<ChatCommand>[] = [
     slash: "/new [名字]",
     cli: "wemind session new [名字] [<key|label>]",
     brief: "清空上下文重开（可命名）",
+    variants: [
+      "新会话",
+      "新会话 <名字>",
+      "重置",
+      "清空上下文",
+      "/new",
+      "/new <名字>",
+      "new session",
+      "new session <名字>",
+    ],
     match: (t) => {
       const m = t.match(/^(?:新会话|重置|清空上下文|\/new|new\s*session)(?:\s+([\s\S]+))?$/i);
       if (!m) return null;
@@ -153,6 +171,16 @@ export const COMMAND_SPECS: CommandSpec<ChatCommand>[] = [
     slash: "/sessions [页]",
     cli: "wemind session list [--page N] [<key|label>]",
     brief: "列出本人会话（← 当前 标当前）",
+    variants: [
+      "会话列表",
+      "会话列表 <页>",
+      "会话列表 第<页>页",
+      "查看会话",
+      "我的会话",
+      "/sessions",
+      "/sessions <页>",
+      "/session",
+    ],
     match: (t) => {
       const m = t.match(
         new RegExp(
@@ -172,6 +200,7 @@ export const COMMAND_SPECS: CommandSpec<ChatCommand>[] = [
     slash: "/resume <同上>",
     cli: "wemind session resume <ref> [<key|label>]",
     brief: "切回旧会话（失败明确报错，不静默新建）",
+    variants: ["恢复会话 <引用>", "回到会话 <引用>", "切换会话 <引用>", "/resume <引用>"],
     match: (t) => {
       const m = t.match(/^(?:恢复会话|回到会话|切换会话|\/resume)\s+([\s\S]+)$/i);
       return m ? { kind: "resume", ref: m[1].trim() } : null;
@@ -184,6 +213,12 @@ export const COMMAND_SPECS: CommandSpec<ChatCommand>[] = [
     slash: "/rename <同上>",
     cli: "wemind session rename <ref> <名字> [<key|label>]",
     brief: "给会话起名字（命名后不会被淘汰；旧名字带空格时用引号括起来）",
+    variants: [
+      "重命名会话 <引用> <新名字>",
+      "会话重命名 <引用> <新名字>",
+      "会话改名 <引用> <新名字>",
+      "/rename <引用> <新名字>",
+    ],
     match: (t) => {
       // 旧名字可能含空格：用 "" / “” / 「」 括起来才能和后面的新名字分开（§F81）。序号、单段名字照旧不用引号。
       const m = t.match(
@@ -202,6 +237,7 @@ export const COMMAND_SPECS: CommandSpec<ChatCommand>[] = [
     slash: "/delete <同上>",
     cli: "wemind session delete <ref> [<key|label>]",
     brief: "只删登记（agent 侧的历史记录不动）",
+    variants: ["删除会话 <引用>", "删会话 <引用>", "/delete <引用>", "/del <引用>"],
     match: (t) => {
       const m = t.match(/^(?:删除会话|删会话|\/delete|\/del)\s+([\s\S]+)$/i);
       return m ? { kind: "delete", ref: m[1].trim() } : null;
@@ -215,6 +251,7 @@ export const COMMAND_SPECS: CommandSpec<ChatCommand>[] = [
     slash: "/ai",
     cli: "wemind brain",
     brief: "看可选 agent 与当前配置",
+    variants: ["AI", "AI 列表", "列出 AI", "/ai"],
     match: (t) => (/^(?:ai|ai\s*列表|列出\s*ai|\/ai)$/i.test(t) ? { kind: "ai" } : null),
   },
   {
@@ -225,6 +262,14 @@ export const COMMAND_SPECS: CommandSpec<ChatCommand>[] = [
     slash: "/brain [agent 名|auto]、/ai brain [agent 名|auto]",
     cli: "wemind brain switch <agent 名|auto>",
     brief: "换对话大脑，不用重启（失败自动退回原来那个）",
+    variants: [
+      "切换大脑",
+      "切换大脑 <agent 名>",
+      "切换大脑 auto",
+      "AI 大脑 <agent 名>",
+      "/brain <agent 名>",
+      "/ai brain <agent 名>",
+    ],
     match: (t) => {
       const m = t.match(/^(?:切换大脑|ai\s*大脑|\/brain|\/ai\s+brain)(?:\s+([\s\S]+))?$/i);
       if (!m) return null;
@@ -240,6 +285,14 @@ export const COMMAND_SPECS: CommandSpec<ChatCommand>[] = [
     slash: "/worker [agent 名|auto]、/ai task [agent 名|auto]",
     cli: "wemind brain switch <agent 名> --worker",
     brief: "设默认任务大脑（本次运行内一直生效，不写 brain.json）",
+    variants: [
+      "切换任务大脑",
+      "切换任务大脑 <agent 名>",
+      "任务大脑 <agent 名>",
+      "AI 任务 <agent 名>",
+      "/worker <agent 名>",
+      "/ai task <agent 名>",
+    ],
     match: (t) => {
       const m = t.match(
         /^(?:切换任务大脑|任务大脑|ai\s*任务|\/worker|\/ai\s+task)(?:\s+([\s\S]+))?$/i,
@@ -257,6 +310,7 @@ export const COMMAND_SPECS: CommandSpec<ChatCommand>[] = [
     slash: "/handoff",
     cli: "wemind brain handoff",
     brief: "生成当前会话摘要，切换后给新大脑接手",
+    variants: ["交接", "会话交接", "/handoff"],
     match: (t) => (/^(?:交接|会话交接|\/handoff)$/i.test(t) ? { kind: "handoff" } : null),
   },
   {
@@ -266,6 +320,14 @@ export const COMMAND_SPECS: CommandSpec<ChatCommand>[] = [
     zh: "允许敏感文件 [分钟]",
     slash: "/allow-sensitive [分钟]",
     brief: "临时放行凭证/状态文件的外发（默认 2 分钟，最多 30；只在本进程有效）",
+    variants: [
+      "允许敏感文件",
+      "允许敏感文件 <分钟>",
+      "允许敏感文件 <分钟> 分钟",
+      "允许发送敏感文件 <分钟>",
+      "/allow-sensitive",
+      "/allow-sensitive <分钟>",
+    ],
     match: (t) => {
       // 整串锚定：`允许敏感文件` 才是指令，`允许敏感文件吗` 这类仍是普通消息。
       const m = t.match(/^(?:允许(?:发送)?敏感文件|\/allow-sensitive)(?:\s*(\d+)\s*分?钟?)?$/i);
@@ -281,6 +343,7 @@ export const COMMAND_SPECS: CommandSpec<ChatCommand>[] = [
     slash: "/workspace",
     cli: "wemind workspace show",
     brief: "查看 brain 默认工作区",
+    variants: ["工作区", "/workspace"],
     match: (t) => (/^(?:工作区|\/workspace)$/i.test(t) ? { kind: "workspace" } : null),
   },
   {
@@ -291,6 +354,7 @@ export const COMMAND_SPECS: CommandSpec<ChatCommand>[] = [
     slash: "/workspace set <绝对路径>",
     cli: "wemind workspace set <绝对路径> --role brain",
     brief: "设置 brain 默认工作区（新会话生效）",
+    variants: ["设置工作区 <绝对路径>", "/workspace set <绝对路径>"],
     match: (t) => {
       const m = t.match(/^(?:设置工作区|\/workspace\s+set)\s+([\s\S]+)$/i);
       return m ? { kind: "workspace", path: m[1].trim() } : null;
@@ -304,6 +368,7 @@ export const COMMAND_SPECS: CommandSpec<ChatCommand>[] = [
     slash: "/workspace reset",
     cli: "wemind workspace reset --role brain",
     brief: "恢复 brain 默认工作区",
+    variants: ["重置工作区", "/workspace reset"],
     match: (t) =>
       /^(?:重置工作区|\/workspace\s+reset)$/i.test(t) ? { kind: "workspace", reset: true } : null,
   },
@@ -313,6 +378,7 @@ export const COMMAND_SPECS: CommandSpec<ChatCommand>[] = [
     ownerOnly: true,
     zh: "微信配置 查看 <agent>",
     brief: "查看微信独享 overlay，不改真实配置",
+    variants: ["微信配置 查看 <agent>"],
     match: (t) => {
       const m = t.match(/^微信配置\s+查看\s+(\S+)$/i);
       if (!m) return null;
@@ -330,6 +396,7 @@ export const COMMAND_SPECS: CommandSpec<ChatCommand>[] = [
     slash: "/help",
     cli: "wemind help",
     brief: "这张表",
+    variants: ["帮助", "指令", "命令", "/help", "/h"],
     match: (t) => (/^(?:帮助|指令|命令|\/help|\/h)$/i.test(t) ? { kind: "help" } : null),
   },
   {
@@ -338,6 +405,7 @@ export const COMMAND_SPECS: CommandSpec<ChatCommand>[] = [
     zh: "回到大脑",
     slash: "/to-brain",
     brief: "退出收件人模式：之后的文字和附件重新交给大脑",
+    variants: ["回到大脑", "返回大脑", "退出收件人", "/to-brain", "/tobrain"],
     match: (t) =>
       /^(?:回到大脑|返回大脑|退出收件人|\/to-?brain)$/i.test(t) ? { kind: "toBrain" } : null,
   },
@@ -351,6 +419,14 @@ export const TASK_COMMAND_SPECS: CommandSpec<TaskCommand>[] = [
     slash: "/task [<agent 名>] 正文",
     cli: 'wemind task "正文" [--agent <名字>] [--cwd 目录] [<key|label>]',
     brief: "派发新任务（一律新建，不追加到已有任务）；带 agent 名就由它执行（只影响这一条）",
+    variants: [
+      "任务：<正文>",
+      "任务 <agent 名>：<正文>",
+      "task：<正文>",
+      "/task <agent 名> <正文>",
+      "/task <正文>",
+      "> <正文>",
+    ],
     match: (t) => {
       // ① `任务：正文` / `task: 正文`（沿用旧写法，不带 agent 名）
       let m = t.match(/^(?:任务|task)[:：]\s*([\s\S]+)$/i);
@@ -381,6 +457,7 @@ export const TASK_COMMAND_SPECS: CommandSpec<TaskCommand>[] = [
     slash: "/reply <编号> 正文",
     cli: 'wemind task-reply <编号> "正文" [<key|label>]',
     brief: "给指定编号的任务回话（回任务都用它；无前缀消息走大脑）",
+    variants: ["#<编号> <正文>", "＃<编号>：<正文>", "/reply <编号> <正文>"],
     match: (t) => {
       const m = t.match(/^(?:[#＃](\d+)[\s：]+|\/reply\s+(\d+)\s+)([\s\S]+)$/i);
       if (!m) return null;
@@ -395,6 +472,13 @@ export const TASK_COMMAND_SPECS: CommandSpec<TaskCommand>[] = [
     zh: "#<编号>、发给任务 <编号>",
     slash: "/task-focus <编号>",
     brief: "把某条任务设为收件人：之后的文字、图片、文件都交给它",
+    variants: [
+      "#<编号>",
+      "＃<编号>",
+      "发给任务 <编号>",
+      "/task-focus <编号>",
+      "／task-focus <编号>",
+    ],
     match: (t) => {
       const m = t.match(/^(?:[#＃](\d+)|发给任务\s*(\d+)|[/／]\s*task-focus\s+(\d+))\s*$/i);
       return m ? { kind: "recipient", id: Number(m[1] ?? m[2] ?? m[3]) } : null;
@@ -407,6 +491,7 @@ export const TASK_COMMAND_SPECS: CommandSpec<TaskCommand>[] = [
     slash: "/tasks",
     cli: "wemind task-list [<key|label>]",
     brief: "列出所有任务：编号、状态、最近输出、agent、轮次、时长",
+    variants: ["任务列表", "任务清单", "列出任务", "/tasks", "/task"],
     match: (t) => (/^(?:任务列表|任务清单|列出任务|\/tasks?)$/i.test(t) ? { kind: "tasks" } : null),
   },
   {
@@ -416,6 +501,7 @@ export const TASK_COMMAND_SPECS: CommandSpec<TaskCommand>[] = [
     slash: "/resume all",
     cli: "wemind task-resume-all [<key|label>]",
     brief: "把「待继续」的任务全部恢复运行（并行）",
+    variants: ["全部继续", "继续全部", "全部接着跑", "/resume all", "/resume 全部"],
     match: (t) =>
       /^(?:全部继续|继续全部|全部接着跑|\/resume\s+(?:all|全部))$/i.test(t)
         ? { kind: "resumeAll" }
@@ -427,7 +513,20 @@ export const TASK_COMMAND_SPECS: CommandSpec<TaskCommand>[] = [
     zh: "结束任务 [编号]、全部结束",
     slash: "/stop [编号|全部]",
     cli: "wemind task-stop [编号|全部] [<key|label>]",
-    brief: "结束任务（进程留着复用）",
+    brief: "结束任务：跑着的杀掉，等回复的留着进程复用",
+    variants: [
+      "结束任务",
+      "结束任务 <编号>",
+      "停止任务 <编号>",
+      "/stop",
+      "/stop <编号>",
+      "结束全部任务",
+      "停止全部任务",
+      "全部结束",
+      "结束所有任务",
+      "/stop all",
+      "/stop 全部",
+    ],
     match: (t) => {
       if (/^(?:结束全部任务|停止全部任务|全部结束|结束所有任务|\/stop\s+(?:all|全部))$/i.test(t))
         return { kind: "stop", id: "all" };

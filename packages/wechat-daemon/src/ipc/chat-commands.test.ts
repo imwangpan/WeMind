@@ -370,3 +370,150 @@ describe("renderHelp：按角色裁剪", () => {
       expect(cli).toContain(s);
   });
 });
+
+describe("文档列出的等价写法必须真能被认出来", () => {
+  // 文档里的占位符换成能过校验的实参；表格据此罗列，写错一个字就会在这里失败。
+  const fill = (variant: string) =>
+    variant
+      .replace(/<编号>/g, "3")
+      .replace(/<页>/g, "2")
+      .replace(/<名字>/g, "项目A")
+      .replace(/<引用>/g, "2")
+      .replace(/<分钟>/g, "5")
+      .replace(/<agent 名>/g, "claude-code")
+      .replace(/<agent>/g, "codex")
+      .replace(/<绝对路径>/g, path.join(os.tmpdir(), "wemind-ws"))
+      .replace(/<正文>/g, "你好");
+
+  it("聊天指令的每条写法都能解析", () => {
+    for (const spec of COMMAND_SPECS) {
+      expect(spec.variants.length, `${spec.id} 没有列写法`).toBeGreaterThan(0);
+      for (const variant of spec.variants) {
+        const text = fill(variant);
+        expect(parseChatCommand(text), `${spec.id}: ${text}`).not.toBeNull();
+      }
+    }
+  });
+
+  it("任务指令的每条写法都能解析", () => {
+    for (const spec of TASK_COMMAND_SPECS) {
+      expect(spec.variants.length, `${spec.id} 没有列写法`).toBeGreaterThan(0);
+      for (const variant of spec.variants) {
+        const text = fill(variant);
+        expect(parseTaskCommand(text), `${spec.id}: ${text}`).not.toBeNull();
+      }
+    }
+  });
+});
+
+/**
+ * 正则里写死在字符串里的别名，必须同时出现在 variants 里。
+ * 否则就是「代码认得、文档没写」——用户照着文档学，永远学不会那种写法。
+ *
+ * spec.match 是函数（正则写在函数体里），所以这里直接读源码文本找正则字面量：
+ * 只要某个 spec 的 match 里出现 `|新别名`，而 variants 没列，这个测试就失败。
+ */
+function regexLiterals(src: string): string[] {
+  const out: string[] = [];
+  for (let i = 0; i < src.length; i++) {
+    if (src[i] !== "/") continue;
+    const prev = src[i - 1] ?? "";
+    // 前面紧挨标识符/右括号/引号的是除号或字符串里的斜杠，不是正则
+    if (/[\w$)\]"'`]/.test(prev)) continue;
+    if (src[i + 1] === "/" || src[i + 1] === "*") continue;
+    let j = i + 1;
+    let inClass = false;
+    let body = "";
+    let closed = false;
+    for (; j < src.length; j++) {
+      const c = src[j]!;
+      if (c === "\n") break; // 正则都写在一行里，跨行说明扫错了
+      if (c === "\\") {
+        body += c + (src[j + 1] ?? "");
+        j++;
+        continue;
+      }
+      if (c === "[") inClass = true;
+      else if (c === "]") inClass = false;
+      else if (c === "/" && !inClass) {
+        closed = true;
+        break;
+      }
+      body += c;
+    }
+    if (!closed) continue;
+    // 只认真正参与匹配的正则（`…/i.test(t)`、`…/i.exec(t)`），跳过注释与字符串里的斜杠
+    if (!/^\s*[a-z]*\s*\.\s*(?:test|exec)\s*\(/i.test(src.slice(j + 1))) continue;
+    out.push(body);
+    i = j;
+  }
+  return out;
+}
+
+function literalRuns(src: string): string[] {
+  const runs: string[] = [];
+  let cur = "";
+  let inClass = false;
+  const flush = () => {
+    if (cur) runs.push(cur);
+    cur = "";
+  };
+  for (let i = 0; i < src.length; i++) {
+    const ch = src[i]!;
+    if (ch === "\\") {
+      const next = src[++i] ?? "";
+      if (/[A-Za-z]/.test(next)) flush();
+      else if (inClass) flush();
+      else cur += next;
+      continue;
+    }
+    if (inClass) {
+      if (ch === "]") {
+        inClass = false;
+        flush();
+      } else {
+        flush();
+        runs.push(ch);
+      }
+      continue;
+    }
+    if (ch === "[") {
+      flush();
+      inClass = true;
+      continue;
+    }
+    // `?:` / `?=` / `?!` 里的半角冒号不是写法的一部分，一并断开
+    if ("(){}*+?.^$|:".includes(ch)) {
+      flush();
+      continue;
+    }
+    cur += ch;
+  }
+  flush();
+  // 纯标点/空白（`:`、`：`、`/`）不算“写法”，跳过
+  return runs.filter((run) => run.length > 0 && /[\p{L}\p{N}]/u.test(run));
+}
+
+describe("正则里的别名必须写进 variants", () => {
+  const source = fs.readFileSync(new URL("./chat-command-specs.ts", import.meta.url), "utf8");
+  const blocks = source.split(/\n(?= {4}id: ")/).slice(1);
+
+  it("没有只存在于正则、文档里查不到的写法", () => {
+    const missing: string[] = [];
+    for (const block of blocks) {
+      const id = /^ {4}id: "([^"]+)"/.exec(block)?.[1] ?? "(未知)";
+      const variants = [
+        ...(/variants: \[([\s\S]*?)\],/.exec(block)?.[1] ?? "").matchAll(/["'`]([^"'`]+)["'`]/g),
+      ].map((m) => m[1]!.toLowerCase());
+      const matchBody = block.slice(block.indexOf("match:"));
+      for (const re of regexLiterals(matchBody)) {
+        for (const run of literalRuns(re)) {
+          if (!variants.some((v) => v.includes(run.toLowerCase()))) {
+            missing.push(`${id}: 「${run}」`);
+          }
+        }
+      }
+    }
+    expect(missing, "把下面这些写法补进 variants，或从正则里删掉").toEqual([]);
+  });
+});

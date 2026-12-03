@@ -17,6 +17,9 @@ import { spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 
 import { readBuiltinDefinitions } from "./agent-definitions.mjs";
+import { CLI_EXAMPLES } from "./cli-examples.mjs";
+import { PARAM_NOTES } from "./cli-param-notes.mjs";
+import { WECHAT_PARAM_NOTES } from "./wechat-param-notes.mjs";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 
@@ -24,6 +27,7 @@ const TARGETS = {
   "env-vars": ["docs/repowiki/09-配置项与环境变量.md", "docs/使用指南/速查-数据目录与环境变量.md"],
   presets: ["docs/接入方案/接入其它-ACP-Agent.md"],
   "cli-commands": ["docs/使用指南/命令参考.md"],
+  "wechat-commands": ["docs/使用指南/微信指令参考.md"],
   "daemon-files": ["docs/repowiki/05-daemon.md"],
 };
 
@@ -222,12 +226,106 @@ export function collectCliHelp(source) {
 /** 微信指令（chat-commands.ts 的 COMMAND_SPECS：zh + brief）。 */
 export function collectWechatCommands(source) {
   const rows = [];
-  for (const m of source.matchAll(
-    /\bid:\s*"([^"]+)"[\s\S]*?\bzh:\s*"([^"]+)"[\s\S]*?\bbrief:\s*"([^"]+)"/g,
-  )) {
-    rows.push({ id: m[1], zh: m[2], brief: m[3] });
+  const blocks = source.split(/\n(?= {4}id: ")/);
+  for (const block of blocks) {
+    const id = block.match(/^ {4}id: "([^"]+)"/)?.[1];
+    if (!id) continue;
+    const pick = (name) => {
+      const m = block.match(
+        new RegExp(String.raw`\n {4}${name}: ("(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*'),`),
+      );
+      return m ? m[1].slice(1, -1) : undefined;
+    };
+    const variantsBlock = block.match(/\n {4}variants: \[([\s\S]*?)\],\n/);
+    const variants = variantsBlock
+      ? [...variantsBlock[1].matchAll(/"((?:[^"\\]|\\.)*)"/g)].map((m) => m[1])
+      : [];
+    rows.push({
+      id,
+      section: pick("section"),
+      ownerOnly: /\n {4}ownerOnly: true,/.test(block),
+      zh: pick("zh"),
+      cli: pick("cli"),
+      brief: pick("brief"),
+      variants,
+    });
   }
   return rows;
+}
+
+const WECHAT_SECTION = {
+  session: "会话",
+  task: "任务",
+  brain: "大脑",
+  mcp: "MCP",
+  misc: "其他",
+};
+
+/** 表格按「先会话、后任务…」排；工作区、配置、安全单列，别混进大脑里。 */
+const WECHAT_SECTION_RANK = ["会话", "任务", "大脑", "工作区", "配置", "安全", "MCP", "其他"];
+
+function wechatSectionOf(command) {
+  if (command.id.startsWith("workspace.")) return "工作区";
+  if (command.id === "wechat.config") return "配置";
+  if (command.id === "misc.allowSensitive") return "安全";
+  return WECHAT_SECTION[command.section] ?? command.section;
+}
+
+export function renderWechatTable(commands, options = {}) {
+  const groups = new Map();
+  const used = new Set();
+  const sorted = [...commands].sort((a, b) => {
+    const ra = WECHAT_SECTION_RANK.indexOf(wechatSectionOf(a));
+    const rb = WECHAT_SECTION_RANK.indexOf(wechatSectionOf(b));
+    return (ra < 0 ? 99 : ra) - (rb < 0 ? 99 : rb);
+  });
+  for (const command of sorted) {
+    if (!command.variants.length) {
+      throw new Error(`微信指令「${command.id}」没有 variants：请在 chat-command-specs.ts 补上`);
+    }
+    const forms = command.variants.map((v) => `\`${v}\``).join("、");
+    const params = [
+      ...new Set(command.variants.flatMap((variant) => variant.match(/<[^>]+>/g) ?? [])),
+    ];
+    const notes = params.map((param) => {
+      const note = WECHAT_PARAM_NOTES[param];
+      if (!note) {
+        throw new Error(
+          `微信指令占位符「${param}」没有说明：请在 scripts/wechat-param-notes.mjs 补一条`,
+        );
+      }
+      used.add(param);
+      return `\`${param}\`：${note}`;
+    });
+    const section = wechatSectionOf(command);
+    if (!groups.has(section)) groups.set(section, []);
+    // 默认只有登录者一个人用；只有把别人加进白名单时才需要区分，所以不单列一列，
+    // 只给少数账号级指令标一句，免得整列都是同一个值。
+    const brief = command.ownerOnly ? `${command.brief}（仅登录者）` : command.brief;
+    groups
+      .get(section)
+      .push(`| ${forms} | ${notes.length ? notes.join("<br>") : "—"} | ${escapeCell(brief)} |`);
+  }
+  if (options.strict) assertWechatParamNotesCovered(used);
+  return [...groups]
+    .map(([section, rows]) =>
+      [
+        `### ${section}`,
+        "",
+        "| 写法（任选一种，整条消息要完全一致） | 参数 | 作用 |",
+        "|:---|:---|:---|",
+        ...rows,
+      ].join("\n"),
+    )
+    .join("\n\n");
+}
+
+/** 说明里写了、代码里已经没有这个占位符：提醒删掉，防止文档教人填一个不存在的坑。 */
+export function assertWechatParamNotesCovered(used) {
+  for (const key of Object.keys(WECHAT_PARAM_NOTES)) {
+    if (used.has(key)) continue;
+    throw new Error(`占位符说明「${key}」在 chat-command-specs.ts 里找不到对应写法，删掉这条说明`);
+  }
 }
 
 function escapeCell(text) {
@@ -253,7 +351,16 @@ export function renderPresetsTable(rows) {
   return lines.join("\n");
 }
 
-export function renderCliTable(cliCommands, helpRows, wechatCommands) {
+function flagsIn(usage) {
+  return [...new Set([...usage.matchAll(/--[a-z][a-z-]*/g)].map((m) => m[0]))];
+}
+
+/**
+ * 命令参考：一张表里给齐「命令、参数、作用、示例」。
+ * 命令写法与作用来自 `helpText()`，参数说明来自 scripts/cli-param-notes.mjs，
+ * 示例来自 scripts/cli-examples.mjs；任何一边缺了都直接报错，不生成半张表。
+ */
+export function renderCliTable(cliCommands, helpRows, options = {}) {
   const covered = new Set(helpRows.map((r) => r.usage.split(/\s+/)[0]));
   const missing = cliCommands.filter((c) => !covered.has(c));
   for (const name of missing) {
@@ -262,32 +369,42 @@ export function renderCliTable(cliCommands, helpRows, wechatCommands) {
         `命令「${name}」没有帮助文案：请在 manage.ts 的 helpText() 里加一行，或补 gen-docs-tables.mjs 的 CLI_NOTES`,
       );
   }
-  // 同一命令的多条帮助（如 config 的五个子命令）合并成一行，免得表格里重复命令名。
-  const grouped = new Map();
-  for (const row of helpRows) {
-    const name = row.usage.split(/\s+/)[0];
-    if (!name || !row.desc) continue;
-    const desc = row.desc.replace(/\$\{WEMIND_ROOT\}/g, "<根目录>");
-    grouped.set(name, grouped.has(name) ? `${grouped.get(name)}；${desc}` : desc);
+  const rows = [];
+  const seen = new Set();
+  const usedNotes = new Set();
+  const push = (usage, desc) => {
+    const text = usage.replace(/\$\{WEMIND_ROOT\}/g, "<根目录>");
+    if (seen.has(text)) return;
+    seen.add(text);
+    const cmd = usage.split(/\s+/)[0];
+    const notes = flagsIn(usage).map((flag) => {
+      const key = PARAM_NOTES[`${cmd} ${flag}`] ? `${cmd} ${flag}` : flag;
+      const note = PARAM_NOTES[key];
+      if (!note)
+        throw new Error(
+          `参数「${flag}」（命令 ${cmd}）没有说明：请在 scripts/cli-param-notes.mjs 补一条`,
+        );
+      usedNotes.add(key);
+      return `\`${flag}\`：${note}`;
+    });
+    const example = CLI_EXAMPLES[usage];
+    if (!example) throw new Error(`命令「${usage}」没有示例：请在 scripts/cli-examples.mjs 补一条`);
+    rows.push(
+      `| \`${escapeCell(text)}\` | ${notes.length ? notes.join("<br>") : "—"} | ${escapeCell(desc.replace(/\$\{WEMIND_ROOT\}/g, "<根目录>"))} | ${escapeCell(example)} |`,
+    );
+  };
+  for (const row of helpRows) if (row.desc) push(row.usage, row.desc);
+  for (const name of missing) push(CLI_NOTES[name].usage, CLI_NOTES[name].desc);
+  if (options.strict) assertParamNotesCovered(usedNotes);
+  return ["| 命令 | 参数 | 作用 | 示例 |", "|:---|:---|:---|:---|", ...rows].join("\n");
+}
+
+/** 说明里写了、代码里已经没有这个参数：提醒删掉，防止文档教人用一个不存在的开关。 */
+export function assertParamNotesCovered(used) {
+  for (const key of Object.keys(PARAM_NOTES)) {
+    if (key === "<key|label>" || used.has(key)) continue;
+    throw new Error(`参数说明「${key}」在 helpText() 里找不到对应参数，删掉这条说明`);
   }
-  for (const name of missing) {
-    const note = CLI_NOTES[name];
-    grouped.set(name, note.desc.replace(/\$\{WEMIND_ROOT\}/g, "<根目录>"));
-  }
-  const lines = [
-    "**CLI 子命令**（`wemind <命令>`）",
-    "",
-    "| 命令 | 做什么 |",
-    "|:---|:---|",
-    ...[...grouped].map(([name, desc]) => `| \`${name}\` | ${escapeCell(desc)} |`),
-    "",
-    "**微信指令**",
-    "",
-    "| 指令 | 说明 |",
-    "|:---|:---|",
-    ...wechatCommands.map((c) => `| ${escapeCell(c.zh)} | ${escapeCell(c.brief)} |`),
-  ];
-  return lines.join("\n");
 }
 
 export function generateAll() {
@@ -302,7 +419,8 @@ export function generateAll() {
   return {
     "env-vars": renderEnvVarsTable(envVars),
     presets: renderPresetsTable(presets),
-    "cli-commands": renderCliTable(cli, helpRows, wechat),
+    "cli-commands": renderCliTable(cli, helpRows, { strict: true }),
+    "wechat-commands": renderWechatTable(wechat, { strict: true }),
     "daemon-files": renderDaemonFileCount(countDaemonSources()),
   };
 }

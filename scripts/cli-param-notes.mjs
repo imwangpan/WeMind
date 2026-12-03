@@ -1,0 +1,59 @@
+/**
+ * 「命令参考」里参数说明的唯一来源。
+ *
+ * 为什么放在脚本里而不是文档里：写法（`--bin X`）由 `manage.ts` 的 `helpText()` 生成，
+ * 说明要跟着它走。生成时会把两边对齐——`helpText()` 里有、这里没有，直接报错；
+ * 这里写了但代码里已经没有这个参数，也报错。这样加参数的人一定会被提醒补说明。
+ *
+ * 键的写法：
+ *   "--key"             所有命令通用
+ *   "login --label"     只对这一条命令生效（同一个参数在不同命令含义不同时用）
+ */
+export const PARAM_NOTES = {
+  "<key|label>":
+    "账号选择：写账号目录名（key）或别名（label）。多数命令不写就用默认账号；破坏性命令必须写明。",
+  "--key":
+    "指定账号，写目录名（key）或别名（label）都行。不写时多数命令用默认账号；logout / delete 这类破坏性命令必须写清楚是哪个账号。",
+  "--json": "输出机器可读的 JSON，给脚本或 Agent 解析；调试时看人读的文字就别加。",
+  "--dry-run": "只显示将要写什么、不发出去也不动文件。第一次安装或抓环境快照前，建议先跑一遍。",
+  "--all":
+    "指「所有已登记账号」。start 用它一次拉起全部账号（开机自启就是这么跑的）；autostart install 默认就是全部，写不写都一样。与 --key / --label 互斥。",
+
+  "login --label":
+    "给这次登录的账号起个别名，之后 list 和 --label 都能用它。不写就用 botId 派生的 key 当名字。",
+  "login --start": "登录成功后顺手把这个账号的 daemon 启动起来。只登录、不打算常驻时不要加。",
+
+  "log --lines": "显示最后多少行，默认 50，允许 1–2000。排查时临时调大，别长期开太大。",
+  "log --errors": "只看错误行，先过滤掉正常日志再看。",
+  "log --file":
+    "看轮转出去的历史日志：1 是最近一份，数字越大越旧。不写就看当前 daemon.log；文件不存在会直接说找不到。",
+
+  "autostart --key": "只给这一个账号装自启；与 --label 二选一，都不写就是全部账号。",
+  "autostart --label": "用别名选出要装自启的那个账号；别名对应多个账号时会报错并让你改用 --key。",
+
+  "brain --bin":
+    "换这个账号大脑用的可执行文件（名字或路径）。同一个 agent 装了两份、或想走包装脚本时用。",
+  "brain --args":
+    "整段替换预设启动参数。不确定就别用：写少了会漏掉 ACP 子命令；只是想加参数请用 --extra-args。",
+  "brain --extra-args": "在预设参数后面追加，不动原有 ACP 子命令，适合透传模型名之类的参数。",
+  "brain --shell": "强制通过 shell 启动。Windows 的 .cmd / .bat 必须这样；Unix 下通常不需要。",
+  "brain --no-shell": "不经过 shell，直接启动可执行文件；路径里有空格或要精确控制参数时更稳。",
+  "brain --model": "覆盖这个 agent 的模型；写 auto 清掉覆盖，回到 agent 自己的默认。",
+  "brain --restart":
+    "写完 brain.json 后立刻重启该账号 daemon，让新配置马上生效；不加就等下次重启。",
+
+  "config --file":
+    "要改的文件，相对该 agent 的真实配置目录。默认取它的 settingsBase / mcpConfigFile / settings.json；只能指向这个目录里面，越界会被拒绝。",
+
+  "control-mcp --http": "生成直连本地控制端点的配置（带 token），要求 daemon 正在运行。",
+  "control-mcp --stdio":
+    "生成 stdio 代理配置：客户端启动 wemind control-mcp proxy，由它把请求转给 daemon。生成时不需要 daemon 在跑。",
+  "control-mcp --agent": "要对哪个 Agent 的真实配置动手：装、删、查都按这个名字找。",
+  "task --agent": "这条任务交给哪个 agent 跑；不写就用当前的默认任务大脑。",
+  "task --cwd":
+    "这条任务在哪个目录里跑。不写就用该账号 worker 的默认工作区，不会拿你终端当前目录顶替。",
+
+  "workspace --role": "改哪一侧的默认工作区：brain（对话）或 worker（后台任务），默认 brain。",
+
+  "adopt --label": "给登记进来的账号目录起个别名，方便以后用别名代替 key。",
+};
