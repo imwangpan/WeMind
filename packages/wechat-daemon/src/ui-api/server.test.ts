@@ -1,0 +1,225 @@
+import fs from "node:fs";
+import http from "node:http";
+import os from "node:os";
+import path from "node:path";
+
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
+
+import { initTasks, resetTasksForTest } from "../tasks/task-manager.js";
+import { readUiRuntime, uiRuntimePath } from "./auth.js";
+import { startUiApiServer, type UiApiHandle } from "./server.js";
+
+let dir: string;
+let handle: UiApiHandle | null;
+const oldPort = process.env.WEMIND_UI_PORT;
+const oldEnabled = process.env.WEMIND_UI;
+const oldAuth = process.env.WEMIND_UI_AUTH;
+
+beforeEach(() => {
+  dir = fs.mkdtempSync(path.join(os.tmpdir(), "wemind-ui-api-"));
+  process.env.WEMIND_UI = "1";
+  process.env.WEMIND_UI_PORT = "0";
+  delete process.env.WEMIND_UI_AUTH;
+  resetTasksForTest(dir);
+  initTasks(dir);
+  handle = null;
+});
+
+afterEach(async () => {
+  await handle?.close();
+  handle = null;
+  resetTasksForTest();
+  fs.rmSync(dir, { recursive: true, force: true });
+  if (oldPort === undefined) delete process.env.WEMIND_UI_PORT;
+  else process.env.WEMIND_UI_PORT = oldPort;
+  if (oldEnabled === undefined) delete process.env.WEMIND_UI;
+  else process.env.WEMIND_UI = oldEnabled;
+  if (oldAuth === undefined) delete process.env.WEMIND_UI_AUTH;
+  else process.env.WEMIND_UI_AUTH = oldAuth;
+});
+
+function request(
+  port: number,
+  urlPath: string,
+  opts: { method?: string; token?: string; headers?: Record<string, string>; body?: string } = {},
+): Promise<{ status: number; body: string }> {
+  return new Promise((resolve, reject) => {
+    const headers: Record<string, string> = { host: `127.0.0.1:${port}`, ...opts.headers };
+    if (opts.token) headers.authorization = `Bearer ${opts.token}`;
+    if (opts.body) headers["content-type"] = "application/json";
+    const req = http.request(
+      {
+        host: "127.0.0.1",
+        port,
+        path: urlPath,
+        method: opts.method ?? "GET",
+        headers,
+      },
+      (res) => {
+        let body = "";
+        res.setEncoding("utf-8");
+        res.on("data", (chunk: string) => {
+          body += chunk;
+        });
+        res.on("end", () => resolve({ status: res.statusCode ?? 0, body }));
+      },
+    );
+    req.on("error", reject);
+    if (opts.body) req.write(opts.body);
+    req.end();
+  });
+}
+
+async function start(): Promise<UiApiHandle> {
+  const started = await startUiApiServer({
+    dataDir: dir,
+    accountKey: "acct",
+    owner: "owner-1",
+    version: "0.0.0-test",
+    log: { info: () => {}, warn: () => {} },
+  });
+  expect(started).not.toBeNull();
+  handle = started;
+  return started as UiApiHandle;
+}
+
+function json(body: string): any {
+  return JSON.parse(body);
+}
+
+describe("本地 UI API", () => {
+  it("写 ui.json，health 不需要 token，其它接口要 Bearer", async () => {
+    const started = await start();
+    expect(readUiRuntime(dir)?.port).toBe(started.port);
+    const health = await request(started.port, "/api/v1/health");
+    expect(health.status).toBe(200);
+    expect(json(health.body).data.pid).toBe(process.pid);
+
+    const noToken = await request(started.port, "/api/v1/overview");
+    expect(noToken.status).toBe(401);
+    const ok = await request(started.port, "/api/v1/overview", { token: started.runtime.token });
+    expect(ok.status).toBe(200);
+    expect(json(ok.body).data.account.key).toBe("acct");
+  });
+
+  it("拒绝外部 Host 和跨站 Origin", async () => {
+    const started = await start();
+    const badHost = await request(started.port, "/api/v1/health", {
+      headers: { host: "evil.example" },
+    });
+    expect(badHost.status).toBe(403);
+    const badOrigin = await request(started.port, "/api/v1/health", {
+      headers: { origin: "https://evil.example" },
+    });
+    expect(badOrigin.status).toBe(403);
+  });
+
+  it("返回任务列表、详情、日志和脱敏配置", async () => {
+    fs.writeFileSync(
+      path.join(dir, "tasks.json"),
+      JSON.stringify({
+        version: 1,
+        tasks: [
+          {
+            id: 1,
+            userId: "owner-1",
+            agent: "worker",
+            key: "task-1@owner-1",
+            status: "interrupted",
+            turns: 2,
+            startedAt: Date.now() - 5000,
+            lastOutput: "第一行\n第二行",
+            cwd: "D:/work",
+            origin: "user",
+          },
+        ],
+        nextId: { "owner-1": 2 },
+      }),
+    );
+    resetTasksForTest(dir);
+    initTasks(dir);
+    fs.writeFileSync(path.join(dir, "daemon.log"), "[wemind/x][INFO] one\n[wemind/x][ERROR] bad\n");
+    fs.writeFileSync(
+      path.join(dir, "brain.json"),
+      JSON.stringify({ agent: "opencode", model: "m1", worker: { agent: "kiro" }, presets: {} }),
+    );
+    fs.writeFileSync(
+      path.join(dir, "wechat-settings.json"),
+      JSON.stringify({ version: 1, replyStyle: "concise", delegation: "off" }),
+    );
+    fs.writeFileSync(
+      path.join(dir, "control-mcp.json"),
+      JSON.stringify({
+        protocol: 1,
+        pid: process.pid,
+        url: "http://127.0.0.1:43210/mcp",
+        token: "secret-token",
+        auth: true,
+        version: "0.0.0-test",
+        startedAt: 1,
+      }),
+    );
+    const started = await start();
+    const auth = { token: started.runtime.token };
+
+    const list = await request(started.port, "/api/v1/tasks?limit=10", auth);
+    expect(list.status).toBe(200);
+    expect(json(list.body).data).toHaveLength(1);
+    expect(json(list.body).data[0].statusLabel).toBe("待继续");
+
+    const detail = await request(started.port, "/api/v1/tasks/1", auth);
+    expect(json(detail.body).data.lastOutput).toContain("第二行");
+    expect(json(detail.body).data.cwd).toBe("D:/work");
+
+    const logs = await request(started.port, "/api/v1/logs?tail=10&errors=1", auth);
+    expect(json(logs.body).data.shown.join("\n")).toContain("bad");
+
+    const config = await request(started.port, "/api/v1/config", auth);
+    expect(json(config.body).data.brain.agent).toBe("opencode");
+    expect(json(config.body).data.wechat.delegation).toBe("off");
+    expect(json(config.body).data.controlMcp.port).toBe(43210);
+    expect(JSON.stringify(config.body)).not.toContain("secret-token");
+  });
+
+  it("停止待继续任务；不存在或不可重试时返回受控错误", async () => {
+    fs.writeFileSync(
+      path.join(dir, "tasks.json"),
+      JSON.stringify({
+        version: 1,
+        tasks: [
+          {
+            id: 1,
+            userId: "owner-1",
+            agent: "worker",
+            key: "task-1@owner-1",
+            status: "interrupted",
+            turns: 0,
+            startedAt: 1,
+          },
+        ],
+        nextId: { "owner-1": 2 },
+      }),
+    );
+    resetTasksForTest(dir);
+    initTasks(dir);
+    const started = await start();
+    const auth = { token: started.runtime.token, method: "POST" };
+
+    const stopped = await request(started.port, "/api/v1/tasks/1/stop", auth);
+    expect(stopped.status).toBe(200);
+    expect(json(stopped.body).data.message).toContain("清掉");
+
+    const missing = await request(started.port, "/api/v1/tasks/99/stop", auth);
+    expect(missing.status).toBe(404);
+    expect(json(missing.body).error.code).toBe("TASK_NOT_FOUND");
+
+    const retry = await request(started.port, "/api/v1/tasks/99/retry", auth);
+    expect(retry.status).toBe(404);
+  });
+
+  it("关闭时移除自己的 ui.json", async () => {
+    const started = await start();
+    await started.close();
+    expect(fs.existsSync(uiRuntimePath(dir))).toBe(false);
+  });
+});

@@ -45,6 +45,7 @@ import { prepareBoot } from "./instance.js";
 import { ensureBrainHome } from "../../agents/managed/mcp-brain.js";
 import { TaskDelegation } from "../task-delegation.js";
 import type { ControlMcpHandle } from "../../control-mcp/server/server.js";
+import type { UiApiHandle } from "../../ui-api/server.js";
 import { readWechatSettings } from "../../agents/config/wechat-settings.js";
 import { ensureParityAccountDirs } from "../../agents/config/account-bootstrap.js";
 import { migrateLegacyHomes } from "../../agents/config/migrate-legacy.js";
@@ -75,8 +76,12 @@ import {} from "../daemon-routing.js";
 import { log } from "./context.js";
 const leveledLog = bindLogger(log);
 let controlMcp: ControlMcpHandle | null = null;
-// 控制 MCP 只影响本机控制面，退出时尽力删掉 runtime，避免下一个进程读到旧端口/旧 token。
-process.once("exit", () => void controlMcp?.close());
+let uiApi: UiApiHandle | null = null;
+// 控制 MCP / UI API 只影响本机控制面，退出时尽力删掉 runtime，避免下一个进程读到旧端口/旧 token。
+process.once("exit", () => {
+  void controlMcp?.close();
+  void uiApi?.close();
+});
 
 export {
   brainErrorMessage,
@@ -298,6 +303,24 @@ export async function runDaemon(): Promise<void> {
     });
   } catch (e) {
     log.warn("控制 MCP 启动失败（不影响微信）:", describeError(e, import.meta.url));
+  }
+  // 本机 UI API：TUI/Web 的唯一数据入口；同样只告警，不影响微信收发。
+  try {
+    const { startUiApiServer } = await import("../../ui-api/server.js");
+    uiApi = await startUiApiServer({
+      dataDir: DATA_DIR,
+      accountKey: process.env.WECHAT_ACCOUNT?.trim() || path.basename(DATA_DIR),
+      owner,
+      version: CLI_VERSION,
+      log: {
+        info: (...a: unknown[]) => leveledLog("info", ...a),
+        warn: (...a: unknown[]) => leveledLog("warn", ...a),
+      },
+      onTaskStopped: (id) => purgeMediaRouteForStopped(owner, id),
+    });
+    if (uiApi) log.info(`本地 UI API 已启动：${uiApi.url}`);
+  } catch (e) {
+    log.warn("本地 UI API 启动失败（不影响微信）:", describeError(e, import.meta.url));
   }
   // 会话登记表：把当前会话表里有、登记表里还没有的旧会话补进去（功能上线前的老账号，一次性、幂等）
   const backfilled = syncFromPointerMap(DATA_DIR);
