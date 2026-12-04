@@ -170,15 +170,27 @@ func New(accounts []api.Account, version string) Model {
 	}
 	// daemon 是主题的持久化来源；TUI 可能运行在沙箱里，写不了自己的目录。
 	mode := ""
+	modeCh := make(chan string, len(accounts))
+	var wg sync.WaitGroup
 	for _, account := range accounts {
 		if !account.HasRuntime {
 			continue
 		}
-		ctx, cancel := context.WithTimeout(context.Background(), 700*time.Millisecond)
-		got, err := account.Client().Theme(ctx)
-		cancel()
-		if err == nil {
-			mode = got.Theme
+		wg.Add(1)
+		go func(account api.Account) {
+			defer wg.Done()
+			ctx, cancel := context.WithTimeout(context.Background(), 700*time.Millisecond)
+			defer cancel()
+			if got, err := account.Client().Theme(ctx); err == nil {
+				modeCh <- got.Theme
+			}
+		}(account)
+	}
+	wg.Wait()
+	close(modeCh)
+	for got := range modeCh {
+		if got != "" {
+			mode = got
 			break
 		}
 	}
