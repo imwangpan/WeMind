@@ -154,6 +154,22 @@ CGO_ENABLED=0 GOOS=windows GOARCH=amd64 \
 
 其它平台只换 `GOOS/GOARCH` 和输出路径。
 
+### 4.2.1 用 GitHub Actions 构建五平台
+
+仓库已有 `.github/workflows/tui-build.yml`：推送 `tui-v*` tag 或手动触发后，矩阵会分别用 Windows、Ubuntu、macOS runner 构建 5 个平台，生成带可执行位的 `.tgz` 和裸二进制。
+
+```bash
+git tag -a tui-v0.1.0 -m "TUI 0.1.0"
+git push origin tui-v0.1.0
+```
+
+构建完成后在 Actions → Build TUI platform packages → 对应 run 下载 artifacts。每个 artifact 里有：
+
+- `wemind-tui-<tag>-0.1.0.tgz`
+- `wemind-tui-<tag>`（Windows 为 `.exe`）
+
+这一步只构建，不发布；确认包内容后再按第 5 节手动 `npm publish`，避免 CI 误发或 token 权限过大。
+
 ### 4.3 平台包结构
 
 ```text

@@ -1,0 +1,153 @@
+name: Build TUI platform packages
+
+on:
+  workflow_dispatch:
+  push:
+    tags:
+      - "tui-v*"
+
+permissions:
+  contents: read
+
+jobs:
+  meta:
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+      dist_tag: ${{ steps.version.outputs.dist_tag }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Read TUI version
+        id: version
+        shell: bash
+        run: |
+          set -euo pipefail
+          version="$(node -p "require('./packages/tui/package.json').version")"
+          if [[ "${GITHUB_REF_TYPE}" == "tag" && "${GITHUB_REF_NAME}" != "tui-v${version}" ]]; then
+            echo "tag ${GITHUB_REF_NAME} 与 packages/tui/package.json 的 ${version} 不一致" >&2
+            exit 1
+          fi
+          if [[ "${version}" == *-* ]]; then dist_tag="beta"; else dist_tag="latest"; fi
+          echo "version=${version}" >> "$GITHUB_OUTPUT"
+          echo "dist_tag=${dist_tag}" >> "$GITHUB_OUTPUT"
+
+  build:
+    needs: meta
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-latest
+            goos: windows
+            goarch: amd64
+            pkg: win32-x64
+            npm_os: win32
+            npm_cpu: x64
+            bin: wemind-tui.exe
+            ext: .exe
+          - os: ubuntu-latest
+            goos: linux
+            goarch: amd64
+            pkg: linux-x64
+            npm_os: linux
+            npm_cpu: x64
+            bin: wemind-tui
+            ext: ""
+          - os: ubuntu-latest
+            goos: linux
+            goarch: arm64
+            pkg: linux-arm64
+            npm_os: linux
+            npm_cpu: arm64
+            bin: wemind-tui
+            ext: ""
+          - os: macos-13
+            goos: darwin
+            goarch: amd64
+            pkg: darwin-x64
+            npm_os: darwin
+            npm_cpu: x64
+            bin: wemind-tui
+            ext: ""
+          - os: macos-14
+            goos: darwin
+            goarch: arm64
+            pkg: darwin-arm64
+            npm_os: darwin
+            npm_cpu: arm64
+            bin: wemind-tui
+            ext: ""
+    runs-on: ${{ matrix.os }}
+    env:
+      VERSION: ${{ needs.meta.outputs.version }}
+      PKG: ${{ matrix.pkg }}
+      NPM_OS: ${{ matrix.npm_os }}
+      NPM_CPU: ${{ matrix.npm_cpu }}
+      BIN: ${{ matrix.bin }}
+      EXT: ${{ matrix.ext }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+          package-manager-cache: false
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: apps/tui/go.mod
+          cache-dependency-path: apps/tui/go.sum
+      - name: Build binary
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p "packages/tui-${PKG}/bin"
+          cd apps/tui
+          CGO_ENABLED=0 GOOS="${{ matrix.goos }}" GOARCH="${{ matrix.goarch }}" \
+            go build -trimpath -ldflags "-s -w -X main.version=${VERSION}" \
+            -o "../../packages/tui-${PKG}/bin/${BIN}" ./cmd/wemind-tui
+      - name: Make Unix binary executable
+        if: matrix.goos != 'windows'
+        shell: bash
+        run: chmod 755 "packages/tui-${PKG}/bin/${BIN}"
+      - name: Create platform package manifest
+        shell: bash
+        run: |
+          set -euo pipefail
+          node - <<'NODE'
+          const fs = require("node:fs");
+          const dir = `packages/tui-${process.env.PKG}`;
+          const manifest = {
+            name: `@wemind/tui-${process.env.PKG}`,
+            version: process.env.VERSION,
+            description: `WeMind TUI ${process.env.PKG} binary`,
+            license: "MIT",
+            os: [process.env.NPM_OS],
+            cpu: [process.env.NPM_CPU],
+            files: ["bin"],
+            repository: {
+              type: "git",
+              url: "https://github.com/imwangpan/WeMind.git",
+              directory: "apps/tui",
+            },
+            publishConfig: { access: "public" },
+          };
+          fs.mkdirSync(`${dir}/bin`, { recursive: true });
+          fs.writeFileSync(`${dir}/package.json`, JSON.stringify(manifest, null, 2) + "\n");
+          NODE
+      - name: Pack npm tarball
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd "packages/tui-${PKG}"
+          npm pack --pack-destination "$RUNNER_TEMP"
+      - name: Collect release binary
+        shell: bash
+        run: |
+          set -euo pipefail
+          cp "packages/tui-${PKG}/bin/${BIN}" "$RUNNER_TEMP/wemind-tui-${PKG}${EXT}"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: tui-${{ matrix.pkg }}
+          if-no-files-found: error
+          path: |
+            ${{ runner.temp }}/wemind-tui-*
+            ${{ runner.temp }}/*.tgz
