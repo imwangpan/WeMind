@@ -14,7 +14,10 @@
   ],
   "license": "MIT",
   "workspaces": [
-    "packages/*"
+    "packages/wechat-daemon",
+    "packages/wechat-mcp",
+    "packages/wechat-ilink-core",
+    "packages/ui-contract"
   ],
   "type": "module",
   "scripts": {
