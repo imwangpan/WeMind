@@ -73,7 +73,7 @@ jobs:
             npm_cpu: arm64
             bin: wemind-tui
             ext: ""
-          - os: macos-13
+          - os: ubuntu-latest
             goos: darwin
             goarch: amd64
             pkg: darwin-x64
@@ -81,7 +81,7 @@ jobs:
             npm_cpu: x64
             bin: wemind-tui
             ext: ""
-          - os: macos-13
+          - os: ubuntu-latest
             goos: darwin
             goarch: arm64
             pkg: darwin-arm64
