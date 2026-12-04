@@ -121,6 +121,23 @@ describe("global TUI installer", () => {
     expect(compareVersions("v2.4.0", "2.4.0")).toBe(0);
   });
 
+  it("rejects a platform package with a different version", async () => {
+    const root = tempRoot();
+    writePackage(root, TUI_PACKAGE, "0.1.0");
+    writePackage(root, target.packageName, "0.2.0");
+    const installation = readInstalled(root)!;
+    expect(checkPackage(installation)).toMatchObject({ ok: false });
+  });
+
+  it("installs a local tgz without extra npm flags", async () => {
+    const root = tempRoot();
+    const file = path.join(root, "tui.tgz");
+    fs.writeFileSync(file, "fake");
+    const calls: string[][] = [];
+    await installTui({ fromFile: file, runner: fakeNpm(calls, root) });
+    expect(calls[0]).toEqual(["npm", "install", "-g", file]);
+  });
+
   it("rejects a missing --from-file", async () => {
     await expect(installTui({ fromFile: "/nope/tui.tgz" })).rejects.toThrow("找不到安装包");
   });
