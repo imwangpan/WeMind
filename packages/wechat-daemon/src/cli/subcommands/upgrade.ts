@@ -25,7 +25,7 @@ const USAGE = `用法:
   --no-restart                       升级后不重启之前运行的 daemon
   --dry-run                          只显示计划，不停止/安装`;
 
-type UpgradeOptions = {
+export type UpgradeOptions = {
   tag: string;
   yes: boolean;
   restart: boolean;
@@ -96,7 +96,7 @@ async function confirmActiveTasks(count: number): Promise<void> {
   }
 }
 
-function helperScript(
+export function buildUpgradeHelperScript(
   opts: UpgradeOptions,
   running: string[],
   tui: TuiInstallation | null,
@@ -187,7 +187,9 @@ export async function cmdUpgrade(rest: string[]): Promise<string> {
 
   const logFile = path.join(WEMIND_ROOT, "upgrade.log");
   const scriptFile = path.join(os.tmpdir(), `wemind-upgrade-${process.pid}.mjs`);
-  fs.writeFileSync(scriptFile, helperScript(opts, stopped, tui, logFile), { mode: 0o600 });
+  fs.writeFileSync(scriptFile, buildUpgradeHelperScript(opts, stopped, tui, logFile), {
+    mode: 0o600,
+  });
   // 升级 helper 必须在当前进程退出后继续跑；spawnAgent 会把 stdio 接在父进程上，不能 detach。
   const child = spawn(process.execPath, [scriptFile], {
     detached: true,
