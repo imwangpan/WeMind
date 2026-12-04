@@ -24,7 +24,7 @@ CGO_ENABLED=0 go build -trimpath -ldflags "-s -w" -o wemind-tui.exe ./cmd/wemind
 - `ctrl+p` 或 `:` 打开命令面板，可筛选并执行刷新、切页、筛选、停止/重试、日志过滤、切账号等动作。
 - 配置页 `↑`/`↓` 选字段，`enter`/`e` 编辑；`agent`/`worker` 会弹出可选列表，枚举字段直接 `enter` 切换。可编辑字段用 accent 色和“可编辑”标记，只读字段用 muted 色和“只读”标记。只改结构化字段，不直接编辑 JSON；改动 brain/homeMode 后会提示重启 daemon。只读区列出 worker model、数据目录、端口和配置文件路径，不显示 token。
 - 日志页显示时间、模块、等级颜色，长行自动换行；`PgUp`/`PgDn`、`Home`/`End` 翻页/滚动，右侧固定滚动条，`l` 切换级别、`/` 搜索、`e` 只看错误、`p` 暂停。
-- 顶部是 3 行高的块状 `WeMind`（半块字符拼字），标语 `@wemind/cli 控制台` 只放在中间行；标题区用 `Surface`，导航区用 `Chrome`，内容区用 `Bg`，卡片和表格不额外涂 `Surface`。默认用安全 Unicode 图标。装了 Nerd Font 并设置 `WEMIND_TUI_ICONS=nerd` 后，可显示 superfile 风格的文件夹/终端图标。
+- 顶部是 3 行高的标题区，中间一行是反白 `WeMind` 徽标 + `@wemind/cli 控制台` 标语；标题区用 `Surface`，导航区用 `Chrome`，内容区用 `Bg`，卡片和表格不额外涂 `Surface`。默认用安全 Unicode 图标。装了 Nerd Font 并设置 `WEMIND_TUI_ICONS=nerd` 后，可显示 superfile 风格的文件夹/终端图标。
 - `t` 在自动/深色/浅色之间切换，选择由 daemon 写入 `~/.wemind/tui.json`，下次启动沿用；`auto` 会读取终端背景色（不是 Windows 系统主题），终端不响应时默认深色。daemon 不在时才退回本地文件；沙箱里本地写不了也不影响在线保存。
 - 日志页直接拖动按字符选择；拖到顶部/底部会持续滚动，松开自动复制。`y` 复制选中，`Y` 复制全部筛选日志。
 - 原生拖选：多数终端按住 `Shift` 拖动（Windows Terminal 默认）。
@@ -43,4 +43,4 @@ git diff -- internal/ui/testdata                      # 直接看 80×24 / 120×
 
 快照在 `internal/ui/testdata/`，覆盖总览、任务、配置、日志四个页面。验证颜色/背景时再配合 `go test ./...` 里的 ANSI 断言；需要真实终端手感时，用 `wgo run ./cmd/wemind-tui` 热重载。
 
-`wemind tui` 会按需安装当前版本的平台包并启动这个二进制；也可以直接运行本地构建的 `wemind-tui.exe`。
+`wemind tui` 会按需全局安装 `@wemind/tui` 并启动这个二进制；开发时也可以直接运行本地构建的 `wemind-tui.exe`。

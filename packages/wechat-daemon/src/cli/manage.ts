@@ -19,6 +19,7 @@ import { cmdLog, LOG_USAGE, parseLogArgs } from "./subcommands/cli-log.js";
 import { cmdConfig, cmdEnv, cmdMcp, cmdWorkspace } from "./subcommands/cli-config.js";
 import { cmdControlMcp } from "./subcommands/cli-control-mcp.js";
 import { cmdTui } from "./subcommands/cli-tui.js";
+import { cmdUpgrade } from "./subcommands/upgrade.js";
 import { pickKey, resolveKey } from "./cli-context.js";
 import {
   cmdTask,
@@ -144,6 +145,11 @@ export async function runManage(argv: string[]): Promise<void> {
     case "tui": {
       const out = await cmdTui(rest);
       // 打开面板时 TUI 直接接管终端；结束时不能再补一行输出。
+      if (out) print(out);
+      break;
+    }
+    case "upgrade": {
+      const out = await cmdUpgrade(rest);
       if (out) print(out);
       break;
     }
@@ -308,12 +314,12 @@ export function helpText(): string {
                                  查看 wemind_control 是否已写入该 Agent 的配置
   control-mcp instructions     打印给 Agent 看的使用/配置说明
   tui [--install]               打开 TUI 运维面板（未安装时提示；--install 先装再开）
-  tui install [--version X] [--from-file 包.tgz]
-                                安装原生 TUI（默认当前 CLI 版本；--from-file 用离线包）
-  tui status                    查看已安装版本、平台与占用空间
-  tui prune [--keep N]          只保留最近 N 个版本（默认 2）
-  tui uninstall [--version X|--all]
-                                删除指定版本或全部 TUI 缓存
+  tui install [--from-file 包.tgz]
+                                全局安装最新 TUI（与 npm install -g @wemind/tui 等价）
+  tui status                    查看全局 TUI 版本、路径与兼容性
+  tui uninstall                 全局卸载 TUI
+  upgrade [--tag latest|beta] [--yes] [--no-restart] [--dry-run]
+                                升级全局 CLI 与已安装的 TUI
   workspace show|set <绝对路径>|reset [--role brain|worker]
                                  查看/设置默认工作区；已有会话不变，新会话生效
   env capture|show|clear [--dry-run]   非敏感环境快照（PATH/代理/locale；不含密钥）

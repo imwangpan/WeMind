@@ -5,18 +5,20 @@ import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 
 import {
-  install,
-  isInstalled,
-  prune,
-  remove,
-  removeAll,
+  checkCliVersion,
+  checkPackage,
+  compareVersions,
+  installTui,
+  npmGlobalRoot,
+  readInstalled,
   resolveTarget,
-  status,
-  tuiBinaryPath,
+  TUI_PACKAGE,
+  uninstallTui,
   type CommandRunner,
 } from "./install.js";
 
 const cleanups: string[] = [];
+const target = resolveTarget();
 
 function tempRoot(): string {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "wemind-tui-test-"));
@@ -24,22 +26,49 @@ function tempRoot(): string {
   return dir;
 }
 
-function writeBinary(bin: string): void {
+function writeJson(file: string, value: unknown): void {
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  fs.writeFileSync(file, JSON.stringify(value));
+}
+
+function writePackage(
+  root: string,
+  name: string,
+  version: string,
+  minCliVersion = "2.4.0",
+  nested = true,
+): void {
+  const dir =
+    name === TUI_PACKAGE
+      ? path.join(root, TUI_PACKAGE)
+      : nested
+        ? path.join(root, TUI_PACKAGE, "node_modules", name)
+        : path.join(root, name);
+  writeJson(path.join(dir, "package.json"), {
+    name,
+    version,
+    ...(name === TUI_PACKAGE ? { wemind: { minCliVersion } } : {}),
+  });
+  const bin = path.join(dir, "bin", target.binaryName);
   fs.mkdirSync(path.dirname(bin), { recursive: true });
   fs.writeFileSync(bin, "#!/bin/sh\nexit 0\n", { mode: 0o755 });
 }
 
-const target = resolveTarget("linux", "x64");
-
-function fakeNpmRunner(): CommandRunner {
+function fakeNpm(calls: string[][], root: string): CommandRunner {
   return async (bin, args) => {
-    if (bin !== "npm" || args[0] !== "install") throw new Error(`unexpected ${bin} ${args[0]}`);
-    const prefix = args[args.indexOf("--prefix") + 1];
-    const spec = args[args.length - 1];
-    const version = spec.slice(spec.lastIndexOf("@") + 1);
-    writeBinary(path.join(prefix, "node_modules", target.packageName, "bin", target.binaryName));
-    void version;
-    return { code: 0, stdout: "", stderr: "" };
+    calls.push([bin, ...args]);
+    if (bin !== "npm") throw new Error(`unexpected ${bin}`);
+    if (args[0] === "root") return { code: 0, stdout: `${root}\n`, stderr: "" };
+    if (args[0] === "install") {
+      writePackage(root, TUI_PACKAGE, "0.1.0");
+      writePackage(root, target.packageName, "0.1.0");
+      return { code: 0, stdout: "", stderr: "" };
+    }
+    if (args[0] === "uninstall") {
+      fs.rmSync(path.join(root, TUI_PACKAGE), { recursive: true, force: true });
+      return { code: 0, stdout: "", stderr: "" };
+    }
+    throw new Error(`unexpected npm ${args.join(" ")}`);
   };
 }
 
@@ -47,90 +76,67 @@ afterEach(() => {
   for (const dir of cleanups.splice(0)) fs.rmSync(dir, { recursive: true, force: true });
 });
 
-describe("TUI installer", () => {
-  it("installs into a versioned cache and writes a manifest", async () => {
+describe("global TUI installer", () => {
+  it("installs exactly npm install -g @wemind/tui@latest", async () => {
     const root = tempRoot();
-    const result = await install("2.3.0", {
-      root,
-      runner: fakeNpmRunner(),
-      platform: "linux",
-      arch: "x64",
-    });
-    expect(result.alreadyInstalled).toBe(false);
-    expect(result.binary).toBe(tuiBinaryPath("2.3.0", target, root));
-    expect(fs.existsSync(result.binary)).toBe(true);
-    const manifest = JSON.parse(fs.readFileSync(path.join(result.dir, "manifest.json"), "utf8"));
-    expect(manifest).toMatchObject({
-      manifestVersion: 1,
-      package: "@wemind/tui-linux-x64",
-      version: "2.3.0",
-      platform: "linux",
-      arch: "x64",
-    });
-    expect(fs.existsSync(path.join(root, "tui", "current.json"))).toBe(true);
+    const calls: string[][] = [];
+    const installation = await installTui({ runner: fakeNpm(calls, root) });
+    expect(calls).toEqual([
+      ["npm", "install", "-g", "@wemind/tui@latest"],
+      ["npm", "root", "-g"],
+    ]);
+    expect(installation.version).toBe("0.1.0");
+    expect(installation.binary).toContain(target.binaryName);
+    expect(installation.minCliVersion).toBe("2.4.0");
   });
 
-  it("returns early when the version is already installed", async () => {
+  it("reads a hoisted platform package", async () => {
     const root = tempRoot();
-    await install("2.3.0", { root, runner: fakeNpmRunner(), platform: "linux", arch: "x64" });
-    const result = await install("2.3.0", {
-      root,
-      runner: fakeNpmRunner(),
-      platform: "linux",
-      arch: "x64",
-    });
-    expect(result.alreadyInstalled).toBe(true);
+    writePackage(root, TUI_PACKAGE, "0.1.0");
+    writePackage(root, target.packageName, "0.1.0", "2.4.0", false);
+    const installation = readInstalled(root);
+    expect(installation?.binary).toContain(target.binaryName);
   });
 
-  it("installs from a local tgz when npm is unavailable", async () => {
+  it("reports a missing platform package", async () => {
     const root = tempRoot();
-    const file = path.join(root, "tui.tgz");
-    fs.writeFileSync(file, "fake tgz");
-    const runner: CommandRunner = async (bin, args) => {
-      if (bin === "npm") {
-        throw Object.assign(new Error("npm not found"), { code: "ENOENT" });
-      }
-      if (bin === "tar") {
-        const temp = args[args.indexOf("-C") + 1];
-        writeBinary(path.join(temp, "package", "bin", target.binaryName));
-        return { code: 0, stdout: "", stderr: "" };
-      }
-      throw new Error(`unexpected ${bin}`);
-    };
-    const result = await install("2.3.0", {
-      root,
-      fromFile: file,
-      runner,
-      platform: "linux",
-      arch: "x64",
-    });
-    expect(fs.existsSync(result.binary)).toBe(true);
-    expect(result.manifest.sha512).toMatch(/^[0-9a-f]{128}$/);
+    writePackage(root, TUI_PACKAGE, "0.1.0");
+    const installation = readInstalled(root);
+    expect(installation).not.toBeNull();
+    expect(checkPackage(installation!)).toMatchObject({ ok: false });
   });
 
-  it("prunes old versions and removes all", async () => {
+  it("rejects a TUI that needs a newer CLI", async () => {
     const root = tempRoot();
-    const runner = fakeNpmRunner();
-    await install("2.1.0", { root, runner, platform: "linux", arch: "x64" });
-    await install("2.2.0", { root, runner, platform: "linux", arch: "x64" });
-    await install("2.3.0", { root, runner, platform: "linux", arch: "x64" });
-    expect(status(root)).toHaveLength(3);
-    const pruned = prune(1, root);
-    expect(pruned.removed).toEqual(["2.1.0", "2.2.0"]);
-    expect(status(root).map((row) => row.version)).toEqual(["2.3.0"]);
-    expect(isInstalled("2.1.0", target, root)).toBe(false);
-    const removed = removeAll(root);
-    expect(removed.removed).toEqual(["2.3.0"]);
-    expect(status(root)).toHaveLength(0);
+    writePackage(root, TUI_PACKAGE, "0.1.0");
+    writePackage(root, target.packageName, "0.1.0");
+    const installation = readInstalled(root)!;
+    expect(checkCliVersion(installation, "2.3.0").ok).toBe(false);
+    expect(checkCliVersion(installation, "2.4.0").ok).toBe(true);
   });
 
-  it("removes one version without touching the others", async () => {
+  it("compares versions", () => {
+    expect(compareVersions("2.4.0", "2.3.9")).toBeGreaterThan(0);
+    expect(compareVersions("2.4.0-beta.1", "2.4.0")).toBeLessThan(0);
+    expect(compareVersions("v2.4.0", "2.4.0")).toBe(0);
+  });
+
+  it("rejects a missing --from-file", async () => {
+    await expect(installTui({ fromFile: "/nope/tui.tgz" })).rejects.toThrow("找不到安装包");
+  });
+
+  it("runs npm uninstall -g", async () => {
     const root = tempRoot();
-    const runner = fakeNpmRunner();
-    await install("2.2.0", { root, runner, platform: "linux", arch: "x64" });
-    await install("2.3.0", { root, runner, platform: "linux", arch: "x64" });
-    const result = remove("2.2.0", root);
-    expect(result.removed).toEqual(["2.2.0"]);
-    expect(status(root).map((row) => row.version)).toEqual(["2.3.0"]);
+    writePackage(root, TUI_PACKAGE, "0.1.0");
+    const calls: string[][] = [];
+    await uninstallTui(fakeNpm(calls, root));
+    expect(calls).toEqual([["npm", "uninstall", "-g", "@wemind/tui"]]);
+  });
+
+  it("resolves npm global root from the last line", async () => {
+    const root = tempRoot();
+    await expect(
+      npmGlobalRoot(async () => ({ code: 0, stdout: `warning\n${root}\n`, stderr: "" })),
+    ).resolves.toBe(root);
   });
 });

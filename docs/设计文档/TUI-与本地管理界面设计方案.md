@@ -1,8 +1,8 @@
 # 本地 TUI 与 Web 管理界面设计方案
 
-> 状态：方案已确认（2026-12-04），端口已定；阶段 1（本地 API + 数据层）、TUI 运维面板、`wemind tui` 命令与按需安装已实现；TUI 已补结构化配置编辑、命令面板和视觉改版；待 Web 管理界面。
+> 状态：方案已确认（2026-12-04），端口已定；阶段 1（本地 API + 数据层）、TUI 运维面板、视觉改版、npm 全局分发与 `wemind upgrade` 已实现；发布前需先创建 npm 包并跑通 beta。
 >
-> 范围：TUI 运维面板（本机运维，含停止/重试、结构化配置编辑、命令面板）→ Web 管理界面（按需安装）；TUI 对话面板（后续）与桌面壳只做架构预留。
+> 范围：TUI 运维面板（本机运维，含停止/重试、结构化配置编辑、命令面板）→ Web 管理界面（后续）；TUI 对话面板与桌面壳只做架构预留。
 >
 > 关联：[AGENTS.md](../../AGENTS.md)、[代码地图](../ai/代码地图.md)、[硬约束](../ai/硬约束.md)、[控制 MCP 设计](控制MCP-本地控制面设计与实现.md)、[本地双入口](../机制与协议说明/本地双入口-命令派发与查看回复.md)。
 
@@ -12,8 +12,8 @@
 2. **daemon 是唯一服务，TUI/Web 都是客户端。** 不给 TUI 单独开一套文件解析，也不让 TUI 直接读 daemon 内存；TUI 运维面板直连所有已登记账号的 daemon，在 TUI 内聚合。
 3. **daemon 内新增本地 HTTP API**：本期提供读取、停止/重试和结构化配置修改；Web 复用同一套 API。
 4. **TUI 框架已确认：Bubble Tea v2（Go）**，性能和后续对话面板更好；代价是 Go 工具链、平台包、安装器。
-5. **原生 TUI 已确认按需安装**：平台包照常发布，但主包不默认装；`wemind tui install` 装到版本化缓存，保留 2 个版本，`postinstall` 只在“已装过 TUI”时顺带升级。
-6. **Web 管理界面在 TUI 运维面板后立刻做，Web 静态资源也按需安装**；桌面壳仍只预留。
+5. **原生 TUI 走 npm 全局安装，仍按需**：CLI 默认不依赖 TUI；发布 `@wemind/tui` 元包 + 5 个平台包。TUI 独立版本，只声明最低 CLI 版本；`wemind tui install` 装最新 TUI，再校验 CLI 是否满足下限。
+6. **Web 管理界面在 TUI 运维面板后做**；Web 以后也按全局包处理，具体等 Web 方案再定。
 7. **阶段 1 与 TUI 运维面板已落地。** 本地 API 与数据层在 `packages/wechat-daemon/src/ui-api/`；TUI 在 `apps/tui/`（Go + Bubble Tea v2），已能读账号/任务/日志/配置、结构化编辑配置、执行停止/重试，并带命令面板和鼠标/方向键导航；API 契约在 `packages/ui-contract/`，TUI/Web 共用；后续接 Web。
 
 ## 2. 背景
@@ -38,16 +38,16 @@ WeMind 现在有三类入口：
 
 ## 3. 已确认的约束
 
-| 约束     | 结论                                                          | 对设计的影响                                                         |
-| -------- | ------------------------------------------------------------- | -------------------------------------------------------------------- |
-| 使用范围 | 只给用户本机自己用                                            | 不做多用户、远程访问、账号体系；安全按本机防误触设计，不按公网       |
-| 顺序     | 先做 TUI 运维面板，再做 Web 管理界面                          | 桌面壳后置；对话面板只预留                                           |
-| 范围     | TUI 运维面板含读取、停止/重试、结构化配置编辑；对话面板只预留 | 运维面板不实现聊天/回合注入；配置只改白名单字段，不直接写 JSON       |
-| 发布     | 随主包发布，但按需安装                                        | TUI 平台包 + `wemind tui install`；Web 静态包 + `wemind web install` |
-| 框架     | Bubble Tea v2（Go）                                           | 性能、组件和后续对话面板都合适                                       |
-| 升级     | `postinstall` best-effort                                     | 只在已装过 TUI/Web 时顺带升级；失败不影响主包                        |
-| 流程     | 方案确认后再写代码                                            | 方案已确认；按第 13 节实施                                           |
-| 数据访问 | daemon 持有的数据由 UI API 读写；本地只存非权威偏好           | 新增 TUI/Web 不直接读 JSON；离线业务数据只读；为数据库留接缝         |
+| 约束     | 结论                                                          | 对设计的影响                                                        |
+| -------- | ------------------------------------------------------------- | ------------------------------------------------------------------- |
+| 使用范围 | 只给用户本机自己用                                            | 不做多用户、远程访问、账号体系；安全按本机防误触设计，不按公网      |
+| 顺序     | 先做 TUI 运维面板，再做 Web 管理界面                          | 桌面壳后置；对话面板只预留                                          |
+| 范围     | TUI 运维面板含读取、停止/重试、结构化配置编辑；对话面板只预留 | 运维面板不实现聊天/回合注入；配置只改白名单字段，不直接写 JSON      |
+| 发布     | npm 全局安装                                                  | `@wemind/tui` 元包 + 平台包；`wemind tui install` 等价于 `npm i -g` |
+| 框架     | Bubble Tea v2（Go）                                           | 性能、组件和后续对话面板都合适                                      |
+| 升级     | TUI 启动时检查；`wemind upgrade` 统一升级                     | 停 daemon 后再替换全局包；不嵌套 npm                                |
+| 流程     | 方案确认后再写代码                                            | 方案已确认；按第 13 节实施                                          |
+| 数据访问 | daemon 持有的数据由 UI API 读写；本地只存非权威偏好           | 新增 TUI/Web 不直接读 JSON；离线业务数据只读；为数据库留接缝        |
 
 ## 4. 非目标
 
@@ -299,7 +299,7 @@ CGO_ENABLED=0 GOOS=windows GOARCH=amd64 go build -trimpath -ldflags "-s -w" -o w
 
 ### 11.1 平台包
 
-发布 5 个平台包，版本与 `@wemind/cli` 精确一致：
+发布 5 个平台包，版本与 `@wemind/tui` 元包精确一致：
 
 ```text
 @wemind/tui-win32-x64
@@ -322,104 +322,127 @@ CGO_ENABLED=0 GOOS=windows GOARCH=amd64 go build -trimpath -ldflags "-s -w" -o w
 }
 ```
 
-二进制放 `bin/`，不加 `bin` 字段（它不是 npm 命令，只由主包解析路径）。
+二进制放 `bin/`，不加 `bin` 字段（它不是 npm 命令，只由主包解析路径）。`win32-x64` 只覆盖 Windows 64 位 + x64；32 位不在当前范围。Web 的安装位置等 Web 方案再定。
 
-Web 另发一个平台无关的静态包 `@wemind/web`，版本与主包一致，走同一套按需安装逻辑（见 12.1）。
+### 11.2 npm 全局安装
 
-### 11.2 按需安装
+TUI 默认不随 `@wemind/cli` 安装，按需装到 npm 全局：
 
-TUI 按需安装：当前 TUI 是个人使用，普通用户以后主要用微信/Web，主包保持轻。平台包照常发布，主包不默认装；首次运行 `wemind tui` 时提示安装，装到版本化缓存。
+- 发布一个元包 `@wemind/tui`，独立版本；平台包版本跟元包一致；
+- 元包用 `optionalDependencies` 引用 5 个平台包，npm 按 `os`/`cpu` 只装当前平台；
+- `wemind tui install` 只做一件事：执行 `npm install -g @wemind/tui@latest`，不加 `--prefix`、`--ignore-scripts`、`--force`，不自动 sudo；
+- 手工执行同样的 `npm i -g` 也得到完全一样的结果。
 
-### 11.3 缓存布局
+全局包由 npm 管理，卸载用 `npm uninstall -g @wemind/tui`。
 
-```text
-~/.wemind/tui/
-  1.2.3/
-    win32-x64/
-      node_modules/@wemind/tui-win32-x64/bin/wemind-tui.exe
-      manifest.json
-  1.2.2/
-    win32-x64/
-      ...
-  current.json
-```
-
-- 版本 + 平台/架构分目录；Windows 运行中的 `.exe` 不能被覆盖，升级时新旧共存。
-- `manifest.json` 记录包名、版本、平台、sha512、来源、安装时间，补 SBOM。
-- `current.json` 只是指针，TUI 启动以主包版本为准，不盲目信指针。
-- 默认保留 2 个版本；安装成功后 `prune(keep=2)`；删不掉（运行中/占用）下次再试。
-- `wemind tui status` 显示版本、路径、占用；`prune` 手动清；`uninstall --all` 全清。
-
-### 11.4 命令
+### 11.3 包布局
 
 ```text
-wemind tui                     # 已装则启动；未装提示安装
-wemind tui --install           # 未装/版本不匹配时自动安装再启动
-wemind tui install             # 安装当前主包版本
-wemind tui install --version 1.2.3
-wemind tui install --from-file .\wemind-tui-win32-x64-1.2.3.tgz
-wemind tui status
-wemind tui prune [--keep 2]
-wemind tui uninstall [--version 1.2.3] [--all]
+@wemind/tui                 元包，无 bin，无脚本
+@wemind/tui-win32-x64       bin/wemind-tui.exe
+@wemind/tui-darwin-arm64    bin/wemind-tui
+@wemind/tui-darwin-x64      bin/wemind-tui
+@wemind/tui-linux-x64       bin/wemind-tui
+@wemind/tui-linux-arm64     bin/wemind-tui
 ```
 
-### 11.5 安装器最小实现
+元包：
 
-不做一个抽象框架，只写 `src/tui/install.ts` 四个函数：
-
-```ts
-tuiDir(version, platform, arch)
-isInstalled(version)
-install(version, fromFile?)
-prune(keep)
+```json
+{
+  "name": "@wemind/tui",
+  "version": "0.1.0",
+  "wemind": { "minCliVersion": "2.4.0" },
+  "optionalDependencies": {
+    "@wemind/tui-win32-x64": "0.1.0",
+    "@wemind/tui-darwin-arm64": "0.1.0",
+    "@wemind/tui-darwin-x64": "0.1.0",
+    "@wemind/tui-linux-x64": "0.1.0",
+    "@wemind/tui-linux-arm64": "0.1.0"
+  },
+  "license": "MIT"
+}
 ```
 
-`install()` 两条路径：
+平台包不放 `bin` 字段，它不是 npm 命令；由 `@wemind/cli` 的 `wemind tui` 解析路径后启动。
 
-1. 有 npm：`npm install --prefix <cache> --no-save --no-package-lock --no-audit --no-fund --ignore-scripts @wemind/tui-<platform>@<version>`；
-2. `--from-file`：`npm install --prefix <cache> --no-save <tgz>`；没有 npm 时用系统 `tar` 解包复制。
+### 11.4 全局解析
 
-安装到临时目录，成功后原子改名；失败删临时目录；目录内放 `.lock` 防并发。Windows 上 npm 是 `.cmd`，用 `spawnAgent()`，不要 `shell: true`。
+`wemind tui` 启动前：
 
-### 11.6 升级与卸载
+1. `npm root -g` 得到全局 `node_modules`；
+2. 找 `<root>/@wemind/tui/package.json`，读 `version` 和 `wemind.minCliVersion`；
+3. 平台包可能被 npm 提升到 `<root>/@wemind/tui-<tag>/`，也可能嵌套在元包下，两处都查；
+4. 校验平台包版本等于元包版本（TUI 自己的版本，不要求等于 CLI）；
+5. 校验 `wemind.minCliVersion <= CLI_VERSION`；只限制下限，不限制上限；
+6. 校验二进制存在且可执行；
+7. 任一不满足，给明确错误，不启动。
 
-**升级**：
+常见错误要分开提示：
 
-- 主包 `postinstall`：`node dist/cli.js tui install --if-installed --quiet`。
-  - 缓存里没有 TUI → 直接退出，不联网；
-  - 有旧版本 → 安装当前主包版本；
-  - 失败 → 记日志、退出 0，不影响主包安装。
-- `wemind tui` 启动时再校验一次版本，作为 `--ignore-scripts`/pnpm 阻止脚本时的兜底。
-- 不用 `postinstall` 强制下载；不装 TUI 的用户永远不触发网络。
+- 没装元包 → `wemind tui install`；
+- TUI 要求的 CLI 版本高于当前 CLI → `wemind upgrade`；
+- TUI 自身版本旧 → `wemind tui --install`；
+- 平台包缺失（`--omit=optional`、npm 镜像没同步）→ 重新安装并检查 `npm config get omit`；
+- 全局前缀不可写 → 提示配置用户级 prefix，不自动提权。
 
-**卸载**：
+### 11.5 命令
 
-- 主路径：`wemind tui uninstall`（显式）。
-- `preuninstall` 只做 best-effort：删当前主包版本目录，不删 `--all`；脚本失败不阻塞卸载。
-- 共享缓存可能被其他 `wemind` 安装使用；不要自动全删。
+```text
+wemind tui                     # 已装且满足最低 CLI 版本则启动；否则提示安装/升级
+wemind tui --install           # 安装最新 TUI 后启动
+wemind tui install             # npm i -g @wemind/tui@latest
+wemind tui install --from-file .\wemind-tui-2.4.0.tgz
+wemind tui status              # 全局元包/平台包版本、路径、可用性
+wemind tui uninstall           # npm uninstall -g @wemind/tui
+```
 
-### 11.7 构建与发布
+`install` 失败直接返回 npm 的错误，不吞掉。
 
-- `apps/tui/` 用 Go module；`CGO_ENABLED=0` 交叉编译 5 个目标。
-- CI 矩阵：windows/amd64、darwin/arm64、darwin/amd64、linux/amd64、linux/arm64。
-- 平台包先发布，主包后发布；`scripts/check-version.mjs` 校验平台包映射与版本。
-- `npm pack` 后在临时 prefix 安装，跑 `wemind tui install --from-file`、`status`、`prune`。
-- 二进制带版本号（`-X main.version=...`），`wemind tui status` 能读。
+### 11.6 升级
+
+TUI 启动时检查版本，不自动改全局：
+
+`@wemind/tui` 的 `wemind.minCliVersion` 是唯一兼容声明：
+
+- 元包缺失 → 提示 `wemind tui install`；
+- `minCliVersion > CLI_VERSION` → 提示先 `wemind upgrade`，不启动 TUI；
+- `minCliVersion <= CLI_VERSION` → 允许启动；不检查 TUI 是否“最新”；
+- 非 TTY → 直接报错并打印命令，不启动 TUI；
+- Windows 上 TUI 正在运行，不能覆盖自身；提示退出后重开。
+
+统一升级走 `wemind upgrade`：
+
+```text
+wemind upgrade [--tag latest|beta] [--yes] [--no-restart] [--dry-run]
+```
+
+流程：
+
+1. 只允许全局安装；本地/npx 安装直接拒绝并打印手动命令；
+2. 预检目标版本：`npm view @wemind/cli@<target>`，如已装 TUI/Web 也检查对应版本；
+3. 记录哪些账号的 daemon 正在运行；有运行中任务时提示，非交互必须 `--yes`；
+4. 停所有正在运行的 daemon；任一停止失败 → 中止升级，打印手动停止命令；
+5. 启动脱离当前 CLI 包的临时 helper（系统临时目录），当前进程退出；
+6. helper 执行 `npm install -g @wemind/cli@<target>`，检测到 TUI 已安装则同时装 `@wemind/tui@<target-tui>`（各自 latest，或同一 beta tag）；Web 以后同理；
+   - 预检 TUI 的 `minCliVersion` 必须 <= 目标 CLI 版本，否则中止；
+7. 校验新版本和平台包；
+8. 只重启升级前在运行的账号，不 `start --all`；
+9. 写升级日志；失败时尽量用原版本重启，并在日志里说明。
+
+检测到 TUI 进程正在运行 → 直接中止，要求先退出 TUI。
 
 ## 12. Web 与桌面壳（后续）
 
 ### 12.1 Web
 
-- 时机：TUI 运维面板完成后立刻做 Web 管理界面。
+- 时机：TUI 运维面板完成后做 Web 管理界面。
 - 复用同一套 `/api/v1`。
-- 静态资源也按需安装：发布 `@wemind/web`（平台无关，版本与主包一致），`wemind web install` 装到 `~/.wemind/web/<version>/`；daemon 从缓存读静态文件。
-- `wemind ui` 读 `ui.json`，检查 Web 缓存；缺失时提示 `wemind web install`，装好后打开 `http://127.0.0.1:<port>/?token=…`。
+- 分发方式等 Web 方案再定；当前只保留 `apps/web` 骨架，未接入 daemon。
+- `wemind ui` 读 `ui.json`，打开 `http://127.0.0.1:<port>/?token=…`；Web 资源缺失时先给引导，不返回 404。
 - Web 管理界面先按当前账号的单入口做；多账号聚合等 Web 方案再定，不在 TUI 运维面板里提前引入 hub。
-- 缓存缺失/损坏时 daemon 返回一个最小引导页，不返回 404；`wemind web status/prune/uninstall` 管理缓存。
-- `postinstall` 同样 best-effort：只有已装过 Web 才升级匹配版本；失败不影响主包。
 - 登录：一次性 token → HttpOnly cookie；Host/Origin 检查；只绑 `127.0.0.1`。
 - 页面先做总览/任务/日志/配置，和 TUI 运维面板对齐；不做聊天。
-- Web 资源只有 0.2–2MB，按需安装主要是保持“主包轻 + 按需”的一致性；代价是首次打开多一步安装，用引导页兜底。
 
 ### 12.2 桌面壳
 
@@ -431,15 +454,15 @@ prune(keep)
 
 估算前提：1 人、熟悉代码、含测试和文档；TUI 不含对话面板；Web 管理界面在 TUI 运维面板后单独排。
 
-| 阶段   | 内容                    | 交付                                  | 估算                      |
-| ------ | ----------------------- | ------------------------------------- | ------------------------- |
-| 阶段 1 | 数据层 + API 契约       | `ui-api/services`、`/api/v1`、单测    | 3–5 天                    |
-| 阶段 2 | TUI 运维面板：只读      | 总览/任务/详情/日志/配置/帮助         | 6–10 天                   |
-| 阶段 3 | TUI 运维面板：停止/重试 | 停止/重试、确认框、错误处理           | 3–5 天                    |
-| 阶段 4 | 原生分发                | 平台包、安装器、缓存、postinstall、CI | 3–5 天                    |
-| 阶段 5 | 文档与验收              | 命令参考、功能手册、代码地图、verify  | 2–3 天                    |
-| 阶段 6 | Web 管理界面            | 静态包、按需安装、页面、验收          | 5–8 天                    |
-| 合计   |                         |                                       | TUI 17–28 天 + Web 5–8 天 |
+| 阶段   | 内容                    | 交付                                        | 估算                      |
+| ------ | ----------------------- | ------------------------------------------- | ------------------------- |
+| 阶段 1 | 数据层 + API 契约       | `ui-api/services`、`/api/v1`、单测          | 3–5 天                    |
+| 阶段 2 | TUI 运维面板：只读      | 总览/任务/详情/日志/配置/帮助               | 6–10 天                   |
+| 阶段 3 | TUI 运维面板：停止/重试 | 停止/重试、确认框、错误处理                 | 3–5 天                    |
+| 阶段 4 | 原生分发                | `@wemind/tui` 元包、5 平台包、全局安装/升级 | 3–5 天                    |
+| 阶段 5 | 文档与验收              | 命令参考、功能手册、代码地图、verify        | 2–3 天                    |
+| 阶段 6 | Web 管理界面            | 页面、验收                                  | 5–8 天                    |
+| 合计   |                         |                                             | TUI 17–28 天 + Web 5–8 天 |
 
 对话面板另估 8–12 天；桌面壳 2–4 周。不要把这些塞进本期。
 
@@ -451,7 +474,7 @@ prune(keep)
 - **API**：`node:http` + `fetch` 打真实 server；覆盖 200/400/401/404/500、Host/Origin、token、版本。
 - **TUI**：Bubble Tea 的 `Update`/`View` 纯函数测试 + golden 字符串；覆盖空列表、长标题、CJK、窄终端、daemon down。
 - **契约**：API DTO 版本、字段缺失兼容；TUI 启动版本检查。
-- **打包**：`npm pack` → 临时 prefix 安装 → `wemind tui install --from-file` → `status` → `prune`。
+- **打包**：`npm pack` 元包/平台包 → 临时全局 prefix `npm i -g` → `wemind tui status` → 启动；`--from-file` 用 tgz 验证。
 - **文档**：`npm run verify`（含 7 项文档守卫）。
 
 ### 14.2 手工验收
@@ -459,9 +482,9 @@ prune(keep)
 - Windows Terminal、PowerShell 7、conhost 各跑一次；macOS Terminal/iTerm；Linux xterm/tmux。
 - 80×24、120×40、超宽；resize；CJK；`NO_COLOR`。
 - daemon 停止/启动/重启；API 端口变化；token 失效；日志轮转。
-- TUI 运行中升级：旧进程继续，新版本下次启动生效。
-- 卸载：`wemind tui uninstall`、`--all`、主包卸载后的缓存行为。
-- Web：`wemind web install` 缺失时显示引导页；`wemind ui` 打开正确端口；卸载/重装缓存。
+- TUI 运行中升级：`wemind upgrade` 检测到 TUI 进程应中止并提示退出，不覆盖运行中的 exe。
+- 卸载：`wemind tui uninstall` 等价于 `npm uninstall -g @wemind/tui`；主包卸载不影响已单独安装的 TUI，反之亦然。
+- Web：`wemind ui` 打开正确端口；资源缺失时显示引导页。
 
 ### 14.3 验收标准
 
@@ -484,29 +507,31 @@ prune(keep)
 - `docs/使用指南/08-排障与升级.md`：TUI/Web 安装、升级、卸载。
 - Web 静态包 `@wemind/web` 的发布说明、`wemind web install`、`wemind ui`。
 - `CHANGELOG.md`：用户可见变更。
-- 如果新增环境变量（`WEMIND_UI_PORT`、`WEMIND_TUI_CACHE`），跑 `npm run docs:tables`。
+- 如果新增环境变量（`WEMIND_UI_PORT`），跑 `npm run docs:tables`。
 
 ## 16. 风险
 
-| 风险                        | 影响                 | 应对                                                    |
-| --------------------------- | -------------------- | ------------------------------------------------------- |
-| 数据层抽取碰 CLI 逻辑       | 现有命令回归         | 数据层阶段只抽只读；CLI 输出格式不动；补对照测试        |
-| 本地 API 被本机其他程序访问 | 信息泄露/误操作      | 127.0.0.1 + token + Host/Origin；写操作二次确认         |
-| 原生 TUI 分发复杂           | 发布/安装问题        | 按需安装 + 平台包 CI 矩阵提前验证；`--from-file` 兜底   |
-| `postinstall` 被跳过        | TUI/Web 不随主包升级 | 启动校验兜底；文档说明                                  |
-| 对话面板范围蔓延            | 本期延期             | 本期只预留 API/路由，不实现聊天                         |
-| 终端差异                    | 显示错乱             | CJK/width/resize 测试；最小 80×24；降级颜色             |
-| Go 工具链维护               | CI/发布成本          | 固定 Go 版本；TUI 独立 module；平台包发布脚本可重复执行 |
+| 风险                        | 影响             | 应对                                                       |
+| --------------------------- | ---------------- | ---------------------------------------------------------- |
+| 数据层抽取碰 CLI 逻辑       | 现有命令回归     | 数据层阶段只抽只读；CLI 输出格式不动；补对照测试           |
+| 本地 API 被本机其他程序访问 | 信息泄露/误操作  | 127.0.0.1 + token + Host/Origin；写操作二次确认            |
+| 原生 TUI 分发复杂           | 发布/安装问题    | 全局 npm 安装 + 平台包 CI 矩阵提前验证；`--from-file` 兜底 |
+| 全局前缀不可写              | 安装失败         | 提示用户级 prefix，不自动 sudo                             |
+| `wemind upgrade` 替换自身   | Windows 文件占用 | 停 daemon、临时 helper、退出旧进程后再 npm i -g            |
+| 对话面板范围蔓延            | 本期延期         | 本期只预留 API/路由，不实现聊天                            |
+| 终端差异                    | 显示错乱         | CJK/width/resize 测试；最小 80×24；降级颜色                |
+| Go 工具链维护               | CI/发布成本      | 固定 Go 版本；TUI 独立 module；平台包发布脚本可重复执行    |
 
 ## 17. 已确认方案
 
 已确认（2026-12-03）：
 
 1. TUI 框架：Bubble Tea v2（Go）。
-2. 原生分发：按需安装；平台包发布，主包不默认装。
+2. 原生分发：npm 全局安装、按需；`@wemind/tui` 独立版本，只声明最低 CLI 版本；平台包版本跟 TUI 元包一致。
 3. TUI 运维面板：只读 + 停止/重试（写操作二次确认）。
-4. Web：TUI 运维面板后立刻做 Web 管理界面；Web 静态资源也按需安装。
-5. `postinstall`：接受 best-effort 自动升级；失败不影响主包。
+4. Web：TUI 运维面板后做 Web 管理界面；分发方式等 Web 方案再定。
+5. 升级：TUI 启动时检查最低 CLI 版本；`wemind upgrade` 统一升级 CLI/TUI/Web（已安装的才升）；TUI 版本独立。
 6. API 端口：默认随机 + `ui.json`；`WEMIND_UI_PORT` 仅用于需要固定时显式覆盖；不做自动 +1，不预留 Web 端口。
 7. 控制 MCP 端口：保持现状，默认随机，`WEMIND_CONTROL_PORT` 可选固定；不改成固定端口。
 8. TUI 运维面板直连所有已登记账号的 daemon，读各自 `ui.json` 聚合；不引入 hub。
+9. `wemind upgrade`：停所有运行中的 daemon，只重启原来在跑的；有运行中任务要确认/`--yes`；停服务失败则中止并提示手动命令；TUI 正在运行则中止；默认 `latest`，`--tag beta` 可选。

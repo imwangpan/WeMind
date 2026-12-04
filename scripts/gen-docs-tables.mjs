@@ -409,7 +409,7 @@ const CLI_GROUPS = [
   ["账号", ["login", "logout", "list", "delete", "label", "set-default", "adopt"]],
   [
     "运行与日志",
-    ["start", "stop", "log", "autostart", "env", "version", "help", "finalize", "tui"],
+    ["start", "stop", "log", "autostart", "env", "version", "help", "finalize", "tui", "upgrade"],
   ],
   ["AI 与工作区", ["brain", "agent", "workspace"]],
   ["配置与 MCP", ["config", "mcp", "control-mcp"]],

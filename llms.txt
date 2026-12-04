@@ -81,7 +81,8 @@
 
 ## Optional
 
-- [docs/发布与变更记录/如何发布新版本.md](docs/发布与变更记录/如何发布新版本.md): 发版手册
+- [docs/发布与变更记录/如何发布新版本.md](docs/发布与变更记录/如何发布新版本.md): 发版总纲
+- [docs/发布与变更记录/TUI-发版流程.md](docs/发布与变更记录/TUI-发版流程.md): TUI 平台包、beta/正式版、签名与可执行位
 - [docs/发布与变更记录/CHANGELOG.md](docs/发布与变更记录/CHANGELOG.md): 变更记录
 - [docs/部署与运维/daemon-常驻原理.md](docs/部署与运维/daemon-常驻原理.md): 三层进程、后台守护、单实例、自愈
 - [docs/部署与运维/开机自启.md](docs/部署与运维/开机自启.md): 开机自启
