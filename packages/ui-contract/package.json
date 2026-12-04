@@ -1,0 +1,23 @@
+{
+  "name": "@wemind/ui-contract",
+  "version": "0.0.0",
+  "private": true,
+  "description": "WeMind 本地 UI API 的 OpenAPI 契约与生成类型",
+  "files": [
+    "openapi.yaml",
+    "gen",
+    "src"
+  ],
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts",
+    "./schema": "./src/schema.d.ts"
+  },
+  "scripts": {
+    "generate": "openapi-typescript openapi.yaml -o src/schema.d.ts && node scripts/generate-go.mjs",
+    "check": "node scripts/check-generated.mjs"
+  },
+  "devDependencies": {
+    "openapi-typescript": "^7.13.0"
+  }
+}

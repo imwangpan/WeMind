@@ -77,6 +77,32 @@ func (c *Client) Config(ctx context.Context) (Config, error) {
 	return out, err
 }
 
+func (c *Client) UpdateConfig(ctx context.Context, patch ConfigPatch) (ConfigUpdate, error) {
+	var out ConfigUpdate
+	body, err := json.Marshal(patch)
+	if err != nil {
+		return out, err
+	}
+	err = c.do(ctx, http.MethodPatch, "/config", body, &out)
+	return out, err
+}
+
+func (c *Client) Theme(ctx context.Context) (ThemeResult, error) {
+	var out ThemeResult
+	err := c.get(ctx, "/tui-theme", nil, &out)
+	return out, err
+}
+
+func (c *Client) UpdateTheme(ctx context.Context, theme string) (ThemeResult, error) {
+	var out ThemeResult
+	body, err := json.Marshal(map[string]string{"theme": theme})
+	if err != nil {
+		return out, err
+	}
+	err = c.do(ctx, http.MethodPatch, "/tui-theme", body, &out)
+	return out, err
+}
+
 func (c *Client) StopTask(ctx context.Context, id int) (Action, error) {
 	var out Action
 	err := c.do(ctx, http.MethodPost, fmt.Sprintf("/tasks/%d/stop", id), nil, &out)

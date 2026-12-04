@@ -175,7 +175,14 @@ export const RULES = [
     trigger: (diffLines) =>
       diffLines.some((line) => {
         const content = addedLineContent(line, /(?:^|\/)package\.json$/);
-        return content !== null && /^\s*"version"\s*:\s*"/.test(content);
+        if (content === null || !/^\s*"version"\s*:\s*"/.test(content)) return false;
+        // 新增包第一次写 version 不是一次发布；只认已有 package.json 的版本修改。
+        const tab = line.indexOf("	");
+        const packagePath = line.slice(1, tab);
+        return !diffLines.some((other) => {
+          if (!other.startsWith("A ") && !other.startsWith("A	")) return false;
+          return statusPath(other) === packagePath;
+        });
       }),
     docs: ["docs/发布与变更记录/CHANGELOG.md", "docs/发布与变更记录/如何发布新版本.md"],
   },

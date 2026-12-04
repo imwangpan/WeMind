@@ -98,7 +98,7 @@ function acquireSingleton(wrapperPidFile: string): SingletonResult {
 
 /** watchdog 自己的日志不走 console（stderr 被 ignore），但格式与 createLogger 保持一致，保证 daemon.log 每行都有级别标记。 */
 function wrapperLine(level: "INFO" | "WARN" | "ERROR", text: string): string {
-  return `[wemind/wechat-daemon/wrapper][${level}] ${text}`;
+  return `[wemind/wechat-daemon/wrapper][${level}] ${new Date().toISOString()} ${text}`;
 }
 
 export async function runWatchdog(): Promise<void> {

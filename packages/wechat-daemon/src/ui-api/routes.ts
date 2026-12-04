@@ -1,5 +1,7 @@
 import { UiApiError } from "./errors.js";
 import { getConfigSummary } from "./services/config.js";
+import { updateConfig } from "./services/config-edit.js";
+import { getTheme, updateTheme } from "./services/theme.js";
 import { tailLogs } from "./services/logs.js";
 import { getOverview } from "./services/overview.js";
 import { getTaskDetail, listTaskRows, retryTaskById, stopTaskById } from "./services/tasks.js";
@@ -116,8 +118,20 @@ export function routeApi(ctx: ApiContext, req: RouteRequest): RouteResult {
     return { status: 200, data: tailLogs(ctx.dataDir, { lines: tail, errorsOnly }) };
   }
 
+  if (resource === "tui-theme" && parts.length === 3 && req.method === "GET") {
+    return { status: 200, data: getTheme(ctx.dataDir) };
+  }
+
+  if (resource === "tui-theme" && parts.length === 3 && req.method === "PATCH") {
+    return { status: 200, data: updateTheme(ctx.dataDir, req.body) };
+  }
+
   if (resource === "config" && parts.length === 3 && req.method === "GET") {
     return { status: 200, data: getConfigSummary(ctx.dataDir) };
+  }
+
+  if (resource === "config" && parts.length === 3 && req.method === "PATCH") {
+    return { status: 200, data: updateConfig(ctx.dataDir, req.body) };
   }
 
   throw new UiApiError(404, "NOT_FOUND", "没有这个接口。");

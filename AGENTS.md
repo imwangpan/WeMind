@@ -41,7 +41,7 @@ wemind control-mcp proxy|print-config|install|remove|status|instructions  # 本�
 
 ## 硬约束
 
-改代码前必须遵守。完整说明、边界和测试见 [`docs/ai/硬约束.md`](docs/ai/硬约束.md)；这里只列规则。
+改代码前必须遵守。完整说明、边界和测试见 [`docs/ai/硬约束.md`](docs/ai/硬约束.md)；这里只列规则。UI 客户端（TUI/Web）的数据访问见该文件第 22 条：daemon 持有的数据一律走本地 UI API，本地只存非权威偏好。
 
 1. **单实例收消息**：同一个 bot token 只能有一个程序长轮询，MCP 和 daemon 二选一。daemon 启动查 `daemon.pid` 和进程身份，查不清就拒绝启动。托管的 MCP 集永远排除微信 MCP，按名字和定义（command/args/url/env）判；agent 原生配置里有微信 MCP 只告警。
 2. **能力以 agent 定义为准**：图片、会话恢复、MCP 投递写在 `agents/definitions/*.json` 或 `~/.wemind/.agents/<name>.json`；运行时不解析 `initialize` 回包，只有 `agent probe --deep` 读。adapter 只补文件格式、启动前准备、引擎差异等，不能接管会话恢复、回合、权限应答或安全名单。

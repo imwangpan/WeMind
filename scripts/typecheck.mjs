@@ -18,8 +18,8 @@ import { fileURLToPath } from "node:url";
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const tsc = path.join(root, "node_modules/typescript/bin/tsc");
 
-/** 三个包都查；core 是 JIT 源码包，它的类型错误会直接让两个发布包在运行时炸。 */
-export const PACKAGES = ["wechat-ilink-core", "wechat-daemon", "wechat-mcp"];
+/** 发布包和私有契约包都查；core 是 JIT 源码包，它的类型错误会直接让两个发布包在运行时炸。 */
+export const PACKAGES = ["wechat-ilink-core", "wechat-daemon", "wechat-mcp", "ui-contract"];
 
 function typecheck(name) {
   return new Promise((resolve) => {

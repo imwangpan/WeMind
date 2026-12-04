@@ -7,7 +7,7 @@ import (
 	"strconv"
 	"testing"
 
-	"github.com/imwangpan/WeMind/tui/internal/api"
+	"github.com/imwangpan/WeMind/apps/tui/internal/api"
 )
 
 func TestRefreshCmdBuildsSnapshot(t *testing.T) {

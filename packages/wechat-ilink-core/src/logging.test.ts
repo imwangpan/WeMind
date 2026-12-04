@@ -19,11 +19,17 @@ describe("createLogger（stderr + 级别标记）", () => {
     log.warn("退避 1.5s");
     log.error("poller error:", "boom");
     expect(out).not.toHaveBeenCalled();
-    expect(err.mock.calls.map((c) => c.join(" "))).toEqual([
-      "[wemind/wechat-daemon][INFO] up. v1.7.0",
-      "[wemind/wechat-daemon][ERROR] poller error: boom",
-    ]);
-    expect(warn).toHaveBeenCalledWith("[wemind/wechat-daemon][WARN]", "退避 1.5s");
+    const calls = err.mock.calls.map((c) => c.join(" "));
+    expect(calls[0]).toMatch(
+      /^\[wemind\/wechat-daemon\]\[INFO\] \d{4}-\d\d-\d\dT.* up\. v1\.7\.0$/,
+    );
+    expect(calls[1]).toMatch(
+      /^\[wemind\/wechat-daemon\]\[ERROR\] \d{4}-\d\d-\d\dT.* poller error: boom$/,
+    );
+    expect(warn).toHaveBeenCalledWith(
+      expect.stringMatching(/^\[wemind\/wechat-daemon\]\[WARN\] \d{4}-\d\d-\d\dT/),
+      "退避 1.5s",
+    );
   });
 
   it("child 追加子系统，不改父 logger", () => {
@@ -31,10 +37,9 @@ describe("createLogger（stderr + 级别标记）", () => {
     const parent = createLogger("wechat-daemon");
     parent.child("acp").info("spawn opencode");
     parent.info("turn start");
-    expect(err.mock.calls.map((c) => c[0])).toEqual([
-      "[wemind/wechat-daemon/acp][INFO]",
-      "[wemind/wechat-daemon][INFO]",
-    ]);
+    const calls = err.mock.calls.map((c) => c[0]);
+    expect(calls[0]).toMatch(/^\[wemind\/wechat-daemon\/acp\]\[INFO\] \d{4}-\d\d-\d\dT/);
+    expect(calls[1]).toMatch(/^\[wemind\/wechat-daemon\]\[INFO\] \d{4}-\d\d-\d\dT/);
   });
 
   it("DEBUG 预留：默认静默，WEMIND_LOG_LEVEL=debug 才输出", () => {
@@ -45,7 +50,10 @@ describe("createLogger（stderr + 级别标记）", () => {
     expect(err).not.toHaveBeenCalled();
     process.env.WEMIND_LOG_LEVEL = "debug";
     log.debug("raw frame payload");
-    expect(err).toHaveBeenCalledWith("[wemind/wechat-daemon][DEBUG]", "raw frame payload");
+    expect(err).toHaveBeenCalledWith(
+      expect.stringMatching(/^\[wemind\/wechat-daemon\]\[DEBUG\] \d{4}-\d\d-\d\dT/),
+      "raw frame payload",
+    );
   });
 
   it("级别大小写不敏感，其它值不打开 DEBUG", () => {

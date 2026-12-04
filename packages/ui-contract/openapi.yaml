@@ -1,0 +1,592 @@
+openapi: 3.0.3
+info:
+  title: WeMind 本地 UI API
+  version: 1.0.0
+  description: |
+    WeMind daemon 暴露给本机 TUI / Web 的只读 + 任务操作接口。
+    所有请求只绑定 127.0.0.1，除 /health 外都要 Bearer token；token 在
+    <账号>/ui.json 里，端口也是随机分配，客户端不能假设固定端口。
+servers:
+  - url: http://127.0.0.1:{port}/api/v1
+    variables:
+      port:
+        default: "4310"
+        description: 从 <账号>/ui.json 读取的实际端口
+security:
+  - bearerAuth: []
+paths:
+  /health:
+    get:
+      summary: 健康检查
+      security: []
+      responses:
+        "200":
+          description: 服务可用
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: "#/components/schemas/Success"
+                  - type: object
+                    required: [data]
+                    properties:
+                      data:
+                        $ref: "#/components/schemas/Health"
+  /overview:
+    get:
+      summary: 账号总览
+      responses:
+        "200":
+          description: 总览
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: "#/components/schemas/Success"
+                  - type: object
+                    required: [data]
+                    properties:
+                      data:
+                        $ref: "#/components/schemas/Overview"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+  /tasks:
+    get:
+      summary: 任务列表
+      parameters:
+        - name: status
+          in: query
+          schema:
+            $ref: "#/components/schemas/TaskStatus"
+        - name: limit
+          in: query
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 500
+            default: 50
+      responses:
+        "200":
+          description: 任务列表
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: "#/components/schemas/Success"
+                  - type: object
+                    required: [data]
+                    properties:
+                      data:
+                        type: array
+                        items:
+                          $ref: "#/components/schemas/Task"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+  /tasks/{id}:
+    get:
+      summary: 任务详情
+      parameters:
+        - $ref: "#/components/parameters/TaskId"
+      responses:
+        "200":
+          description: 任务详情
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: "#/components/schemas/Success"
+                  - type: object
+                    required: [data]
+                    properties:
+                      data:
+                        $ref: "#/components/schemas/TaskDetail"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+  /tasks/{id}/stop:
+    post:
+      summary: 停止任务
+      parameters:
+        - $ref: "#/components/parameters/TaskId"
+      responses:
+        "200":
+          description: 已停止
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: "#/components/schemas/Success"
+                  - type: object
+                    required: [data]
+                    properties:
+                      data:
+                        $ref: "#/components/schemas/Action"
+        "409":
+          $ref: "#/components/responses/Conflict"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+  /tasks/{id}/retry:
+    post:
+      summary: 重试中断任务
+      parameters:
+        - $ref: "#/components/parameters/TaskId"
+      responses:
+        "200":
+          description: 已重新投递
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: "#/components/schemas/Success"
+                  - type: object
+                    required: [data]
+                    properties:
+                      data:
+                        $ref: "#/components/schemas/Action"
+        "409":
+          $ref: "#/components/responses/Conflict"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+  /logs:
+    get:
+      summary: daemon 日志尾部
+      parameters:
+        - name: tail
+          in: query
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 2000
+            default: 200
+        - name: errors
+          in: query
+          schema:
+            type: boolean
+            default: false
+      responses:
+        "200":
+          description: 日志
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: "#/components/schemas/Success"
+                  - type: object
+                    required: [data]
+                    properties:
+                      data:
+                        $ref: "#/components/schemas/Logs"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+  /tui-theme:
+    get:
+      summary: 读取 TUI 主题
+      responses:
+        "200":
+          description: 当前主题
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: "#/components/schemas/Success"
+                  - type: object
+                    required: [data]
+                    properties:
+                      data:
+                        $ref: "#/components/schemas/ThemeResult"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+    patch:
+      summary: 保存 TUI 主题
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ThemePatch"
+      responses:
+        "200":
+          description: 保存结果
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: "#/components/schemas/Success"
+                  - type: object
+                    required: [data]
+                    properties:
+                      data:
+                        $ref: "#/components/schemas/ThemeResult"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+  /config:
+    get:
+      summary: 脱敏配置
+      responses:
+        "200":
+          description: 配置摘要
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: "#/components/schemas/Success"
+                  - type: object
+                    required: [data]
+                    properties:
+                      data:
+                        $ref: "#/components/schemas/Config"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+    patch:
+      summary: 修改结构化配置
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ConfigPatch"
+      responses:
+        "200":
+          description: 修改结果
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: "#/components/schemas/Success"
+                  - type: object
+                    required: [data]
+                    properties:
+                      data:
+                        $ref: "#/components/schemas/ConfigUpdate"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+  parameters:
+    TaskId:
+      name: id
+      in: path
+      required: true
+      schema:
+        type: integer
+        format: int64
+  responses:
+    BadRequest:
+      description: 参数错误
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/ErrorResponse"
+    Unauthorized:
+      description: 未授权
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/ErrorResponse"
+    NotFound:
+      description: 不存在
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/ErrorResponse"
+    Conflict:
+      description: 当前状态不允许该操作
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/ErrorResponse"
+  schemas:
+    Success:
+      type: object
+      required: [ok, version]
+      properties:
+        ok:
+          type: boolean
+          enum: [true]
+        version:
+          type: integer
+          enum: [1]
+    ErrorResponse:
+      type: object
+      required: [ok, error, version]
+      properties:
+        ok:
+          type: boolean
+          enum: [false]
+        error:
+          $ref: "#/components/schemas/ApiError"
+        version:
+          type: integer
+          enum: [1]
+    ApiError:
+      type: object
+      required: [code, message]
+      properties:
+        code:
+          type: string
+        message:
+          type: string
+    Health:
+      type: object
+      required: [ok, version, apiVersion, pid, uptimeMs]
+      properties:
+        ok:
+          type: boolean
+          enum: [true]
+        version:
+          type: string
+        apiVersion:
+          type: integer
+          enum: [1]
+        pid:
+          type: integer
+        uptimeMs:
+          type: integer
+          format: int64
+    TaskStatus:
+      type: string
+      enum: [pending, running, waiting, interrupted]
+    Task:
+      type: object
+      required: [id, agent, status, statusLabel, turns, startedAt, durationMs, summary]
+      properties:
+        id:
+          type: integer
+          format: int64
+        agent:
+          type: string
+        status:
+          $ref: "#/components/schemas/TaskStatus"
+        statusLabel:
+          type: string
+        turns:
+          type: integer
+        startedAt:
+          type: integer
+          format: int64
+        durationMs:
+          type: integer
+          format: int64
+        summary:
+          type: string
+        cwd:
+          type: string
+          nullable: true
+        origin:
+          type: string
+          nullable: true
+    TaskDetail:
+      allOf:
+        - $ref: "#/components/schemas/Task"
+        - type: object
+          required: [key]
+          properties:
+            key:
+              type: string
+            lastOutput:
+              type: string
+              nullable: true
+    Overview:
+      type: object
+      required: [version, generatedAt, dataDir, account, daemon, brain, tasks]
+      properties:
+        version:
+          type: string
+        generatedAt:
+          type: string
+          format: date-time
+        dataDir:
+          type: string
+        account:
+          $ref: "#/components/schemas/OverviewAccount"
+        daemon:
+          $ref: "#/components/schemas/OverviewDaemon"
+        brain:
+          $ref: "#/components/schemas/OverviewBrain"
+        tasks:
+          $ref: "#/components/schemas/OverviewTasks"
+    OverviewAccount:
+      type: object
+      required: [key, owner]
+      properties:
+        key:
+          type: string
+        owner:
+          type: string
+    OverviewDaemon:
+      type: object
+      required: [pid, uptimeMs, startedAt]
+      properties:
+        pid:
+          type: integer
+        uptimeMs:
+          type: integer
+          format: int64
+        startedAt:
+          type: string
+          format: date-time
+    OverviewBrain:
+      type: object
+      properties:
+        agent:
+          type: string
+          nullable: true
+        source:
+          type: string
+          nullable: true
+        model:
+          type: string
+          nullable: true
+    OverviewTasks:
+      type: object
+      required: [total, pending, running, waiting, interrupted]
+      properties:
+        total:
+          type: integer
+        pending:
+          type: integer
+        running:
+          type: integer
+        waiting:
+          type: integer
+        interrupted:
+          type: integer
+    Logs:
+      type: object
+      required: [path, total, hits, shown, rotated]
+      properties:
+        path:
+          type: string
+        total:
+          type: integer
+        hits:
+          type: integer
+        shown:
+          type: array
+          items:
+            type: string
+        rotated:
+          type: array
+          items:
+            type: string
+    ThemePatch:
+      type: object
+      required: [theme]
+      properties:
+        theme:
+          type: string
+          enum: [auto, dark, light]
+    ThemeResult:
+      type: object
+      required: [theme, path]
+      properties:
+        theme:
+          type: string
+          enum: [auto, dark, light]
+        path:
+          type: string
+    Config:
+      type: object
+      required: [dataDir, homeMode, agents, brain, wechat, controlMcp, files]
+      properties:
+        dataDir:
+          type: string
+        homeMode:
+          type: string
+        agents:
+          type: array
+          items:
+            type: string
+        brain:
+          $ref: "#/components/schemas/ConfigBrain"
+        wechat:
+          $ref: "#/components/schemas/ConfigWeChat"
+        controlMcp:
+          $ref: "#/components/schemas/ConfigControlMcp"
+        files:
+          $ref: "#/components/schemas/ConfigFiles"
+    ConfigPatch:
+      type: object
+      properties:
+        agent:
+          type: string
+        model:
+          type: string
+          nullable: true
+        workerAgent:
+          type: string
+          nullable: true
+        replyStyle:
+          type: string
+          nullable: true
+        delegation:
+          type: string
+        homeMode:
+          type: string
+    ConfigUpdate:
+      type: object
+      required: [config, restartRequired]
+      properties:
+        config:
+          $ref: "#/components/schemas/Config"
+        restartRequired:
+          type: boolean
+    ConfigBrain:
+      type: object
+      properties:
+        agent:
+          type: string
+          nullable: true
+        model:
+          type: string
+          nullable: true
+        workerAgent:
+          type: string
+          nullable: true
+        workerModel:
+          type: string
+          nullable: true
+    ConfigWeChat:
+      type: object
+      required: [delegation]
+      properties:
+        replyStyle:
+          type: string
+          nullable: true
+        delegation:
+          type: string
+    ConfigControlMcp:
+      type: object
+      required: [running]
+      properties:
+        running:
+          type: boolean
+        port:
+          type: integer
+          nullable: true
+    ConfigFiles:
+      type: object
+      required: [brain, wechat, homeMode]
+      properties:
+        brain:
+          type: string
+        wechat:
+          type: string
+        homeMode:
+          type: string
+    Action:
+      type: object
+      required: [message]
+      properties:
+        message:
+          type: string

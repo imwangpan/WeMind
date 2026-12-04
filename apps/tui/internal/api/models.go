@@ -79,12 +79,14 @@ type Logs struct {
 }
 
 type Config struct {
-	DataDir  string `json:"dataDir"`
-	HomeMode string `json:"homeMode"`
+	DataDir  string   `json:"dataDir"`
+	HomeMode string   `json:"homeMode"`
+	Agents   []string `json:"agents"`
 	Brain    struct {
 		Agent       *string `json:"agent"`
 		Model       *string `json:"model"`
 		WorkerAgent *string `json:"workerAgent"`
+		WorkerModel *string `json:"workerModel"`
 	} `json:"brain"`
 	WeChat struct {
 		ReplyStyle *string `json:"replyStyle"`
@@ -103,4 +105,17 @@ type Config struct {
 
 type Action struct {
 	Message string `json:"message"`
+}
+
+// ConfigPatch 是结构化配置修改；map 允许传 null 清空 model/worker。
+type ConfigPatch map[string]any
+
+type ConfigUpdate struct {
+	Config          Config `json:"config"`
+	RestartRequired bool   `json:"restartRequired"`
+}
+
+type ThemeResult struct {
+	Theme string `json:"theme"`
+	Path  string `json:"path"`
 }

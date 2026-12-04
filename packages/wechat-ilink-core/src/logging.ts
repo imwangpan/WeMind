@@ -29,7 +29,7 @@ export function createLogger(scope: string): Logger {
   const emit =
     (level: LogLevel) =>
     (...a: unknown[]): void => {
-      const prefix = `[wemind/${scope}][${level}]`;
+      const prefix = `[wemind/${scope}][${level}] ${new Date().toISOString()}`;
       // console.error/console.warn 在这里只是「写到 stderr」的出口，不代表内容是错误：Node 的 console.log/info/debug 全部走 stdout，而 stdout 要留给 CLI 用户输出与 MCP 的 JSON-RPC 帧。
       if (level === "WARN") console.warn(prefix, ...a);
       else console.error(prefix, ...a);

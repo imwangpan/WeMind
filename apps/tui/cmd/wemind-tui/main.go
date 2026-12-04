@@ -7,8 +7,8 @@ import (
 
 	tea "charm.land/bubbletea/v2"
 
-	"github.com/imwangpan/WeMind/tui/internal/api"
-	"github.com/imwangpan/WeMind/tui/internal/ui"
+	"github.com/imwangpan/WeMind/apps/tui/internal/api"
+	"github.com/imwangpan/WeMind/apps/tui/internal/ui"
 )
 
 var version = "dev"

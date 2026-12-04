@@ -1,3 +1,4 @@
+import { getAgentRegistry } from "../../agents/agent-registry.js";
 import { brainConfigPath, loadBrainConfig } from "../../agents/brain-config.js";
 import { homeModePath, readHomeMode } from "../../agents/config/home-mode.js";
 import { readWechatSettings, wechatSettingsPath } from "../../agents/config/wechat-settings.js";
@@ -19,13 +20,16 @@ export function getConfigSummary(dataDir: string): UiConfigSummary {
   const brain = loadBrainConfig(dataDir);
   const settings = readWechatSettings(dataDir).settings;
   const control = readControlRuntime(dataDir);
+  const agents = Object.keys(getAgentRegistry().definitions).sort();
   return {
     dataDir,
     homeMode: readHomeMode(dataDir),
+    agents,
     brain: {
       agent: brain?.agent ?? null,
       model: brain?.model ?? null,
       workerAgent: brain?.worker?.agent ?? brain?.agent ?? null,
+      workerModel: brain?.worker?.model ?? null,
     },
     wechat: {
       replyStyle: settings.replyStyle,

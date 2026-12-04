@@ -1,0 +1,4 @@
+package: contract
+generate:
+  models: true
+output: gen/models.gen.go

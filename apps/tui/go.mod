@@ -1,4 +1,4 @@
-module github.com/imwangpan/WeMind/tui
+module github.com/imwangpan/WeMind/apps/tui
 
 go 1.27.4
 

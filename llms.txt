@@ -67,6 +67,8 @@
 - [docs/设计文档/远程任务（Worker）接收、发送非文本消息设计与实现.md](<docs/设计文档/远程任务（Worker）接收、发送非文本消息设计与实现.md>): 收件人模式与出站媒体
 - [docs/设计文档/Agent-接入配置化与插件化设计与实现.md](docs/设计文档/Agent-接入配置化与插件化设计与实现.md): agent 定义、adapter 边界、自助接入
 - [docs/设计文档/TUI-与本地管理界面设计方案.md](docs/设计文档/TUI-与本地管理界面设计方案.md): 本地 TUI 运维面板、对话面板预留、本地 API、原生按需分发
+- [docs/设计稿/tui-redesign/TUI 仪表盘视觉设计稿.html](<docs/设计稿/tui-redesign/TUI 仪表盘视觉设计稿.html>): TUI/Web 视觉源稿
+- [docs/设计稿/tui-redesign/设计规范 v1.0：TUI + Web，深浅双主题.md](<docs/设计稿/tui-redesign/设计规范 v1.0：TUI + Web，深浅双主题.md>): TUI/Web 的颜色、布局、状态与交互规范
 - [docs/设计文档/官网宣传指导.md](docs/设计文档/官网宣传指导.md): 官网文案与页面设计的口径、卖点依据和禁句
 - [docs/机制与协议说明/本地双入口-命令派发与查看回复.md](docs/机制与协议说明/本地双入口-命令派发与查看回复.md): CLI 与 daemon 之间的文件桥
 

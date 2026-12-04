@@ -121,7 +121,7 @@ export async function startUiApiServer(opts: UiApiOptions): Promise<UiApiHandle 
     }
     try {
       let body: unknown = undefined;
-      if (req.method === "POST") {
+      if (req.method === "POST" || req.method === "PATCH") {
         const raw = await readBody(req);
         if (raw.trim()) {
           try {

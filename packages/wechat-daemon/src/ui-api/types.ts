@@ -49,10 +49,12 @@ export type UiLogView = {
 export type UiConfigSummary = {
   dataDir: string;
   homeMode: "direct" | "managed";
+  agents: string[];
   brain: {
     agent: string | null;
     model: string | null;
     workerAgent: string | null;
+    workerModel: string | null;
   };
   wechat: {
     replyStyle: "concise" | null;
@@ -77,4 +79,18 @@ export type UiRuntime = {
   port: number;
   token: string;
   startedAt: string;
+};
+
+export type UiConfigPatch = {
+  agent?: string;
+  model?: string | null;
+  workerAgent?: string | null;
+  replyStyle?: "concise" | null;
+  delegation?: "auto" | "off";
+  homeMode?: "direct" | "managed";
+};
+
+export type UiConfigUpdate = {
+  config: UiConfigSummary;
+  restartRequired: boolean;
 };

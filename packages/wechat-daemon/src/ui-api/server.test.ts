@@ -9,6 +9,7 @@ import { initTasks, resetTasksForTest } from "../tasks/task-manager.js";
 import { readUiRuntime, uiRuntimePath } from "./auth.js";
 import { startUiApiServer, type UiApiHandle } from "./server.js";
 
+let root: string;
 let dir: string;
 let handle: UiApiHandle | null;
 const oldPort = process.env.WEMIND_UI_PORT;
@@ -16,7 +17,9 @@ const oldEnabled = process.env.WEMIND_UI;
 const oldAuth = process.env.WEMIND_UI_AUTH;
 
 beforeEach(() => {
-  dir = fs.mkdtempSync(path.join(os.tmpdir(), "wemind-ui-api-"));
+  root = fs.mkdtempSync(path.join(os.tmpdir(), "wemind-ui-api-"));
+  dir = path.join(root, "acct");
+  fs.mkdirSync(dir);
   process.env.WEMIND_UI = "1";
   process.env.WEMIND_UI_PORT = "0";
   delete process.env.WEMIND_UI_AUTH;
@@ -29,7 +32,7 @@ afterEach(async () => {
   await handle?.close();
   handle = null;
   resetTasksForTest();
-  fs.rmSync(dir, { recursive: true, force: true });
+  fs.rmSync(root, { recursive: true, force: true });
   if (oldPort === undefined) delete process.env.WEMIND_UI_PORT;
   else process.env.WEMIND_UI_PORT = oldPort;
   if (oldEnabled === undefined) delete process.env.WEMIND_UI;
@@ -179,6 +182,16 @@ describe("本地 UI API", () => {
     expect(json(config.body).data.wechat.delegation).toBe("off");
     expect(json(config.body).data.controlMcp.port).toBe(43210);
     expect(JSON.stringify(config.body)).not.toContain("secret-token");
+
+    const updated = await request(started.port, "/api/v1/config", {
+      ...auth,
+      method: "PATCH",
+      body: JSON.stringify({ agent: "codex", model: null, replyStyle: null, homeMode: "direct" }),
+    });
+    expect(updated.status).toBe(200);
+    expect(json(updated.body).data.config.brain.agent).toBe("codex");
+    expect(json(updated.body).data.restartRequired).toBe(true);
+    expect(JSON.parse(fs.readFileSync(path.join(dir, "brain.json"), "utf8")).agent).toBe("codex");
   });
 
   it("停止待继续任务；不存在或不可重试时返回受控错误", async () => {
@@ -221,5 +234,31 @@ describe("本地 UI API", () => {
     const started = await start();
     await started.close();
     expect(fs.existsSync(uiRuntimePath(dir))).toBe(false);
+  });
+
+  it("读写 TUI 主题", async () => {
+    const started = await start();
+    const initial = await request(started.port, "/api/v1/tui-theme", {
+      token: started.runtime.token,
+    });
+    expect(initial.status).toBe(200);
+    expect(json(initial.body).data.theme).toBe("auto");
+
+    const patched = await request(started.port, "/api/v1/tui-theme", {
+      method: "PATCH",
+      token: started.runtime.token,
+      body: JSON.stringify({ theme: "dark" }),
+    });
+    expect(patched.status).toBe(200);
+    expect(json(patched.body).data.theme).toBe("dark");
+    const saved = JSON.parse(fs.readFileSync(path.join(root, "tui.json"), "utf8"));
+    expect(saved.theme).toBe("dark");
+
+    const bad = await request(started.port, "/api/v1/tui-theme", {
+      method: "PATCH",
+      token: started.runtime.token,
+      body: JSON.stringify({ theme: "sepia" }),
+    });
+    expect(bad.status).toBe(400);
   });
 });
