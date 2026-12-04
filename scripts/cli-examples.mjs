@@ -38,6 +38,8 @@ export const CLI_EXAMPLES = {
   "tui install [--from-file 包.tgz]": "wemind tui install",
   "tui status": "wemind tui status",
   "tui uninstall": "wemind tui uninstall",
+  "upgrade [--tag latest|beta] [--yes] [--no-restart] [--dry-run] [--runner builtin|pm2]":
+    "wemind upgrade --tag beta",
   "upgrade [--tag latest|beta] [--yes] [--no-restart] [--dry-run]":
     "wemind upgrade --tag beta --yes",
   "workspace show|set <绝对路径>|reset [--role brain|worker]":

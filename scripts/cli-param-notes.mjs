@@ -50,11 +50,12 @@ export const PARAM_NOTES = {
     "生成 stdio 代理配置：客户端启动 wemind control-mcp proxy，由它把请求转给 daemon。生成时不需要 daemon 在跑。",
   "control-mcp --agent": "要对哪个 Agent 的真实配置动手：装、删、查都按这个名字找。",
   "tui --install": "打开面板前先全局安装最新 TUI；不写时如果还没装，会先告诉你装哪条命令。",
-  "tui --from-file": "从本地 .tgz 安装，不联网；仍需带当前平台的 TUI 平台包。",
+  "tui --from-file": "从本地元包 .tgz 安装；平台包仍从 registry 取（需已缓存或联网）。",
   "upgrade --tag": "升级到哪个 npm dist-tag，默认 latest；测试版用 beta。",
   "upgrade --yes": "有未完成任务时也继续；不加时交互确认，非交互环境会拒绝。",
   "upgrade --no-restart": "升级后不重启之前运行的 daemon；默认只重启升级前正在运行的账号。",
   "upgrade --dry-run": "只打印升级计划，不停止服务、不安装。",
+  "upgrade --runner": "重启时用的 runner，默认沿用 WEMIND_RUNNER；可选 builtin 或 pm2。",
   "task --agent": "这条任务交给哪个 agent 跑；不写就用当前的默认任务大脑。",
   "task --cwd":
     "这条任务在哪个目录里跑。不写就用该账号 worker 的默认工作区，不会拿你终端当前目录顶替。",

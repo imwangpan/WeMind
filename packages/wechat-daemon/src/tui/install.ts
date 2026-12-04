@@ -84,22 +84,26 @@ function platformDirCandidates(root: string, target: TuiTarget): string[] {
  * 读取全局安装的 TUI；元包不存在返回 null。
  * 平台包可能被 npm 提升到顶层，也可能嵌在元包下，两处都查。
  */
-export function readInstalled(
-  root: string,
-  target: TuiTarget = resolveTarget(),
-): TuiInstallation | null {
+export function readInstalled(root: string, target?: TuiTarget): TuiInstallation | null {
+  let actual: TuiTarget;
+  try {
+    actual = target ?? resolveTarget();
+  } catch {
+    // 不支持的平台只影响 TUI，不能让 CLI 升级/状态查询整个失败。
+    return null;
+  }
   const packageDir = path.join(root, TUI_PACKAGE);
   const meta = readPackage(path.join(packageDir, "package.json"));
   if (!meta || typeof meta.version !== "string") return null;
 
   let platformVersion: string | null = null;
   let binary: string | null = null;
-  for (const dir of platformDirCandidates(root, target)) {
+  for (const dir of platformDirCandidates(root, actual)) {
     const platformMeta = readPackage(path.join(dir, "package.json"));
     if (!platformMeta) continue;
     if (typeof platformMeta.version === "string") platformVersion = platformMeta.version;
-    const candidate = path.join(dir, "bin", target.binaryName);
-    if (fs.existsSync(candidate)) {
+    const candidate = path.join(dir, "bin", actual.binaryName);
+    if (hasExecutable(candidate)) {
       binary = candidate;
       break;
     }
@@ -119,9 +123,20 @@ export function readInstalled(
     platformVersion,
     root,
     packageDir,
-    target,
+    target: actual,
     binary,
   };
+}
+
+/** 只判断存在不够：Unix 包丢了 +x 时 status 会误报可用，启动才 EACCES。 */
+function hasExecutable(file: string): boolean {
+  try {
+    if (!fs.statSync(file).isFile()) return false;
+    if (process.platform !== "win32") fs.accessSync(file, fs.constants.X_OK);
+    return true;
+  } catch {
+    return false;
+  }
 }
 
 /** 比较版本号；只用于 minCliVersion/展示，不追求完整 semver 预发布排序。 */
@@ -138,7 +153,25 @@ export function compareVersions(a: string, b: string): number {
   if (preA === preB) return 0;
   if (!preA) return 1;
   if (!preB) return -1;
-  return preA.localeCompare(preB);
+  const aa = preA.split(".");
+  const bb = preB.split(".");
+  for (let i = 0; i < Math.max(aa.length, bb.length); i += 1) {
+    const x = aa[i];
+    const y = bb[i];
+    if (x === y) continue;
+    if (x === undefined) return -1;
+    if (y === undefined) return 1;
+    const nx = /^\d+$/.test(x);
+    const ny = /^\d+$/.test(y);
+    if (nx && ny) {
+      const d = Number(x) - Number(y);
+      if (d !== 0) return d;
+      continue;
+    }
+    if (nx !== ny) return nx ? -1 : 1;
+    return x < y ? -1 : 1;
+  }
+  return 0;
 }
 
 export function checkCliVersion(installation: TuiInstallation, cliVersion: string): TuiCliCheck {
@@ -235,6 +268,18 @@ export async function npmGlobalRoot(runner: CommandRunner = defaultRunner): Prom
   const root = lines.at(-1);
   if (!root) throw new Error("npm root -g 没有返回全局目录");
   return root;
+}
+
+/** 查询 registry 上的版本；失败抛错，由调用方决定是否阻断。 */
+export async function npmViewVersion(
+  packageName: string,
+  tag: string,
+  runner: CommandRunner = defaultRunner,
+): Promise<string> {
+  const result = await runOrThrow(runner, "npm", ["view", `${packageName}@${tag}`, "version"]);
+  const version = result.stdout.trim().split(/\r?\n/).at(-1)?.trim();
+  if (!version) throw new Error(`npm view ${packageName}@${tag} 没有返回版本`);
+  return version;
 }
 
 export type InstallOptions = {

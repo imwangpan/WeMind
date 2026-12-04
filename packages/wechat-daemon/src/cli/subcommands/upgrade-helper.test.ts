@@ -24,10 +24,18 @@ function writeBin(dir: string, name: string, body: string): void {
   if (process.platform !== "win32") fs.chmodSync(file, 0o755);
 }
 
-function installFakeBins(root: string, failNpm: boolean): { bin: string; calls: string } {
+function installFakeBins(
+  root: string,
+  failNpm: boolean,
+): { bin: string; calls: string; cli: string } {
   const bin = path.join(root, "bin");
   fs.mkdirSync(bin);
   const calls = path.join(root, "calls.txt");
+  const cli = path.join(bin, "wemind.js");
+  fs.writeFileSync(
+    cli,
+    `import fs from "node:fs"; fs.appendFileSync(${JSON.stringify(calls)}, "wemind " + process.argv.slice(2).join(" ") + "\\n");\n`,
+  );
 
   if (process.platform === "win32") {
     writeBin(
@@ -44,19 +52,19 @@ function installFakeBins(root: string, failNpm: boolean): { bin: string; calls: 
     );
     writeBin(bin, "wemind", `#!/bin/sh\nprintf 'wemind %s\\n' "$*" >> "${calls}"\nexit 0\n`);
   }
-  return { bin, calls };
+  return { bin, calls, cli };
 }
 
 async function runHelper(
   root: string,
   failNpm: boolean,
 ): Promise<{ code: number; calls: string; log: string }> {
-  const { bin, calls } = installFakeBins(root, failNpm);
+  const { bin, calls, cli } = installFakeBins(root, failNpm);
   const log = path.join(root, "upgrade.log");
   const opts: UpgradeOptions = { tag: "beta", yes: true, restart: true, dryRun: false };
   const tui = {} as TuiInstallation;
   const script = path.join(root, "helper.mjs");
-  fs.writeFileSync(script, buildUpgradeHelperScript(opts, ["a", "b"], tui, log));
+  fs.writeFileSync(script, buildUpgradeHelperScript(opts, ["a", "b"], tui, log, cli));
   const env = {
     ...process.env,
     PATH: `${bin}${path.delimiter}${process.env["PATH"] ?? ""}`,
@@ -84,18 +92,22 @@ describe("wemind upgrade helper", () => {
     const result = await runHelper(root, false);
     expect(result.code).toBe(0);
     const lines = result.calls.trim().split(/\r?\n/);
-    expect(lines[0]).toBe("npm install -g @wemind/cli@beta @wemind/tui@beta");
-    expect(lines.slice(1)).toEqual(["wemind start a", "wemind start b"]);
+    expect(lines).toEqual([
+      "npm install -g @wemind/cli@beta",
+      "npm install -g @wemind/tui@beta",
+      "wemind start a",
+      "wemind start b",
+    ]);
     expect(result.log).toContain("开始升级");
     expect(result.log).toContain("升级完成");
     expect(result.log).toContain("全部完成");
   }, 15000);
 
-  it("does not restart daemons when npm fails", async () => {
+  it("restarts daemons when npm fails", async () => {
     const root = tempDir();
     const result = await runHelper(root, true);
     expect(result.code).not.toBe(0);
-    expect(result.calls).not.toContain("wemind start");
-    expect(result.log).toContain("升级失败，不重启 daemon");
+    expect(result.calls).toContain("wemind start a");
+    expect(result.log).toContain("原 daemon 已恢复");
   }, 15000);
 });

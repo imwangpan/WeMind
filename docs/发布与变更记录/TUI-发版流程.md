@@ -114,15 +114,14 @@ npm version 1.1.5-beta.1 --workspace @wemind/wechat-mcp --no-git-tag-version
 - TUI 新命令与平台支持；
 - 已知限制（例如只支持 Windows x64、未签名）；
 - 安装方式；
-- 是否需要从旧的 `~/.wemind/tui` 缓存迁移到 npm 全局安装。
+- 旧的 `~/.wemind/tui` 缓存已废弃，不需要迁移；需要时直接删除。
 
 ### 3.5 提交
 
 ```bash
 git add packages/wechat-daemon/package.json packages/wechat-mcp/package.json \
-  packages/tui/package.json packages/tui-*/package.json package-lock.json \
-  apps/tui packages/wechat-daemon/src packages/wechat-ilink-core/src \
-  docs
+  packages/tui/package.json package-lock.json apps/tui \
+  packages/wechat-daemon/src packages/wechat-ilink-core/src docs
 git commit -m "chore: release cli 2.4.0-beta.1 / tui 0.1.0-beta.1"
 git push origin main
 ```

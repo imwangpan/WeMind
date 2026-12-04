@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+	"sync"
 	"time"
 
 	tea "charm.land/bubbletea/v2"
@@ -119,6 +120,10 @@ type Model struct {
 
 type refreshMsg struct {
 	snap snapshot
+}
+type discoverMsg struct {
+	accounts []api.Account
+	err      error
 }
 type tickMsg time.Time
 type detailMsg struct {
@@ -263,7 +268,25 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.loading = false
 		m.snap = msg.snap
 		m.err = ""
+		for _, err := range msg.snap.Errors {
+			if err != "" {
+				m.err = err
+				break
+			}
+		}
 		m.rebuildTasks()
+		if m.err != "" {
+			return m, discoverCmd()
+		}
+		return m, nil
+	case discoverMsg:
+		if msg.err == nil && len(msg.accounts) > 0 {
+			m.accounts = msg.accounts
+			m.accountIx = clamp(m.accountIx, 0, len(m.accounts)-1)
+			m.loading = true
+			m.rebuildTasks()
+			return m, tea.Batch(refreshCmd(m.accounts), tickCmd())
+		}
 		return m, nil
 	case detailMsg:
 		if msg.account.Key == m.currentAccount().Key {
@@ -310,8 +333,8 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		return m, nil
 	case configUpdateMsg:
+		m.loading = false
 		if msg.account.Key == m.currentAccount().Key {
-			m.loading = false
 			if msg.err != nil {
 				m.err = friendlyErr(msg.err)
 				m.status = ""
@@ -620,6 +643,9 @@ func (m Model) handleKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 			m.logsIx = m.maxLogsIx()
 		case "e":
 			m.logsErrors = !m.logsErrors
+			if m.logsErrors {
+				m.logsLevel = ""
+			}
 			m.clearLogSelection()
 			m.loading = true
 			return m, loadLogsCmd(m.currentAccount(), m.logsErrors)
@@ -1112,7 +1138,7 @@ func (m Model) handleWheel(msg tea.MouseWheelMsg) (tea.Model, tea.Cmd) {
 	} else if m.screen == ScreenTasks {
 		m.taskIx = clamp(m.taskIx+delta, 0, max(0, len(m.tasks)-1))
 	} else if m.screen == ScreenOverview {
-		m.accountIx = clamp(m.accountIx+delta, 0, max(0, len(m.accounts)-1))
+		m.setAccount(m.accountIx + delta)
 	}
 	return m, nil
 }
@@ -1121,7 +1147,21 @@ func (m *Model) cycleAccount(delta int) {
 	if len(m.accounts) == 0 {
 		return
 	}
-	m.accountIx = (m.accountIx + delta + len(m.accounts)) % len(m.accounts)
+	m.setAccount((m.accountIx + delta + len(m.accounts)) % len(m.accounts))
+}
+
+func (m *Model) setAccount(index int) {
+	m.accountIx = clamp(index, 0, max(0, len(m.accounts)-1))
+	m.detail = nil
+	m.detailAccount = api.Account{}
+	m.detailIx = 0
+	m.config = nil
+	m.configEdit = false
+	m.configPicker = false
+	m.logs = nil
+	m.logsIx = 0
+	m.clearLogSelection()
+	m.err = ""
 }
 
 func (m Model) currentAccount() api.Account {
@@ -1247,6 +1287,9 @@ func (m Model) filteredLogs() []string {
 		return nil
 	}
 	level := strings.ToUpper(strings.TrimSpace(m.logsLevel))
+	if m.logsErrors {
+		level = ""
+	}
 	query := strings.ToLower(strings.TrimSpace(m.logsQuery))
 	out := make([]string, 0, len(m.logs.Shown))
 	for _, raw := range m.logs.Shown {
@@ -1270,6 +1313,17 @@ func (m Model) maxLogsIx() int {
 	return max(0, len(logs)-m.logsPageSize())
 }
 
+func discoverCmd() tea.Cmd {
+	return func() tea.Msg {
+		root, err := api.Root()
+		if err != nil {
+			return discoverMsg{err: err}
+		}
+		accounts, err := api.Discover(root)
+		return discoverMsg{accounts: accounts, err: err}
+	}
+}
+
 func refreshCmd(accounts []api.Account) tea.Cmd {
 	return func() tea.Msg {
 		snap := snapshot{
@@ -1278,27 +1332,39 @@ func refreshCmd(accounts []api.Account) tea.Cmd {
 			Errors:    map[string]string{},
 			FetchedAt: time.Now(),
 		}
+		var wg sync.WaitGroup
+		var mu sync.Mutex
 		for _, acc := range accounts {
 			if !acc.HasRuntime {
 				snap.Errors[acc.Key] = acc.DiscoveryErr
 				continue
 			}
-			ctx, cancel := context.WithTimeout(context.Background(), 4*time.Second)
-			ov, err := acc.Client().Overview(ctx)
-			if err != nil {
-				cancel()
-				snap.Errors[acc.Key] = friendlyErr(err)
-				continue
-			}
-			tasks, err := acc.Client().Tasks(ctx)
-			cancel()
-			if err != nil {
-				snap.Errors[acc.Key] = friendlyErr(err)
-				continue
-			}
-			snap.Overviews[acc.Key] = ov
-			snap.Tasks[acc.Key] = tasks
+			wg.Add(1)
+			go func(acc api.Account) {
+				defer wg.Done()
+				ctx, cancel := context.WithTimeout(context.Background(), 4*time.Second)
+				defer cancel()
+				ov, err := acc.Client().Overview(ctx)
+				if err != nil {
+					mu.Lock()
+					snap.Errors[acc.Key] = friendlyErr(err)
+					mu.Unlock()
+					return
+				}
+				tasks, err := acc.Client().Tasks(ctx)
+				if err != nil {
+					mu.Lock()
+					snap.Errors[acc.Key] = friendlyErr(err)
+					mu.Unlock()
+					return
+				}
+				mu.Lock()
+				snap.Overviews[acc.Key] = ov
+				snap.Tasks[acc.Key] = tasks
+				mu.Unlock()
+			}(acc)
 		}
+		wg.Wait()
 		return refreshMsg{snap: snap}
 	}
 }

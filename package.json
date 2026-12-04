@@ -35,7 +35,7 @@
     "check:links": "node scripts/check-docs.mjs",
     "check:manual": "node scripts/check-manual.mjs",
     "pack:check": "npm pack --dry-run -w @wemind/cli -w @wemind/wechat-mcp",
-    "verify:code": "npm run lint && npm run format:check && npm run test",
+    "verify:code": "npm run lint && npm run format:check && npm run check:tui-deps && npm run check:ui-contract && npm run test",
     "verify:publish": "npm run build && npm run check:version && npm run pack:check",
     "verify:docs": "npm run check:user-copy && npm run check:agent-docs && npm run check:doc-refs && npm run check:tables && npm run check:impact && npm run check:links && npm run check:manual",
     "verify": "npm run verify:publish && npm run verify:code && npm run verify:docs",
@@ -47,7 +47,9 @@
     "start": "node packages/wechat-mcp/dist/index.js",
     "release:patch": "npm version patch --workspace @wemind/cli --no-git-tag-version && npm run check:version",
     "release:minor": "npm version minor --workspace @wemind/cli --no-git-tag-version && npm run check:version",
-    "release:major": "npm version major --workspace @wemind/cli --no-git-tag-version && npm run check:version"
+    "release:major": "npm version major --workspace @wemind/cli --no-git-tag-version && npm run check:version",
+    "check:tui-deps": "node scripts/sync-tui-deps.mjs --check",
+    "check:ui-contract": "node scripts/check-ui-contract.mjs"
   },
   "devDependencies": {
     "@types/node": "^24.19.2",

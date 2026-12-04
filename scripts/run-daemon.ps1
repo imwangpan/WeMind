@@ -153,15 +153,15 @@ $mutexName = "wemind-daemon-" + ([System.BitConverter]::ToString($sha) -replace 
 $createdNew = $false
 $global:WeMindMutex = New-Object System.Threading.Mutex($true, $mutexName, [ref]$createdNew)
 if (-not $createdNew) {
-  if ($nodeFallbackNote) { "[wemind/wechat-daemon/wrapper][WARN] $nodeFallbackNote" | Add-Content $log }
-  "[wemind/wechat-daemon/wrapper][WARN] 已有实例在跑（dataKey=$dataKey, mutex=$mutexName），本次退出。$(Get-Date -Format o)" | Add-Content $log
+  if ($nodeFallbackNote) { "[wemind/wechat-daemon/wrapper][WARN] $(Get-Date -Format o) $nodeFallbackNote" | Add-Content $log }
+  "[wemind/wechat-daemon/wrapper][WARN] $(Get-Date -Format o) 已有实例在跑（dataKey=$dataKey, mutex=$mutexName），本次退出。" | Add-Content $log
   exit 0
 }
 
 # 写 wrapper.pid 供管理命令（logout/delete）精确停止整条链
 try { "$PID" | Set-Content -Path (Join-Path $dataDir 'wrapper.pid') -Encoding ascii } catch {}
 
-if ($nodeFallbackNote) { "[wemind/wechat-daemon/wrapper][WARN] $nodeFallbackNote" | Add-Content $log }
+if ($nodeFallbackNote) { "[wemind/wechat-daemon/wrapper][WARN] $(Get-Date -Format o) $nodeFallbackNote" | Add-Content $log }
 
 $maxRestarts = if ($env:WEMIND_MAX_RESTARTS -and [int]$env:WEMIND_MAX_RESTARTS -gt 0) { [int]$env:WEMIND_MAX_RESTARTS } else { 50 }
 $crashes = 0

@@ -8,8 +8,8 @@
 
 ### Added
 
-- **本地 TUI 运维面板（2026-12-03）**：`wemind tui` 打开本机运维面板，聚合所有已登记账号的 daemon 状态、任务、日志和脱敏配置；支持停止/重试任务（二次确认）、1 秒刷新和账号切换。原生面板按需安装，缓存到 `~/.wemind/tui/<版本>/<平台-架构>/`，提供 `install` / `status` / `prune` / `uninstall` / `--from-file`；主包不携带二进制，平台包 `@wemind/tui-<平台>-<架构>` 与 `@wemind/cli` 同版本发布。主包安装时只在“已装过 TUI”的情况下 best-effort 顺带升级，失败不影响主包。
-- **TUI 运维面板改版（2026-12-03）**：一行反白品牌徽标 + `@wemind/cli 控制台`，标题栏留白加高、KPI 卡片 + 账号仪表盘、任务筛选条/表格、彩色日志（时间/模块/等级、自动换行、翻页和滚动条）、`ctrl+p` 命令面板，以及结构化配置编辑（agent/model/worker/replyStyle/delegation/homeMode，改 brain/homeMode 后提示重启）；配置页另列只读的 worker model、端口和文件路径。`t` 切换自动/深色/浅色主题并保存到 `~/.wemind/tui.json`。日志行新增 ISO 时间戳；日志页支持拖动按字符选择、边缘自动滚动和复制。
+- **本地 TUI 运维面板（2026-12-04）**：`wemind tui` 打开本机运维面板，聚合所有已登记账号的 daemon 状态、任务、日志和脱敏配置；支持停止/重试任务（二次确认）、1 秒刷新和账号切换。TUI 通过全局 npm 包 `@wemind/tui` 按需安装，平台包 `@wemind/tui-<平台>-<架构>` 携带二进制；`wemind tui --install` / `install` / `status` / `uninstall` 管理安装，`wemind tui` 只打开已安装版本。TUI 独立版本，通过 `minCliVersion` 要求最低 CLI；`wemind upgrade` 升级 CLI 和已安装的 TUI，先停服务，失败时尽量回滚并提示手动命令。
+- **TUI 运维面板界面（2026-12-04）**：三行标题区/导航区、KPI 卡片 + 账号仪表盘、任务筛选条/表格、彩色日志（时间/模块/等级、自动换行、翻页和滚动条）、`ctrl+p` 命令面板，以及结构化配置编辑（agent/model/worker/replyStyle/delegation/homeMode，改 brain/homeMode 后提示重启）；配置页另列只读的 worker model、端口和文件路径。`t` 切换自动/深色/浅色主题，优先由 daemon 写入 `<根>/tui.json`；日志行新增 ISO 时间戳；日志页支持拖动按字符选择、边缘自动滚动和复制。
 
 ## [2.3.0] — 2026-12-01
 

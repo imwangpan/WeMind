@@ -43,4 +43,4 @@ git diff -- internal/ui/testdata                      # 直接看 80×24 / 120×
 
 快照在 `internal/ui/testdata/`，覆盖总览、任务、配置、日志四个页面。验证颜色/背景时再配合 `go test ./...` 里的 ANSI 断言；需要真实终端手感时，用 `wgo run ./cmd/wemind-tui` 热重载。
 
-`wemind tui` 会按需全局安装 `@wemind/tui` 并启动这个二进制；开发时也可以直接运行本地构建的 `wemind-tui.exe`。
+`wemind tui` 只打开已全局安装的 `@wemind/tui`；没装时提示 `wemind tui --install`。开发时也可以直接运行本地构建的 `wemind-tui.exe`。

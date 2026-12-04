@@ -729,6 +729,9 @@ func (m Model) renderConfig(w, h int) []string {
 	rows := make([][]string, 0, len(entries))
 	for i, e := range entries {
 		value := e.Value
+		if m.configEdit && i == m.configIx {
+			value = m.configDraft
+		}
 		if value == "" {
 			value = "—"
 		}

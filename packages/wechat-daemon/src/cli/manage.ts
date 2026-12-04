@@ -318,7 +318,7 @@ export function helpText(): string {
                                 全局安装最新 TUI（与 npm install -g @wemind/tui 等价）
   tui status                    查看全局 TUI 版本、路径与兼容性
   tui uninstall                 全局卸载 TUI
-  upgrade [--tag latest|beta] [--yes] [--no-restart] [--dry-run]
+  upgrade [--tag latest|beta] [--yes] [--no-restart] [--dry-run] [--runner builtin|pm2]
                                 升级全局 CLI 与已安装的 TUI
   workspace show|set <绝对路径>|reset [--role brain|worker]
                                  查看/设置默认工作区；已有会话不变，新会话生效

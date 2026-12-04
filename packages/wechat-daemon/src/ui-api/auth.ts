@@ -102,9 +102,10 @@ export function allowedHost(host: string | undefined): boolean {
   );
 }
 
-/** Origin 只允许本机页面或 null；缺 Origin（TUI/curl）放行，跨站浏览器请求拒绝。 */
-export function allowedOrigin(origin: string | undefined): boolean {
-  if (!origin || origin === "null") return true;
+/** Origin 只允许本机页面；缺 Origin（TUI/curl）放行，跨站浏览器请求拒绝。 */
+export function allowedOrigin(origin: string | undefined, allowNull = true): boolean {
+  if (!origin) return true;
+  if (origin === "null") return allowNull;
   let hostname: string;
   try {
     hostname = new URL(origin).hostname;

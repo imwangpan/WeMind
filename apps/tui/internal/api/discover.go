@@ -56,11 +56,10 @@ func Discover(root string) ([]Account, error) {
 		metas = append(metas, meta)
 	}
 	sort.Slice(metas, func(i, j int) bool {
-		if metas[i].Key == reg.Default {
-			return true
-		}
-		if metas[j].Key == reg.Default {
-			return false
+		di := metas[i].Key == reg.Default
+		dj := metas[j].Key == reg.Default
+		if di != dj {
+			return di
 		}
 		if metas[i].AddedAt != metas[j].AddedAt {
 			return metas[i].AddedAt < metas[j].AddedAt

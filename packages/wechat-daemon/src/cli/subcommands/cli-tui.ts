@@ -1,4 +1,5 @@
 import { spawnAgentInteractive } from "../../shared/process/spawn-agent.js";
+import { isTuiRunning } from "./upgrade.js";
 import { CLI_VERSION } from "../../shared/version.js";
 import {
   checkCliVersion,
@@ -59,6 +60,7 @@ async function ensureTui(): Promise<string> {
 async function installCommand(rest: string[]): Promise<string> {
   const fromFile = takeValue(rest, "--from-file");
   assertNoArgs(rest, USAGE);
+  if (await isTuiRunning()) throw new Error("TUI 正在运行，请先退出 TUI 再安装/升级。");
   const installation = await installTui(fromFile ? { fromFile } : {});
   const cli = checkCliVersion(installation, CLI_VERSION);
   if (!cli.ok) throw new Error(cli.reason);
@@ -83,6 +85,7 @@ export async function cmdTui(rest: string[]): Promise<string | void> {
 
   if (sub === "--install") {
     assertNoArgs(rest, USAGE);
+    if (await isTuiRunning()) throw new Error("TUI 正在运行，请先退出 TUI 再安装/升级。");
     const installation = await installTui();
     const cli = checkCliVersion(installation, CLI_VERSION);
     if (!cli.ok) throw new Error(cli.reason);
@@ -112,6 +115,7 @@ export async function cmdTui(rest: string[]): Promise<string | void> {
   }
   if (sub === "uninstall") {
     assertNoArgs(rest, USAGE);
+    if (await isTuiRunning()) throw new Error("TUI 正在运行，请先退出 TUI 再卸载。");
     await uninstallTui();
     return "已卸载全局 TUI。";
   }

@@ -9,6 +9,9 @@
     "directory": "apps/tui"
   },
   "files": [],
+  "scripts": {
+    "prepack": "node ../../scripts/sync-tui-deps.mjs"
+  },
   "optionalDependencies": {
     "@wemind/tui-darwin-arm64": "0.1.0",
     "@wemind/tui-darwin-x64": "0.1.0",

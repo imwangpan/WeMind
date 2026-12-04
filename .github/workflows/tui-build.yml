@@ -30,6 +30,18 @@ jobs:
           if [[ "${version}" == *-* ]]; then dist_tag="beta"; else dist_tag="latest"; fi
           echo "version=${version}" >> "$GITHUB_OUTPUT"
           echo "dist_tag=${dist_tag}" >> "$GITHUB_OUTPUT"
+      - name: Sync meta optionalDependencies
+        run: node scripts/sync-tui-deps.mjs
+      - name: Pack meta tarball
+        shell: bash
+        run: |
+          set -euo pipefail
+          npm pack ./packages/tui --pack-destination "$RUNNER_TEMP"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: tui-meta
+          if-no-files-found: error
+          path: ${{ runner.temp }}/wemind-tui-*.tgz
 
   build:
     needs: meta

@@ -1,4 +1,5 @@
-import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import os from "node:os";
 import path from "node:path";
 
 import { UiApiError } from "../errors.js";
@@ -10,9 +11,12 @@ export type UiThemeResult = {
   path: string;
 };
 
-/** 主题是设备级偏好，和具体账号无关；账号目录的上一级就是 WEMIND_ROOT。 */
+/** 主题是设备级偏好；WECHAT_DATA_DIR 可指向任意目录，这时不能靠 dirname 推根目录。 */
 export function themePath(dataDir: string): string {
-  return path.join(path.dirname(dataDir), "tui.json");
+  const root = process.env.WECHAT_DATA_DIR
+    ? process.env.WEMIND_HOME || path.join(os.homedir(), ".wemind")
+    : path.dirname(dataDir);
+  return path.join(root, "tui.json");
 }
 
 function normalize(value: unknown): UiTheme {
@@ -42,9 +46,20 @@ export function updateTheme(dataDir: string, body: unknown): UiThemeResult {
   const theme = normalize((body as { theme?: unknown }).theme);
   const file = themePath(dataDir);
   mkdirSync(path.dirname(file), { recursive: true, mode: 0o755 });
-  writeFileSync(file, `${JSON.stringify({ version: 1, theme }, null, 2)}\n`, {
-    encoding: "utf8",
-    mode: 0o600,
-  });
+  const text = `${JSON.stringify({ version: 1, theme }, null, 2)}\n`;
+  const temp = `${file}.${process.pid}.tmp`;
+  try {
+    writeFileSync(temp, text, { encoding: "utf8", mode: 0o600 });
+    renameSync(temp, file);
+  } catch {
+    // Windows 上目标被短暂占用时 rename 会失败；保留一次直接写兜底。
+    try {
+      writeFileSync(file, text, { encoding: "utf8", mode: 0o600 });
+    } finally {
+      try {
+        rmSync(temp, { force: true });
+      } catch {}
+    }
+  }
   return { theme, path: file };
 }

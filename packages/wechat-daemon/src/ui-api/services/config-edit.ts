@@ -24,12 +24,6 @@ function bad(message: string): never {
   throw new UiApiError(400, "INVALID_CONFIG", message);
 }
 
-function text(value: unknown): string | null | undefined {
-  if (value === null) return null;
-  if (typeof value !== "string") return undefined;
-  return value.trim();
-}
-
 function sameBrain(
   a: UiConfigUpdate["config"]["brain"],
   b: UiConfigUpdate["config"]["brain"],
@@ -43,62 +37,78 @@ export function updateConfig(dataDir: string, raw: unknown): UiConfigUpdate {
   const patch = raw as UiConfigPatch;
   for (const key of Object.keys(patch)) if (!FIELDS.has(key)) bad(`不支持的配置项：${key}`);
 
+  // 先全部校验，再落盘：合法 brain + 非法 replyStyle 不能只写一半。
   const before = getConfigSummary(dataDir);
-  const hasBrain = "agent" in patch || "model" in patch || "workerAgent" in patch;
-  if (hasBrain) {
-    const current = loadBrainConfig(dataDir);
-    const agent = text(patch.agent) ?? current?.agent;
-    if (!agent) bad("设置模型或 worker 前，先指定 agent。");
+  const current = loadBrainConfig(dataDir);
+  const hasAgent = "agent" in patch;
+  const hasModel = "model" in patch;
+  const hasWorker = "workerAgent" in patch;
+  let agent: string | null | undefined;
+  let model: string | null | undefined;
+  let worker: string | null | undefined;
+  if (hasAgent) {
+    agent = strictText(patch.agent, "agent");
+    if (!agent) bad("agent 不能为空。");
     if (!AGENT_RE.test(agent)) bad("agent 只能包含字母、数字、点、下划线、短横线。");
     if (agent !== "auto" && !findAgentDefinition(agent)) bad(`没有找到 agent「${agent}」。`);
-    const model = text(patch.model);
-    if (model !== undefined && model !== null && model !== "" && !MODEL_RE.test(model)) {
-      bad("model 不能包含空格。");
-    }
-    const worker = text(patch.workerAgent);
-    if (worker !== undefined && worker !== null && worker !== "" && !AGENT_RE.test(worker)) {
+  }
+  if (hasModel) {
+    model = strictText(patch.model, "model");
+    if (model && !MODEL_RE.test(model)) bad("model 不能包含空格。");
+  }
+  if (hasWorker) {
+    worker = strictText(patch.workerAgent, "workerAgent");
+    if (worker && !AGENT_RE.test(worker)) {
       bad("workerAgent 只能包含字母、数字、点、下划线、短横线。");
     }
     if (worker && worker !== "auto" && !findAgentDefinition(worker)) {
       bad(`没有找到 worker agent「${worker}」。`);
     }
+  }
+  const style = "replyStyle" in patch ? normalizeReplyStyle(patch.replyStyle) : undefined;
+  if ("replyStyle" in patch && style === undefined) bad("replyStyle 只支持 concise 或关闭。");
+  const delegation = "delegation" in patch ? normalizeDelegation(patch.delegation) : undefined;
+  if ("delegation" in patch && !delegation) bad("delegation 只支持 auto 或 off。");
+  const homeMode = "homeMode" in patch ? normalizeHomeMode(patch.homeMode) : undefined;
+  if ("homeMode" in patch && !homeMode) bad("homeMode 只支持 direct 或 managed。");
 
+  if (hasAgent || hasModel || hasWorker) {
+    const nextAgent = agent ?? current?.agent;
+    if (!nextAgent) bad("设置模型或 worker 前，先指定 agent。");
     const next: BrainConfig = mergeBrainConfig(current, {
-      agent,
+      agent: nextAgent,
       ...(model ? { model } : {}),
       ...(worker ? { worker: { agent: worker } } : {}),
     });
-    if ("model" in patch && !model) {
+    if (hasModel && !model) {
       delete next.model;
-      if (next.presets?.[agent]) {
-        delete next.presets[agent].model;
-        if (!Object.keys(next.presets[agent]).length) delete next.presets[agent];
+      if (next.presets?.[nextAgent]) {
+        delete next.presets[nextAgent].model;
+        if (!Object.keys(next.presets[nextAgent]).length) delete next.presets[nextAgent];
       }
     }
-    if ("workerAgent" in patch && !worker) delete next.worker;
+    if (hasWorker && !worker) delete next.worker;
     if (next.presets && !Object.keys(next.presets).length) delete next.presets;
     saveBrainConfig(next, dataDir);
   }
 
-  if ("replyStyle" in patch) {
-    const style = normalizeReplyStyle(patch.replyStyle);
-    if (style === undefined) bad("replyStyle 只支持 concise 或关闭。");
+  if (style !== undefined) {
     saveWechatSettings({ ...readWechatSettings(dataDir).settings, replyStyle: style }, dataDir);
   }
-  if ("delegation" in patch) {
-    const delegation = normalizeDelegation(patch.delegation);
-    if (!delegation) bad("delegation 只支持 auto 或 off。");
+  if (delegation) {
     saveWechatSettings({ ...readWechatSettings(dataDir).settings, delegation }, dataDir);
   }
-  if ("homeMode" in patch) {
-    const mode = normalizeHomeMode(patch.homeMode);
-    if (!mode) bad("homeMode 只支持 direct 或 managed。");
-    writeHomeMode(mode, dataDir);
-  }
+  if (homeMode) writeHomeMode(homeMode, dataDir);
 
   const config = getConfigSummary(dataDir);
   return {
     config,
     restartRequired: !sameBrain(before.brain, config.brain) || before.homeMode !== config.homeMode,
   };
+}
+
+function strictText(value: unknown, field: string): string | null {
+  if (value === null) return null;
+  if (typeof value !== "string") bad(`${field} 必须是字符串或 null。`);
+  return value.trim();
 }

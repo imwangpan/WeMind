@@ -108,7 +108,7 @@ export class RotatingLog {
     // 轮转标记直接追加，不经过 write()：否则 maxBytes 极小时会「写完标记立刻再轮转」无限递归。
     try {
       // 轮转标记由 RotatingLog 自己直接 append（不经过 logger），格式与 wrapperLine/createLogger 对齐，保证 daemon.log 每行都有级别标记。
-      const marker = `[wemind/wechat-daemon/wrapper][INFO] daemon.log 达到 ${Math.round(this.limits.maxBytes / 1024 / 1024)}MB，已轮转（保留 ${this.limits.keep} 份）\n`;
+      const marker = `[wemind/wechat-daemon/wrapper][INFO] ${new Date().toISOString()} daemon.log 达到 ${Math.round(this.limits.maxBytes / 1024 / 1024)}MB，已轮转（保留 ${this.limits.keep} 份）\n`;
       fs.appendFileSync(this.file, marker);
       this.bytes += Buffer.byteLength(marker);
     } catch {

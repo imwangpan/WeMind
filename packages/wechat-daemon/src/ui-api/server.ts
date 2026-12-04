@@ -60,16 +60,20 @@ function readBody(req: http.IncomingMessage): Promise<string> {
   return new Promise((resolve, reject) => {
     let size = 0;
     const chunks: Buffer[] = [];
+    let tooLarge = false;
     req.on("data", (chunk: Buffer) => {
       size += chunk.length;
       if (size > MAX_BODY_BYTES) {
-        reject(new UiApiError(413, "BODY_TOO_LARGE", "请求体超过 1MB。"));
-        req.destroy();
+        tooLarge = true;
+        chunks.length = 0;
         return;
       }
-      chunks.push(chunk);
+      if (!tooLarge) chunks.push(chunk);
     });
-    req.on("end", () => resolve(Buffer.concat(chunks).toString("utf8")));
+    req.on("end", () => {
+      if (tooLarge) reject(new UiApiError(413, "BODY_TOO_LARGE", "请求体超过 1MB。"));
+      else resolve(Buffer.concat(chunks).toString("utf8"));
+    });
     req.on("error", reject);
   });
 }
@@ -91,7 +95,7 @@ export async function startUiApiServer(opts: UiApiOptions): Promise<UiApiHandle 
       fail(res, 403, "BAD_HOST", "只允许从本机访问。");
       return;
     }
-    if (!allowedOrigin(req.headers.origin)) {
+    if (!allowedOrigin(req.headers.origin, authRequired)) {
       fail(res, 403, "BAD_ORIGIN", "拒绝跨站请求。");
       return;
     }

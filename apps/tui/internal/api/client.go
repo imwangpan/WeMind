@@ -123,9 +123,10 @@ func (c *Client) get(ctx context.Context, path string, q url.Values, out any) er
 }
 
 type envelope struct {
-	OK    bool            `json:"ok"`
-	Data  json.RawMessage `json:"data"`
-	Error *struct {
+	Version int             `json:"version"`
+	OK      bool            `json:"ok"`
+	Data    json.RawMessage `json:"data"`
+	Error   *struct {
 		Code    string `json:"code"`
 		Message string `json:"message"`
 	} `json:"error"`
@@ -157,6 +158,9 @@ func (c *Client) do(ctx context.Context, method, path string, body []byte, out a
 	var env envelope
 	if err := json.Unmarshal(raw, &env); err != nil {
 		return fmt.Errorf("daemon 返回了无法解析的响应（HTTP %d）", resp.StatusCode)
+	}
+	if env.Version != 1 {
+		return fmt.Errorf("daemon API 版本 %d 不兼容（TUI 需要 1），请升级或重启 daemon", env.Version)
 	}
 	if !env.OK {
 		if env.Error != nil {
