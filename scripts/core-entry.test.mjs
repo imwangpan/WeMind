@@ -103,6 +103,7 @@ describe("core 是 JIT 源码包（source-first）", () => {
     const buildScript = readText("scripts/build.mjs");
     expect(buildScript).toContain("typecheckAll");
     expect(buildScript).not.toContain("packages/wechat-ilink-core/tsdown.config.ts");
-    expect(readText("scripts/typecheck.mjs")).toContain('"wechat-ilink-core"');
+    expect(readText("scripts/typecheck.mjs")).toContain("readdirSync");
+    expect(fs.existsSync(path.join(REPO, "packages/wechat-ilink-core/tsconfig.json"))).toBe(true);
   });
 });
