@@ -95,6 +95,7 @@ export class FakeILinkServer {
   private readonly issuedTokens = new Set<string>();
   private tokenSeq = 0;
   private msgSeq = 0;
+  private polls = 0;
   private outSeq = 0;
   /** 每个用户本回合已发条数；新入站消息清零。 */
   private readonly sendsThisTurn = new Map<string, number>();
@@ -185,6 +186,11 @@ export class FakeILinkServer {
   }
 
   /** 当前是否还有没投递的消息（调试用）。 */
+  /** 已收到的长轮询请求数（含正在挂起的）。用来判断「新拉起的 daemon 已经接上了」。 */
+  get pollCount(): number {
+    return this.polls;
+  }
+
   get pendingCount(): number {
     return this.pending.length;
   }
@@ -300,6 +306,7 @@ export class FakeILinkServer {
     raw: string,
     fault: FaultKind | null,
   ): Promise<void> {
+    this.polls += 1;
     this.onPollStart();
     const body = parseJson(raw) as { get_updates_buf?: string } | null;
     const cursor = body?.get_updates_buf ?? "";

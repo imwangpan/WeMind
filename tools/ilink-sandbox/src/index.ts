@@ -35,7 +35,8 @@ const HELP = `用法：node --import tsx tools/ilink-sandbox/src/index.ts [选�
   --reset                软重置：清会话/任务/状态/工作区，保留 brain.json
   --hard                 硬重置：整个模拟账号目录重来
   --verbose              把假服务端与 daemon 的原始输出也打出来
-  --open-ports           打开本地 UI API 与控制 MCP（默认关，免得和真账号抢端口）
+  --no-ports             关掉本地 UI API 与控制 MCP（默认开：Agent 要连控制 MCP，
+                         关掉后它的回复里会夹一条「MCP servers need attention」）
   -h, --help             看这段
 
 剧本格式见 tools/ilink-sandbox/README.md。`;
@@ -46,7 +47,7 @@ function parseArgs(argv: string[]): Args {
     reset: false,
     hard: false,
     verbose: false,
-    openPorts: false,
+    openPorts: true,
   };
   for (let i = 0; i < argv.length; i++) {
     const arg = argv[i];
@@ -77,8 +78,8 @@ function parseArgs(argv: string[]): Args {
       case "--verbose":
         args.verbose = true;
         break;
-      case "--open-ports":
-        args.openPorts = true;
+      case "--no-ports":
+        args.openPorts = false;
         break;
       case "-h":
       case "--help":

@@ -84,10 +84,7 @@ export async function runSandbox(options: SandboxOptions): Promise<SandboxReport
   fs.mkdirSync(runDir, { recursive: true });
   const transcript = new Transcript(path.join(runDir, "transcript.jsonl"));
 
-  let onFirstPoll: (() => void) | undefined;
-  const firstPoll = new Promise<void>((resolve) => {
-    onFirstPoll = resolve;
-  });
+  let pollWaiters: Array<() => void> = [];
   const emptyPollMs = script.emptyPollMs ?? 18_250;
   const server = new FakeILinkServer({
     botToken: SANDBOX_TOKEN,
@@ -96,10 +93,12 @@ export async function runSandbox(options: SandboxOptions): Promise<SandboxReport
     emptyPollMs,
     sendLimit: 10,
     initialPos: readStateCursor(dataDir),
-    // 就绪信号锁在「第一次长轮询到达」上：这时 daemon 已经启动完，比猜日志文案可靠。
+    // 就绪信号锁在「长轮询到达」上：这时 daemon 已经启动完，比猜日志文案可靠。
+    // 计数由 server.pollCount 提供，所以重启后能拿新的基线再等一次。
     onPollStart: () => {
-      onFirstPoll?.();
-      onFirstPoll = undefined;
+      const waiters = pollWaiters;
+      pollWaiters = [];
+      for (const wake of waiters) wake();
     },
     onEvent: (event) => {
       transcript.fromServer(event);
@@ -115,19 +114,54 @@ export async function runSandbox(options: SandboxOptions): Promise<SandboxReport
     text: `模拟账号目录 ${dataDir}；假服务端 ${server.baseUrl}；空闲轮询 ${emptyPollMs}ms`,
   });
 
-  const daemon = spawnDaemon({
+  const spawnInput = {
     repoRoot,
     dataDir,
     openPorts: options.openPorts,
-    onLine: (line, stream) => {
+    onLine: (line: string, stream: "stdout" | "stderr") => {
       transcript.write("daemon", { stream, line });
       if (options.verbose)
         console.log(stream === "stderr" ? `[daemon:err] ${line}` : `[daemon] ${line}`);
     },
-  });
+  };
+  let daemon = spawnDaemon(spawnInput);
+  /** 等到「比 baseline 更新的长轮询」到达，就认为新拉起的 daemon 已经接上了。 */
+  const waitForPoll = (baseline: number, child: ChildProcess): Promise<void> => {
+    if (server.pollCount > baseline) return Promise.resolve();
+    return new Promise<void>((resolve, reject) => {
+      const timer = setTimeout(
+        () =>
+          reject(new Error("30s 内没等到 daemon 的长轮询：daemon 没起来？加 --verbose 看输出。")),
+        30_000,
+      );
+      child.once("exit", (code) => {
+        clearTimeout(timer);
+        reject(
+          new Error(
+            `daemon 启动后立刻退出（code=${String(code)}）：看 ${transcript.path} 里的 daemon 行`,
+          ),
+        );
+      });
+      pollWaiters.push(() => {
+        if (server.pollCount <= baseline) return;
+        clearTimeout(timer);
+        resolve();
+      });
+    });
+  };
+  // 重启用于「同一个账号目录再走一遍启动」：验证游标/去重/暂停状态重启后的行为。
+  const restartDaemon = async (): Promise<void> => {
+    daemon.stop();
+    // 等旧进程的请求收尾，免得它的长轮询被当成新进程的就绪信号。
+    await sleep(500);
+    const baseline = server.pollCount;
+    daemon = spawnDaemon(spawnInput);
+    await waitForPoll(baseline, daemon.child);
+  };
   try {
-    await waitReady(firstPoll, daemon.child, transcript.path);
-    await runSteps(script, server, transcript);
+    // 基线取 0：起 daemon 之后的第一条长轮询就算就绪。
+    await waitForPoll(0, daemon.child);
+    await runSteps(script, server, transcript, restartDaemon);
     await sleep(script.settleMs ?? 8000);
   } finally {
     daemon.stop();
@@ -291,33 +325,11 @@ function spawnDaemon(input: {
   return handle;
 }
 
-/** 就绪信号：daemon 发出第一次长轮询。比猜启动日志文案可靠，也不依赖日志格式。 */
-async function waitReady(
-  firstPoll: Promise<void>,
-  child: ChildProcess,
-  transcriptPath: string,
-): Promise<void> {
-  const timeout = sleep(30_000).then(() => "timeout" as const);
-  const polled = firstPoll.then(() => "polled" as const);
-  const exited = new Promise<number | null>((resolve) =>
-    child.once("exit", (code) => resolve(code)),
-  );
-  const result = await Promise.race([polled, timeout, exited.then((code) => ({ exited: code }))]);
-  if (result === "polled") return;
-  if (result === "timeout") {
-    throw new Error(
-      "30s 内没等到 daemon 的第一次 getupdates：daemon 没起来？加 --verbose 看输出。",
-    );
-  }
-  throw new Error(
-    `daemon 启动后立刻退出（code=${String(result)}）：看 ${transcriptPath} 里的 daemon 行`,
-  );
-}
-
 async function runSteps(
   script: SandboxScript,
   server: FakeILinkServer,
   transcript: Transcript,
+  restartDaemon: () => Promise<void>,
 ): Promise<void> {
   for (const [index, step] of script.steps.entries()) {
     const label = `第 ${index + 1} 步`;
@@ -329,6 +341,11 @@ async function runSteps(
         text: step.send,
         messageId: msg.message_id,
       });
+      continue;
+    }
+    if ("restart" in step) {
+      transcript.write("script", { step: label, action: "restart" });
+      await restartDaemon();
       continue;
     }
     if ("wait" in step) {

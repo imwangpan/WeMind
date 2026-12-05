@@ -1,19 +1,21 @@
 {
-  "name": "故障注入：坏游标 → HTTP 500 → 会话过期 → 发送超限",
+  "name": "故障注入：坏游标 → HTTP 500 → 会话过期 → 重启恢复",
   "emptyPollMs": 3000,
   "settleMs": 3000,
   "steps": [
-    { "note": "坏游标：期望 daemon 清空 updatesBuf 重拉，而不是一直报错" },
+    { "note": "坏游标：期望 daemon 清空 updatesBuf 立刻重拉，而不是一直报错" },
     { "fault": "invalid-cursor" },
     { "wait": 5000 },
-    { "note": "HTTP 500：期望下一次轮询成功，不被 HTTP 层错误打断" },
+    { "note": "HTTP 500：期望退避 2s 后继续轮询，不被 HTTP 层错误打断" },
     { "fault": "http-500" },
     { "wait": 5000 },
-    { "note": "一整个回合都缺鉴权（连排 3 次）：期望 daemon 判定会话过期并冷却，而不是疯狂重试" },
+    { "note": "-14 也算「缺鉴权」：期望 daemon 判定会话过期并暂停 1 小时（重启才能恢复）" },
     { "fault": "session-timeout", "times": 3 },
-    { "wait": 5000 },
-    { "note": "从新回合开始：发消息 → 回复一条，再连发触发服务端 10 条上限，观察 -2 的处理" },
-    { "send": "第一条" },
-    { "wait": 30000 }
+    { "wait": 6000 },
+    { "clearFaults": true },
+    { "note": "重启进程：暂停状态在内存里，重启后应该能立刻继续收消息" },
+    { "restart": true },
+    { "send": "重启之后你还在吗？用一句话回答" },
+    { "wait": 60000 }
   ]
 }

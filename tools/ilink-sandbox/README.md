@@ -51,6 +51,7 @@ JSON，`steps` 按顺序执行：
     { "fault": "invalid-cursor" },
     { "fault": "session-timeout", "times": 3 },
     { "clearFaults": true },
+    { "restart": true },
     { "note": "这行只写进时间线" }
   ]
 }
@@ -59,6 +60,8 @@ JSON，`steps` 按顺序执行：
 - `send`：注入一条文本入站消息（字段与真实抓包逐项对齐），同时换一个新 `context_token`、把该用户本回合发送计数清零。
 - `wait`：等毫秒。Agent 回复慢，正常链路剧本要给足。
 - `fault`：`invalid-cursor`（`{"ret":-1}`）、`session-timeout`（`{"errcode":-14,…}`）、`http-500`、`send-limit`（`{"ret":-2,…}`）。`times` 不传=一次，传 `-1`=一直生效直到 `clearFaults`。
+- `clearFaults`：把还排着的故障全清掉。
+- `restart`：杀掉 daemon 再原样拉起（同一个模拟账号目录），等它接上新的一次长轮询才继续。`-14` 会让 daemon 暂停 1 小时（暂停状态只在内存里），要看它恢复只能重启——所以故障剧本里 `-14` 之后通常跟一个 `restart`。
 - `emptyPollMs`：空闲长轮询挂起多久才回空结果，实测 18250；调小只影响「没人说话时的空转频率」。
 - `settleMs`：剧本跑完再等多久收尾（默认 8000），给最后一条回复留时间。
 
@@ -95,7 +98,7 @@ JSON，`steps` 按顺序执行：
 - **群聊 / 多用户**：默认只有一个 owner；`send` 可带 `from` 换发送者，但没有群语义。
 - **真微信侧**：假服务端不连微信，出站消息只落在时间线里，手机上不会真的收到。
 - **Agent 本身**：用的是真 Agent、真模型，回复内容与耗时取决于它（也要计费）。
-- **MCP / UI 端口**：默认 `WEMIND_UI=0`、`WEMIND_CONTROL_MCP=0`，免得和真账号抢端口；`--open-ports` 可打开。
+- **MCP / UI 端口**：默认打开（端口随机，不和真账号冲突），这样 Agent 能连上控制 MCP；加 `--no-ports` 关掉后，Agent 回复里会夹一条「MCP servers need attention」，读时间线时别当成 WeMind 的故障。
 
 ## 排错
 

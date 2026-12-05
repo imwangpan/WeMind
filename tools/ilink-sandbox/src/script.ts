@@ -17,6 +17,8 @@ export type ScriptStep =
   | { fault: FaultKind; times?: number }
   /** 清掉所有排着的故障。 */
   | { clearFaults: true }
+  /** 重启 daemon（同一个账号目录再启一遍），等它重新接上长轮询再继续。 */
+  | { restart: true }
   /** 往 transcript 里写一条备注（给读时间线的人/AI 看）。 */
   | { note: string };
 
@@ -67,6 +69,7 @@ function normalizeStep(step: unknown, where: string): ScriptStep {
   if (typeof value.wait === "number") return { wait: value.wait };
   if (typeof value.note === "string") return { note: value.note };
   if (value.clearFaults === true) return { clearFaults: true };
+  if (value.restart === true) return { restart: true };
   if (typeof value.fault === "string") {
     if (!FAULT_KINDS.includes(value.fault as FaultKind)) {
       throw new Error(`${where} 的 fault 只能是 ${FAULT_KINDS.join(" / ")}，实际是 ${value.fault}`);
@@ -75,5 +78,5 @@ function normalizeStep(step: unknown, where: string): ScriptStep {
     if (typeof value.times !== "number") return { fault: kind };
     return { fault: kind, times: value.times < 0 ? Infinity : value.times };
   }
-  throw new Error(`${where} 认不出：需要 send / wait / fault / clearFaults / note 之一`);
+  throw new Error(`${where} 认不出：需要 send / wait / fault / clearFaults / restart / note 之一`);
 }
