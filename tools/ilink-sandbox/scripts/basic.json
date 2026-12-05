@@ -1,0 +1,9 @@
+{
+  "name": "正常链路：发一句 → Agent 回复 → 回微信",
+  "settleMs": 2000,
+  "steps": [
+    { "note": "Agent 可能几十秒才回，wait 给足；结果看 transcript 里的 outbound 行" },
+    { "send": "你好，用一句话介绍你自己" },
+    { "wait": 90000 }
+  ]
+}

@@ -38,7 +38,7 @@
     "check:links": "node scripts/check-docs.mjs",
     "check:manual": "node scripts/check-manual.mjs",
     "pack:check": "npm pack --dry-run -w @wemind/cli -w @wemind/wechat-mcp",
-    "verify:code": "npm run lint && npm run format:check && npm run check:tui-deps && npm run check:ui-contract && npm run test",
+    "verify:code": "npm run typecheck && npm run lint && npm run format:check && npm run check:tui-deps && npm run check:ui-contract && npm run test",
     "verify:publish": "npm run build && npm run check:version && npm run pack:check",
     "verify:docs": "npm run check:user-copy && npm run check:agent-docs && npm run check:doc-refs && npm run check:tables && npm run check:impact && npm run check:links && npm run check:manual",
     "verify": "npm run verify:publish && npm run verify:code && npm run verify:docs",

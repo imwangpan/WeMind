@@ -1,0 +1,79 @@
+/**
+ * 剧本：一条按时间顺序执行的事件清单。正常链路和故障注入共用同一套步骤，
+ * 区别只在于剧本里有没有 `fault` —— 否则两份实现一定会漂移。
+ */
+
+import fs from "node:fs";
+import path from "node:path";
+
+import type { FaultKind } from "./server.js";
+
+export type ScriptStep =
+  /** 模拟用户发一条文本（走真实入站报文，daemon 会真轮询到它）。 */
+  | { send: string; from?: string }
+  /** 等待若干毫秒，给 daemon + Agent 留出处理时间。 */
+  | { wait: number }
+  /** 排一个故障；`times` 不传=生效一次，传 Infinity 需要 JSON 里写 -1（-1 当永久）。 */
+  | { fault: FaultKind; times?: number }
+  /** 清掉所有排着的故障。 */
+  | { clearFaults: true }
+  /** 往 transcript 里写一条备注（给读时间线的人/AI 看）。 */
+  | { note: string };
+
+export interface SandboxScript {
+  /** 剧本名，仅用于 transcript 与报告。 */
+  name?: string;
+  /** 空闲长轮询挂起时长；默认取实测 18250。调小能让「等 Agent 回复」的剧本跑得快一点。 */
+  emptyPollMs?: number;
+  /** 全部步骤跑完后再等多久收尾（默认 8000）。 */
+  settleMs?: number;
+  steps: ScriptStep[];
+}
+
+const FAULT_KINDS: FaultKind[] = ["invalid-cursor", "session-timeout", "http-500", "send-limit"];
+
+/** 从文件路径或内联 JSON 读剧本。内联时以 `{` 开头，方便一次性验证。 */
+export function loadScript(spec: string): { script: SandboxScript; source: string } {
+  const inline = spec.trim().startsWith("{");
+  const text = inline ? spec : fs.readFileSync(path.resolve(spec), "utf-8");
+  const parsed: unknown = JSON.parse(text);
+  return {
+    script: normalizeScript(parsed, inline ? "<inline>" : path.resolve(spec)),
+    source: spec,
+  };
+}
+
+/** 校验并补默认值：剧本写错时立刻报清楚是哪一步，别等跑一半才发现。 */
+export function normalizeScript(input: unknown, source: string): SandboxScript {
+  if (!input || typeof input !== "object") throw new Error(`剧本 ${source} 不是对象`);
+  const raw = input as Record<string, unknown>;
+  if (!Array.isArray(raw.steps)) throw new Error(`剧本 ${source} 缺 steps 数组`);
+  const steps = raw.steps.map((step, index) => normalizeStep(step, `${source} 第 ${index + 1} 步`));
+  const script: SandboxScript = { steps };
+  if (typeof raw.name === "string") script.name = raw.name;
+  if (typeof raw.emptyPollMs === "number") script.emptyPollMs = raw.emptyPollMs;
+  if (typeof raw.settleMs === "number") script.settleMs = raw.settleMs;
+  return script;
+}
+
+function normalizeStep(step: unknown, where: string): ScriptStep {
+  if (!step || typeof step !== "object") throw new Error(`${where} 不是对象`);
+  const value = step as Record<string, unknown>;
+  if (typeof value.send === "string") {
+    return typeof value.from === "string"
+      ? { send: value.send, from: value.from }
+      : { send: value.send };
+  }
+  if (typeof value.wait === "number") return { wait: value.wait };
+  if (typeof value.note === "string") return { note: value.note };
+  if (value.clearFaults === true) return { clearFaults: true };
+  if (typeof value.fault === "string") {
+    if (!FAULT_KINDS.includes(value.fault as FaultKind)) {
+      throw new Error(`${where} 的 fault 只能是 ${FAULT_KINDS.join(" / ")}，实际是 ${value.fault}`);
+    }
+    const kind = value.fault as FaultKind;
+    if (typeof value.times !== "number") return { fault: kind };
+    return { fault: kind, times: value.times < 0 ? Infinity : value.times };
+  }
+  throw new Error(`${where} 认不出：需要 send / wait / fault / clearFaults / note 之一`);
+}
