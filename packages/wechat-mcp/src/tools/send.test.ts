@@ -59,28 +59,36 @@ describe("sendTextMessage", () => {
     expect(req.body.msg.context_token).toBe("ctx-1");
   });
 
-  it("ret=-2 → 退避重试一次；仍失败则给出可操作错误，不谎称已发送", async () => {
-    vi.useFakeTimers();
-    m.sendMessage
-      .mockRejectedValueOnce(new ILinkError("sendMessage", -2, "rate limited"))
-      .mockRejectedValueOnce(new ILinkError("sendMessage", -2, "rate limited"));
-    const p = expect(sendTextMessage({ to: "u1", text: "hi" })).rejects.toThrow(
+  it("ret=-2 且 state 里 token 没更新 → 不原地退避，直接给可操作错误", async () => {
+    // 实测：-2 = 连续发送超限或 token 认不出；超限等 5 分钟仍拒，原地重试只会再白撞一次。
+    m.sendMessage.mockRejectedValue(new ILinkError("sendMessage", -2, "prepare failed"));
+    await expect(sendTextMessage({ to: "u1", text: "hi" })).rejects.toThrow(
       /发送被服务端拒绝（ret=-2/,
     );
-    await vi.advanceTimersByTimeAsync(1600);
-    await p;
-    expect(m.sendMessage).toHaveBeenCalledTimes(2);
+    expect(m.sendMessage).toHaveBeenCalledTimes(1);
   });
 
-  it("ret=-2 一次后成功 → 不报错（限流靠退避恢复）", async () => {
-    vi.useFakeTimers();
+  it("ret=-2 但 state 里已有更新的 token → 换新 token 重试一次", async () => {
+    m.loadState
+      .mockReturnValueOnce({
+        updatesBuf: "",
+        contextTokens: { "bot1:u1": "ctx-1" },
+        lastMessageId: 0,
+      })
+      .mockReturnValueOnce({
+        updatesBuf: "",
+        contextTokens: { "bot1:u1": "ctx-2" },
+        lastMessageId: 0,
+      });
     m.sendMessage
-      .mockRejectedValueOnce(new ILinkError("sendMessage", -2, "rate limited"))
+      .mockRejectedValueOnce(new ILinkError("sendMessage", -2, "prepare failed"))
       .mockResolvedValueOnce(undefined);
-    const p = expect(sendTextMessage({ to: "u1", text: "hi" })).resolves.toBeDefined();
-    await vi.advanceTimersByTimeAsync(1600);
-    await p;
-    expect(m.sendMessage).toHaveBeenCalledTimes(2);
+    const r = await sendTextMessage({ to: "u1", text: "hi" });
+    expect(parse(r).status).toBe("sent");
+    expect(m.sendMessage.mock.calls.map((c) => c[0].body.msg.context_token)).toEqual([
+      "ctx-1",
+      "ctx-2",
+    ]);
   });
 
   it("state=generating 用于进度消息，默认 finish 用于最终答复", async () => {

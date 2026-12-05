@@ -6,6 +6,7 @@ import {
   getUpdates,
   isSessionPaused,
   getRemainingPauseMs,
+  ILinkError,
   MessageType,
   SESSION_EXPIRED_ERRCODE,
   pauseSession,
@@ -59,6 +60,23 @@ export type PollerDeps = {
   turnState: TurnState;
 };
 
+/**
+ * `getupdates` 返回 `ret=-1`（游标无效）时自愈：清空游标重新同步。
+ *
+ * 实测：服务端不认识 `get_updates_buf` 就回 -1，而且**原样重试永远是 -1**。
+ * 当成普通网络错误处理的话，每 2 秒拿同一个坏游标重试——state.json 一旦被改坏，
+ * 这个账号就再也收不到消息，只能重新登录。清空游标是服务端给的出路（空游标 = 首次拉取）。
+ */
+export function recoverInvalidCursor(state: ServerState, e: unknown): boolean {
+  if (!(e instanceof ILinkError) || e.kind !== "invalid_cursor") return false;
+  log.warn(
+    `getUpdates 游标无效(-1) → 清空游标重新同步（原游标：${state.updatesBuf.slice(0, 12) || "空"}…）`,
+  );
+  state.updatesBuf = "";
+  saveState(state);
+  return true;
+}
+
 export async function pollerLoop(deps: PollerDeps): Promise<void> {
   const {
     account,
@@ -91,6 +109,8 @@ export async function pollerLoop(deps: PollerDeps): Promise<void> {
         timeoutMs: 25_000,
       });
     } catch (e) {
+      // 游标无效（-1）不算网络错误：清空游标立刻重拉，退避无意义
+      if (recoverInvalidCursor(state, e)) continue;
       pollErrors.error(String(e));
       await sleep(2000);
       continue;

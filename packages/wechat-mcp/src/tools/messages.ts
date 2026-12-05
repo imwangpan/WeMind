@@ -15,6 +15,7 @@ import {
   compareMessageIds,
   maxMessageId,
   rememberMessageId,
+  ILinkError,
 } from "@wemind/wechat-ilink-core";
 import type { WeixinMessage } from "@wemind/wechat-ilink-core";
 
@@ -86,6 +87,13 @@ export async function getMessages(
       if (signal?.aborted) {
         saveState(state);
         return jsonResult({ message_count: 0, messages: [], cancelled: true });
+      }
+      // 游标无效(-1)：服务端不认识这个 get_updates_buf，原样重试永远是 -1 → 清空游标重新同步
+      // （与 daemon 的 recoverInvalidCursor 同一套自愈，否则一份坏 state 会把这个工具永久卡死）
+      if (e instanceof ILinkError && e.kind === "invalid_cursor") {
+        state.updatesBuf = "";
+        saveState(state);
+        continue;
       }
       // wait 模式：瞬时网络错误退避重试，不让一次网络抖动终结整个长轮询
       if (input.wait) {

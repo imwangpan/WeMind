@@ -54,7 +54,7 @@ packages/wechat-mcp/src/
 | `check_qrcode_status` | 无                                                                                      | `status`：`wait` / `scaned` / `confirmed` / `expired` / `need_verifycode` / IDC 重定向    |
 | `logout`              | 无                                                                                      | 是否真的清除了凭证；删不掉时 `logout_failed` + 原因                                       |
 | `get_messages`        | `wait`（布尔，默认 `false`）、`timeout`（1000–60000，默认 `10000`，`wait=true` 时忽略） | `{ message_count, messages[], cancelled? }`；`-14` 时 `session_expired`（含剩余冷却分钟） |
-| `send_text_message`   | `to`、`text`（均必填非空）、`state`（`finish` 默认 / `generating`）                     | 发送结果；`-2` 退避重试一次后仍失败给可操作错误                                           |
+| `send_text_message`   | `to`、`text`（均必填非空）、`state`（`finish` 默认 / `generating`）                     | 发送结果；`-2` 只在 state 里有更新 token 时换 token 重试一次，否则直接给可操作错误        |
 | `send_typing`         | `to`、`status`（`typing` 默认 / `cancel`）                                              | 打字状态结果                                                                              |
 
 所有工具都通过 `tools/tool-result.ts` 的 `jsonResult()` / `textResult()` 返回**单个 text content**（结构化结果用 `JSON.stringify(obj, null, 2)`）。
@@ -117,6 +117,7 @@ sequenceDiagram
 - `wait=true` 时用 `LONG_POLL_MS=25s` 长轮询，最长等 7 天（`deadline`）；`timeout` 参数可调（1000–60000，默认 10000；`wait=true` 时忽略）；
 - `POLL_FLOOR_MS=1000`：服务端快速返回空时补足地板间隔，防零间隔请求风暴；
 - 命中 errcode `-14` → `pauseSession` 并返回 `session_expired` 提示（含剩余冷却分钟数）；
+- 命中 `ret=-1`（游标无效）→ 清空 `state.updatesBuf` 落盘后重拉（原样重试永远 -1；坏游标不修就永久卡死）；
 - 过滤 `message_type === 1`（USER）且 `compareMessageIds(message_id, lastMessageId) > 0`（ID 是 uint64，按字符串无损比较；`state.lastMessageId` 存字符串），再按 `state.seenMessageIds`（最近 200 条去重环，与 daemon 共用 `rememberMessageId`）跳过同批/服务端重放的重复 ID（按**所有** incoming 去重、环随 `saveState` 落盘）；只放行登录者（`WECHAT_OWNER_ID` 或账号 `userId`）与 `allowFrom.json` 白名单里的发件人，游标仍按**所有**收到的消息推进（被过滤的消息不会每轮重复判断），`contextTokens[botId:from_user_id]` 只记放行者的；
 - `wait` 模式下瞬时网络错误退避 2s 重试，不让一次抖动终结长轮询；客户端取消信号会直接中止**在途**长轮询并返回 `cancelled`（核心里与超时共用一个 AbortController）；
 - 处理响应前**重新读一次** `state` 再做 load→改→save（全程同步）：长轮询可能持续很久，期间别的工具调用写入的 `context_token` 不会被旧 state 覆盖；
@@ -124,7 +125,7 @@ sequenceDiagram
 
 ## 4.6 发送与打字（tools/send.ts、tools/typing.ts）
 
-**`send_text_message`**：从 `state.contextTokens[botId:to]` 取该用户的 context_token，**没有则报错**（iLink 不能主动发起对话，必须先收到对方消息）。组装 `BOT` + `TEXT` 消息发出；`state="generating"` 用于进度消息，默认 `finish` 表示最终答复（每次调用都是一条独立消息）。`ret=-2` 退避重试一次，仍失败给出可操作错误。
+**`send_text_message`**：从 `state.contextTokens[botId:to]` 取该用户的 context_token，**没有则报错**（iLink 不能主动发起对话，必须先收到对方消息）。组装 `BOT` + `TEXT` 消息发出；`state="generating"` 用于进度消息，默认 `finish` 表示最终答复（每次调用都是一条独立消息）。`ret=-2` 只在 `loadState()` 读到**更新的** `context_token` 时换它重试一次，否则直接给出可操作错误（2026-12-05 实测：`-2` 超限等时间不恢复，见[记录](../审查与质量记录/实测-iLink服务端行为-2026-12-05.md)）。
 
 **`send_typing`**：先 `getConfig` 取 `typing_ticket`（缺失视为失败、不带空 ticket 继续），再 `sendTyping`，`status=1` 显示打字、`status=2` 取消。
 

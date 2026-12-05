@@ -10,7 +10,7 @@ daemon 是 WeMind 的「完全体」：一个不依赖任何客户端、自己�
 
 <!-- BEGIN:auto daemon-files -->
 
-`src/` 是 **11 个一级目录及其二级目录**下的 151 个非测试源文件（另有 120 个与源码同目录的测试）。
+`src/` 是 **11 个一级目录及其二级目录**下的 151 个非测试源文件（另有 122 个与源码同目录的测试）。
 <!-- END:auto daemon-files -->
 
 下表按目录给出每个文件的职责。分层设计与迁移记录见 [`docs/设计文档/源码目录分层设计.md`](../设计文档/源码目录分层设计.md)。
@@ -170,7 +170,8 @@ graph TD
 while true:
   会话暂停中? → sleep 后 continue
   getUpdates(25s 长轮询)  ← 网络错误 catch + 2s 重试，不崩
-  errcode -14? → pauseSession 1h
+  errcode -14? → pauseSession 1h（实测 errmsg 固定 session timeout，缺/错鉴权头也归这里）
+  ret -1（游标无效）? → 清空 updatesBuf 落盘后立刻重拉（原样重试永远 -1）
   更新游标 get_updates_buf
   过滤 USER 且 compareMessageIds(message_id, lastMessageId) > 0
   先登记本批所有最新 context_token（worker 发送时取最新）
@@ -350,7 +351,7 @@ graph TD
 
 这些发送编排在 `send-pipeline.ts` 的 `SendPipeline` 里（`daemon/boot/index.ts` 只注入真实发送函数与账号）：`sendOrdered` / `sendMdOrdered` 用一个 `replyChain` Promise 串联所有发送，保证多条消息（进度/答案）按入队顺序送达、不并发乱序，并在每条前补足 `minGapMs` 间隔。类可注入假的发送函数与可控时钟，`send-pipeline.test.ts` 覆盖串行、预算、挂起补发与让位。
 
-`reply` 内置错误恢复：遇 `ret=-2`（param_error）退避 1.5s 后换该用户最新缓存 token 重试一次（限流靠等待恢复，token 失效靠换 token）；遇可重试传输错误退避 1.5s 重试一次。
+`reply` 内置错误恢复：遇 `ret=-2`（param_error）**只在 `fallbackToken` 与该回合 token 不同时**换它重试一次，没有更新的 token 就直接抛出（交给 `SendPipeline` 挂起/上报）；遇可重试传输错误退避 1.5s 重试一次。依据是 2026-12-05 真机实测（[记录](../审查与质量记录/实测-iLink服务端行为-2026-12-05.md)）：`-2` 只有「连续发送超限」和「token 认不出」两种，超限等 5 分钟仍是 -2、对方发来新消息（新回合）才恢复，用同一个 token 原地退避重试必然再被拒一次——只白占一次请求，还可能把该留给最终答案的额度挤掉。
 
 **重启后的旧 token 与挂起补发**：`state.contextTokens` 是从磁盘恢复的，daemon 启动后里面还是上次运行留下的 `context_token`，而新 token 只有该用户发来下一条消息时才到。这段时间里「不在某个回合内」的外发（任务结果 `setTaskPush` 与 CLI 指令答复 `sendNotice`）必然 `ret=-2 (prepare failed)`，重试仍是同一个旧 token。这类「必须送达」的发送带一个 `onError`：**只在该用户本进程还没发过消息时**把失败的外发按收件人挂进 `pending-push.ts` 的内存队列（每人上限 20 条、超出丢最旧）；一旦本进程收到过该用户的消息（`freshTokenUsers`），之后的 `-2` 就当作限流、不再挂起。否则会把过时的答复拖到用户下一条消息，反而更乱。poller 在本批消息的计数重置**全部做完之后**调用 `flushHeldPushes`（每个发件人一次，用该用户最新的 token）：补发也算这条消息之后的连发数，所以要占额度，而且不能放在逐条处理里。同一批里后一条消息的 reset 会把补发的计数抹掉。补发量受两重限制：**每轮最多 5 条**、且**不越过本回合留给答复的额度**（`CONSEC_SEND_LIMIT - 2 - 已发数`，不够就先留在队列里）；剩下的留给后续消息。补发先进 `replyChain`，排在该批消息触发的进度/答案之前。另外，重置计数不再直接清零：已经进了 `replyChain`、会在本条消息之后才上线路的发送（上一回合没发完的、正在补发的）仍占新窗口额度，重置时按 `inflightSends` 把它们算进来。否则本回合会误以为额度还满，把最终答案挤到限流上。补发仍失败（任何原因，传输错误也说明没送达）就重新挂起，同一条最多补发 `PENDING_PUSH_MAX_TRIES=3` 次，之后放弃并记日志，防一条永远被服务端拒绝的内容每次发消息都拖着 `replyChain`。回合内的普通回复（进度/答案）不挂起。它们本来就带着刚到的 token；长回复的 `.md` 文件路径（`sendMdOrdered`）、图片（`sendImageOrdered`）与文件/视频（`sendFileOrdered`）也走 `replyChain`，发送失败时最终文字会兜底或附原路径/链接。图片与文件不能像文本那样挂起补发（没有可重放的内容），但同样计入连发额度并给最终文字留最后一条。结构化进度 item 走 `sendItemOrdered`：失败且给了回退文本时，在同一条串行位上改发文本进度（回退成功不算投递失败，但文本是可见消息，由 `onFallback` 回调补计一条连发额度并顶替 5s/15s 固定提示）；两种形式都失败才交给 `onSendError`。队列只在内存里，daemon 再重启一次就丢（任务结果仍保留在 `tasks.json`）。
 

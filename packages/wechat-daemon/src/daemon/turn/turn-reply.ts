@@ -77,12 +77,17 @@ export async function reply(
   try {
     await send(ctx);
   } catch (e) {
-    // ret=-2 既可能是「限流」(rapid sends)也可能是「context_token 失效/不匹配」(参数错误)。
-    // 两者都靠：退避 ~1.5s 后重试一次——限流靠等待恢复，失效 token 则换用该用户最新缓存 token。
+    // ret=-2 实测只有两种原因：连续发送超限（每回合第 11 条起），或 context_token 完全不认识。
+    // 超限**不会随时间恢复**（等 5 分钟仍是 -2），原地退避重试必然再失败一次，只白白多占一个名额。
+    // 所以只在「手里确实有另一个 token」时重试一次；没有就抛给上层（send-pipeline 会挂起到对方下一条消息）。
     if (e instanceof ILinkError && e.kind === "param_error") {
-      log.warn("send -2(限流或token失效) → 退避 1.5s 后重试");
-      await new Promise((r) => setTimeout(r, 1500));
-      await send(fallbackToken && fallbackToken !== ctx ? fallbackToken : ctx);
+      const alt = fallbackToken && fallbackToken !== ctx ? fallbackToken : undefined;
+      if (!alt) {
+        log.warn("send -2（超限或 token 失效）→ 没有更新的 token 可换，不重试");
+        throw e;
+      }
+      log.warn("send -2 → 换用最新缓存的 token 重试一次");
+      await send(alt);
       return;
     }
     // 传输层错误（网络抖动 fetch failed/ECONNRESET/超时等）：可重试类退避 1.5s 后重试一次

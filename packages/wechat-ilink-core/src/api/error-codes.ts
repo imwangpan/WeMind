@@ -7,24 +7,33 @@
  *  - `ret`    ：发送/上传等 RPC 的返回码（sendmessage / getuploadurl 等响应体）。
  *  - `errcode`：长轮询/会话类接口的错误码（getupdates 等）。
  *
- * 已知错误码（截至文档）：
+ * 已知错误码（文档 + 2026-12-05 真机实测，实测记录见
+ * docs/审查与质量记录/实测-iLink服务端行为-2026-12-05.md）：
  *  | 码            | 字段     | 含义                         | 处理                                   |
  *  |---------------|----------|------------------------------|----------------------------------------|
  *  | 0             | ret      | 成功                          | —                                      |
- *  | -2            | ret      | 参数错误 (Parameter error)    | 检查请求参数                            |
- *  | -14           | errcode  | 会话过期 (Session expired)    | 重新登录（本项目对该账号冷却 1 小时）   |
+ *  | -1            | ret      | 游标无效（getupdates）        | 清空 get_updates_buf 重新同步，别原样重试 |
+ *  | -2            | ret      | 参数错误 (Parameter error)    | 换 token 才重试；等时间无用              |
+ *  | -14           | errcode  | 会话鉴权失败 (session timeout)| 重新登录（本项目对该账号冷却 1 小时）   |
  *
  * ⚠️ 重要澄清（避免重蹈覆辙）：
  *  - `ret = -2` 官方定义是**参数错误**，**不是**"context_token 按时间过期"。
- *    常见诱因：context_token 失效/与当前会话不匹配、必填字段缺失/格式不对。
- *  - context_token 官方说明：按 `(accountId, userId)` **缓存、持久化、重用**，**仅在会话过期(-14)/重新登录时清除**——**没有**文档化的时间 TTL。
- *  - 真正"按时间/会话过期"的是 `errcode = -14`（会话级），与 -2 无关。
+ *    实测里日常遇到它基本只有两种原因：**连续发送超限**（每回合第 11 条起，errmsg 固定
+ *    `prepare failed`），或 context_token 完全是伪造/不认识的。两者返回**一字不差**，客户端分不开。
+ *  - 超限**不会随时间恢复**：实测被拒后等 5 分钟仍是 -2，只有对方发来新消息（新回合）才恢复。
+ *    所以 `-2` 只值得「换一个更新的 token 重试一次」，不值得原地等。
+ *  - context_token 官方说明：按 `(accountId, userId)` **缓存、持久化、重用**。实测每条入站消息都会换新值，
+ *    但**旧值仍可发送成功**（会话级有效，不是「只认最新」）——所以 -2 不是「token 过期」的信号。
+ *  - `errcode = -14` 的 errmsg 是 `session timeout`，实测**缺/错 Authorization 头也返回它**，
+ *    覆盖「没带 token」到「token 失效」，不专指会话过期。
  */
 
 /** 发送/上传 RPC 的 `ret` 码。 */
 export const ILINK_RET = {
   OK: 0,
-  /** 参数错误：检查请求（最常见为 context_token 失效/不匹配；也可能被复用为发送限流——短时连续发送过多，见 README「连续发送上限」）。 */
+  /** 游标无效：`getupdates` 传了服务端不认识（或已作废）的 `get_updates_buf`。原样重试永远是 -1，必须清空游标重新同步。 */
+  INVALID_CURSOR: -1,
+  /** 参数错误：实际见到的只有「连续发送超限」与「context_token 不认识」，两者返回相同（见文件头注释）。 */
   PARAM_ERROR: -2,
 } as const;
 
@@ -34,12 +43,18 @@ export const ILINK_ERRCODE = {
   SESSION_EXPIRED: -14,
 } as const;
 
-export type ILinkErrorKind = "ok" | "param_error" | "session_expired" | "unknown";
+export type ILinkErrorKind =
+  | "ok"
+  | "invalid_cursor"
+  | "param_error"
+  | "session_expired"
+  | "unknown";
 
 /** 把一个 ret/errcode 数值分类。 */
 export function classifyILinkCode(code: number | undefined | null): ILinkErrorKind {
   if (code === undefined || code === null || code === 0) return "ok";
   if (code === ILINK_ERRCODE.SESSION_EXPIRED) return "session_expired";
+  if (code === ILINK_RET.INVALID_CURSOR) return "invalid_cursor";
   if (code === ILINK_RET.PARAM_ERROR) return "param_error";
   return "unknown";
 }
@@ -55,11 +70,17 @@ export function describeILinkCode(code: number | undefined | null): {
       return { kind: "ok", label: `ok(${code ?? 0})`, hint: "" };
     case "session_expired":
       return { kind: "session_expired", label: "会话过期(-14)", hint: "需重新登录" };
+    case "invalid_cursor":
+      return {
+        kind: "invalid_cursor",
+        label: "游标无效(-1)",
+        hint: "清空 get_updates_buf 重新同步（原样重试只会一直 -1）",
+      };
     case "param_error":
       return {
         kind: "param_error",
         label: "参数错误(-2)",
-        hint: "检查请求参数（最常见：context_token 失效/不匹配；或发送限流——短时连续发送过多）",
+        hint: "常见于连续发送超限（每回合约 10 条，等时间不恢复）或 context_token 不认识；只有换新 token 才值得重试",
       };
     default:
       return { kind: "unknown", label: `未知错误码(${code})`, hint: "对照 iLink 协议文档排查" };

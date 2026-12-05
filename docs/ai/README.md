@@ -48,7 +48,7 @@ core 发布时由 tsdown 内联进两个 bin 包。同一个 bot token 同时只
 
 1. `mcp/index.ts` 用 stdio 注册 6 个工具：`login_qrcode`、`check_qrcode_status`、`logout`、`get_messages`、`send_text_message`、`send_typing`。
 2. `get_messages`（`mcp/tools/messages.ts`）：长轮询 → 游标与去重 → 鉴权 → 更新 `contextTokens` → 返回文本（图片、文件、视频只给占位，不下载）。
-3. `send_text_message`（`mcp/tools/send.ts`）：取该用户的 `context_token` 调 core 的 `sendMessage`；`-2` 退避重试一次。
+3. `send_text_message`（`mcp/tools/send.ts`）：取该用户的 `context_token` 调 core 的 `sendMessage`；`-2` 只在 state 里有更新 token 时换 token 重试一次。
 
 ## 3. 磁盘上的数据
 

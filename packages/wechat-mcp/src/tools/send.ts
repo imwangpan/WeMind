@@ -67,29 +67,37 @@ export async function sendTextMessage(input: {
     },
   };
 
-  const send = () =>
+  const send = (token: string) =>
     sendMessage({
       baseUrl: account.baseUrl,
       token: account.botToken,
-      body: req,
+      // 每次新建 body：不能改同一个 req 对象，重试时两次调用会看到同一个 token
+      body: { ...req, msg: { ...req.msg!, context_token: token } },
     });
   try {
-    await send();
+    await send(contextToken);
   } catch (e) {
     if (e instanceof ILinkError && e.code === SESSION_EXPIRED_ERRCODE) {
       pauseSession(account.botId);
       return sessionExpiredResult(account.botId);
     }
-    // ret=-2 既可能是限流（等一会儿就好），也可能是 context_token 失效（等多久都没用）：
-    // 与 daemon 一样先退避重试一次；仍失败就把两种可能都告诉 agent，别让它以为已经发出去了。
+    // ret=-2 实测只有两种原因：连续发送超限（每回合第 11 条起）、context_token 认不出。
+    // 超限不会随时间恢复（等 5 分钟仍拒），所以不原地退避；唯一有意义的动作是重新读 state——
+    // 别的进程（daemon）可能已经把该用户的 token 刷新了。
     if (!(e instanceof ILinkError) || e.kind !== "param_error") throw e;
-    await new Promise((r) => setTimeout(r, 1500));
+    const fresh = loadState().contextTokens[`${account.botId}:${input.to}`];
+    if (!fresh || fresh === contextToken) {
+      throw new ProtocolError(
+        ProtocolErrorCode.InternalError,
+        `发送被服务端拒绝（ret=-2：连续发送超限或 context_token 失效）。服务端对同一对话约每回合限 10 条，等时间不会恢复——让对方再发一条消息（开新回合）后再发。`,
+      );
+    }
     try {
-      await send();
+      await send(fresh);
     } catch (e2) {
       throw new ProtocolError(
         ProtocolErrorCode.InternalError,
-        `发送被服务端拒绝（ret=-2，可能是限流或 context_token 失效）。已自动重试一次仍失败：${e2 instanceof Error ? e2.message : String(e2)}。稍后再试；若持续失败，让用户先给你发一条消息刷新 token。`,
+        `发送被服务端拒绝（ret=-2）。换成更新的 context_token 重试仍失败：${e2 instanceof Error ? e2.message : String(e2)}。让对方再发一条消息（开新回合）后再发。`,
       );
     }
   }
