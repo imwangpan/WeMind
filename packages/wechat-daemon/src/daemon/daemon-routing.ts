@@ -8,6 +8,7 @@ import type {
   WeixinMessage,
 } from "@wemind/wechat-ilink-core";
 import { MessageItemType } from "@wemind/wechat-ilink-core";
+import { isPromptTimeout } from "../acp/protocol/acp-connection.js";
 import { authHint } from "../agents/brain-agents.js";
 import {
   parseChatCommand,
@@ -72,6 +73,8 @@ export function brainFailurePlan(e: unknown): { attemptLimit: number; category: 
   const prov = providerIssue(e);
   if (prov) return { attemptLimit: 1, category: `provider：${prov}` };
   const cat = classifyBrainError(e);
+  // prompt 超时已在回合内处理过（重建进程 + session/load + 重试一次；cap 不重试），这里再试只会把总时长翻倍。
+  if (isPromptTimeout(e)) return { attemptLimit: 1, category: cat };
   return { attemptLimit: cat === "backend" ? 3 : 2, category: cat };
 }
 /** 按错误类型给用户的失败提示。`agentName` 用于给特定 agent 补专属建议（如 Cline 的自定义 provider 要设环境变量）。 */

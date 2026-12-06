@@ -65,6 +65,12 @@ graph TD
 | 空闲   | 120s          | `WECHAT_BRAIN_IDLE_MS`        | 多久没收到任何帧才算卡死（重任务单次慢抓取可静默较久） |
 | 硬上限 | 900s（15min） | `WECHAT_BRAIN_CAP_MS`         | 单回合总时长上限（实测重任务约 6.5min）                |
 
+**空闲预算不是常量**：有在途工具（`tool_call` 进、终态 `tool_call_update` 出）时，按工具自己声明的 `rawInput.timeout` 放宽到 `声明值 + 30s`（pi 的 bash 用秒）；没声明 timeout 的工具（读文件、抓网页）用 `WEMIND_TOOL_IDLE_MS`（默认 300s）。放宽仍被 cap 夹住——真死不会被无限放行。
+
+**先警告再杀**：超过预算先打一条 warn（带在途工具与已跑/声明时长），再等 `WEMIND_PROMPT_GRACE_MS`（默认 60s）；宽限期内出帧就撤销警告。ACP 有 `session/cancel`，但 pi-acp 没实现，所以这里只能「警告 + 硬杀」，不假装能优雅取消。
+
+**停滞（idle / 首帧没来）后同一回合重试一次**：重建进程 → `session/load` 恢复上下文 → 重发 prompt（附「先检查已完成的部分，不要重复」）。cap 超时**不重试**——已经跑满硬上限，再跑一轮只会把总时长翻倍。
+
 > 首帧超时只对「一个帧都没收到」生效；一旦有帧，判据换成 idle。接 committed-only/慢启动 agent 时，**不要盲目把首帧调到大于 idle**；应先看它是否发 thought/tool 帧，再决定调 idle 还是心跳。
 
 失败即 `reset()`（按 PID 杀进程树：Windows 用 `taskkill /T /F`），下条消息重建并尝试 `session/load` / `session/resume` 恢复上下文。大脑这层有自己的「崩了重建且尽量不丢历史」。

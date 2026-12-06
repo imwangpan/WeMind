@@ -118,10 +118,14 @@ describe("brainFailurePlan / brainErrorMessage（大脑失败的处置）", () =
     expect(brainErrorMessage(rl)).toMatch(/模型后端临时出错/);
   });
 
-  it("超时/其它 → 2 次，提示维持原样", () => {
+  it("prompt 超时 → 1 次（回合内已重建+恢复会话重试过）；其它超时/错误仍 2 次", () => {
     expect(
       brainFailurePlan(new Error("session/prompt idle timeout (idle=999ms)")).attemptLimit,
-    ).toBe(2);
+    ).toBe(1);
+    expect(
+      brainFailurePlan(new Error("session/prompt cap timeout (total=900000ms)")).attemptLimit,
+    ).toBe(1);
+    expect(brainFailurePlan(new Error("initialize timeout after 30000ms")).attemptLimit).toBe(2);
     expect(brainFailurePlan(new Error("fetch failed")).attemptLimit).toBe(2);
     expect(brainErrorMessage(new Error("fetch failed"))).toMatch(/处理出错了/);
   });

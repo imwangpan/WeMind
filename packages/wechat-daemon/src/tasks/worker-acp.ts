@@ -38,6 +38,7 @@ import {
   drainAcpReplay,
   endAcpTurn,
   handleAcpFrame,
+  isPromptStall,
   newTurnState,
   promptAcp,
   requestAcp,
@@ -78,6 +79,10 @@ export function effectiveWorkerCwd(cwd?: string): string {
 const REQ_TIMEOUT = 30_000; // initialize / session/new / session/load
 const PROMPT_IDLE_MS = Number(process.env.WEMIND_WORKER_IDLE_MS) || 180_000; // 无任何帧多久算"卡死"（比 brain 宽松：3min）
 const PROMPT_CAP_MS = Number(process.env.WEMIND_WORKER_CAP_MS) || 1_800_000; // 单轮硬上限 30min（漫长任务）
+// 在途工具没声明 timeout 时的空闲预算（读文件/抓网页这类）。
+const PROMPT_TOOL_IDLE_MS = Number(process.env.WEMIND_TOOL_IDLE_MS) || 300_000;
+// 超预算先警告，再给一格宽限才判死。
+const PROMPT_GRACE_MS = Number(process.env.WEMIND_PROMPT_GRACE_MS) || 60_000;
 const FIRST_FRAME_DEFAULT_MS = 30_000;
 
 /** 首帧超时（配置可覆盖；每轮现算，热切换/指定 agent 后随之改变）。 */
@@ -248,6 +253,7 @@ export class WorkerConn {
     key: string,
     onProgress?: (ev: WorkerProgressEvent) => void,
     opts: { strictResume?: boolean; images?: PromptImage[] } = {},
+    retried = false,
   ): Promise<string> {
     let sid: string;
     try {
@@ -279,6 +285,12 @@ export class WorkerConn {
         text: "（系统提示：你在后台任务里运行，结果会经微信发给用户。需要发图片时，在回复里用 Markdown 图片语法 ![](本地文件绝对路径 或可直接下载的 http 链接)；需要发文件/视频时，用 [附件](file:///绝对路径)、[文件](file:///绝对路径) 或 [视频](file:///绝对路径)，系统会读取本地文件并作为对应消息发出（不支持语音气泡，音频请按文件发）。其余正常用文字/Markdown 回复；别刷屏——每张图片/每个文件也占微信连发额度。此提示只出现一次，无需理会本句。）",
       });
     }
+    if (retried) {
+      prompt.push({
+        type: "text",
+        text: "（系统提示：上一轮因长时间没有任何响应被中断，你可能已经执行过部分步骤。先检查已完成的部分，不要重复，然后继续完成用户的要求。）",
+      });
+    }
     prompt.push({ type: "text", text: instruction || "（继续）" });
     try {
       await promptAcp(
@@ -288,6 +300,8 @@ export class WorkerConn {
           idleMs: PROMPT_IDLE_MS,
           capMs: PROMPT_CAP_MS,
           firstFrameMs: firstFrameMs(this.agent),
+          toolIdleMs: PROMPT_TOOL_IDLE_MS,
+          graceMs: PROMPT_GRACE_MS,
         },
       );
       const txt = acpTurnText(this.turn, sid);
@@ -307,6 +321,10 @@ export class WorkerConn {
         `${this.id}(${this.agent.name}) prompt FAIL ${Date.now() - t0}ms chunks=${chunks} lastFrameAgo=${sinceFrame}ms err=${String(e)} -> rebuild`,
       );
       this.kill();
+      if (!retried && isPromptStall(e)) {
+        log.warn(`${this.id}(${this.agent.name}) prompt 超时，重建进程并恢复会话后重试一次`);
+        return await this.ask(instruction, key, onProgress, opts, true);
+      }
       throw e;
     } finally {
       endAcpTurn(this.turn, sid);

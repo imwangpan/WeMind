@@ -39,6 +39,7 @@ import {
   endAcpTurn,
   handleAcpFrame,
   isExplicitAcpError,
+  isPromptStall,
   newTurnState,
   promptAcp,
   requestAcp,
@@ -78,6 +79,10 @@ function resetOnConnectionError(e: unknown, where: string): void {
 const REQ_TIMEOUT = 30_000; // initialize / session/new / session/load
 const PROMPT_IDLE_MS = Number(process.env.WECHAT_BRAIN_IDLE_MS) || 120_000; // 多久没收到任何帧才算"卡死"。重任务单次慢抓取可静默较久（直连 kiro-cli 无此限制），放宽到 2min 兜底真死
 const PROMPT_CAP_MS = Number(process.env.WECHAT_BRAIN_CAP_MS) || 900_000; // 单回合硬上限 15min。实测重任务(联网核实)需 ~6.5min；context_token 无时间 TTL(官方)，长回合用本消息 token 仍可送达。卡死由 idle/首帧超时兜底
+// 在途工具没声明 timeout 时的空闲预算（读文件/抓网页这类）：比固定 2min 宽松，又不像 cap 那样等于不管。
+const PROMPT_TOOL_IDLE_MS = Number(process.env.WEMIND_TOOL_IDLE_MS) || 300_000;
+// 超预算先警告，再给一格宽限才判死——留出「工具刚好在收尾」的余量。
+const PROMPT_GRACE_MS = Number(process.env.WEMIND_PROMPT_GRACE_MS) || 60_000;
 const BRAIN_PID_FILE = path.join(DATA_DIR, "brain.pid"); // 身份记录（JSON，见 pid-record.ts）；跨入口用同一文件名
 
 /**
@@ -442,6 +447,7 @@ async function runTurn(
   message: string,
   onProgress?: (ev: ProgressEvent) => void,
   images?: Array<{ data: string; mimeType: string }>,
+  retried = false,
 ): Promise<string> {
   let sid: string;
   try {
@@ -463,6 +469,12 @@ async function runTurn(
       text: BRAIN_SYSTEM_HINT,
     });
   }
+  if (retried) {
+    prompt.push({
+      type: "text",
+      text: "（系统提示：上一轮因长时间没有任何响应被中断，你可能已经执行过部分步骤。先检查已完成的部分，不要重复，然后继续完成用户的要求。）",
+    });
+  }
   prompt.push({ type: "text", text: message || "（用户发来一张图片，请查看并回应）" });
   try {
     await promptAcp(
@@ -472,6 +484,8 @@ async function runTurn(
         idleMs: PROMPT_IDLE_MS,
         capMs: PROMPT_CAP_MS,
         firstFrameMs: firstFrameMs(ag),
+        toolIdleMs: PROMPT_TOOL_IDLE_MS,
+        graceMs: PROMPT_GRACE_MS,
       },
     );
     const txt = acpTurnText(turn, sid);
@@ -494,6 +508,12 @@ async function runTurn(
       `prompt FAIL ${Date.now() - t0}ms chunks=${chunks} lastFrameAgo=${sinceFrame}ms err=${String(e)} -> rebuild`,
     );
     reset(); // 自愈：杀掉可能假死的进程，下条消息重建并 session/load 恢复
+    // 超时（不是 agent 明确拒绝）时同一回合重试一次：重建进程 + session/load 恢复上下文，
+    // 比「把半成品丢给用户、让他再说一遍」体验好得多。cap 超时也重试——只是别把总时长翻倍，所以只一次。
+    if (!retried && isPromptStall(e)) {
+      log.warn(`prompt 超时，重建进程并恢复会话后重试一次（${String(e)}）`);
+      return runTurn(ag, userId, message, onProgress, images, true);
+    }
     throw e;
   } finally {
     endAcpTurn(turn, sid);

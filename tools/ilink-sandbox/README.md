@@ -29,6 +29,9 @@ node --import tsx tools/ilink-sandbox/src/index.ts --script tools/ilink-sandbox/
 # 引用消息（带 ref_msg）
 node --import tsx tools/ilink-sandbox/src/index.ts --script tools/ilink-sandbox/scripts/quote.json
 
+# 长命令不被看门狗误杀（4 分钟静默 bash，声明 timeout=300）
+node --import tsx tools/ilink-sandbox/src/index.ts --script tools/ilink-sandbox/scripts/long-tool.json
+
 # 换个模拟账号目录（各自独立，互不影响）
 node --import tsx tools/ilink-sandbox/src/index.ts --data-dir ~/.wemind/sandbox-b
 
@@ -99,7 +102,9 @@ JSON，`steps` 按顺序执行：
 
 演练台**不做断言**，这也不是 `npm test` 的一部分：结果由读时间线的人（或 AI）判断。
 
-跑的时候会往 stdout 打进度（每步做什么、长等待每 15s 一行心跳）。**别把输出全部重定向掉**：外层 worker 的看门狗（`packages/wechat-daemon/src/tasks/worker-acp.ts` 的 `PROMPT_IDLE_MS`，默认 180s）看不到任何输出就会把这一轮当卡死杀掉，长剧本跑到一半就没了。后台跑也把日志留着、定期 `tail`。
+跑的时候会往 stdout 打进度（每步做什么、长等待每 30s 一行心跳）。**别把输出全部重定向掉**：外层 worker 的看门狗（`packages/wechat-daemon/src/tasks/worker-acp.ts` 的 `PROMPT_IDLE_MS`，默认 180s）看不到任何输出就会把这一轮当卡死杀掉，长剧本跑到一半就没了。后台跑也把日志留着、定期 `tail`。
+
+同理，**让 Agent 跑长命令时别让它把输出重定向进文件**：命令自己声明 `timeout` 后，daemon 的空闲预算会按声明值放宽（`timeout + 30s`），但外层看门狗只看「有没有输出」，静默超过 180s 一样会被杀。用 `| tee` 或每 15s 打一行，两边都安全。
 
 ## 媒体
 
@@ -137,7 +142,7 @@ JSON，`steps` 按顺序执行：
 - **群聊 / 多用户**：默认只有一个 owner；`send` 可带 `from` 换发送者，但没有群语义。
 - **真微信侧**：假服务端不连微信，出站消息只落在时间线里，手机上不会真的收到。
 - **Agent 本身**：用的是真 Agent、真模型，回复内容与耗时取决于它（也要计费）。
-- **会话隔离**：软重置会清 daemon 的会话文件与 pi 的 `~/.pi/pi-acp/session-map.json` 里指向沙箱 brain 工作区的记录（否则上一次的对话会被当上下文带回来）；其他 agent 的会话布局不同，还没做对应清理，遇到再加。
+- **会话隔离**：软重置会清 `<dataDir>` 里 daemon 自己的会话指针（`brain-sessions.json`、`session-registry.json`、`session-cwd.json`），daemon 之后走 `session/new`，本轮不会接上一次的对话。Agent 侧按 cwd 存的会话文件不删（那是它自己的目录，演练台不越界去动）。
 - **MCP / UI 端口**：默认打开（端口随机，不和真账号冲突），这样 Agent 能连上控制 MCP；加 `--no-ports` 关掉后，Agent 回复里会夹一条「MCP servers need attention」，读时间线时别当成 WeMind 的故障。
 
 ## 排错

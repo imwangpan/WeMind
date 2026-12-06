@@ -80,6 +80,8 @@ export type AcpTurnState = {
   seenUpdateTypes: Set<string>;
   seenTools: Set<string>;
   endedTools: Set<string>;
+  /** 在途工具：`tool_call` 进、终态 `tool_call_update` 出。空闲判据用它读「命令自己声明要跑多久」。 */
+  inflightTools: Map<string, AcpInflightTool>;
   /** 本回合开始时间（beginAcpTurn 写入）；首帧/首字耗时都以它为基准。 */
   startedAt: number;
   /** 本回合收到第一帧的时间；0 = 还没收到（诊断用，不参与超时判定）。 */
@@ -87,6 +89,28 @@ export type AcpTurnState = {
   /** 本回合绑定的 sessionId；只统计这个会话的帧，避免并发会话互相污染。 */
   sessionId: string | null;
 };
+
+/** 一条在途工具：开始时间 + 它自己声明的预期时长（没声明就是 undefined）。 */
+export type AcpInflightTool = { startedAt: number; declaredMs?: number };
+
+/** 给在途工具预留的余量：声明 300s 的命令，305s 收尾也算正常。 */
+const INFLIGHT_MARGIN_MS = 30_000;
+
+/**
+ * 读工具参数里「这条命令自己说它要跑多久」。
+ * pi 的 bash 用**秒**（真实会话里 20…900），别的 agent 可能直接给毫秒，所以小于 3600 的一律当秒。
+ */
+export function declaredToolTimeoutMs(rawInput: unknown): number | undefined {
+  if (!rawInput || typeof rawInput !== "object") return undefined;
+  const rec = rawInput as Record<string, unknown>;
+  for (const key of ["timeout", "timeoutMs", "timeout_ms"] as const) {
+    const v = rec[key];
+    if (typeof v !== "number" || !Number.isFinite(v) || v <= 0) continue;
+    const ms = key === "timeout" && v < 3600 ? v * 1000 : v;
+    return Math.min(ms, 86_400_000);
+  }
+  return undefined;
+}
 
 export type AcpHost = {
   pending: Map<number, AcpPending>;
@@ -110,6 +134,7 @@ export function newTurnState(): AcpTurnState {
     seenUpdateTypes: new Set(),
     seenTools: new Set(),
     endedTools: new Set(),
+    inflightTools: new Map(),
     startedAt: 0,
     firstFrameAt: 0,
     sessionId: null,
@@ -119,6 +144,7 @@ export function newTurnState(): AcpTurnState {
 /** 进程重建：丢掉当前回合的拼接缓冲与进度回调（不碰磁盘 session 映射）。 */
 export function clearAcpTurn(turn: AcpTurnState): void {
   turn.assembling.clear();
+  turn.inflightTools.clear();
   turn.currentOnProgress = null;
   turn.startedAt = 0;
   turn.firstFrameAt = 0;
@@ -137,6 +163,7 @@ export function beginAcpTurn(
   turn.seenUpdateTypes.clear();
   turn.seenTools.clear();
   turn.endedTools.clear();
+  turn.inflightTools.clear();
   turn.startedAt = Date.now();
   turn.firstFrameAt = 0;
   turn.sessionId = sessionId;
@@ -268,10 +295,8 @@ export function handleAcpFrame(f: Record<string, any>, host: AcpHost): void {
           /* ignore */
         }
       }
-    } else if (
-      (u?.sessionUpdate === "tool_call" || u?.sessionUpdate === "tool_call_update") &&
-      turn.currentOnProgress
-    ) {
+    } else if (u?.sessionUpdate === "tool_call" || u?.sessionUpdate === "tool_call_update") {
+      // 在途工具必须无条件记账：没有 onProgress 的回合（部分 worker 派发）同样要按工具声明的时长放宽空闲预算。
       const tid = String(u.toolCallId ?? u.title ?? ""); // 每个工具调用只上报一次 start
       const status = typeof u.status === "string" ? u.status : undefined;
       const purpose =
@@ -287,6 +312,10 @@ export function handleAcpFrame(f: Record<string, any>, host: AcpHost): void {
       };
       if (tid && !turn.seenTools.has(tid)) {
         turn.seenTools.add(tid);
+        turn.inflightTools.set(tid, {
+          startedAt: Date.now(),
+          declaredMs: declaredToolTimeoutMs(u.rawInput),
+        });
         emit({
           type: "tool",
           phase: "start",
@@ -299,6 +328,7 @@ export function handleAcpFrame(f: Record<string, any>, host: AcpHost): void {
         // 少数 agent 第一帧就带终态：补一个 end，保证结果 item 不丢。
         if (status && ["completed", "failed", "blocked"].includes(status)) {
           turn.endedTools.add(tid);
+          turn.inflightTools.delete(tid);
           emit({ type: "tool", phase: "end", toolCallId: tid, status, title: u.title });
         }
       } else if (
@@ -308,6 +338,7 @@ export function handleAcpFrame(f: Record<string, any>, host: AcpHost): void {
         !turn.endedTools.has(tid)
       ) {
         turn.endedTools.add(tid);
+        turn.inflightTools.delete(tid);
         emit({ type: "tool", phase: "end", toolCallId: tid, status, title: u.title });
       }
     }
@@ -362,11 +393,45 @@ export function requestAcp(
   });
 }
 
-export type PromptTimeouts = { idleMs: number; capMs: number; firstFrameMs: number };
+export type PromptTimeouts = {
+  idleMs: number;
+  capMs: number;
+  firstFrameMs: number;
+  /** 在途工具**没声明**时长时的空闲预算（读文件、抓网页这类）。默认沿用 idleMs。 */
+  toolIdleMs?: number;
+  /** 超预算先警告、再给这么多宽限才判死。默认 0（只警告，立刻判死）。 */
+  graceMs?: number;
+};
+
+/** 在途工具的展示标签：`<id> 已跑/声明`，日志里一眼看出是哪个工具在拖。 */
+function inflightLabels(turn: AcpTurnState): string[] {
+  const now = Date.now();
+  return [...turn.inflightTools.entries()].map(([id, t]) => {
+    const ran = Math.round((now - t.startedAt) / 1000);
+    const cap = t.declaredMs === undefined ? "?" : Math.round(t.declaredMs / 1000);
+    return `${id.slice(0, 16)} ${ran}s/${cap}s`;
+  });
+}
 
 /**
- * `session/prompt` 专用：空闲超时（`idleMs` 内无任何帧才判卡死）+ 首帧超时 + 硬上限（`capMs`）。
- * 只要 agent 还在出帧（工具进度/正文），就不打断——避免误杀“慢但在干活”的长回合。
+ * 本回合的空闲预算：有在途工具就按它**自己声明的时长**放宽（B 方案），
+ * 没声明用 `toolIdleMs`（B′ 兜底），最后仍被 `capMs` 夹住——真死不会被无限放行。
+ */
+export function idleBudgetMs(turn: AcpTurnState, timeouts: PromptTimeouts): number {
+  const items = [...turn.inflightTools.values()];
+  if (items.length === 0) return timeouts.idleMs;
+  const declared = items.map((t) => t.declaredMs).filter((v): v is number => typeof v === "number");
+  const base =
+    declared.length > 0
+      ? Math.max(timeouts.idleMs, Math.max(...declared) + INFLIGHT_MARGIN_MS)
+      : (timeouts.toolIdleMs ?? timeouts.idleMs);
+  return Math.min(base, timeouts.capMs);
+}
+
+/**
+ * `session/prompt` 专用：空闲超时（预算内无任何帧才判卡死）+ 首帧超时 + 硬上限（`capMs`）。
+ * 空闲预算不是常量：在途工具声明了 `timeout` 就按它放宽（工具自己说多久，比「多久没声音」准）。
+ * 超预算先打一条 warn（带在途工具），宽限期过了仍无帧才判死。
  */
 export function promptAcp(host: AcpHost, params: unknown, timeouts: PromptTimeouts): Promise<any> {
   return new Promise((resolve, reject) => {
@@ -378,23 +443,42 @@ export function promptAcp(host: AcpHost, params: unknown, timeouts: PromptTimeou
     const startedAt = Date.now();
     host.state.lastFrameAt = Date.now(); // 重置空闲基线：从本次 prompt 发出算起，避免用上一回合的旧时间戳误判
     const startSeq = host.state.frameSeq; // 记录起点，用于判定本回合是否出过帧
+    const graceMs = timeouts.graceMs ?? 0;
+    let warnedAt = 0;
     host.log(
-      `→ session/prompt#${id} (idle=${timeouts.idleMs}ms cap=${timeouts.capMs}ms firstFrame=${timeouts.firstFrameMs}ms)`,
+      `→ session/prompt#${id} (idle=${timeouts.idleMs}ms toolIdle=${timeouts.toolIdleMs ?? timeouts.idleMs}ms cap=${timeouts.capMs}ms firstFrame=${timeouts.firstFrameMs}ms grace=${graceMs}ms)`,
     );
     const iv = setInterval(() => {
       const idle = Date.now() - host.state.lastFrameAt;
       const total = Date.now() - startedAt;
       const noFrameYet = host.state.frameSeq === startSeq; // 本回合从未出过帧
       const firstFrameTimeout = noFrameYet && total > timeouts.firstFrameMs;
-      if (firstFrameTimeout || idle > timeouts.idleMs || total > timeouts.capMs) {
+      const budgetMs = idleBudgetMs(host.turn, timeouts);
+      const overIdle = idle > budgetMs;
+      if (!overIdle) {
+        warnedAt = 0;
+      } else if (warnedAt === 0) {
+        warnedAt = Date.now();
+        const inflight = inflightLabels(host.turn);
+        host.log(
+          `session/prompt#${id} 已 ${Math.round(idle / 1000)}s 无帧，超出预算 ${Math.round(budgetMs / 1000)}s` +
+            `（在途 ${inflight.join(", ") || "无"}）` +
+            (graceMs > 0 ? `，再等 ${Math.round(graceMs / 1000)}s 就判死` : "，判死"),
+          "warn",
+        );
+      }
+      const idleTimeout =
+        overIdle && (graceMs === 0 || (warnedAt !== 0 && Date.now() - warnedAt > graceMs));
+      if (firstFrameTimeout || idleTimeout || total > timeouts.capMs) {
         if (host.pending.delete(id)) {
           clearInterval(iv);
-          const why = firstFrameTimeout
-            ? "no-first-frame"
-            : idle > timeouts.idleMs
-              ? "idle"
-              : "cap";
-          reject(new Error(`session/prompt ${why} timeout (idle=${idle}ms total=${total}ms)`));
+          const why = firstFrameTimeout ? "no-first-frame" : idleTimeout ? "idle" : "cap";
+          const inflight = inflightLabels(host.turn);
+          reject(
+            new Error(
+              `session/prompt ${why} timeout (idle=${idle}ms total=${total}ms budget=${budgetMs}ms inflight=[${inflight.join(", ")}])`,
+            ),
+          );
         }
       }
     }, 5000);
@@ -406,6 +490,19 @@ export function promptAcp(host: AcpHost, params: unknown, timeouts: PromptTimeou
     });
     host.write({ jsonrpc: "2.0", id, method: "session/prompt", params });
   });
+}
+
+/** prompt 超时（idle / cap / no-first-frame）。 */
+export function isPromptTimeout(e: unknown): boolean {
+  return e instanceof Error && /^session\/prompt (idle|cap|no-first-frame) timeout/.test(e.message);
+}
+
+/**
+ * 值得「重建 + 恢复会话 + 重试一次」的停滞：idle / 首帧没来。
+ * cap 不算——已经跑满硬上限，再跑一轮只会把总时长翻倍，还是同一个结果。
+ */
+export function isPromptStall(e: unknown): boolean {
+  return e instanceof Error && /^session\/prompt (idle|no-first-frame) timeout/.test(e.message);
 }
 
 /** agent 明确回过带数字 `code` 的 JSON-RPC error 帧（如 -32602 旧 model id 失效）才算「模型值被拒」。

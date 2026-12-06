@@ -1,0 +1,11 @@
+{
+  "name": "在途工具自报时长：4 分钟静默命令不该被判死",
+  "settleMs": 2000,
+  "steps": [
+    { "note": "大脑 idle=120s；bash 声明 timeout=300 后，空闲预算应放宽到 330s" },
+    {
+      "send": "请用 bash 执行 `sleep 240; echo long-tool-done`，把 timeout 参数设为 300。跑完把输出原样告诉我。"
+    },
+    { "wait": 300000 }
+  ]
+}

@@ -143,7 +143,7 @@ stateDiagram-v2
 | 持久化    | `brain-sessions.json`（键 `<agent>:userId`）                                                                     | `worker-sessions.json`（键 `<agent>:task-<编号>@<userId>`）                                               |
 | cwd       | 账号 `workspace/brain`（或 `session-cwd.json` 记录；恢复时用 `usableSessionCwd()` 校验 UNC/不存在/非目录并回落） | **任务工作目录**：`--cwd` > `WEMIND_WORKER_CWD` > `<账号>/workspace/worker`                               |
 | 配置 home | 默认 `direct` 直接用真实 home（`managed` 才是 `BRAIN_HOME`；managed 下 brain 默认空 MCP）                        | 默认 `direct` 直接用真实 home（`managed` 才是 `WORKER_HOME`；WeMind 生成的 worker 集为真实全量除 wechat） |
-| 超时      | idle 120s / cap 15min / 首帧 25s                                                                                 | idle 180s / cap 30min / 首帧 30s（更宽松）                                                                |
+| 超时      | idle 120s / cap 15min / 首帧 25s（有在途工具时按它声明的 timeout 放宽）                                          | idle 180s / cap 30min / 首帧 30s（更宽松，同样按在途工具放宽）                                            |
 
 子进程 cwd 在 spawn 时固定，**且 cwd 是连接身份的一部分**（`connKey = agent 身份 + 实际生效 cwd`）：换 `--cwd` 会起新进程，绝不会复用停在上一个项目里的旧进程。中断恢复靠 `reset()` 后下次 `ensureSession` 走 `session/load`（不支持时 `session/resume`）。
 
@@ -319,6 +319,8 @@ worker 指向真实目录 + 默认免审批（内置预设各用自己 agent 的
 | `WEMIND_MAX_WORKERS`           | 3                         | 同时运行的**任务**数上限                                                                                                                   |
 | `WEMIND_IDLE_MAX`              | 2                         | 池中保留的**空闲** worker 进程数上限                                                                                                       |
 | `WEMIND_WORKER_REAP_MS`        | 300000                    | 空闲 worker 进程回收时间（**不是**单轮空闲超时）                                                                                           |
+| `WEMIND_PROMPT_GRACE_MS`       | 60000                     | 超空闲预算后先警告、再给这么多宽限才判死                                                                                                   |
+| `WEMIND_TOOL_IDLE_MS`          | 300000                    | 在途工具没声明 timeout 时的空闲预算                                                                                                        |
 | `WEMIND_WORKER_IDLE_MS`        | 180000                    | 单轮 prompt 空闲超时                                                                                                                       |
 | `WEMIND_WORKER_CAP_MS`         | 1800000                   | 单轮硬上限（30min）                                                                                                                        |
 | `WEMIND_WORKER_FIRST_FRAME_MS` | 30000                     | 首帧超时                                                                                                                                   |

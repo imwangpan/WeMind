@@ -9,6 +9,7 @@ import {
   acpTurnFirstFrameMs,
   beginAcpTurn,
   clearAcpTurn,
+  declaredToolTimeoutMs,
   drainAcpReplay,
   feedAcpStdout,
   handleAcpFrame,
@@ -386,6 +387,99 @@ describe("promptAcp（首帧 / 空闲 / 硬上限）", () => {
     await vi.advanceTimersByTimeAsync(11_000); // 17s：idle 只有 11s，但 total 已过 cap
     await assertion;
     expect(pending.size).toBe(0);
+  });
+});
+
+describe("promptAcp（在途工具自报时长 / 警告阶梯）", () => {
+  const toolCall = (rawInput: Record<string, unknown>, status = "in_progress") => ({
+    method: "session/update",
+    params: {
+      sessionId: "s",
+      update: { sessionUpdate: "tool_call", toolCallId: "t1", status, rawInput },
+    },
+  });
+
+  it("工具声明 timeout=300s → 空闲预算放宽到 330s，不会在 2 分钟时误杀", async () => {
+    vi.useFakeTimers();
+    const { host, turn, pending } = fakeHost();
+    beginAcpTurn(turn, "s");
+    const p = promptAcp(
+      host,
+      { sessionId: "s", prompt: [] },
+      { idleMs: 10_000, capMs: 600_000, firstFrameMs: 5_000, toolIdleMs: 20_000 },
+    );
+    const assertion = expect(p).rejects.toThrow("idle timeout");
+    await vi.advanceTimersByTimeAsync(1_000);
+    handleAcpFrame(toolCall({ command: "sleep 300", timeout: 300 }), host);
+    await vi.advanceTimersByTimeAsync(200_000); // 早就超过 idleMs，但预算被声明值放宽
+    expect(pending.size).toBe(1);
+    await vi.advanceTimersByTimeAsync(140_000); // 341s：超过 300s + 30s 余量
+    await assertion;
+  });
+
+  it("工具没声明 timeout → 用 toolIdleMs 兜底，而不是固定 idleMs", async () => {
+    vi.useFakeTimers();
+    const { host, turn, pending } = fakeHost();
+    beginAcpTurn(turn, "s");
+    const p = promptAcp(
+      host,
+      { sessionId: "s", prompt: [] },
+      { idleMs: 10_000, capMs: 600_000, firstFrameMs: 5_000, toolIdleMs: 60_000 },
+    );
+    const assertion = expect(p).rejects.toThrow("idle timeout");
+    await vi.advanceTimersByTimeAsync(1_000);
+    handleAcpFrame(toolCall({ command: "curl -s https://example.com" }), host);
+    await vi.advanceTimersByTimeAsync(50_000);
+    expect(pending.size).toBe(1);
+    await vi.advanceTimersByTimeAsync(20_000); // 71s：超过 60s 兜底
+    await assertion;
+  });
+
+  it("工具结束后预算回到 idleMs", async () => {
+    vi.useFakeTimers();
+    const { host, turn } = fakeHost();
+    beginAcpTurn(turn, "s");
+    const p = promptAcp(
+      host,
+      { sessionId: "s", prompt: [] },
+      { idleMs: 10_000, capMs: 600_000, firstFrameMs: 5_000 },
+    );
+    const assertion = expect(p).rejects.toThrow("idle timeout");
+    await vi.advanceTimersByTimeAsync(1_000);
+    handleAcpFrame(toolCall({ command: "sleep 300", timeout: 300 }), host);
+    await vi.advanceTimersByTimeAsync(2_000);
+    handleAcpFrame(toolCall({ command: "sleep 300", timeout: 300 }, "completed"), host);
+    await vi.advanceTimersByTimeAsync(20_000); // 结束后只剩 idleMs=10s
+    await assertion;
+  });
+
+  it("超预算先警告、宽限期内不杀；日志里带在途工具", async () => {
+    vi.useFakeTimers();
+    const { host, turn, pending, logs } = fakeHost();
+    beginAcpTurn(turn, "s");
+    const p = promptAcp(
+      host,
+      { sessionId: "s", prompt: [] },
+      { idleMs: 10_000, capMs: 600_000, firstFrameMs: 5_000, graceMs: 30_000 },
+    );
+    const assertion = expect(p).rejects.toThrow("idle timeout");
+    await vi.advanceTimersByTimeAsync(1_000);
+    handleAcpFrame(toolCall({ command: "build" }), host);
+    await vi.advanceTimersByTimeAsync(20_000);
+    expect(logs.some((l) => l.includes("超出预算") && l.includes("再等 30s"))).toBe(true);
+    expect(logs.some((l) => l.includes("t1"))).toBe(true);
+    expect(pending.size).toBe(1); // 宽限期内不杀
+    await vi.advanceTimersByTimeAsync(40_000);
+    await assertion;
+  });
+
+  it("declaredToolTimeoutMs：小于 3600 当秒，否则当毫秒，非法值忽略", () => {
+    expect(declaredToolTimeoutMs({ timeout: 300 })).toBe(300_000);
+    expect(declaredToolTimeoutMs({ timeout: 30_000 })).toBe(30_000);
+    expect(declaredToolTimeoutMs({ timeoutMs: 45_000 })).toBe(45_000);
+    expect(declaredToolTimeoutMs({ timeout: "300" })).toBeUndefined();
+    expect(declaredToolTimeoutMs({ timeout: 0 })).toBeUndefined();
+    expect(declaredToolTimeoutMs(null)).toBeUndefined();
   });
 });
 

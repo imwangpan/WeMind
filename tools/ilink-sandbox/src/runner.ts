@@ -10,6 +10,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 
+import { cleanAgentSessions, type CleanupResult } from "./agent-sessions.js";
 import { FakeILinkServer, type SandboxEvent } from "./server.js";
 import type { SandboxScript } from "./script.js";
 import { Transcript } from "./transcript.js";
@@ -55,6 +56,8 @@ export interface SandboxReport {
   /** brain.json 是从哪个真实账号抄来的（已存在则为 null）。 */
   brainFrom: string | null;
   scriptName: string;
+  /** 收摊时问 Agent 自己删掉的沙箱会话（--keep 时不做）。 */
+  sessionCleanup: CleanupResult | null;
 }
 
 export async function runSandbox(options: SandboxOptions): Promise<SandboxReport> {
@@ -93,9 +96,6 @@ export async function runSandbox(options: SandboxOptions): Promise<SandboxReport
     ]) {
       fs.rmSync(path.join(dataDir, name), { recursive: true, force: true });
     }
-    // 沙箱 dataDir 里的会话清掉还不够：Agent 自己按 cwd 存了一份（pi 在 ~/.pi/agent/sessions/），
-    // 不删就会把上一次的对话带回来。
-    clearAgentSessions(path.join(dataDir, "workspace", "brain"), log);
   }
   fs.mkdirSync(dataDir, { recursive: true });
 
@@ -158,6 +158,7 @@ export async function runSandbox(options: SandboxOptions): Promise<SandboxReport
     },
   };
   let daemon = spawnDaemon(spawnInput);
+  let exitedEarly: { code: number | null; signal: string | null } | null = null;
   /** 等到「比 baseline 更新的长轮询」到达，就认为新拉起的 daemon 已经接上了。 */
   const waitForPoll = (baseline: number, child: ChildProcess): Promise<void> => {
     if (server.pollCount > baseline) return Promise.resolve();
@@ -203,8 +204,29 @@ export async function runSandbox(options: SandboxOptions): Promise<SandboxReport
     log(`剧本跑完，收尾等 ${Math.round((script.settleMs ?? 8000) / 1000)}s`);
     await sleep(script.settleMs ?? 8000);
   } finally {
+    // 先看有没有在收摊前自己退出：收摊后 kill 出来的退出码不算「提前退出」。
+    exitedEarly = daemon.exitInfo();
     daemon.stop();
     await server.stop();
+  }
+
+  // 收摊后清掉 Agent 侧的历史会话：问 Agent 自己（session/list + session/delete），不猜路径。
+  // --keep 是要续上一次会话的，删了就没法续，所以跳过。
+  let sessionCleanup: CleanupResult | null = null;
+  if (!options.keep) {
+    sessionCleanup = await cleanAgentSessions({
+      repoRoot: options.repoRoot,
+      agent: readBrainAgent(dataDir),
+      cwd: path.join(dataDir, "workspace", "brain"),
+    });
+    transcript.write("session-cleanup", { ...sessionCleanup });
+    if (!sessionCleanup.supported) {
+      log(`Agent（${readBrainAgent(dataDir)}）没声明删除会话的能力，本次跳过清理`);
+    } else if (sessionCleanup.error) {
+      log(`清理 Agent 会话失败：${sessionCleanup.error}`);
+    } else {
+      log(`清掉 ${sessionCleanup.deleted} 个 Agent 会话（共列出 ${sessionCleanup.listed} 个）`);
+    }
   }
 
   // 收摊证据：状态文件与出站原文各存一份，异常时只看状态文件也能看出发生了什么。
@@ -227,9 +249,10 @@ export async function runSandbox(options: SandboxOptions): Promise<SandboxReport
     outbound,
     rejections,
     mediaOut,
-    daemonExit: daemon.exitInfo(),
+    daemonExit: exitedEarly,
     brainFrom,
     scriptName: script.name ?? "(未命名)",
+    sessionCleanup,
   };
   fs.writeFileSync(
     path.join(runDir, "summary.json"),
@@ -237,6 +260,19 @@ export async function runSandbox(options: SandboxOptions): Promise<SandboxReport
     "utf-8",
   );
   return report;
+}
+
+/** brain.json 里的 agent 名；文件缺失/损坏时回落 pi（演练台默认拷的就是它）。 */
+function readBrainAgent(dataDir: string): string {
+  try {
+    const parsed = JSON.parse(fs.readFileSync(path.join(dataDir, "brain.json"), "utf-8")) as {
+      agent?: string;
+    };
+    if (typeof parsed.agent === "string" && parsed.agent.trim()) return parsed.agent.trim();
+  } catch {
+    /* 缺文件就走兜底 */
+  }
+  return "pi";
 }
 
 function writeAccountJson(dataDir: string, baseUrl: string): void {
@@ -275,46 +311,6 @@ function ensureBrainConfig(dataDir: string, home: string, brainFrom?: string): s
   throw new Error(
     `找不到可用的 brain.json（${target}）。先用 wemind brain 配一个真实账号，或用 --brain-from <账号key> 指定。`,
   );
-}
-
-/**
- * 清掉 Agent 自己存的历史会话。
- *
- * 为什么需要：daemon 的会话 id 存在 dataDir 里（软重置已删），但 pi 的会话文件按 **cwd** 存在
- * `~/.pi/agent/sessions/--C--...-sandbox-workspace-brain--/`，删了 id 也删不掉正文；
- * pi-acp 还有一份 `~/.pi/pi-acp/session-map.json`（id → cwd / sessionFile）。
- * 这里按 cwd 匹配演练台的 brain 工作区，把会话文件与映射一起清掉，保证新一次运行只看到本轮对话。
- *
- * 目前只处理 pi-acp（其余 agent 的会话布局各异，遇到再补）。
- */
-function clearAgentSessions(brainCwd: string, log: (text: string) => void): void {
-  const target = path.resolve(brainCwd).toLowerCase();
-  const mapFiles = new Set<string>();
-  const piHomeEnv = process.env.PI_CODING_AGENT_DIR?.trim();
-  if (piHomeEnv)
-    mapFiles.add(path.join(path.dirname(path.resolve(piHomeEnv)), "pi-acp", "session-map.json"));
-  mapFiles.add(path.join(os.homedir(), ".pi", "pi-acp", "session-map.json"));
-  for (const file of mapFiles) {
-    if (!fs.existsSync(file)) continue;
-    let parsed: { sessions?: Record<string, { cwd?: string; sessionFile?: string }> };
-    try {
-      parsed = JSON.parse(fs.readFileSync(file, "utf-8")) as typeof parsed;
-    } catch {
-      continue;
-    }
-    const sessions = parsed.sessions ?? {};
-    let removed = 0;
-    for (const [id, entry] of Object.entries(sessions)) {
-      if (!entry.cwd || path.resolve(entry.cwd).toLowerCase() !== target) continue;
-      if (entry.sessionFile) fs.rmSync(entry.sessionFile, { force: true });
-      delete sessions[id];
-      removed += 1;
-    }
-    if (removed > 0) {
-      fs.writeFileSync(file, `${JSON.stringify(parsed, null, 2)}\n`, "utf-8");
-      log(`清掉 ${removed} 个 Agent 历史会话（${file}）`);
-    }
-  }
 }
 
 /** 上一个进程留下的游标（`c<pos>-<盐>`）。沿用它的位置，重启后不会白吃一个 -1。 */
@@ -418,9 +414,10 @@ async function runSteps(
   progress: { log: (text: string) => void; outbound: () => number },
 ): Promise<void> {
   const { log, outbound } = progress;
-  /** 长时间等待时每 15s 打一行心跳：外层 worker 的看门狗看到输出就不会把这一轮当卡死。 */
+  /** 长时间等待时每 30s 打一行心跳：外层 worker 的看门狗（180s 无输出判卡死）看到输出就不会把这一轮当卡死。
+   *  30s 留了 6 倍余量，长等待的日志量只有 15s 的一半。 */
   const pause = async (ms: number): Promise<void> => {
-    const slice = 15_000;
+    const slice = 30_000;
     let left = ms;
     while (left > 0) {
       const chunk = Math.min(slice, left);
