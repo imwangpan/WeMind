@@ -1,0 +1,16 @@
+{
+  "name": "入站媒体：图片 + 文件 + 视频",
+  "emptyPollMs": 3000,
+  "settleMs": 60000,
+  "steps": [
+    { "note": "图片：daemon 下载密文后 AES 解密，以 base64 交给大脑（ACP image block）" },
+    { "sendMedia": { "kind": "image", "text": "这张图里有什么？一句话说说。" } },
+    { "wait": 45000 },
+    { "note": "文件：解密后落盘到 media-inbox，prompt 里给本地路径" },
+    { "sendMedia": { "kind": "file", "text": "我发了个文件，看得到吗？说说文件名和第一行。" } },
+    { "wait": 45000 },
+    { "note": "视频：同样落盘，大脑只能拿到路径（不做解码）" },
+    { "sendMedia": { "kind": "video", "text": "我发了个视频，收到了吗？" } },
+    { "wait": 45000 }
+  ]
+}

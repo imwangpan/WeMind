@@ -8,22 +8,41 @@
  * - context_token 认不出、每回合第 11 条起 → `{"ret":-2,"errmsg":"prepare failed"}`（两者一字不差）；
  * - 旧 context_token 仍可用（新消息不会让旧 token 失效），所以这里只记「发过」不记「最新」；
  * - 发送上限按回合重置：一条新入站消息进来就清零。
+ *
+ * 媒体：假 CDN 就挂在本服务上（`/cdn/upload`、`/cdn/download`），让 daemon 走
+ * `WECHAT_CDN_BASE_URL` 指向这里，收发两个方向都不用真 CDN。
  */
 
+import { createCipheriv, createDecipheriv, createHash } from "node:crypto";
 import http from "node:http";
 import type { AddressInfo } from "node:net";
 
-import { inboundText, updatesWith, type InboundMessage } from "./fixtures.js";
 import {
-  INVALID_CURSOR,
-  PREPARE_FAILED,
-  SESSION_TIMEOUT,
-  TYPING_TICKET,
-  MEDIA_UNSUPPORTED,
-} from "./protocol.js";
+  inboundMessage,
+  refMessage,
+  textItem,
+  updatesWith,
+  type InboundItem,
+  type InboundMessage,
+  type QuoteSpec,
+} from "./fixtures.js";
+import {
+  buildMediaItem,
+  loadMedia,
+  mediaRef,
+  newMediaKey,
+  newQueryParam,
+  type SandboxMediaKind,
+} from "./media.js";
+import { INVALID_CURSOR, PREPARE_FAILED, SESSION_TIMEOUT, TYPING_TICKET } from "./protocol.js";
 
 /** 可注入的故障类型；每一种都对应实测到的一个真实返回。 */
 export type FaultKind = "invalid-cursor" | "session-timeout" | "http-500" | "send-limit";
+
+/** 剧本里有 `quote` 就造一个 `ref_msg`；没给就返回 undefined（不发空对象）。 */
+function quoteRef(spec: QuoteSpec | undefined): ReturnType<typeof refMessage> | undefined {
+  return spec ? refMessage(spec) : undefined;
+}
 
 /** 演练台事件：观察器（transcript）就靠这些事件拼时间线。 */
 export type SandboxEvent =
@@ -35,6 +54,29 @@ export type SandboxEvent =
       reason: "send-limit" | "unknown-token" | "session-timeout" | "invalid-cursor";
     }
   | { kind: "fault"; fault: FaultKind }
+  /** 入站媒体：假服务端自己造的一条带附件的消息。 */
+  | {
+      kind: "media-in";
+      mediaKind: SandboxMediaKind;
+      fileName: string;
+      bytes: number;
+      messageId: string;
+    }
+  /** CDN 下载被请求（daemon 收到媒体后真的来拉了）。 */
+  | { kind: "cdn-download"; param: string; bytes: number }
+  /** daemon 调 getuploadurl 拿上传地址。 */
+  | { kind: "cdn-upload-request"; mediaType: number; rawsize: number }
+  /** daemon 真的把密文 POST 上来了。 */
+  | { kind: "cdn-upload"; mediaType: number; bytes: number }
+  /** 出站媒体：从 sendmessage 的 item 里解析出的图片/文件/视频，附解密校验结果。 */
+  | {
+      kind: "media-out";
+      itemType: number;
+      ciphertextBytes: number;
+      plaintextBytes: number | null;
+      sha256: string | null;
+      decryptOk: boolean;
+    }
   | { kind: "note"; text: string };
 
 export interface FakeILinkOptions {
@@ -69,11 +111,27 @@ interface SendMessageBody {
   msg?: {
     to_user_id?: string;
     context_token?: string;
-    item_list?: Array<{ type?: number; text_item?: { text?: string } }>;
+    item_list?: Array<{
+      type?: number;
+      text_item?: { text?: string };
+      image_item?: { media?: { encrypt_query_param?: string } };
+      file_item?: { media?: { encrypt_query_param?: string } };
+      video_item?: { media?: { encrypt_query_param?: string } };
+    }>;
   };
 }
 
+/** 一次上传：getuploadurl 记下 key，POST 回来时用它校验密文能解开。 */
+interface BlobEntry {
+  ciphertext: Buffer;
+  aeskeyHex: string;
+  sha256: string;
+  plaintextBytes: number;
+}
+
 const PREFIX = "/ilink/bot/";
+const CDN_UPLOAD = "/cdn/upload";
+const CDN_DOWNLOAD = "/cdn/download";
 
 export class FakeILinkServer {
   readonly botToken: string;
@@ -101,6 +159,10 @@ export class FakeILinkServer {
   private readonly sendsThisTurn = new Map<string, number>();
   private faults: Array<{ kind: FaultKind; left: number }> = [];
   private stopped = false;
+  /** 假 CDN 的内容：`encrypt_query_param` → 密文 + 明文校验信息。 */
+  private readonly blobs = new Map<string, BlobEntry>();
+  /** 已发出去的上传地址：上传参数 → daemon 声明的 AES key（hex）。 */
+  private readonly uploadTickets = new Map<string, { aeskeyHex: string; mediaType: number }>();
 
   constructor(options: FakeILinkOptions) {
     this.botToken = options.botToken;
@@ -117,6 +179,11 @@ export class FakeILinkServer {
   get baseUrl(): string {
     if (!this.port) throw new Error("FakeILinkServer 还没 start()，拿不到 baseUrl");
     return `http://127.0.0.1:${this.port}/`;
+  }
+
+  /** 假 CDN 的根：daemon 通过 `WECHAT_CDN_BASE_URL` 指过来，拼成 `/cdn/download`、`/cdn/upload`。 */
+  get cdnBaseUrl(): string {
+    return `${this.baseUrl}cdn`;
   }
 
   async start(): Promise<void> {
@@ -152,13 +219,80 @@ export class FakeILinkServer {
   /** 注入一条「用户发来一句文本」的入站消息，并把它立刻投给正在挂起的轮询。 */
   pushInbound(
     text: string,
-    options: { from?: string; createTimeMs?: number } = {},
+    options: { from?: string; createTimeMs?: number; quote?: QuoteSpec } = {},
+  ): InboundMessage {
+    return this.enqueue(
+      [textItem({ text, createTimeMs: options.createTimeMs, refMsg: quoteRef(options.quote) })],
+      {
+        from: options.from,
+        label: text,
+        createTimeMs: options.createTimeMs,
+      },
+    );
+  }
+
+  /** 注入一条「用户发来媒体」的入站消息（图片/文件/视频/语音），可带一句正文与引用。 */
+  pushMedia(
+    kind: SandboxMediaKind,
+    options: { file?: string; text?: string; from?: string; quote?: QuoteSpec } = {},
+  ): InboundMessage {
+    const media = loadMedia(kind, options.file);
+    const aeskeyHex = newMediaKey();
+    const param = newQueryParam();
+    const ciphertext = this.encrypt(media.bytes, aeskeyHex);
+    this.blobs.set(param, {
+      ciphertext,
+      aeskeyHex,
+      sha256: createHash("sha256").update(media.bytes).digest("hex"),
+      plaintextBytes: media.bytes.length,
+    });
+    const createTimeMs = Date.now();
+    const item = buildMediaItem({
+      kind,
+      media,
+      ref: mediaRef(
+        `${this.cdnBaseUrl}/download?encrypted_query_param=${encodeURIComponent(param)}`,
+        param,
+        aeskeyHex,
+      ),
+      aeskeyHex,
+      ciphertextSize: ciphertext.length,
+      base: {
+        msg_id: `v1:${10_000_000_000_000_000_000n + BigInt(++this.msgSeq)}`,
+        create_time_ms: createTimeMs,
+        update_time_ms: createTimeMs,
+      },
+    });
+    const items: InboundItem[] = options.text
+      ? [textItem({ text: options.text, createTimeMs }), item]
+      : [item];
+    const ref = quoteRef(options.quote);
+    const first = items[0];
+    if (ref && first) first.ref_msg = ref;
+    const label = options.text
+      ? `${options.text} [${kind}: ${media.fileName}]`
+      : `[${kind}: ${media.fileName}]`;
+    const message = this.enqueue(items, { from: options.from, label, createTimeMs });
+    this.onEvent({
+      kind: "media-in",
+      mediaKind: kind,
+      fileName: media.fileName,
+      bytes: media.bytes.length,
+      messageId: message.message_id,
+    });
+    return message;
+  }
+
+  /** 把一条消息放进待投递队列，并唤醒挂着的长轮询。 */
+  private enqueue(
+    items: InboundItem[],
+    options: { from?: string; label: string; createTimeMs?: number },
   ): InboundMessage {
     const from = options.from ?? this.ownerId;
     const contextToken = `sandbox-ctx-${++this.tokenSeq}`;
     this.issuedTokens.add(contextToken);
-    const msg = inboundText({
-      text,
+    const msg = inboundMessage({
+      items,
       // 消息 id 必须「跨进程唯一 + 单调递增」：daemon 会把见过的 id 存进 state.seenMessageIds，
       // 并且用 compareMessageIds 只收比 state.lastMessageId 更大的 id——比它小的会被当成旧消息静默丢掉。
       // 所以基准取 8e18：高于真实服务端当前的 id（~7.5e18）与上一次演练台留下的值，又不超 uint64。
@@ -171,7 +305,13 @@ export class FakeILinkServer {
     this.pending.push({ pos: ++this.nextPos, msg });
     // 新回合：发送上限清零（实测「新消息一进来立刻恢复发送」）。
     this.sendsThisTurn.delete(from);
-    this.onEvent({ kind: "inbound", text, messageId: msg.message_id, contextToken, from });
+    this.onEvent({
+      kind: "inbound",
+      text: options.label,
+      messageId: msg.message_id,
+      contextToken,
+      from,
+    });
     this.wakeWaiters();
     return msg;
   }
@@ -249,6 +389,12 @@ export class FakeILinkServer {
   private async handle(req: http.IncomingMessage, res: http.ServerResponse): Promise<void> {
     if (this.stopped) return;
     const url = new URL(req.url ?? "/", "http://127.0.0.1");
+    // CDN 走单独路由：它的请求不带 Authorization，而且上传是二进制，不能按字符串读。
+    if (url.pathname === CDN_DOWNLOAD) return this.handleCdnDownload(res, url);
+    if (url.pathname === CDN_UPLOAD) {
+      await this.handleCdnUpload(req, res, url);
+      return;
+    }
     const endpoint = url.pathname.startsWith(PREFIX) ? url.pathname.slice(PREFIX.length) : "";
     let raw = "";
     try {
@@ -291,14 +437,98 @@ export class FakeILinkServer {
         this.json(res, 200, {});
         return;
       case "getuploadurl":
-        // 媒体（图片/文件/视频）第一期不做：明确回错误，别静默成功让 daemon 以为发出去了。
-        this.onEvent({ kind: "note", text: "getuploadurl 被调用：第一期演练台不支持媒体上传" });
-        this.json(res, 200, MEDIA_UNSUPPORTED);
+        this.handleGetUploadUrl(res, raw);
         return;
       default:
         res.writeHead(404, { "Content-Type": "text/plain" });
         res.end(`sandbox: unknown endpoint ${endpoint}`);
     }
+  }
+
+  /** 收 daemon 的上传：记下 key 与密文，回一个 `x-encrypted-param` 当下载参数。 */
+  private async handleCdnUpload(
+    req: http.IncomingMessage,
+    res: http.ServerResponse,
+    url: URL,
+  ): Promise<void> {
+    const chunks: Buffer[] = [];
+    try {
+      for await (const chunk of req) chunks.push(Buffer.from(chunk as Buffer));
+    } catch {
+      chunks.length = 0;
+    }
+    const ciphertext = Buffer.concat(chunks);
+    const ticket = url.searchParams.get("encrypted_query_param") ?? "";
+    const known = this.uploadTickets.get(ticket);
+    if (!known) {
+      res.writeHead(404, { "Content-Type": "text/plain" });
+      res.end("sandbox: unknown upload ticket");
+      return;
+    }
+    const param = newQueryParam();
+    let plaintext: Buffer | null = null;
+    try {
+      plaintext = this.decrypt(ciphertext, known.aeskeyHex);
+    } catch {
+      plaintext = null;
+    }
+    this.blobs.set(param, {
+      ciphertext,
+      aeskeyHex: known.aeskeyHex,
+      sha256: plaintext ? createHash("sha256").update(plaintext).digest("hex") : "",
+      plaintextBytes: plaintext?.length ?? -1,
+    });
+    this.onEvent({ kind: "cdn-upload", mediaType: known.mediaType, bytes: ciphertext.length });
+    res.writeHead(200, { "x-encrypted-param": param, "Content-Length": "0" });
+    res.end();
+  }
+
+  /** 发下载：按 `encrypted_query_param` 取密文原样返回（客户端自己解密）。 */
+  private handleCdnDownload(res: http.ServerResponse, url: URL): void {
+    const param = url.searchParams.get("encrypted_query_param") ?? "";
+    const blob = this.blobs.get(param);
+    if (!blob) {
+      res.writeHead(404, { "Content-Type": "text/plain" });
+      res.end("sandbox: unknown media");
+      return;
+    }
+    this.onEvent({ kind: "cdn-download", param, bytes: blob.ciphertext.length });
+    res.writeHead(200, {
+      "Content-Type": "application/octet-stream",
+      "Content-Length": String(blob.ciphertext.length),
+    });
+    res.end(blob.ciphertext);
+  }
+
+  private handleGetUploadUrl(res: http.ServerResponse, raw: string): void {
+    const body = parseJson(raw) as {
+      aeskey?: string;
+      media_type?: number;
+      rawsize?: number;
+    } | null;
+    const ticket = newQueryParam();
+    const aeskeyHex = body?.aeskey ?? "";
+    const mediaType = body?.media_type ?? 0;
+    if (!/^[0-9a-fA-F]{32}$/.test(aeskeyHex)) {
+      this.onEvent({ kind: "note", text: `getuploadurl 的 aeskey 不合法：${aeskeyHex}` });
+      this.json(res, 200, PREPARE_FAILED);
+      return;
+    }
+    this.uploadTickets.set(ticket, { aeskeyHex, mediaType });
+    this.onEvent({ kind: "cdn-upload-request", mediaType, rawsize: body?.rawsize ?? -1 });
+    this.json(res, 200, {
+      upload_full_url: `${this.cdnBaseUrl}/upload?encrypted_query_param=${encodeURIComponent(ticket)}`,
+    });
+  }
+
+  private encrypt(plaintext: Buffer, aeskeyHex: string): Buffer {
+    const c = createCipheriv("aes-128-ecb", Buffer.from(aeskeyHex, "hex"), null);
+    return Buffer.concat([c.update(plaintext), c.final()]);
+  }
+
+  private decrypt(ciphertext: Buffer, aeskeyHex: string): Buffer {
+    const d = createDecipheriv("aes-128-ecb", Buffer.from(aeskeyHex, "hex"), null);
+    return Buffer.concat([d.update(ciphertext), d.final()]);
   }
 
   private async handleGetUpdates(
@@ -378,15 +608,40 @@ export class FakeILinkServer {
       return;
     }
     this.sendsThisTurn.set(to, used + 1);
-    const item = body?.msg?.item_list?.[0];
     const messageId = String(1_796_483_916_000n + BigInt(++this.outSeq));
-    this.onEvent({
-      kind: "outbound",
-      to,
-      text: item?.text_item?.text ?? "",
-      itemType: item?.type ?? 0,
-      messageId,
-    });
+    for (const item of body?.msg?.item_list ?? []) {
+      if (item.type === 1) {
+        this.onEvent({
+          kind: "outbound",
+          to,
+          text: item.text_item?.text ?? "",
+          itemType: 1,
+          messageId,
+        });
+        continue;
+      }
+      const media = item.image_item?.media ?? item.file_item?.media ?? item.video_item?.media;
+      const decl = (media as { aes_key?: string } | undefined)?.aes_key;
+      const blob = media?.encrypt_query_param
+        ? this.blobs.get(media.encrypt_query_param)
+        : undefined;
+      let plaintext: Buffer | null = null;
+      try {
+        const keyHex = decl ? Buffer.from(decl, "base64").toString("ascii") : blob?.aeskeyHex;
+        if (blob && keyHex && /^[0-9a-fA-F]{32}$/.test(keyHex))
+          plaintext = this.decrypt(blob.ciphertext, keyHex);
+      } catch {
+        plaintext = null;
+      }
+      this.onEvent({
+        kind: "media-out",
+        itemType: item.type ?? 0,
+        ciphertextBytes: blob?.ciphertext.length ?? 0,
+        plaintextBytes: plaintext?.length ?? null,
+        sha256: plaintext ? createHash("sha256").update(plaintext).digest("hex") : null,
+        decryptOk: plaintext !== null,
+      });
+    }
     this.json(res, 200, { message_id: messageId });
   }
 

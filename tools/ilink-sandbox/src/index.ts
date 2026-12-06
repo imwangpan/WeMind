@@ -19,7 +19,7 @@ interface Args {
   home?: string;
   dataDir?: string;
   brainFrom?: string;
-  reset: boolean;
+  keep: boolean;
   hard: boolean;
   verbose: boolean;
   openPorts: boolean;
@@ -32,7 +32,9 @@ const HELP = `用法：node --import tsx tools/ilink-sandbox/src/index.ts [选�
   --brain-from <账号key> 从这个真实账号拷 brain.json 给模拟账号
   --home <目录>          WEMIND_HOME（默认 $WEMIND_HOME 或 ~/.wemind）
   --data-dir <目录>      模拟账号目录（默认 <WEMIND_HOME>/sandbox）
-  --reset                软重置：清会话/任务/状态/工作区，保留 brain.json
+  --reset                兼容旧写法：本来就是默认行为（软重置）
+  --keep                 保留上一次运行的会话/任务/工作区（默认每次软重置：
+                         清会话/任务/状态/工作区，只留 brain.json）
   --hard                 硬重置：整个模拟账号目录重来
   --verbose              把假服务端与 daemon 的原始输出也打出来
   --no-ports             关掉本地 UI API 与控制 MCP（默认开：Agent 要连控制 MCP，
@@ -44,7 +46,7 @@ const HELP = `用法：node --import tsx tools/ilink-sandbox/src/index.ts [选�
 function parseArgs(argv: string[]): Args {
   const args: Args = {
     script: path.join(PACKAGE_DIR, "scripts/basic.json"),
-    reset: false,
+    keep: false,
     hard: false,
     verbose: false,
     openPorts: true,
@@ -70,7 +72,10 @@ function parseArgs(argv: string[]): Args {
         args.brainFrom = next();
         break;
       case "--reset":
-        args.reset = true;
+        args.keep = false;
+        break;
+      case "--keep":
+        args.keep = true;
         break;
       case "--hard":
         args.hard = true;
@@ -102,18 +107,24 @@ async function main(): Promise<void> {
     dataDir: args.dataDir,
     brainFrom: args.brainFrom,
     script,
-    reset: args.reset,
+    keep: args.keep,
     hard: args.hard,
     verbose: args.verbose,
     openPorts: args.openPorts,
   });
   console.log("");
   console.log(`剧本：${report.scriptName}`);
-  console.log(`出站 ${report.outbound.length} 条，被拒 ${report.rejections.length} 次`);
+  console.log(
+    `出站 ${report.outbound.length} 条，被拒 ${report.rejections.length} 次，出站媒体 ${report.mediaOut} 条`,
+  );
   for (const [index, text] of report.outbound.entries()) {
     console.log(`  ${index + 1}. ${text.length > 400 ? `${text.slice(0, 400)}…` : text}`);
   }
   if (report.rejections.length > 0) console.log(`被拒原因：${report.rejections.join(", ")}`);
+  if (report.mediaOut > 0)
+    console.log(
+      "出站媒体的解密校验（media-out 事件）见时间线：ciphertextBytes / plaintextBytes / decryptOk",
+    );
   if (report.daemonExit) console.log(`注意：daemon 提前退出 ${JSON.stringify(report.daemonExit)}`);
   console.log(`时间线：${report.transcript}`);
   console.log(`状态快照：${path.join(report.runDir, "state.json")}`);

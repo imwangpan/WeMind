@@ -1,0 +1,19 @@
+{
+  "name": "出站媒体：让 Agent 用 markdown 发图 / 发文件",
+  "emptyPollMs": 3000,
+  "settleMs": 90000,
+  "steps": [
+    {
+      "note": "出站图片：agent 回复里出现 ![](绝对路径) 会被抽出来 → getuploadurl → 上传假 CDN → sendimage"
+    },
+    {
+      "send": "在当前工作目录用 base64 生成一个 1x1 的 PNG 文件（文件名 tiny.png），然后用 markdown 图片语法把它的绝对路径发给我：![](绝对路径)。先别解释，只发这一行。"
+    },
+    { "wait": 60000 },
+    { "note": "出站文件：回复里出现绝对路径的文件会被当附件发" },
+    {
+      "send": "在当前工作目录新建 hello.txt 写一行「演练台出站附件」，然后把它的绝对路径单独发给我。"
+    },
+    { "wait": 60000 }
+  ]
+}

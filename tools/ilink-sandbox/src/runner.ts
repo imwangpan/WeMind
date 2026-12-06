@@ -30,12 +30,13 @@ export interface SandboxOptions {
   brainFrom?: string;
   script: SandboxScript;
   /** 软重置：删会话/任务/状态/工作区，保留 brain.json 与账号配置。 */
-  reset?: boolean;
+  /** 保留上一次运行的会话/任务/工作区不清（默认每次都软重置）。 */
+  keep?: boolean;
   /** 硬重置：整个模拟账号目录重来（brain.json 也要重拷）。 */
   hard?: boolean;
   /** 把 daemon 的原始输出也打到终端。 */
   verbose?: boolean;
-  /** 打开本地 UI API / 控制 MCP 端口（默认关，避免和真账号抢端口）。 */
+  /** 打开本地 UI API / 控制 MCP 端口（默认开，Agent 才能用控制 MCP；端口随机）。 */
   openPorts?: boolean;
 }
 
@@ -47,6 +48,8 @@ export interface SandboxReport {
   outbound: string[];
   /** 假服务端拒绝过什么（-2 / -14 / -1 / 500）。 */
   rejections: string[];
+  /** 出站媒体条数（图片/文件/视频）；解密校验结果在 transcript 的 media-out 事件里。 */
+  mediaOut: number;
   /** daemon 的退出信息；演练结束时还活着就记 null（正常）。 */
   daemonExit: { code: number | null; signal: string | null } | null;
   /** brain.json 是从哪个真实账号抄来的（已存在则为 null）。 */
@@ -60,21 +63,39 @@ export async function runSandbox(options: SandboxOptions): Promise<SandboxReport
     options.home ?? process.env.WEMIND_HOME?.trim() ?? path.join(os.homedir(), ".wemind");
   const dataDir = options.dataDir ?? path.join(home, "sandbox");
   const script = options.script;
+  const log = (text: string): void => console.log(`[sandbox] ${text}`);
 
   if (options.hard) {
     fs.rmSync(dataDir, { recursive: true, force: true });
-  } else if (options.reset) {
+  } else if (!options.keep) {
+    // 默认软重置：只留配置（brain.json / account.json / wechat-settings.json），
+    // 会话、任务、工作区、状态一律清掉——否则上一次剧本的对话会被 Agent 当成上下文，
+    // 多轮类剧本读起来就串了。`runs/` 保留，它是历次演练的证据。
     for (const name of [
       "state.json",
       "sessions",
       "tasks",
+      "tasks.json",
+      "task-state.json",
+      "task-inbox",
+      "task-out",
+      "control-inbox",
+      "control-out",
+      "media",
       "workspace",
       "daemon.log",
       "daemon.pid",
-      "runs",
+      "brain.pid",
+      "brain-runtime.json",
+      "brain-sessions.json",
+      "session-registry.json",
+      "session-cwd.json",
     ]) {
       fs.rmSync(path.join(dataDir, name), { recursive: true, force: true });
     }
+    // 沙箱 dataDir 里的会话清掉还不够：Agent 自己按 cwd 存了一份（pi 在 ~/.pi/agent/sessions/），
+    // 不删就会把上一次的对话带回来。
+    clearAgentSessions(path.join(dataDir, "workspace", "brain"), log);
   }
   fs.mkdirSync(dataDir, { recursive: true });
 
@@ -102,6 +123,7 @@ export async function runSandbox(options: SandboxOptions): Promise<SandboxReport
     },
     onEvent: (event) => {
       transcript.fromServer(event);
+      if (event.kind === "outbound") outboundCount += 1;
       if (options.verbose && event.kind !== "poll")
         console.log(`[ilink] ${event.kind}: ${JSON.stringify(event)}`);
     },
@@ -109,6 +131,16 @@ export async function runSandbox(options: SandboxOptions): Promise<SandboxReport
   await server.start();
   // account.json 必须在起 daemon 前写好：daemon 只读这个文件里的 baseUrl。
   writeAccountJson(dataDir, server.baseUrl);
+  // 关掉本地端口时得先删掉上一次运行留下的运行时文件：daemon 在 WEMIND_CONTROL_MCP=0 下
+  // 不会再写/删它们，agent 会拿着旧 pid 去连一个不存在的端口，回复里就多出「MCP need attention」。
+  if (!options.openPorts) {
+    for (const name of ["control-mcp.json", "ui.json"]) {
+      fs.rmSync(path.join(dataDir, name), { force: true });
+    }
+  }
+  // 每次运行都要有进度输出：长时间零输出会被外层的 worker 看门狗当成卡死杀掉
+  // （`packages/wechat-daemon/src/tasks/worker-acp.ts` 的 PROMPT_IDLE_MS 默认 180s）。
+  let outboundCount = 0;
   transcript.write("script", { name: script.name ?? "(未命名)", steps: script.steps.length });
   transcript.write("note", {
     text: `模拟账号目录 ${dataDir}；假服务端 ${server.baseUrl}；空闲轮询 ${emptyPollMs}ms`,
@@ -117,6 +149,7 @@ export async function runSandbox(options: SandboxOptions): Promise<SandboxReport
   const spawnInput = {
     repoRoot,
     dataDir,
+    cdnBaseUrl: server.cdnBaseUrl,
     openPorts: options.openPorts,
     onLine: (line: string, stream: "stdout" | "stderr") => {
       transcript.write("daemon", { stream, line });
@@ -160,8 +193,14 @@ export async function runSandbox(options: SandboxOptions): Promise<SandboxReport
   };
   try {
     // 基线取 0：起 daemon 之后的第一条长轮询就算就绪。
+    log(`等 daemon 接上长轮询（账号目录 ${dataDir}）`);
     await waitForPoll(0, daemon.child);
-    await runSteps(script, server, transcript, restartDaemon);
+    log("daemon 已就绪，开始跑剧本");
+    await runSteps(script, server, transcript, restartDaemon, {
+      log,
+      outbound: () => outboundCount,
+    });
+    log(`剧本跑完，收尾等 ${Math.round((script.settleMs ?? 8000) / 1000)}s`);
     await sleep(script.settleMs ?? 8000);
   } finally {
     daemon.stop();
@@ -174,8 +213,10 @@ export async function runSandbox(options: SandboxOptions): Promise<SandboxReport
   const events = readJsonl(transcript.path);
   const outbound = events.filter((e) => e.kind === "outbound").map((e) => String(e.text ?? ""));
   const rejections = events.filter((e) => e.kind === "rejected").map((e) => String(e.reason ?? ""));
+  const mediaOut = events.filter((e) => e.kind === "media-out").length;
+  const mediaIn = events.filter((e) => e.kind === "media-in").length;
   transcript.write("note", {
-    text: `收摊：出站 ${outbound.length} 条，被拒 ${rejections.length} 次`,
+    text: `收摊：出站 ${outbound.length} 条，被拒 ${rejections.length} 次，入站媒体 ${mediaIn} 条，出站媒体 ${mediaOut} 条`,
   });
   fs.writeFileSync(path.join(runDir, "outbound.txt"), `${outbound.join("\n---\n")}\n`, "utf-8");
   transcript.close();
@@ -185,6 +226,7 @@ export async function runSandbox(options: SandboxOptions): Promise<SandboxReport
     transcript: transcript.path,
     outbound,
     rejections,
+    mediaOut,
     daemonExit: daemon.exitInfo(),
     brainFrom,
     scriptName: script.name ?? "(未命名)",
@@ -235,6 +277,46 @@ function ensureBrainConfig(dataDir: string, home: string, brainFrom?: string): s
   );
 }
 
+/**
+ * 清掉 Agent 自己存的历史会话。
+ *
+ * 为什么需要：daemon 的会话 id 存在 dataDir 里（软重置已删），但 pi 的会话文件按 **cwd** 存在
+ * `~/.pi/agent/sessions/--C--...-sandbox-workspace-brain--/`，删了 id 也删不掉正文；
+ * pi-acp 还有一份 `~/.pi/pi-acp/session-map.json`（id → cwd / sessionFile）。
+ * 这里按 cwd 匹配演练台的 brain 工作区，把会话文件与映射一起清掉，保证新一次运行只看到本轮对话。
+ *
+ * 目前只处理 pi-acp（其余 agent 的会话布局各异，遇到再补）。
+ */
+function clearAgentSessions(brainCwd: string, log: (text: string) => void): void {
+  const target = path.resolve(brainCwd).toLowerCase();
+  const mapFiles = new Set<string>();
+  const piHomeEnv = process.env.PI_CODING_AGENT_DIR?.trim();
+  if (piHomeEnv)
+    mapFiles.add(path.join(path.dirname(path.resolve(piHomeEnv)), "pi-acp", "session-map.json"));
+  mapFiles.add(path.join(os.homedir(), ".pi", "pi-acp", "session-map.json"));
+  for (const file of mapFiles) {
+    if (!fs.existsSync(file)) continue;
+    let parsed: { sessions?: Record<string, { cwd?: string; sessionFile?: string }> };
+    try {
+      parsed = JSON.parse(fs.readFileSync(file, "utf-8")) as typeof parsed;
+    } catch {
+      continue;
+    }
+    const sessions = parsed.sessions ?? {};
+    let removed = 0;
+    for (const [id, entry] of Object.entries(sessions)) {
+      if (!entry.cwd || path.resolve(entry.cwd).toLowerCase() !== target) continue;
+      if (entry.sessionFile) fs.rmSync(entry.sessionFile, { force: true });
+      delete sessions[id];
+      removed += 1;
+    }
+    if (removed > 0) {
+      fs.writeFileSync(file, `${JSON.stringify(parsed, null, 2)}\n`, "utf-8");
+      log(`清掉 ${removed} 个 Agent 历史会话（${file}）`);
+    }
+  }
+}
+
 /** 上一个进程留下的游标（`c<pos>-<盐>`）。沿用它的位置，重启后不会白吃一个 -1。 */
 function readStateCursor(dataDir: string): number {
   const file = path.join(dataDir, "state.json");
@@ -270,6 +352,7 @@ interface DaemonHandle {
 function spawnDaemon(input: {
   repoRoot: string;
   dataDir: string;
+  cdnBaseUrl: string;
   openPorts?: boolean;
   onLine: (line: string, stream: "stdout" | "stderr") => void;
 }): DaemonHandle {
@@ -282,6 +365,8 @@ function spawnDaemon(input: {
     WECHAT_ACCOUNT: path.basename(input.dataDir),
     WECHAT_OWNER_ID: SANDBOX_OWNER,
     WECHAT_CONSEC_SEND_LIMIT: "10",
+    // 收发媒体都走假 CDN（/cdn/upload、/cdn/download），不碰真 CDN。
+    WECHAT_CDN_BASE_URL: input.cdnBaseUrl,
   };
   if (input.openPorts) {
     // 想让 UI API / 控制 MCP 也起来时，把继承来的关闭开关摘掉即可。
@@ -330,31 +415,72 @@ async function runSteps(
   server: FakeILinkServer,
   transcript: Transcript,
   restartDaemon: () => Promise<void>,
+  progress: { log: (text: string) => void; outbound: () => number },
 ): Promise<void> {
+  const { log, outbound } = progress;
+  /** 长时间等待时每 15s 打一行心跳：外层 worker 的看门狗看到输出就不会把这一轮当卡死。 */
+  const pause = async (ms: number): Promise<void> => {
+    const slice = 15_000;
+    let left = ms;
+    while (left > 0) {
+      const chunk = Math.min(slice, left);
+      await sleep(chunk);
+      left -= chunk;
+      if (left > 0) log(`… 等待中，还剩 ${Math.ceil(left / 1000)}s（已出站 ${outbound()} 条）`);
+    }
+  };
   for (const [index, step] of script.steps.entries()) {
     const label = `第 ${index + 1} 步`;
     if ("send" in step) {
-      const msg = server.pushInbound(step.send, step.from ? { from: step.from } : {});
+      const msg = server.pushInbound(step.send, {
+        ...(step.from ? { from: step.from } : {}),
+        ...(step.quote ? { quote: step.quote } : {}),
+      });
+      log(`${label}：发消息「${step.send}」${step.quote ? "（带引用）" : ""}`);
       transcript.write("script", {
         step: label,
         action: "send",
         text: step.send,
+        ...(step.quote ? { quote: step.quote } : {}),
+        messageId: msg.message_id,
+      });
+      continue;
+    }
+    if ("sendMedia" in step) {
+      const { kind, file, text, quote } = step.sendMedia;
+      const msg = server.pushMedia(kind, {
+        ...(file ? { file } : {}),
+        ...(text ? { text } : {}),
+        ...(quote ? { quote } : {}),
+      });
+      log(`${label}：发${kind}${text ? ` +「${text}」` : ""}`);
+      transcript.write("script", {
+        step: label,
+        action: "sendMedia",
+        mediaKind: kind,
+        file: file ?? "(内置夹具)",
+        text: text ?? "",
+        ...(quote ? { quote } : {}),
         messageId: msg.message_id,
       });
       continue;
     }
     if ("restart" in step) {
+      log(`${label}：重启 daemon`);
       transcript.write("script", { step: label, action: "restart" });
       await restartDaemon();
+      log(`${label}：daemon 已重新接上长轮询`);
       continue;
     }
     if ("wait" in step) {
+      log(`${label}：等 ${Math.round(step.wait / 1000)}s（已出站 ${outbound()} 条）`);
       transcript.write("script", { step: label, action: "wait", ms: step.wait });
-      await sleep(step.wait);
+      await pause(step.wait);
       continue;
     }
     if ("fault" in step) {
       server.addFault(step.fault, step.times ?? 1);
+      log(`${label}：注入故障 ${step.fault}${step.times === undefined ? "" : ` ×${step.times}`}`);
       transcript.write("script", {
         step: label,
         action: "fault",
@@ -365,9 +491,11 @@ async function runSteps(
     }
     if ("clearFaults" in step) {
       server.clearFaults();
+      log(`${label}：清掉剩余故障`);
       transcript.write("script", { step: label, action: "clearFaults" });
       continue;
     }
+    log(`${label}：${step.note}`);
     transcript.write("script", { step: label, action: "note", text: step.note });
   }
 }

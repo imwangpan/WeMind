@@ -17,8 +17,23 @@ node --import tsx tools/ilink-sandbox/src/index.ts
 # 故障注入剧本
 node --import tsx tools/ilink-sandbox/src/index.ts --script tools/ilink-sandbox/scripts/faults.json
 
-# 换个模拟账号目录重来（各自独立，互不影响）
-node --import tsx tools/ilink-sandbox/src/index.ts --data-dir ~/.wemind/sandbox-b --reset
+# 入站媒体（图片/文件/视频）
+node --import tsx tools/ilink-sandbox/src/index.ts --script tools/ilink-sandbox/scripts/media-in.json
+
+# 出站媒体（让 Agent 发图/发文件）
+node --import tsx tools/ilink-sandbox/src/index.ts --script tools/ilink-sandbox/scripts/media-out.json
+
+# 多轮上下文
+node --import tsx tools/ilink-sandbox/src/index.ts --script tools/ilink-sandbox/scripts/multi-turn.json
+
+# 引用消息（带 ref_msg）
+node --import tsx tools/ilink-sandbox/src/index.ts --script tools/ilink-sandbox/scripts/quote.json
+
+# 换个模拟账号目录（各自独立，互不影响）
+node --import tsx tools/ilink-sandbox/src/index.ts --data-dir ~/.wemind/sandbox-b
+
+# 接着上一次的会话继续（默认每次都软重置，会把对话历史清掉）
+node --import tsx tools/ilink-sandbox/src/index.ts --keep
 
 # 看 daemon 与假服务端每一步在干什么
 node --import tsx tools/ilink-sandbox/src/index.ts --verbose
@@ -29,9 +44,10 @@ node --import tsx tools/ilink-sandbox/src/index.ts --verbose
 ## 它做的事
 
 1. 准备模拟账号 `<WEMIND_HOME>/sandbox`（默认）：写 `account.json`（假 botToken/botId/owner + 假服务端地址）。第一次创建时从真实账号抄一份 `brain.json`，这样 Agent 用你平时那个；`--brain-from <key>` 可指定抄谁。
-2. 起假 iLink 服务端（`127.0.0.1` 随机端口）。
+   每次运行默认 **软重置**：清 `state.json` / `sessions` / `tasks` / `workspace` / `daemon.log`，只留配置（`brain.json`）。想要接着上次的会话（比如验证重启后的记忆）加 `--keep`；要连配置一起删就 `--hard`。
+2. 起假 iLink 服务端（`127.0.0.1` 随机端口）。假 CDN 就挂在同一个服务上（`/cdn/upload`、`/cdn/download`），daemon 用 `WECHAT_CDN_BASE_URL` 指过去，收发媒体都不碰真 CDN。
 3. `node --import tsx packages/wechat-daemon/src/cli.ts daemon` 起真 daemon，环境变量指向模拟账号目录；等它的第一次长轮询就算就绪。不走 `wemind start`：那个入口会丢掉 `WECHAT_DATA_DIR`，还会自动重启进程，让重启类剧本失真。
-4. 按剧本放事件：`send` 注入一条真实形状的入站消息，`fault` 排一个故障，`wait` 等。
+4. 按剧本放事件：`send` 注入一条真实形状的入站消息，`sendMedia` 注入一条带媒体的消息，`fault` 排一个故障，`wait` 等。
 5. 收摊：杀掉 daemon 进程树、关服务端，把状态快照与出站原文存进本次运行目录。
 
 模拟账号**不写进** `accounts.json`，也不会影响真账号。
@@ -47,6 +63,7 @@ JSON，`steps` 按顺序执行：
   "settleMs": 3000,
   "steps": [
     { "send": "你好" },
+    { "sendMedia": { "kind": "image", "text": "这张图里有什么？" } },
     { "wait": 30000 },
     { "fault": "invalid-cursor" },
     { "fault": "session-timeout", "times": 3 },
@@ -58,6 +75,8 @@ JSON，`steps` 按顺序执行：
 ```
 
 - `send`：注入一条文本入站消息（字段与真实抓包逐项对齐），同时换一个新 `context_token`、把该用户本回合发送计数清零。
+- `sendMedia`：注入一条带媒体的入站消息。`kind` 取 `image` / `file` / `video` / `voice`，不给 `file` 就用内置夹具（1×1 PNG、一段文本、假 mp4、假 silk）；`file` 给绝对路径则读真文件；`text` 是同时带的一句正文。报文形状按真实抓包造（见下文“媒体”）。
+- `quote`：`send` / `sendMedia` 都可带，形状 `{ "title": "…", "text": "…", "svrId": "…" }`，会造出一个挂在 item 上的 `ref_msg`；`text` 会给成一条被引用的文本消息，`svrId` 只给 id（daemon 会回「引用消息内容未缓存」）。
 - `wait`：等毫秒。Agent 回复慢，正常链路剧本要给足。
 - `fault`：`invalid-cursor`（`{"ret":-1}`）、`session-timeout`（`{"errcode":-14,…}`）、`http-500`、`send-limit`（`{"ret":-2,…}`）。`times` 不传=一次，传 `-1`=一直生效直到 `clearFaults`。
 - `clearFaults`：把还排着的故障全清掉。
@@ -71,33 +90,54 @@ JSON，`steps` 按顺序执行：
 
 `<模拟账号目录>/runs/<时间戳>/`：
 
-| 文件               | 内容                                                                                                                                 |
-| ------------------ | ------------------------------------------------------------------------------------------------------------------------------------ |
-| `transcript.jsonl` | 时间线：`script` 动作、`inbound`、`outbound`、`rejected`（-2/-14/-1）、`fault`、`daemon` 原始输出。每行带相对启动的 `ms`，看因果关系 |
-| `outbound.txt`     | 出站消息原文，按顺序，快速扫一眼                                                                                                     |
-| `state.json`       | 收摊时的 daemon 状态快照（游标、`contextTokens`、已见消息）                                                                          |
-| `summary.json`     | 剧本名、出站/被拒统计、daemon 退出信息、时间线路径                                                                                   |
+| 文件               | 内容                                                                                                                                                                                                                                                      |
+| ------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `transcript.jsonl` | 时间线：`script` 动作、`inbound`、`media-in`、`outbound`、`rejected`（-2/-14/-1）、`media-out`（密文/明文字节 + sha256 + `decryptOk`）、`cdn-download`、`cdn-upload-request`、`cdn-upload`、`fault`、`daemon` 原始输出。每行带相对启动的 `ms`，看因果关系 |
+| `outbound.txt`     | 出站消息原文，按顺序，快速扫一眼                                                                                                                                                                                                                          |
+| `state.json`       | 收摊时的 daemon 状态快照（游标、`contextTokens`、已见消息）                                                                                                                                                                                               |
+| `summary.json`     | 剧本名、出站/被拒统计、daemon 退出信息、时间线路径                                                                                                                                                                                                        |
 
 演练台**不做断言**，这也不是 `npm test` 的一部分：结果由读时间线的人（或 AI）判断。
 
+跑的时候会往 stdout 打进度（每步做什么、长等待每 15s 一行心跳）。**别把输出全部重定向掉**：外层 worker 的看门狗（`packages/wechat-daemon/src/tasks/worker-acp.ts` 的 `PROMPT_IDLE_MS`，默认 180s）看不到任何输出就会把这一轮当卡死杀掉，长剧本跑到一半就没了。后台跑也把日志留着、定期 `tail`。
+
+## 媒体
+
+入站媒体按真机抓包造（报文形状与实测逐项一致）：
+
+- 图片：`item.type=2`、`image_item{aeskey(32 hex), media{encrypt_query_param, aes_key, full_url}, mid_size, hd_size, thumb_size, thumb_height, thumb_width}`，`mid_size`/`hd_size` 填**明文**字节数。
+- 文件：`item.type=4`、`file_item{file_name, len(字符串), md5, media{…}}`，`len` 也是明文。
+- 视频：`item.type=5`、`video_item{video_size(密文字节数), play_length, thumb_media, thumb_size}`。
+- CDN 是同一个假服务端的 `/cdn/upload`、`/cdn/download`；图片/文件/视频都用 AES-128-ECB，跟真机一致（密文比明文多一段 PKCS7 补齐，所以字节数不等于 `len`）。
+
+出站媒体靠 Agent 自己触发，剧本里写自然语言就行：
+
+- 图片：让 Agent 回一行 `![](绝对路径)`（markdown 图片），daemon 会下载/读取后上传成图片消息。
+- 附件：必须是显式语法 `[文件](file:///绝对路径)`（`[附件]`/`[视频]` 同理）；**裸路径、普通 markdown 链接都不算**。
+- 附件不能放在模拟账号目录里（含 `workspace/brain`）：daemon 会把数据目录当敏感区拦掉。让 Agent 写到系统临时目录。
+- 图片能不能被 Agent“看到”取决于大脑模型：`pi` 默认模型是纯文本的，会回答“没收到图”；要验视觉链路先把 brain 换成支持图片的模型。daemon 这一侧仍会完整解密并以 base64 发出（`media-out` 事件 + 日志里有记录）。
+
 ## 保真度：对齐了哪些实测行为
 
-| 行为                                                                                | 假服务端                       | 依据 |
-| ----------------------------------------------------------------------------------- | ------------------------------ | ---- |
-| 空闲长轮询挂起 ~18.25s，空返回无 `ret`/`errcode`，每次都换新游标                    | 是（`emptyPollMs` 可调）       | 实测 |
-| 没发出过的游标 → `{"ret":-1}`（无 errmsg/errcode）                                  | 是                             | 实测 |
-| 缺/错 Authorization → `{"errcode":-14,"errmsg":"session timeout"}`                  | 是                             | 实测 |
-| 认不出的 `context_token`、每回合第 11 条起 → `{"ret":-2,"errmsg":"prepare failed"}` | 是（两者返回一字不差）         | 实测 |
-| 旧 `context_token` 仍可用                                                           | 是（只记「发过」不记「最新」） | 实测 |
-| 发送上限按回合重置（新入站消息清零）                                                | 是                             | 实测 |
-| `sendmessage` 成功返回 `{"message_id":…}`；`getconfig` 带 `typing_ticket`           | 是                             | 实测 |
+| 行为                                                                                | 假服务端                                             | 依据                                   |
+| ----------------------------------------------------------------------------------- | ---------------------------------------------------- | -------------------------------------- |
+| 空闲长轮询挂起 ~18.25s，空返回无 `ret`/`errcode`，每次都换新游标                    | 是（`emptyPollMs` 可调）                             | 实测                                   |
+| 没发出过的游标 → `{"ret":-1}`（无 errmsg/errcode）                                  | 是                                                   | 实测                                   |
+| 缺/错 Authorization → `{"errcode":-14,"errmsg":"session timeout"}`                  | 是                                                   | 实测                                   |
+| 认不出的 `context_token`、每回合第 11 条起 → `{"ret":-2,"errmsg":"prepare failed"}` | 是（两者返回一字不差）                               | 实测                                   |
+| 旧 `context_token` 仍可用                                                           | 是（只记「发过」不记「最新」）                       | 实测                                   |
+| 发送上限按回合重置（新入站消息清零）                                                | 是                                                   | 实测                                   |
+| 入站媒体（图片/文件/视频）：本地假 CDN、AES-128-ECB、`mid_size`/`len` 填明文        | 是                                                   | 真机抓包                               |
+| 出站媒体：`getuploadurl` → `POST /upload` → 拿 `x-encrypted-param` 拼 `media`       | 是（上传后解密校验明文，不合规就 `decryptOk:false`） | 代码 + 真机抓包                        |
+| 引用消息 `ref_msg{title, message_item}`                                             | 是（`sendMedia`/`send` 可带 `quote`）                | 按 `types.ts` 与单测，**未经真机抓包** |
 
 ## 已知不覆盖
 
-- **媒体**：`getuploadurl` 明确回错误（不静默成功），图片/文件/视频的出入站第一期不做。
+- **媒体**：假 CDN 只实现 daemon 用到的上传/下载两个端点，不模拟真 CDN 的限流与签名过期；语音夹具是假 silk（只验链路，不解出真音频）。
 - **群聊 / 多用户**：默认只有一个 owner；`send` 可带 `from` 换发送者，但没有群语义。
 - **真微信侧**：假服务端不连微信，出站消息只落在时间线里，手机上不会真的收到。
 - **Agent 本身**：用的是真 Agent、真模型，回复内容与耗时取决于它（也要计费）。
+- **会话隔离**：软重置会清 daemon 的会话文件与 pi 的 `~/.pi/pi-acp/session-map.json` 里指向沙箱 brain 工作区的记录（否则上一次的对话会被当上下文带回来）；其他 agent 的会话布局不同，还没做对应清理，遇到再加。
 - **MCP / UI 端口**：默认打开（端口随机，不和真账号冲突），这样 Agent 能连上控制 MCP；加 `--no-ports` 关掉后，Agent 回复里会夹一条「MCP servers need attention」，读时间线时别当成 WeMind 的故障。
 
 ## 排错
@@ -105,3 +145,6 @@ JSON，`steps` 按顺序执行：
 - `找不到可用的 brain.json`：先用 `wemind brain` 给某个真实账号配一个 Agent，或 `--brain-from <账号key>`。
 - `daemon 启动后立刻退出`：多半是 Agent 不可用（退出码 78）或账号文件没写好（1）。加 `--verbose`，或直接看 `transcript.jsonl` 里的 `daemon` 行。
 - `30s 内没等到 daemon 的第一次 getupdates`：daemon 卡在启动阶段（例如在装 Agent 适配器）。同样先看 `--verbose`。
+- `Agent 说没收到图片`：先看时间线有没有 `cdn-download` + `media-in`（有就说明 daemon 收到了）；再看 brain 模型是否支持图片（`~/.pi/agent/settings.json` 的 `defaultModel`）。
+- `出站图片/附件没发出去`：图片要 `![](路径)`，附件要 `[文件](file:///路径)`；路径在模拟账号目录里的会被拦，看 daemon 日志里的 `rejected …` 原因。
+- `回复里夹 “MCP servers need attention”`：`--no-ports` 关掉控制 MCP 后会有；验正常链路不要加这个参数。

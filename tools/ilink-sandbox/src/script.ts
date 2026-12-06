@@ -6,11 +6,18 @@
 import fs from "node:fs";
 import path from "node:path";
 
+import type { QuoteSpec } from "./fixtures.js";
 import type { FaultKind } from "./server.js";
+import { MEDIA_KINDS, type SandboxMediaKind } from "./media.js";
 
 export type ScriptStep =
   /** 模拟用户发一条文本（走真实入站报文，daemon 会真轮询到它）。 */
-  | { send: string; from?: string }
+  | { send: string; from?: string; quote?: QuoteSpec }
+  /**
+   * 模拟用户发一条带媒体的消息（图片/文件/视频/语音）。
+   * `file` 不给就用内置夹具（1×1 PNG / 一小段文本 / 假 mp4 / 假 silk）；`text` 是同时带的一句正文。
+   */
+  | { sendMedia: { kind: SandboxMediaKind; file?: string; text?: string; quote?: QuoteSpec } }
   /** 等待若干毫秒，给 daemon + Agent 留出处理时间。 */
   | { wait: number }
   /** 排一个故障；`times` 不传=生效一次，传 Infinity 需要 JSON 里写 -1（-1 当永久）。 */
@@ -62,11 +69,30 @@ function normalizeStep(step: unknown, where: string): ScriptStep {
   if (!step || typeof step !== "object") throw new Error(`${where} 不是对象`);
   const value = step as Record<string, unknown>;
   if (typeof value.send === "string") {
-    return typeof value.from === "string"
-      ? { send: value.send, from: value.from }
-      : { send: value.send };
+    const step: { send: string; from?: string; quote?: QuoteSpec } = { send: value.send };
+    if (typeof value.from === "string") step.from = value.from;
+    const quote = normalizeQuote(value.quote, where);
+    if (quote) step.quote = quote;
+    return step;
   }
   if (typeof value.wait === "number") return { wait: value.wait };
+  if (value.sendMedia && typeof value.sendMedia === "object") {
+    const spec = value.sendMedia as Record<string, unknown>;
+    const kind = spec.kind;
+    if (!MEDIA_KINDS.includes(kind as SandboxMediaKind)) {
+      throw new Error(
+        `${where} 的 sendMedia.kind 只能是 ${MEDIA_KINDS.join(" / ")}，实际是 ${String(kind)}`,
+      );
+    }
+    const media: { kind: SandboxMediaKind; file?: string; text?: string; quote?: QuoteSpec } = {
+      kind: kind as SandboxMediaKind,
+    };
+    if (typeof spec.file === "string") media.file = spec.file;
+    if (typeof spec.text === "string") media.text = spec.text;
+    const quote = normalizeQuote(spec.quote, where);
+    if (quote) media.quote = quote;
+    return { sendMedia: media };
+  }
   if (typeof value.note === "string") return { note: value.note };
   if (value.clearFaults === true) return { clearFaults: true };
   if (value.restart === true) return { restart: true };
@@ -78,5 +104,24 @@ function normalizeStep(step: unknown, where: string): ScriptStep {
     if (typeof value.times !== "number") return { fault: kind };
     return { fault: kind, times: value.times < 0 ? Infinity : value.times };
   }
-  throw new Error(`${where} 认不出：需要 send / wait / fault / clearFaults / restart / note 之一`);
+  throw new Error(
+    `${where} 认不出：需要 send / sendMedia / wait / fault / clearFaults / restart / note 之一`,
+  );
+}
+
+/** `quote` 只能是 `{ title?, text?, svrId? }`；写错字段直接报错，不静静地当成没写。 */
+function normalizeQuote(input: unknown, where: string): QuoteSpec | undefined {
+  if (input === undefined) return undefined;
+  if (!input || typeof input !== "object") throw new Error(`${where} 的 quote 不是对象`);
+  const raw = input as Record<string, unknown>;
+  const quote: QuoteSpec = {};
+  for (const key of ["title", "text", "svrId"] as const) {
+    const v = raw[key];
+    if (v === undefined) continue;
+    if (typeof v !== "string") throw new Error(`${where} 的 quote.${key} 必须是字符串`);
+    quote[key] = v;
+  }
+  if (Object.keys(quote).length === 0)
+    throw new Error(`${where} 的 quote 至少要给 title / text / svrId`);
+  return quote;
 }
