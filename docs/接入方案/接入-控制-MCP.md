@@ -152,7 +152,7 @@ wemind control-mcp remove --agent pi
 | `wemind_task_list`     | 无                                              | 文本任务表 + JSON；含编号、agent、状态、轮次、cwd、最近输出                                                                      |
 | `wemind_task_status`   | `task_id`                                       | 单条任务详情                                                                                                                     |
 | `wemind_task_dispatch` | `instruction`，可选 `context` / `agent` / `cwd` | 返回 `task_id` 和 `MUST_SEND_VERBATIM` 标记下方那段；brain 回合内先进入 10 秒 `pending`，外部 MCP 立即执行；结果仍推给微信登录者 |
-| `wemind_task_inject`   | `task_id` + `text`                              | 给“等你回复”的任务补一句话                                                                                                       |
+| `wemind_task_inject`   | `task_id` + `text`                              | 给任务补话：等你回复 → 立即交付；运行中 → 排队进下一轮；已中断 → 续跑                                                            |
 | `wemind_task_stop`     | 可选 `task_id`（数字或 `"all"`）                | 结束一条/全部；正在跑的任务会被杀，等回复的任务保留给池复用                                                                      |
 
 `instruction` 上限 4000 字。worker **看不到当前对话**，所以指令要自包含：目标、输入、输出位置、验收标准；需要少量聊天背景时用 `context`（同样上限 4000 字），不要整段粘贴聊天记录。`cwd` 必须是已存在的绝对目录；UNC/网络路径会被拒绝。

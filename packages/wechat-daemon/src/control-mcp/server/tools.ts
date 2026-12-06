@@ -243,9 +243,9 @@ export function registerControlTools(server: McpServer, deps: ControlToolDeps): 
   server.registerTool(
     "wemind_task_inject",
     {
-      title: "Reply to a waiting WeMind task",
+      title: "Send a reply into a WeMind task",
       description:
-        "Send text into a task that is waiting for the user's reply. Use this when a task asks a question and you want to continue it without waiting for the user to type in WeChat.",
+        "Send text into an existing task. A task waiting for the user's reply gets it immediately; a task still running queues it in order and picks it up as the next prompt right after the current turn; an interrupted task resumes from it. Use this to continue a task without waiting for the user to type in WeChat.",
       inputSchema: z.object({
         task_id: z.number().int().positive().describe("Task id shown by wemind_task_list."),
         text: z.string().trim().min(1).max(INSTRUCTION_MAX).describe("Reply text for the task."),

@@ -18,7 +18,7 @@ Tools
 - \`wemind_task_list\`: list tasks owned by the daemon account.
 - \`wemind_task_status\`: read one task by id.
 - \`wemind_task_dispatch\`: start a WeMind background worker task and return its task id. A \`context\` field can pass the part of the chat the worker needs; the worker never sees the full conversation. A WeMind background task survives the current turn, appears in \`wemind_task_list\` as #N, and has a 10-second reject window. It is different from a temporary subtask or sub-agent you may run inside the current turn; that temporary work does not create a WeMind #N task.
-- \`wemind_task_inject\`: reply to a task that is waiting for input.
+- \`wemind_task_inject\`: send text into an existing task. Waiting for a reply → delivered at once; still running → queued in order and used as the next prompt after the current turn; interrupted → resumes the task.
 - \`wemind_task_stop\`: stop one task, or all tasks with \`task_id: "all"\`.
 - \`wemind_help\`: print this guide again.
 
@@ -26,7 +26,7 @@ How to delegate
 1. Call \`wemind_daemon_status\` first.
 2. Write a self-contained instruction for \`wemind_task_dispatch\`. Put the goal, constraints, files, and expected output in \`instruction\`; put a short chat summary in \`context\` only when the worker needs it. The worker cannot see the full conversation.
 3. The daemon does not send a separate dispatch notification in a brain turn. The tool result contains a \`MUST_SEND_VERBATIM:\` block; copy the block below that marker into your final reply exactly once. Keep the #N and the 10-second reject rule; you may add your own words around it, but do not send the marker line itself.
-4. In a brain turn the task starts as \`pending\` for 10 seconds; the user can reply 「拒绝」 to cancel it, then you continue in the chat. Outside a brain turn it starts immediately. Use \`wemind_task_list\` / \`wemind_task_status\` to check progress, \`wemind_task_inject\` to answer a waiting task, and \`wemind_task_stop\` to stop one.
+4. In a brain turn the task starts as \`pending\` for 10 seconds; the user can reply 「拒绝」 to cancel it, then you continue in the chat. Outside a brain turn it starts immediately. Use \`wemind_task_list\` / \`wemind_task_status\` to check progress, \`wemind_task_inject\` to answer or steer a task (waiting → delivered at once, running → queued for the next turn, interrupted → resumed), and \`wemind_task_stop\` to stop one.
 
 Brain turn rules
 - If you are the WeMind chat brain and decide a task is complex enough to run in the background, dispatch it instead of doing it inline; keep the conversation responsive.

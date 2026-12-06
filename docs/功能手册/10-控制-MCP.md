@@ -1,6 +1,6 @@
 # 10 控制 MCP
 
-> 最后核对：2026-12-02
+> 最后核对：2026-12-06
 
 **一句话**：让本机别的 AI（或大脑自己）通过 MCP 接口，管这台机器上正在跑的 WeMind 任务。
 
@@ -13,7 +13,7 @@
 | 查 daemon 在不在、有多少任务 | 收发微信消息       |
 | 列任务、看某条任务详情       | 改账号、改配置     |
 | 派一条后台任务               | 起第二个微信机器人 |
-| 给等待中的任务回话           | 直接操作文件系统   |
+| 给任务补话（等回复/运行中）  | 直接操作文件系统   |
 | 停一条或全部任务             |                    |
 
 **边界**：
@@ -80,14 +80,14 @@ wemind control-mcp remove --agent pi         # 卸载
 | `wemind_task_list`     | 无                                          | 列出任务（表格 + JSON）                                     |
 | `wemind_task_status`   | `task_id`                                   | 看一条任务的详情                                            |
 | `wemind_task_dispatch` | `instruction`、`context?`、`agent?`、`cwd?` | 派一条后台任务，返回 `#N`                                   |
-| `wemind_task_inject`   | `task_id`、`text`                           | 给“等你回复”的任务回话                                      |
+| `wemind_task_inject`   | `task_id`、`text`                           | 给任务补话：等你回复→立即交付；运行中→排队进下一轮          |
 | `wemind_task_stop`     | `task_id` 或 `"all"`                        | 停一条或全部                                                |
 
 **边界**：
 
 - `wemind_task_dispatch` 的 `instruction` 要**写全**：worker 看不到你当前的对话；需要背景就放 `context`（有长度上限）。
 - `cwd` 必须是已存在的绝对路径，否则直接报错。
-- `wemind_task_inject` 只对“等你回复”或还在跑的任务有意义；任务不存在会报“没有 #N 号任务”。
+- `wemind_task_inject` 对三种状态都有效：等你回复 → 立即交付；运行中 → 按序排队，当前这步做完后作为下一条 prompt 生效（回执「已记下…等当前这步做完就处理」）；已中断 → 按续跑处理。任务不存在会报“没有 #N 号任务”。
 - `wemind_task_stop` 不传 `task_id` 时，只在“恰好一条在跑”时才停；多条会要求指明。
 
 **依据**：`packages/wechat-daemon/src/control-mcp/server/tools.ts`。
