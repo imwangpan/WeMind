@@ -319,7 +319,7 @@ worker 指向真实目录 + 默认免审批（内置预设各用自己 agent 的
 | `WEMIND_MAX_WORKERS`           | 3                         | 同时运行的**任务**数上限                                                                                                                   |
 | `WEMIND_IDLE_MAX`              | 2                         | 池中保留的**空闲** worker 进程数上限                                                                                                       |
 | `WEMIND_WORKER_REAP_MS`        | 300000                    | 空闲 worker 进程回收时间（**不是**单轮空闲超时）                                                                                           |
-| `WEMIND_PROMPT_GRACE_MS`       | 60000                     | 超空闲预算后先警告、再给这么多宽限才判死                                                                                                   |
+| `WEMIND_PROMPT_GRACE_MS`       | 60000                     | 超空闲预算后先警告、再给这么多宽限才发 `session/cancel`                                                                                    |
 | `WEMIND_TOOL_IDLE_MS`          | 300000                    | 在途工具没声明 timeout 时的空闲预算                                                                                                        |
 | `WEMIND_WORKER_IDLE_MS`        | 180000                    | 单轮 prompt 空闲超时                                                                                                                       |
 | `WEMIND_WORKER_CAP_MS`         | 1800000                   | 单轮硬上限（30min）                                                                                                                        |

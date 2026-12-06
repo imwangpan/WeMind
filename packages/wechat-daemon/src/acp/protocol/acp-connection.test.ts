@@ -346,6 +346,7 @@ describe("promptAcp（首帧 / 空闲 / 硬上限）", () => {
     );
     const assertion = expect(p).rejects.toThrow("no-first-frame timeout");
     await vi.advanceTimersByTimeAsync(31_000);
+    await vi.advanceTimersByTimeAsync(6_000); // 发 session/cancel 后再等 cancelMs 才判死
     await assertion;
   });
 
@@ -365,6 +366,7 @@ describe("promptAcp（首帧 / 空闲 / 硬上限）", () => {
     await vi.advanceTimersByTimeAsync(6_000);
     handleAcpFrame({ method: "session/update", params: { sessionId: "s", update: {} } }, host);
     await vi.advanceTimersByTimeAsync(16_000);
+    await vi.advanceTimersByTimeAsync(6_000);
     await assertion;
   });
 
@@ -385,6 +387,7 @@ describe("promptAcp（首帧 / 空闲 / 硬上限）", () => {
     handleAcpFrame({ method: "session/update", params: { sessionId: "s", update: {} } }, host);
     handleAcpFrame({ method: "session/update", params: { sessionId: "s", update: {} } }, host);
     await vi.advanceTimersByTimeAsync(11_000); // 17s：idle 只有 11s，但 total 已过 cap
+    await vi.advanceTimersByTimeAsync(11_000); // cap 超时同样先发 session/cancel 再判死
     await assertion;
     expect(pending.size).toBe(0);
   });
@@ -414,6 +417,7 @@ describe("promptAcp（在途工具自报时长 / 警告阶梯）", () => {
     await vi.advanceTimersByTimeAsync(200_000); // 早就超过 idleMs，但预算被声明值放宽
     expect(pending.size).toBe(1);
     await vi.advanceTimersByTimeAsync(140_000); // 341s：超过 300s + 30s 余量
+    await vi.advanceTimersByTimeAsync(6_000);
     await assertion;
   });
 
@@ -432,6 +436,7 @@ describe("promptAcp（在途工具自报时长 / 警告阶梯）", () => {
     await vi.advanceTimersByTimeAsync(50_000);
     expect(pending.size).toBe(1);
     await vi.advanceTimersByTimeAsync(20_000); // 71s：超过 60s 兜底
+    await vi.advanceTimersByTimeAsync(6_000);
     await assertion;
   });
 
@@ -450,10 +455,11 @@ describe("promptAcp（在途工具自报时长 / 警告阶梯）", () => {
     await vi.advanceTimersByTimeAsync(2_000);
     handleAcpFrame(toolCall({ command: "sleep 300", timeout: 300 }, "completed"), host);
     await vi.advanceTimersByTimeAsync(20_000); // 结束后只剩 idleMs=10s
+    await vi.advanceTimersByTimeAsync(6_000);
     await assertion;
   });
 
-  it("超预算先警告、宽限期内不杀；日志里带在途工具", async () => {
+  it("超预算先警告、宽限期内不杀；取消后仍不回来才判死", async () => {
     vi.useFakeTimers();
     const { host, turn, pending, logs } = fakeHost();
     beginAcpTurn(turn, "s");
@@ -470,6 +476,67 @@ describe("promptAcp（在途工具自报时长 / 警告阶梯）", () => {
     expect(logs.some((l) => l.includes("t1"))).toBe(true);
     expect(pending.size).toBe(1); // 宽限期内不杀
     await vi.advanceTimersByTimeAsync(40_000);
+    await vi.advanceTimersByTimeAsync(6_000); // 宽限过后发 session/cancel，再等 cancelMs
+    await assertion;
+  });
+
+  it("判死前先发 session/cancel；agent 忽略才等 cancelMs 掐进程", async () => {
+    vi.useFakeTimers();
+    const { host, turn, pending, written } = fakeHost();
+    beginAcpTurn(turn, "s");
+    const p = promptAcp(
+      host,
+      { sessionId: "s", prompt: [] },
+      { idleMs: 10_000, capMs: 600_000, firstFrameMs: 5_000, cancelMs: 5_000 },
+    );
+    await vi.advanceTimersByTimeAsync(1_000);
+    handleAcpFrame(
+      {
+        jsonrpc: "2.0",
+        method: "session/update",
+        params: {
+          sessionId: "s",
+          update: { sessionUpdate: "agent_message_chunk", content: { type: "text", text: "hi" } },
+        },
+      },
+      host,
+    );
+    const assertion = expect(p).rejects.toThrow("idle timeout");
+    await vi.advanceTimersByTimeAsync(16_000);
+    const cancel = written.find((w) => w.method === "session/cancel");
+    expect(cancel, "超预算后应先发 session/cancel").toBeTruthy();
+    expect(cancel?.params?.sessionId).toBe("s");
+    expect(pending.size).toBe(1); // 取消只是「先礼」，还没掐进程
+    await vi.advanceTimersByTimeAsync(6_000);
+    await assertion;
+  });
+
+  it("agent 回 stopReason=cancelled 时按停滞抛出（让上层重建重试），不把半截回答当成功", async () => {
+    vi.useFakeTimers();
+    const { host, turn, pending, written } = fakeHost();
+    beginAcpTurn(turn, "s");
+    const p = promptAcp(
+      host,
+      { sessionId: "s", prompt: [] },
+      { idleMs: 10_000, capMs: 600_000, firstFrameMs: 5_000, cancelMs: 30_000 },
+    );
+    await vi.advanceTimersByTimeAsync(1_000);
+    handleAcpFrame(
+      {
+        jsonrpc: "2.0",
+        method: "session/update",
+        params: {
+          sessionId: "s",
+          update: { sessionUpdate: "agent_message_chunk", content: { type: "text", text: "hi" } },
+        },
+      },
+      host,
+    );
+    const assertion = expect(p).rejects.toThrow("idle timeout");
+    await vi.advanceTimersByTimeAsync(16_000);
+    expect(written.some((w) => w.method === "session/cancel")).toBe(true);
+    const [id] = [...pending.keys()];
+    handleAcpFrame({ jsonrpc: "2.0", id, result: { stopReason: "cancelled" } }, host);
     await assertion;
   });
 

@@ -399,8 +399,10 @@ export type PromptTimeouts = {
   firstFrameMs: number;
   /** 在途工具**没声明**时长时的空闲预算（读文件、抓网页这类）。默认沿用 idleMs。 */
   toolIdleMs?: number;
-  /** 超预算先警告、再给这么多宽限才判死。默认 0（只警告，立刻判死）。 */
+  /** 超预算先警告、再给这么多宽限才判死。默认 0（只警告，立刻取消）。 */
   graceMs?: number;
+  /** 发 `session/cancel` 后等多久还没结束才掐进程。默认 5000ms。 */
+  cancelMs?: number;
 };
 
 /** 在途工具的展示标签：`<id> 已跑/声明`，日志里一眼看出是哪个工具在拖。 */
@@ -431,7 +433,9 @@ export function idleBudgetMs(turn: AcpTurnState, timeouts: PromptTimeouts): numb
 /**
  * `session/prompt` 专用：空闲超时（预算内无任何帧才判卡死）+ 首帧超时 + 硬上限（`capMs`）。
  * 空闲预算不是常量：在途工具声明了 `timeout` 就按它放宽（工具自己说多久，比「多久没声音」准）。
- * 超预算先打一条 warn（带在途工具），宽限期过了仍无帧才判死。
+ * 判死分三步：超预算先 warn → 宽限期过了发 `session/cancel`（先礼）→ 再等 `cancelMs` 没结果才掐进程。
+ * `session/cancel` 是 ACP 通知，走 SDK 适配器的 agent 都支持（pi-acp / opencode 实测 11–28ms 返回 cancelled）；
+ * 不支持的 agent 会当未知通知忽略，那就只能等到 `cancelMs` 后硬杀。
  */
 export function promptAcp(host: AcpHost, params: unknown, timeouts: PromptTimeouts): Promise<any> {
   return new Promise((resolve, reject) => {
@@ -444,48 +448,99 @@ export function promptAcp(host: AcpHost, params: unknown, timeouts: PromptTimeou
     host.state.lastFrameAt = Date.now(); // 重置空闲基线：从本次 prompt 发出算起，避免用上一回合的旧时间戳误判
     const startSeq = host.state.frameSeq; // 记录起点，用于判定本回合是否出过帧
     const graceMs = timeouts.graceMs ?? 0;
+    const cancelMs = timeouts.cancelMs ?? 5000;
+    const sessionId = (params as { sessionId?: unknown } | undefined)?.sessionId;
     let warnedAt = 0;
+    let cancelSentAt = 0;
+    let cancelTimer: ReturnType<typeof setTimeout> | null = null;
+    let settled = false;
     host.log(
-      `→ session/prompt#${id} (idle=${timeouts.idleMs}ms toolIdle=${timeouts.toolIdleMs ?? timeouts.idleMs}ms cap=${timeouts.capMs}ms firstFrame=${timeouts.firstFrameMs}ms grace=${graceMs}ms)`,
+      `→ session/prompt#${id} (idle=${timeouts.idleMs}ms toolIdle=${timeouts.toolIdleMs ?? timeouts.idleMs}ms cap=${timeouts.capMs}ms firstFrame=${timeouts.firstFrameMs}ms grace=${graceMs}ms cancel=${cancelMs}ms)`,
     );
-    const iv = setInterval(() => {
+    /** 只看「超没超预算」，不管宽限：宽限是第二步的事，混在一起会让警告永远发不出来。 */
+    const overBudgetWhy = (): "no-first-frame" | "idle" | "cap" | null => {
       const idle = Date.now() - host.state.lastFrameAt;
       const total = Date.now() - startedAt;
-      const noFrameYet = host.state.frameSeq === startSeq; // 本回合从未出过帧
-      const firstFrameTimeout = noFrameYet && total > timeouts.firstFrameMs;
+      if (host.state.frameSeq === startSeq && total > timeouts.firstFrameMs)
+        return "no-first-frame";
+      const overIdle = idle > idleBudgetMs(host.turn, timeouts);
+      if (overIdle) return "idle";
+      if (total > timeouts.capMs) return "cap";
+      return null;
+    };
+    const fail = (why: string) => {
+      if (settled) return;
+      settled = true;
+      host.pending.delete(id);
+      clearInterval(iv);
+      if (cancelTimer) clearTimeout(cancelTimer);
+      const idle = Date.now() - host.state.lastFrameAt;
+      const total = Date.now() - startedAt;
       const budgetMs = idleBudgetMs(host.turn, timeouts);
-      const overIdle = idle > budgetMs;
-      if (!overIdle) {
+      const inflight = inflightLabels(host.turn);
+      reject(
+        new Error(
+          `session/prompt ${why} timeout (idle=${idle}ms total=${total}ms budget=${budgetMs}ms inflight=[${inflight.join(", ")}] cancelled=${cancelSentAt > 0})`,
+        ),
+      );
+    };
+    const iv = setInterval(() => {
+      const idle = Date.now() - host.state.lastFrameAt;
+      const why = overBudgetWhy();
+      if (!why) {
         warnedAt = 0;
-      } else if (warnedAt === 0) {
-        warnedAt = Date.now();
-        const inflight = inflightLabels(host.turn);
+        cancelSentAt = 0;
+        return;
+      }
+      // 第一步：超预算先警告，不杀（宽限期出帧就把警告撤掉）。
+      if (why !== "cap" && graceMs > 0) {
+        if (warnedAt === 0) {
+          warnedAt = Date.now();
+          const budgetMs = idleBudgetMs(host.turn, timeouts);
+          const inflight = inflightLabels(host.turn);
+          host.log(
+            `session/prompt#${id} 已 ${Math.round(idle / 1000)}s 无帧，超出预算 ${Math.round(budgetMs / 1000)}s` +
+              `（在途 ${inflight.join(", ") || "无"}），再等 ${Math.round(graceMs / 1000)}s 就取消`,
+            "warn",
+          );
+          return;
+        }
+        if (Date.now() - warnedAt <= graceMs) return;
+      }
+      // 第二步：发 session/cancel，给 agent 一点时间把 stopReason 回来（回帧后这里会自然退出）。
+      if (cancelSentAt === 0) {
+        cancelSentAt = Date.now();
         host.log(
-          `session/prompt#${id} 已 ${Math.round(idle / 1000)}s 无帧，超出预算 ${Math.round(budgetMs / 1000)}s` +
-            `（在途 ${inflight.join(", ") || "无"}）` +
-            (graceMs > 0 ? `，再等 ${Math.round(graceMs / 1000)}s 就判死` : "，判死"),
+          `session/prompt#${id} ${why} 超时，发 session/cancel（等 ${cancelMs}ms 再掐进程）`,
           "warn",
         );
-      }
-      const idleTimeout =
-        overIdle && (graceMs === 0 || (warnedAt !== 0 && Date.now() - warnedAt > graceMs));
-      if (firstFrameTimeout || idleTimeout || total > timeouts.capMs) {
-        if (host.pending.delete(id)) {
-          clearInterval(iv);
-          const why = firstFrameTimeout ? "no-first-frame" : idleTimeout ? "idle" : "cap";
-          const inflight = inflightLabels(host.turn);
-          reject(
-            new Error(
-              `session/prompt ${why} timeout (idle=${idle}ms total=${total}ms budget=${budgetMs}ms inflight=[${inflight.join(", ")}])`,
-            ),
-          );
+        if (sessionId !== undefined) {
+          host.write({ jsonrpc: "2.0", method: "session/cancel", params: { sessionId } });
         }
+        // 第三步：取消也唤不回来，判死。用独立的定时器等，不跟 5s 轮询对齐。
+        cancelTimer = setTimeout(() => fail(why), cancelMs);
       }
     }, 5000);
     host.pending.set(id, {
-      resolve,
+      // agent 被取消后回的是正常响应（stopReason=cancelled）：当作「停滞」抛出，让上层重建并重试一次，
+      // 而不是把半截回答当成功交差。
+      resolve: (v: unknown) => {
+        if (cancelSentAt === 0) {
+          resolve(v);
+          return;
+        }
+        const stop = (v as { stopReason?: unknown } | undefined)?.stopReason;
+        if (stop === undefined || stop === "cancelled") {
+          fail("idle");
+          return;
+        }
+        resolve(v);
+      },
       reject,
-      clear: () => clearInterval(iv),
+      clear: () => {
+        clearInterval(iv);
+        if (cancelTimer) clearTimeout(cancelTimer);
+      },
       method: "session/prompt",
     });
     host.write({ jsonrpc: "2.0", id, method: "session/prompt", params });

@@ -67,7 +67,7 @@ graph TD
 
 **空闲预算不是常量**：有在途工具（`tool_call` 进、终态 `tool_call_update` 出）时，按工具自己声明的 `rawInput.timeout` 放宽到 `声明值 + 30s`（pi 的 bash 用秒）；没声明 timeout 的工具（读文件、抓网页）用 `WEMIND_TOOL_IDLE_MS`（默认 300s）。放宽仍被 cap 夹住——真死不会被无限放行。
 
-**先警告再杀**：超过预算先打一条 warn（带在途工具与已跑/声明时长），再等 `WEMIND_PROMPT_GRACE_MS`（默认 60s）；宽限期内出帧就撤销警告。ACP 有 `session/cancel`，但 pi-acp 没实现，所以这里只能「警告 + 硬杀」，不假装能优雅取消。
+**先警告、再取消、最后才杀**：超过预算先打一条 warn（带在途工具与已跑/声明时长），再等 `WEMIND_PROMPT_GRACE_MS`（默认 60s）；宽限期内出帧就撤销警告。宽限过了发 ACP 的 `session/cancel` 通知，再等 `cancelMs`（默认 5s）把 `stopReason: "cancelled"` 收回来；仍无响应才掐进程。`session/cancel` 由 ACP SDK 转成适配器的 `agent.cancel()`，pi-acp 与 opencode 实测 11–28ms 就返回 cancelled；不实现 `cancel` 的适配器会当未知通知忽略，那就走最后一步硬杀。取消回来的回合算**停滞**（`isPromptStall`），交给上层重建并重试一次，不把半截回答当成功。
 
 **停滞（idle / 首帧没来）后同一回合重试一次**：重建进程 → `session/load` 恢复上下文 → 重发 prompt（附「先检查已完成的部分，不要重复」）。cap 超时**不重试**——已经跑满硬上限，再跑一轮只会把总时长翻倍。
 
