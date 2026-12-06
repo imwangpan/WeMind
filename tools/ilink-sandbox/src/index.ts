@@ -30,7 +30,9 @@ interface Args {
 const HELP = `用法：npm run sandbox -- [选项]
 
 选项：
-  --script <文件|JSON>   剧本（默认 tools/ilink-sandbox/scripts/basic.json）
+  <剧本名|list>          位置参数写法：npm run sandbox -- quote（= scripts/quote.json），
+                         npm run sandbox -- list（= --list）
+  --script <文件|JSON>   剧本路径或内联 JSON（默认 tools/ilink-sandbox/scripts/basic.json）
   --list                 列出 tools/ilink-sandbox/scripts/ 里的预置剧本后退出
   --brain-from <账号key> 从这个真实账号拷 brain.json 给模拟账号
   --home <目录>          WEMIND_HOME（默认 $WEMIND_HOME 或 ~/.wemind）
@@ -46,7 +48,17 @@ const HELP = `用法：npm run sandbox -- [选项]
 
 剧本格式见 tools/ilink-sandbox/README.md。`;
 
+/** 位置参数：`quote` / `quote.json` / 任意路径，都解析到一个剧本文件。 */
+function resolveScriptName(name: string): string {
+  if (fs.existsSync(name)) return path.resolve(name);
+  const file = name.endsWith(".json") ? name : `${name}.json`;
+  const inScripts = path.join(PACKAGE_DIR, "scripts", file);
+  if (fs.existsSync(inScripts)) return inScripts;
+  throw new Error(`找不到剧本 ${name}（预置的用 --list 看，或在 scripts/ 里新建 ${file}）`);
+}
+
 function parseArgs(argv: string[]): Args {
+  const positional = argv[0] && !argv[0].startsWith("-") ? argv.shift() : undefined;
   const args: Args = {
     script: path.join(PACKAGE_DIR, "scripts/basic.json"),
     keep: false,
@@ -102,6 +114,10 @@ function parseArgs(argv: string[]): Args {
         throw new Error(`认不出的参数 ${arg}（用 --help 看用法）`);
     }
   }
+  if (positional) {
+    if (positional === "list") args.list = true;
+    else args.script = resolveScriptName(positional);
+  }
   return args;
 }
 
@@ -126,7 +142,7 @@ function printScripts(): void {
     console.log(`  ${file.padEnd(16)} ${name}`);
   }
   console.log("");
-  console.log("跑其中一条：npm run sandbox -- --script tools/ilink-sandbox/scripts/<文件名>");
+  console.log("跑其中一条：npm run sandbox -- <剧本名>（例：npm run sandbox -- quote）");
 }
 
 async function main(): Promise<void> {

@@ -10,32 +10,32 @@
 
 ## 快速开始
 
-所有命令都走 `npm run sandbox`（等价于 `node --import tsx tools/ilink-sandbox/src/index.ts`，`--` 后面才是参数）：
+入口是 `npm run sandbox -- <剧本名>`（`--` 是 npm 分隔参数用的，后面才是本工具的参数）。剧本名可省略 `.json`，也可以给任意路径：
 
 ```bash
 # 看有哪些预置剧本
-npm run sandbox -- --list
+npm run sandbox -- list
 
-# 正常链路：发一句，等 Agent 回（默认剧本 basic.json）
+# 正常链路：发一句，等 Agent 回（默认 basic）
 npm run sandbox
 
-# 故障注入剧本
-npm run sandbox -- --script tools/ilink-sandbox/scripts/faults.json
+# 故障注入（坏游标 → HTTP 500 → 会话过期 → 重启恢复）
+npm run sandbox -- faults
 
 # 入站媒体（图片/文件/视频）
-npm run sandbox -- --script tools/ilink-sandbox/scripts/media-in.json
+npm run sandbox -- media-in
 
 # 出站媒体（让 Agent 发图/发文件）
-npm run sandbox -- --script tools/ilink-sandbox/scripts/media-out.json
+npm run sandbox -- media-out
 
 # 多轮上下文
-npm run sandbox -- --script tools/ilink-sandbox/scripts/multi-turn.json
+npm run sandbox -- multi-turn
 
 # 引用消息（带 ref_msg）
-npm run sandbox -- --script tools/ilink-sandbox/scripts/quote.json
+npm run sandbox -- quote
 
 # 长命令不被看门狗误杀（4 分钟静默 bash，声明 timeout=300）
-npm run sandbox -- --script tools/ilink-sandbox/scripts/long-tool.json
+npm run sandbox -- long-tool
 
 # 换个模拟账号目录（各自独立，互不影响）
 npm run sandbox -- --data-dir ~/.wemind/sandbox-b
@@ -45,9 +45,13 @@ npm run sandbox -- --keep
 
 # 看 daemon 与假服务端每一步在干什么
 npm run sandbox -- --verbose
+
+# 任意路径的剧本、或直接内联 JSON
+npm run sandbox -- /path/to/my.json
+npm run sandbox -- --script '{"name":"临时","steps":[{"send":"你好"},{"wait":30000}]}'
 ```
 
-`--help` 有全部参数。
+`npm run sandbox -- --help` 有全部参数（等价的裸命令是 `node --import tsx tools/ilink-sandbox/src/index.ts`）。
 
 ## 它做的事
 
@@ -99,8 +103,8 @@ JSON，`steps` 按顺序执行：
 ### 只用现有步骤：写 JSON 就行，不改代码
 
 1. 在 `tools/ilink-sandbox/scripts/` 下新建 `<名字>.json`：顶层是对象，`steps` 是数组（字段见上一节）。
-2. `npm run sandbox -- --list` 能看到它，连同剧本里写的 `name`。
-3. 跑：`npm run sandbox -- --script tools/ilink-sandbox/scripts/<名字>.json`。剧本也可以放任意路径，或者内联 JSON（以 `{` 开头）。
+2. `npm run sandbox -- list` 能看到它，连同剧本里写的 `name`。
+3. 跑：`npm run sandbox -- <名字>`。剧本也可以放任意路径，或者内联 JSON（以 `{` 开头，用 `--script`）。
 4. 读 `<模拟账号目录>/runs/<时间戳>/transcript.jsonl` 与 `outbound.txt` 判断结果——这里不做断言。
 
 校验失败会直接指出「第几步」，不用跑到一半才发现。写新剧本时的几条经验：
@@ -126,7 +130,7 @@ JSON，`steps` 按顺序执行：
 ### 自检
 
 - `npm run typecheck`（`tools/` 在检查范围内）、`npm run lint`、`npm run format:check`。
-- `npm run sandbox -- --script <新剧本>` 能跑通，transcript 里有预期的 `script` / `inbound` / `outbound` 事件。
+- `npm run sandbox -- <新剧本>` 能跑通，transcript 里有预期的 `script` / `inbound` / `outbound` 事件。
 - 动了报文形状：对照实测记录，必要时先补实测再改。
 
 演练台不进 `npm test`、不进 CI：它不是测试，是演练台。
