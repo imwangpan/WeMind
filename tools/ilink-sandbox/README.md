@@ -10,36 +10,41 @@
 
 ## 快速开始
 
+所有命令都走 `npm run sandbox`（等价于 `node --import tsx tools/ilink-sandbox/src/index.ts`，`--` 后面才是参数）：
+
 ```bash
-# 正常链路：发一句，等 Agent 回（默认剧本）
-node --import tsx tools/ilink-sandbox/src/index.ts
+# 看有哪些预置剧本
+npm run sandbox -- --list
+
+# 正常链路：发一句，等 Agent 回（默认剧本 basic.json）
+npm run sandbox
 
 # 故障注入剧本
-node --import tsx tools/ilink-sandbox/src/index.ts --script tools/ilink-sandbox/scripts/faults.json
+npm run sandbox -- --script tools/ilink-sandbox/scripts/faults.json
 
 # 入站媒体（图片/文件/视频）
-node --import tsx tools/ilink-sandbox/src/index.ts --script tools/ilink-sandbox/scripts/media-in.json
+npm run sandbox -- --script tools/ilink-sandbox/scripts/media-in.json
 
 # 出站媒体（让 Agent 发图/发文件）
-node --import tsx tools/ilink-sandbox/src/index.ts --script tools/ilink-sandbox/scripts/media-out.json
+npm run sandbox -- --script tools/ilink-sandbox/scripts/media-out.json
 
 # 多轮上下文
-node --import tsx tools/ilink-sandbox/src/index.ts --script tools/ilink-sandbox/scripts/multi-turn.json
+npm run sandbox -- --script tools/ilink-sandbox/scripts/multi-turn.json
 
 # 引用消息（带 ref_msg）
-node --import tsx tools/ilink-sandbox/src/index.ts --script tools/ilink-sandbox/scripts/quote.json
+npm run sandbox -- --script tools/ilink-sandbox/scripts/quote.json
 
 # 长命令不被看门狗误杀（4 分钟静默 bash，声明 timeout=300）
-node --import tsx tools/ilink-sandbox/src/index.ts --script tools/ilink-sandbox/scripts/long-tool.json
+npm run sandbox -- --script tools/ilink-sandbox/scripts/long-tool.json
 
 # 换个模拟账号目录（各自独立，互不影响）
-node --import tsx tools/ilink-sandbox/src/index.ts --data-dir ~/.wemind/sandbox-b
+npm run sandbox -- --data-dir ~/.wemind/sandbox-b
 
 # 接着上一次的会话继续（默认每次都软重置，会把对话历史清掉）
-node --import tsx tools/ilink-sandbox/src/index.ts --keep
+npm run sandbox -- --keep
 
 # 看 daemon 与假服务端每一步在干什么
-node --import tsx tools/ilink-sandbox/src/index.ts --verbose
+npm run sandbox -- --verbose
 ```
 
 `--help` 有全部参数。
@@ -88,6 +93,43 @@ JSON，`steps` 按顺序执行：
 - `settleMs`：剧本跑完再等多久收尾（默认 8000），给最后一条回复留时间。
 
 也可以直接把 JSON 内联给 `--script`（以 `{` 开头即可）。
+
+## 加新剧本 / 加新故障
+
+### 只用现有步骤：写 JSON 就行，不改代码
+
+1. 在 `tools/ilink-sandbox/scripts/` 下新建 `<名字>.json`：顶层是对象，`steps` 是数组（字段见上一节）。
+2. `npm run sandbox -- --list` 能看到它，连同剧本里写的 `name`。
+3. 跑：`npm run sandbox -- --script tools/ilink-sandbox/scripts/<名字>.json`。剧本也可以放任意路径，或者内联 JSON（以 `{` 开头）。
+4. 读 `<模拟账号目录>/runs/<时间戳>/transcript.jsonl` 与 `outbound.txt` 判断结果——这里不做断言。
+
+校验失败会直接指出「第几步」，不用跑到一半才发现。写新剧本时的几条经验：
+
+- 正常链路要给足 `wait`：Agent 冷启动 + 思考 + 工具往返，20～60s 很常见。
+- 剧本里让 `.json` 打到 `-14` 之后要跟 `{"restart": true}`：daemon 的 1 小时暂停只在内存里，只有重启能恢复。
+- 媒体/引用的报文形状别凭印象改，先对 `docs/审查与质量记录/实测-iLink服务端行为-2026-12-05.md`；新行为要真机实测后再落成记录。
+
+### 要加新步骤类型：三处代码 + 一处文档
+
+1. `src/script.ts` 的 `ScriptStep` 联合加一项。
+2. 同文件 `normalizeStep()` 加校验分支（错误消息要带「第 N 步」）。
+3. `src/runner.ts` 的步骤分发（`if ("xxx" in step)`）加执行分支；需要的话补一条 `transcript.write(...)` 事件。
+4. 在本文「剧本格式」节补一条说明。
+
+### 要加新故障：四处代码 + 一处文档
+
+1. `src/server.ts` 的 `FaultKind` 加值。
+2. `src/script.ts` 的 `FAULT_KINDS` 加同一个值（剧本加载时用它校验）。
+3. `src/server.ts` 的 `takeFault()` 与对应 handler（`getupdates` / `sendmessage` / `getconfig` / `getuploadurl`）加返回分支。
+4. 在本文「保真度」表补一行；没真机实测过的标「未经真机抓包」，「已知不覆盖」同步。
+
+### 自检
+
+- `npm run typecheck`（`tools/` 在检查范围内）、`npm run lint`、`npm run format:check`。
+- `npm run sandbox -- --script <新剧本>` 能跑通，transcript 里有预期的 `script` / `inbound` / `outbound` 事件。
+- 动了报文形状：对照实测记录，必要时先补实测再改。
+
+演练台不进 `npm test`、不进 CI：它不是测试，是演练台。
 
 ## 产出在哪
 

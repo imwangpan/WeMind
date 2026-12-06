@@ -1,9 +1,10 @@
 /**
- * 命令行入口：`node --import tsx tools/ilink-sandbox/src/index.ts --script <剧本>`
+ * 命令行入口：`npm run sandbox -- [--script <剧本>]`（等价于 `node --import tsx tools/ilink-sandbox/src/index.ts`）
  *
  * 跑完打印出站消息与 transcript 路径；结果不做断言，交给读时间线的人（或 AI）。
  */
 
+import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -23,12 +24,14 @@ interface Args {
   hard: boolean;
   verbose: boolean;
   openPorts: boolean;
+  list: boolean;
 }
 
-const HELP = `用法：node --import tsx tools/ilink-sandbox/src/index.ts [选项]
+const HELP = `用法：npm run sandbox -- [选项]
 
 选项：
   --script <文件|JSON>   剧本（默认 tools/ilink-sandbox/scripts/basic.json）
+  --list                 列出 tools/ilink-sandbox/scripts/ 里的预置剧本后退出
   --brain-from <账号key> 从这个真实账号拷 brain.json 给模拟账号
   --home <目录>          WEMIND_HOME（默认 $WEMIND_HOME 或 ~/.wemind）
   --data-dir <目录>      模拟账号目录（默认 <WEMIND_HOME>/sandbox）
@@ -50,6 +53,7 @@ function parseArgs(argv: string[]): Args {
     hard: false,
     verbose: false,
     openPorts: true,
+    list: false,
   };
   for (let i = 0; i < argv.length; i++) {
     const arg = argv[i];
@@ -86,6 +90,9 @@ function parseArgs(argv: string[]): Args {
       case "--no-ports":
         args.openPorts = false;
         break;
+      case "--list":
+        args.list = true;
+        break;
       case "-h":
       case "--help":
         console.log(HELP);
@@ -98,8 +105,36 @@ function parseArgs(argv: string[]): Args {
   return args;
 }
 
+/** 预置剧本清单：把文件名与剧本里写的 `name` 一起打出来，省得开文件找。 */
+function printScripts(): void {
+  const dir = path.join(PACKAGE_DIR, "scripts");
+  const files = fs
+    .readdirSync(dir)
+    .filter((f) => f.endsWith(".json"))
+    .sort();
+  console.log(`预置剧本（${dir}）：`);
+  for (const file of files) {
+    let name = "";
+    try {
+      const parsed = JSON.parse(fs.readFileSync(path.join(dir, file), "utf-8")) as {
+        name?: unknown;
+      };
+      if (typeof parsed.name === "string") name = parsed.name;
+    } catch {
+      name = "（读不出来）";
+    }
+    console.log(`  ${file.padEnd(16)} ${name}`);
+  }
+  console.log("");
+  console.log("跑其中一条：npm run sandbox -- --script tools/ilink-sandbox/scripts/<文件名>");
+}
+
 async function main(): Promise<void> {
   const args = parseArgs(process.argv.slice(2));
+  if (args.list) {
+    printScripts();
+    return;
+  }
   const { script } = loadScript(args.script);
   const report = await runSandbox({
     repoRoot: REPO_ROOT,

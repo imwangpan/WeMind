@@ -44,6 +44,7 @@
     "verify": "npm run verify:publish && npm run verify:code && npm run verify:docs",
     "hook:check": "npm run --silent format:check && npm run --silent check:tables && node scripts/doc-impact.mjs --check --staged && npm run --silent check:user-copy && npm run --silent check:agent-docs",
     "docs:tables": "node scripts/gen-docs-tables.mjs",
+    "sandbox": "node --import tsx tools/ilink-sandbox/src/index.ts",
     "doc-impact": "node scripts/doc-impact.mjs",
     "prepare": "node scripts/install-git-hooks.mjs",
     "daemon": "node packages/wechat-daemon/dist/cli.js daemon",
