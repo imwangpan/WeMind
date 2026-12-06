@@ -17,6 +17,36 @@ import { isAgentName } from "../agents/brain-agents.js";
  *  - 中文写法与斜杠写法**等价**；`/ai` 家族是统一入口（`/ai`、`/ai brain X`、`/ai task X`）。
  */
 
+/** 全角 → 半角：Ａ-Ｚ、ａ-ｚ、０-９、标点（，＃／－ 等），以及全角空格。指令匹配前先折叠，
+ *  这样「结束任务 １，３」和「结束任务 1,3」是同一条指令。 */
+export function foldWidth(input: string): string {
+  return input
+    .replace(/[\uFF01-\uFF5E]/g, (ch) => String.fromCharCode(ch.charCodeAt(0) - 0xfee0))
+    .replace(/\u3000/g, " ");
+}
+
+/**
+ * 解析任务编号列表：`1,3`、`1 3`、`2-5`、`1,3-5` 混写都行（`#` 前缀可有可无）。
+ * 无法整体解析时返回 null（调用方据此把消息交回大脑，不误吃）。
+ */
+export function parseTaskIdList(raw: string): number[] | null {
+  const parts = foldWidth(raw)
+    .trim()
+    .split(/[\s,、]+/)
+    .filter(Boolean);
+  if (!parts.length) return null;
+  const ids = new Set<number>();
+  for (const part of parts) {
+    const m = part.match(/^#?(\d+)(?:-(\d+))?$/);
+    if (!m) return null;
+    const from = Number(m[1]);
+    const to = m[2] === undefined ? from : Number(m[2]);
+    if (from < 1 || to < from || to - from > 99) return null; // 单条指令最多 100 个编号，防手滑
+    for (let id = from; id <= to; id++) ids.add(id);
+  }
+  return ids.size ? [...ids].sort((a, b) => a - b) : null;
+}
+
 export type ChatCommand =
   /** mcp 列表（沿用旧 kind 名，历史测试与调用方不受影响）。 */
   | { kind: "list" }
@@ -51,8 +81,8 @@ export type ChatCommand =
 export type TaskCommand =
   /** 派发任务 / 给任务回话（可选指定 agent）。 */
   | { kind: "toWorker"; text: string; agentToken?: string }
-  /** 结束任务（无 id = 唯一那条；`all` = 全部）。 */
-  | { kind: "stop"; id?: number | "all" }
+  /** 结束任务（无 id = 唯一那条；`all` = 全部；`ids` = 多条）。 */
+  | { kind: "stop"; id?: number | "all"; ids?: number[] }
   /** 向指定编号的任务回话。 */
   | { kind: "reply"; id: number; text: string }
   /** 只把某条任务设为「收件人」（不产生文本回合）：之后的文字、图片、文件都交给它。 */
@@ -510,16 +540,22 @@ export const TASK_COMMAND_SPECS: CommandSpec<TaskCommand>[] = [
   {
     id: "task.stop",
     section: "task",
-    zh: "结束任务 [编号]、全部结束",
-    slash: "/stop [编号|全部]",
-    cli: "wemind task-stop [编号|全部] [<key|label>]",
-    brief: "结束任务：跑着的杀掉，等回复的留着进程复用",
+    zh: "结束任务 [编号…]、全部结束",
+    slash: "/stop [编号…|全部]",
+    cli: "wemind task-stop [编号…|全部] [<key|label>]",
+    brief:
+      "结束任务：可写多个编号/区间（1,3-5，全角数字与符号同样生效），跑着的杀掉，等回复的留着进程复用",
     variants: [
       "结束任务",
       "结束任务 <编号>",
+      "结束任务 1,3",
+      "结束任务 1 3",
+      "结束任务 2-5",
+      "结束任务 1,3-5",
       "停止任务 <编号>",
       "/stop",
       "/stop <编号>",
+      "/stop 1,3",
       "结束全部任务",
       "停止全部任务",
       "全部结束",
@@ -528,11 +564,14 @@ export const TASK_COMMAND_SPECS: CommandSpec<TaskCommand>[] = [
       "/stop 全部",
     ],
     match: (t) => {
-      if (/^(?:结束全部任务|停止全部任务|全部结束|结束所有任务|\/stop\s+(?:all|全部))$/i.test(t))
+      const s = foldWidth(t).trim();
+      if (/^(?:结束全部任务|停止全部任务|全部结束|结束所有任务|\/stop\s+(?:all|全部))$/i.test(s))
         return { kind: "stop", id: "all" };
-      const m = t.match(/^(?:结束任务|停止任务|\/stop)(?:\s*(\d+))?$/i);
-      if (!m) return null;
-      return m[1] ? { kind: "stop", id: Number(m[1]) } : { kind: "stop" };
+      const one = s.match(/^(?:结束任务|停止任务|\/stop)(?:\s*#?\s*(\d+))?$/i);
+      if (one) return one[1] ? { kind: "stop", id: Number(one[1]) } : { kind: "stop" };
+      const rest = s.match(/^(?:结束任务|停止任务|\/stop)\s+(.+)$/i);
+      const ids = rest ? parseTaskIdList(rest[1]) : null;
+      return ids ? { kind: "stop", ids } : null;
     },
   },
 ];

@@ -12,7 +12,7 @@ export type TaskInboxOps = {
     opts: { cwd?: string; agentKey?: string; ackId?: string },
   ) => string;
   inject: (owner: string, text: string, id?: number, ackId?: string) => string;
-  stop: (owner: string, id?: number | "all", ackId?: string) => string;
+  stop: (owner: string, id?: number | "all" | number[], ackId?: string) => string;
   /** 把停在半路（待继续）的任务全部拉起来并行跑；返回给用户的回执文本。 */
   resumeAll: (owner: string, ackId?: string) => string;
   writeAck: (ackId: string | undefined, text: string) => void;
@@ -41,6 +41,7 @@ export function scanTaskInbox(dataDir: string, owner: string, ops: TaskInboxOps)
       cwd?: string;
       agent?: string;
       id?: number | string;
+      ids?: unknown;
       ack?: string;
       expiresAt?: number;
     };
@@ -105,14 +106,21 @@ export function scanTaskInbox(dataDir: string, owner: string, ops: TaskInboxOps)
           ops.resumeAll(owner, cmd.ack === undefined ? undefined : String(cmd.ack)).slice(0, 60),
         );
       } else if (cmd.kind === "stop") {
+        const ids = Array.isArray(cmd.ids)
+          ? cmd.ids.map(Number).filter((n) => Number.isInteger(n) && n > 0)
+          : undefined;
+        const target =
+          ids && ids.length
+            ? ids
+            : cmd.id === "all"
+              ? "all"
+              : Number(cmd.id) > 0
+                ? Number(cmd.id)
+                : undefined;
         ops.log(
           "info",
           "local task stop:",
-          ops.stop(
-            owner,
-            cmd.id === "all" ? "all" : Number(cmd.id) > 0 ? Number(cmd.id) : undefined,
-            cmd.ack === undefined ? undefined : String(cmd.ack),
-          ),
+          ops.stop(owner, target, cmd.ack === undefined ? undefined : String(cmd.ack)),
         );
       } else {
         ops.log("warn", "unknown task-inbox cmd:", cmd.kind);

@@ -8,6 +8,7 @@
 
 ### Added
 
+- **结束任务支持多条（2026-12-06）**：微信 `结束任务 1,3`、`结束任务 1 3`、`结束任务 2-5`、`结束任务 1,3-5` 一次结束多条；`#`/`＃` 前缀可有可无，全角数字/逗号/空格/破折号与半角等价，`/stop`、`停止任务` 同样生效。逐条走原 `stopTask()`（跑着的杀、等回复的还池、待继续的清记录、清该任务的暂存附件），最后合成一条回执：成功的汇总计数，对不上的编号单独一行说明。CLI `wemind task-stop 1,3` 与微信共用同一份解析（`parseTaskIdList`）。
 - **本地 TUI 运维面板（2026-12-04）**：`wemind tui` 打开本机运维面板，聚合所有已登记账号的 daemon 状态、任务、日志和脱敏配置；支持停止/重试任务（二次确认）、1 秒刷新和账号切换。TUI 通过全局 npm 包 `@wemind/tui` 按需安装，平台包 `@wemind/tui-<平台>-<架构>` 携带二进制；`wemind tui --install` / `install` / `status` / `uninstall` 管理安装，`wemind tui` 只打开已安装版本。TUI 独立版本，通过 `minCliVersion` 要求最低 CLI；`wemind upgrade` 升级 CLI 和已安装的 TUI，先停服务，失败时尽量回滚并提示手动命令。
 - **TUI 运维面板界面（2026-12-04）**：三行标题区/导航区、KPI 卡片 + 账号仪表盘、任务筛选条/表格、彩色日志（时间/模块/等级、自动换行、翻页和滚动条）、`ctrl+p` 命令面板，以及结构化配置编辑（agent/model/worker/replyStyle/delegation/homeMode，改 brain/homeMode 后提示重启）；配置页另列只读的 worker model、端口和文件路径。`t` 切换自动/深色/浅色主题，优先由 daemon 写入 `<根>/tui.json`；日志行新增 ISO 时间戳；日志页支持拖动按字符选择、边缘自动滚动和复制。
 

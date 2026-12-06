@@ -237,10 +237,10 @@ export async function runDaemon(): Promise<void> {
   const taskInboxOps = {
     dispatch: dispatchTask,
     inject: injectTask,
-    stop: (to: string, id?: number | "all", ackId?: string) => {
-      const r = stopTask(to, id, ackId);
-      purgeMediaRouteForStopped(to, id); // 本地 task-stop 绕过了微信分支：收件人指针/暂存附件同样要清
-      return r;
+    stop: (to: string, id?: number | "all" | number[], ackId?: string) => {
+      if (Array.isArray(id)) for (const one of id) purgeMediaRouteForStopped(to, one);
+      else purgeMediaRouteForStopped(to, id); // 本地 task-stop 绕过了微信分支：收件人指针/暂存附件同样要清
+      return stopTask(to, id, ackId);
     },
     writeAck: (ackId: string | undefined, text: string) => writeTaskAck(DATA_DIR, ackId, text),
     // 本地 `wemind task-resume-all`：与微信「全部继续」走同一个实现，回执写回 task-out/

@@ -271,6 +271,22 @@ describe("任务指令", () => {
     expect(parseTaskCommand("/stop all")).toEqual({ kind: "stop", id: "all" });
   });
 
+  it("结束多个任务：逗号/空格/区间，全角半角都认", () => {
+    expect(parseTaskCommand("结束任务 1,3")).toEqual({ kind: "stop", ids: [1, 3] });
+    expect(parseTaskCommand("结束任务 1 3")).toEqual({ kind: "stop", ids: [1, 3] });
+    expect(parseTaskCommand("结束任务 2-4")).toEqual({ kind: "stop", ids: [2, 3, 4] });
+    expect(parseTaskCommand("结束任务 1,3-4")).toEqual({ kind: "stop", ids: [1, 3, 4] });
+    expect(parseTaskCommand("结束任务 3,1,3")).toEqual({ kind: "stop", ids: [1, 3] }); // 去重 + 排序
+    expect(parseTaskCommand("/stop 1,2")).toEqual({ kind: "stop", ids: [1, 2] });
+    // 全角：＃，、全角空格、－、全角数字
+    expect(parseTaskCommand("停止任务 ＃１，３")).toEqual({ kind: "stop", ids: [1, 3] });
+    expect(parseTaskCommand("结束任务 １　３")).toEqual({ kind: "stop", ids: [1, 3] });
+    expect(parseTaskCommand("结束任务 ２－４")).toEqual({ kind: "stop", ids: [2, 3, 4] });
+    // 解析不了就还是普通消息（交给大脑，不误吃）
+    expect(parseTaskCommand("结束任务 1,x")).toBeNull();
+    expect(parseTaskCommand("结束任务 未来")).toBeNull();
+  });
+
   it("全部继续：把「待继续」的任务一起拉起来", () => {
     expect(parseTaskCommand("全部继续")).toEqual({ kind: "resumeAll" });
     expect(parseTaskCommand("继续全部")).toEqual({ kind: "resumeAll" });
@@ -365,7 +381,7 @@ describe("renderHelp：按角色裁剪", () => {
       'wemind task "正文" [--agent <名字>] [--cwd 目录] [<key|label>]',
       'wemind task-reply <编号> "正文" [<key|label>]',
       "wemind task-list [<key|label>]",
-      "wemind task-stop [编号|全部] [<key|label>]",
+      "wemind task-stop [编号…|全部] [<key|label>]",
     ])
       expect(cli).toContain(s);
   });

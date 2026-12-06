@@ -42,7 +42,7 @@ import {
 } from "./account-commands.js";
 import { startDaemon, stopDaemon } from "./process-lifecycle.js";
 import { CLI_VERSION, versionLine } from "../shared/version.js";
-import { renderHelp } from "../ipc/chat-commands.js";
+import { renderHelp, parseTaskIdList } from "../ipc/chat-commands.js";
 import { preloadAgentAdapters } from "../agents/agent-adapter-loader.js";
 
 export { pickKey } from "./cli-context.js";
@@ -201,8 +201,10 @@ export async function runManage(argv: string[]): Promise<void> {
       break;
     case "task-stop": {
       const a = rest[0];
-      const id: number | "all" | undefined =
-        a === "all" || a === "全部" ? "all" : a && /^\d+$/.test(a) ? parseTaskId(a) : undefined;
+      let id: number | "all" | number[] | undefined;
+      if (a === "all" || a === "全部") id = "all";
+      else if (a && /^\d+$/.test(a)) id = parseTaskId(a);
+      else if (a) id = parseTaskIdList(a) ?? undefined; // `1,3` / `1 3` / `2-5`：与微信同一条解析
       print(await cmdTaskStop(id === undefined ? a : rest[1], id));
       break;
     }

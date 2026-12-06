@@ -510,6 +510,37 @@ describe("多任务与编号", () => {
     expect(hasActiveTask("u1")).toBe(false);
   });
 
+  it("结束多条：一次收掉 1、2，不存在的编号单独说明，回执汇总成一条", async () => {
+    acquire
+      .mockImplementationOnce(async () => {
+        const c = fakeConn("kiro");
+        conns.push(c);
+        c.ask.mockReturnValueOnce(deferred().promise); // 一直在跑
+        return { ok: true, conn: c };
+      })
+      .mockImplementationOnce(async () => {
+        const c = fakeConn("opencode");
+        conns.push(c);
+        c.ask.mockReturnValueOnce(deferred().promise);
+        return { ok: true, conn: c };
+      });
+    dispatchTask("u1", "甲", { agentKey: "kiro" });
+    dispatchTask("u1", "乙", { agentKey: "opencode" });
+    await vi.waitFor(() => expect(conns.length).toBe(2));
+
+    let ok: boolean | undefined;
+    const r = stopTask("u1", [2, 1, 9], undefined, {
+      onOutcome: (v) => {
+        ok = v;
+      },
+    });
+    expect(r).toContain("已结束 2 条任务（#1、#2）");
+    expect(r).toContain("没有 #9 号");
+    expect(ok).toBe(true);
+    expect(hasActiveTask("u1")).toBe(false);
+    await vi.waitFor(() => expect(drop).toHaveBeenCalledTimes(2));
+  });
+
   it("无编号「结束任务」在多任务时拒绝并列出编号（不猜）", async () => {
     acquire.mockImplementation(async () => {
       const c = fakeConn();

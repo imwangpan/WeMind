@@ -155,12 +155,18 @@ export async function cmdTaskReply(text: string, sel?: string, id?: number): Pro
   return await taskOutcome(key, ackId, `已发送给任务${id ? ` #${id}` : ""}：${text.slice(0, 40)}`);
 }
 
-export async function cmdTaskStop(sel?: string, id?: number | "all"): Promise<string> {
+export async function cmdTaskStop(sel?: string, id?: number | "all" | number[]): Promise<string> {
   const key = pickKey(sel);
   requireDaemonAlive(key);
-  const ackId = writeTaskCmd(key, { kind: "stop", ...(id ? { id } : {}) });
-  const fallback =
-    id === "all" ? "已发送「结束全部任务」指令。" : `已发送「结束任务${id ? ` ${id}` : ""}」指令。`;
+  const ackId = writeTaskCmd(key, {
+    kind: "stop",
+    ...(Array.isArray(id) ? { ids: id } : id ? { id } : {}),
+  });
+  const fallback = Array.isArray(id)
+    ? `已发送「结束任务 ${id.join("、")}」指令。`
+    : id === "all"
+      ? "已发送「结束全部任务」指令。"
+      : `已发送「结束任务${id ? ` ${id}` : ""}」指令。`;
   return await taskOutcome(key, ackId, fallback);
 }
 

@@ -879,7 +879,7 @@ export function injectTask(
   return ok("");
 }
 
-/** 结束任务：停 worker、清状态、唤醒退出循环。`id` 缺省＝唯一那条；`"all"`＝全部（连「待继续」的记录一起清）。 */
+/** 结束任务：停 worker、清状态、唤醒退出循环。`id` 缺省＝唯一那条；`"all"`＝全部（连「待继续」的记录一起清）；数组＝结束多条。 */
 function listIds(ids: number[]): string {
   return ids.map((id) => `#${id}`).join("、");
 }
@@ -895,7 +895,7 @@ function purgeInterrupted(list: Task[]): number[] {
   return purged;
 }
 
-export function stopTask(
+function stopOne(
   to: string,
   id?: number | "all",
   ackId?: string,
@@ -1023,6 +1023,37 @@ export function stopTask(
   }
   const one = targets[0];
   return done(targets.length === 1 ? `🛑 任务 #${one.id} 已结束。` : "🛑 任务已结束。", true);
+}
+
+/** 结束多条：逐条走单条逻辑，合一条回执（成功的汇总计数，失败的逐行附上原因）。 */
+export function stopTask(
+  to: string,
+  id?: number | "all" | number[],
+  ackId?: string,
+  opts: { onOutcome?: (ok: boolean) => void } = {},
+): string {
+  if (!Array.isArray(id)) return stopOne(to, id, ackId, opts);
+  const ids = [...new Set(id)].filter((n) => Number.isInteger(n) && n > 0).sort((a, b) => a - b);
+  if (!ids.length) return stopOne(to, undefined, ackId, opts);
+  const okIds: number[] = [];
+  const notes: string[] = [];
+  for (const one of ids) {
+    let ok = false;
+    const r = stopOne(to, one, undefined, {
+      onOutcome: (v) => {
+        ok = v;
+      },
+    });
+    if (ok) okIds.push(one);
+    else if (!notes.includes(r)) notes.push(r);
+  }
+  const text =
+    [okIds.length ? `🛑 已结束 ${okIds.length} 条任务（${listIds(okIds)}）。` : "", ...notes]
+      .filter(Boolean)
+      .join("\n") || "当前没有正在运行的任务。";
+  opts.onOutcome?.(okIds.length > 0);
+  ackIf(ackId, text);
+  return text;
 }
 
 /** 测试用：清空内存任务表与写入磁盘路径（不写入磁盘、不杀进程由调用方决定）。 */

@@ -272,8 +272,11 @@ export async function handleFastItem(deps: FastLaneDeps, item: QueuedMsg): Promi
     // 用 switch + `never` 兜底：新增任务指令 kind 却忘了在这里处理，typecheck 会当场失败。
     switch (tcmd.kind) {
       case "stop": {
-        let r = stopTask(from, tcmd.id);
-        const dropped = purgeMediaRouteForStopped(from, tcmd.id);
+        // 多条：逐个清暂存的附件（stopTask 内部逐条结束并汇总回执）
+        const dropped = Array.isArray(tcmd.ids)
+          ? tcmd.ids.reduce((n, id) => n + purgeMediaRouteForStopped(from, id), 0)
+          : purgeMediaRouteForStopped(from, tcmd.id);
+        let r = stopTask(from, tcmd.ids ?? tcmd.id);
         if (dropped > 0) r += "\n（还有 " + dropped + " 个暂存的附件没有提交，已一并丢弃。）";
         log.info("task: stop ->", r.replace(/\n/g, " | "));
         await notice(r);
