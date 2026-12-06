@@ -19,6 +19,7 @@ interface Args {
   script: string;
   home?: string;
   dataDir?: string;
+  allowUnsafeDataDir: boolean;
   brainFrom?: string;
   keep: boolean;
   hard: boolean;
@@ -36,7 +37,9 @@ const HELP = `用法：npm run sandbox -- [选项]
   --list                 列出 tools/ilink-sandbox/scripts/ 里的预置剧本后退出
   --brain-from <账号key> 从这个真实账号拷 brain.json 给模拟账号
   --home <目录>          WEMIND_HOME（默认 $WEMIND_HOME 或 ~/.wemind）
-  --data-dir <目录>      模拟账号目录（默认 <WEMIND_HOME>/sandbox）
+  --data-dir <目录>      模拟账号目录（默认 <WEMIND_HOME>/sandbox；只接受 <WEMIND_HOME>/sandbox*，
+                         别的路径要显式加 --allow-unsafe-data-dir，且目录必须是空的或带沙箱标记）
+  --allow-unsafe-data-dir 允许把 --data-dir 指到沙箱区之外（演练台会删这个目录里的数据）
   --reset                兼容旧写法：本来就是默认行为（软重置）
   --keep                 保留上一次运行的会话/任务/工作区（默认每次软重置：
                          清会话/任务/状态/工作区，只留 brain.json）
@@ -65,6 +68,7 @@ function parseArgs(argv: string[]): Args {
     hard: false,
     verbose: false,
     openPorts: true,
+    allowUnsafeDataDir: false,
     list: false,
   };
   for (let i = 0; i < argv.length; i++) {
@@ -83,6 +87,9 @@ function parseArgs(argv: string[]): Args {
         break;
       case "--data-dir":
         args.dataDir = next();
+        break;
+      case "--allow-unsafe-data-dir":
+        args.allowUnsafeDataDir = true;
         break;
       case "--brain-from":
         args.brainFrom = next();
@@ -156,6 +163,7 @@ async function main(): Promise<void> {
     repoRoot: REPO_ROOT,
     home: args.home,
     dataDir: args.dataDir,
+    allowUnsafeDataDir: args.allowUnsafeDataDir,
     brainFrom: args.brainFrom,
     script,
     keep: args.keep,

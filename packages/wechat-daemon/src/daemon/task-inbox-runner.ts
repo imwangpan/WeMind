@@ -110,7 +110,7 @@ export function scanTaskInbox(dataDir: string, owner: string, ops: TaskInboxOps)
           ? cmd.ids.map(Number).filter((n) => Number.isInteger(n) && n > 0)
           : undefined;
         const target =
-          ids && ids.length
+          ids !== undefined
             ? ids
             : cmd.id === "all"
               ? "all"

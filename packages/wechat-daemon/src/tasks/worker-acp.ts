@@ -40,6 +40,7 @@ import {
   handleAcpFrame,
   isPromptStall,
   newTurnState,
+  noteAcpStartupInfo,
   promptAcp,
   requestAcp,
   writeRequestFrame,
@@ -225,7 +226,7 @@ export class WorkerConn {
     this.pending.clear();
     this.sessions.clear();
     this.sessionPerf.clear();
-    clearAcpTurn(this.turn);
+    clearAcpTurn(this.turn, this.host);
     log.info(`${this.id}(${this.agent.name}) killed`);
   }
 
@@ -485,6 +486,8 @@ export class WorkerConn {
     )) as { sessionId?: string };
     const sessionNewMs = Date.now() - tNew;
     if (!res?.sessionId) throw new Error("session/new returned no sessionId");
+    // direct 模式下 pi 不读 quietStartup：启动摘要会随第一条 chunk 发过来，先记下才能丢掉。
+    noteAcpStartupInfo(this.host, res.sessionId, res);
     await applyAcpModel(this.host, this.agent, res.sessionId, REQ_TIMEOUT);
     await applyAcpSessionMode(
       this.host,

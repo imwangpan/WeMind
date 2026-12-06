@@ -35,6 +35,8 @@
 
 ### Fixed
 
+- **iLink 错误码按真机实测重写，`-1` 不再死循环、`-2` 不再空等（2026-12-06）**：`getUpdates` 返回 `ret=-1` 表示游标无效，daemon 与 MCP 都改为清空游标立即重拉一次；连续第二次仍 `-1` 时 daemon 退避 10s、MCP 直接报「清空游标后仍无效」，不再每 2s 发一个请求再写一次盘。`-2`（`prepare failed`）实测只有「本回合发送超过 10 条」与「`context_token` 认不出」两种原因且返回完全相同：删掉原地等 1.5s 再试一次的旧策略，只有确实读到更新的 token 才换 token 重试一次，否则直接给可操作的说明；按回合重置的上限行为也写进了文档。`-14` 补充说明它同样覆盖鉴权头不对的情形，不只「会话过期」。
+- **ACP 超时不把上限翻倍：先取消、cap 不重试（2026-12-06）**：判死前先发 `session/cancel` 给 agent 收尾的机会，等 `WEMIND_PROMPT_CANCEL_MS`（默认 5s）仍不回来才掐进程；`cap` 超时与取消后的回包都保持 `cap` 语义，不再被当成 `idle` 重建会话重发一轮（此前 brain 15 分钟、worker 30 分钟的上限最坏翻倍）。空闲判据改为按在途工具自己声明的时长放宽（`max(idle, timeout + 30s)`，没声明用 `WEMIND_TOOL_IDLE_MS`），长命令不再被当成卡死。
 - **direct 模式下 pi 的启动信息不再混进微信回复（2026-12-06）**：此前只有 `managed` 副本靠 `settingsDefaults.quietStartup: true` 关掉 pi-acp 的启动摘要，而默认 `homeMode=direct` 不注入 `PI_CODING_AGENT_DIR`，pi 读真实 `~/.pi/agent/settings.json`（没有该键 → 默认开），于是每次 `session/new` 后第一段 `agent_message_chunk` 就是 `## Context` / `## Skills` 的绝对路径清单，会顶替或前缀首条回复。现在 `session/new` 回包里的 `_meta.piAcp.startupInfo` 由 `noteAcpStartupInfo()` 记下，`handleAcpFrame` 丢弃完全相同的 chunk（混在正文前时只丢前缀）；其它 agent 不带该字段，行为不变。
 - **ACP 进程重置不再同步等 800ms（2026-12-01）**：`killChildProcess()` 只服务 ACP 回合重置、进程重建与探针收尾，而这些回合本来就不能优雅取消；POSIX 现在收集后代后直接整棵树 `SIGKILL`，不再先 `SIGTERM` 再阻塞事件循环等宽限期。`wemind stop` 仍走 `killProcessTrees()` 的 `SIGTERM→800ms→SIGKILL`，给进程留清理会话的机会。
 - **启动失败文案区分超时、启动失败与早退（2026-12-01）**：`wemind start` 不再把三种情况都说成「后台守护进程没有起来」。超时提示「还没等到它就绪，可能还在启动」，并建议 `wemind list` 查看；`spawn` 失败带出真实原因；wrapper 很快退出则如实说早退，不再让人空等 10 秒。

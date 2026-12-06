@@ -152,7 +152,9 @@ function withoutStartupNote(host: AcpHost, sessionId: string, text: string): str
   }
   if (text.startsWith(note)) {
     host.startupNotes?.delete(sessionId);
-    return text.slice(note.length).replace(/^\s+/, "");
+    const rest = text.slice(note.length).replace(/^\s+/, "");
+    // 摘要后面只剩空白：这仍然是一条纯噪声 chunk，不能当正文推给用户。
+    return rest.trim() ? rest : null;
   }
   return text;
 }
@@ -174,7 +176,9 @@ export function newTurnState(): AcpTurnState {
 }
 
 /** 进程重建：丢掉当前回合的拼接缓冲与进度回调（不碰磁盘 session 映射）。 */
-export function clearAcpTurn(turn: AcpTurnState): void {
+export function clearAcpTurn(turn: AcpTurnState, host?: AcpHost): void {
+  // 启动摘要按 sessionId 记在 host 上；进程重建后旧的 session 不会再收到 chunk，留着只是泄漏。
+  host?.startupNotes?.clear();
   turn.assembling.clear();
   turn.inflightTools.clear();
   turn.currentOnProgress = null;
@@ -491,6 +495,8 @@ export function promptAcp(host: AcpHost, params: unknown, timeouts: PromptTimeou
     const sessionId = (params as { sessionId?: unknown } | undefined)?.sessionId;
     let warnedAt = 0;
     let cancelSentAt = 0;
+    /** 发 session/cancel 时判定的超时类型：取消回包要沿用它，别一律当 idle（cap 不能重试）。 */
+    let lastTimeoutWhy: "no-first-frame" | "idle" | "cap" | null = null;
     let cancelTimer: ReturnType<typeof setTimeout> | null = null;
     let settled = false;
     host.log(
@@ -502,9 +508,11 @@ export function promptAcp(host: AcpHost, params: unknown, timeouts: PromptTimeou
       const total = Date.now() - startedAt;
       if (host.state.frameSeq === startSeq && total > timeouts.firstFrameMs)
         return "no-first-frame";
+      // 先判 cap：在途工具声明时长会把 idle 预算顶到 cap，两者同时成立时
+      // 必须报 cap——cap 不重试，idle 会重建进程再跑一轮（最坏把上限翻倍）。
+      if (total > timeouts.capMs) return "cap";
       const overIdle = idle > idleBudgetMs(host.turn, timeouts);
       if (overIdle) return "idle";
-      if (total > timeouts.capMs) return "cap";
       return null;
     };
     const fail = (why: string) => {
@@ -549,6 +557,7 @@ export function promptAcp(host: AcpHost, params: unknown, timeouts: PromptTimeou
       // 第二步：发 session/cancel，给 agent 一点时间把 stopReason 回来（回帧后这里会自然退出）。
       if (cancelSentAt === 0) {
         cancelSentAt = Date.now();
+        lastTimeoutWhy = why;
         host.log(
           `session/prompt#${id} ${why} 超时，发 session/cancel（等 ${cancelMs}ms 再掐进程）`,
           "warn",
@@ -557,7 +566,7 @@ export function promptAcp(host: AcpHost, params: unknown, timeouts: PromptTimeou
           host.write({ jsonrpc: "2.0", method: "session/cancel", params: { sessionId } });
         }
         // 第三步：取消也唤不回来，判死。用独立的定时器等，不跟 5s 轮询对齐。
-        cancelTimer = setTimeout(() => fail(why), cancelMs);
+        cancelTimer = setTimeout(() => fail(lastTimeoutWhy ?? why), cancelMs);
       }
     }, 5000);
     host.pending.set(id, {
@@ -570,7 +579,8 @@ export function promptAcp(host: AcpHost, params: unknown, timeouts: PromptTimeou
         }
         const stop = (v as { stopReason?: unknown } | undefined)?.stopReason;
         if (stop === undefined || stop === "cancelled") {
-          fail("idle");
+          // 用发取消时记下的类型：cap 的回包也要报 cap，否则上层会当成 idle 重试。
+          fail(lastTimeoutWhy ?? "idle");
           return;
         }
         resolve(v);

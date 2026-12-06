@@ -13,6 +13,7 @@ import {
   drainAcpReplay,
   feedAcpStdout,
   handleAcpFrame,
+  isPromptStall,
   newTurnState,
   noteAcpStartupInfo,
   promptAcp,
@@ -604,6 +605,94 @@ describe("promptAcp（在途工具自报时长 / 警告阶梯）", () => {
     const [id] = [...pending.keys()];
     handleAcpFrame({ jsonrpc: "2.0", id, result: { stopReason: "cancelled" } }, host);
     await assertion;
+  });
+
+  it("在途工具把 idle 预算顶过 cap 时归为 cap：cap 不重试，别报成 idle", async () => {
+    vi.useFakeTimers();
+    const { host, turn, written } = fakeHost();
+    beginAcpTurn(turn, "s");
+    const p = promptAcp(
+      host,
+      { sessionId: "s", prompt: [] },
+      {
+        idleMs: 10_000,
+        capMs: 12_000,
+        firstFrameMs: 5_000,
+        toolIdleMs: 30_000,
+        cancelMs: 5_000,
+      },
+    );
+    // 先挂上拒绝处理器：定时器推进时就可能 reject，晚了 vitest 会记成 unhandled rejection。
+    const outcome = p.then(
+      (v) => ({ ok: true as const, v }),
+      (e: Error) => ({ ok: false as const, e }),
+    );
+    await vi.advanceTimersByTimeAsync(1_000);
+    // 声明 300s 的工具在跑：idle 预算被顶到 30s，只有 cap 能兜底
+    handleAcpFrame(
+      {
+        jsonrpc: "2.0",
+        method: "session/update",
+        params: {
+          sessionId: "s",
+          update: {
+            sessionUpdate: "tool_call",
+            toolCallId: "t1",
+            status: "in_progress",
+            rawInput: { timeout: 300 },
+          },
+        },
+      },
+      host,
+    );
+    await vi.advanceTimersByTimeAsync(15_000); // 16s：idle 没超，5s 轮询在 15s 看到 cap 已过期
+    expect(written.some((w) => w.method === "session/cancel")).toBe(true);
+    await vi.advanceTimersByTimeAsync(6_000);
+    const res = await outcome;
+    expect(res.ok, "cap 必须拒绝，不能当成功").toBe(false);
+    const err = res.ok ? new Error("resolved") : res.e;
+    expect(err.message).toContain("cap timeout");
+    expect(isPromptStall(err), "cap 不能走重建重试").toBe(false);
+  });
+
+  it("cap 取消后 agent 立刻回 cancelled：仍报 cap，不降级成 idle", async () => {
+    vi.useFakeTimers();
+    const { host, turn, pending } = fakeHost();
+    beginAcpTurn(turn, "s");
+    const p = promptAcp(
+      host,
+      { sessionId: "s", prompt: [] },
+      { idleMs: 10_000, capMs: 12_000, firstFrameMs: 5_000, toolIdleMs: 30_000, cancelMs: 30_000 },
+    );
+    const outcome = p.then(
+      (v) => ({ ok: true as const, v }),
+      (e: Error) => ({ ok: false as const, e }),
+    );
+    await vi.advanceTimersByTimeAsync(1_000);
+    handleAcpFrame(
+      {
+        jsonrpc: "2.0",
+        method: "session/update",
+        params: {
+          sessionId: "s",
+          update: {
+            sessionUpdate: "tool_call",
+            toolCallId: "t1",
+            status: "in_progress",
+            rawInput: { timeout: 300 },
+          },
+        },
+      },
+      host,
+    );
+    await vi.advanceTimersByTimeAsync(15_000);
+    const [id] = [...pending.keys()];
+    handleAcpFrame({ jsonrpc: "2.0", id, result: { stopReason: "cancelled" } }, host);
+    const res = await outcome;
+    expect(res.ok).toBe(false);
+    const err = res.ok ? new Error("resolved") : res.e;
+    expect(err.message).toContain("cap timeout");
+    expect(isPromptStall(err)).toBe(false);
   });
 
   it("declaredToolTimeoutMs：小于 3600 当秒，否则当毫秒，非法值忽略", () => {

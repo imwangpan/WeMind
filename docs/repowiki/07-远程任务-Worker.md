@@ -147,6 +147,8 @@ stateDiagram-v2
 
 子进程 cwd 在 spawn 时固定，**且 cwd 是连接身份的一部分**（`connKey = agent 身份 + 实际生效 cwd`）：换 `--cwd` 会起新进程，绝不会复用停在上一个项目里的旧进程。中断恢复靠 `reset()` 后下次 `ensureSession` 走 `session/load`（不支持时 `session/resume`）。
 
+与 brain 共用 `acp-connection.ts` 的两条行为：**pi 的启动摘要同样被丢弃**——`session/new` 成功后按 `_meta.piAcp.startupInfo` 记下来，首条 chunk 整段或前缀命中就删掉，`kill()` 走 `clearAcpTurn(..., host)` 清记录；**cap 超时同样不重试**，判定先 cap 后 idle，`session/cancel` 回 `cancelled` 时沿用原始类型。
+
 spawn 失败（cwd 不存在/权限不足）时，`WorkerConn` 把 `error` 事件的真实原因带进 pending 请求的拒绝信息（`进程启动失败：spawn … ENOENT`），不再被笼统的 `worker conn killed` 覆盖，也不会误贴「args 漏了 acp」的提示。
 
 ### worker 配置

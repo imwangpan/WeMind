@@ -3,6 +3,8 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 
+import { PROJECTS } from "./typecheck.mjs";
+
 const REPO = fileURLToPath(new URL("..", import.meta.url));
 
 function readJson(rel) {
@@ -104,6 +106,9 @@ describe("core 是 JIT 源码包（source-first）", () => {
     expect(buildScript).toContain("typecheckAll");
     expect(buildScript).not.toContain("packages/wechat-ilink-core/tsdown.config.ts");
     expect(readText("scripts/typecheck.mjs")).toContain("readdirSync");
+    // 直接断言实际参与类型检查的项目列表：core 必须由 tsc 查，tools 也在内。
+    expect(PROJECTS).toContain("packages/wechat-ilink-core");
+    expect(PROJECTS).toContain("tools");
     expect(fs.existsSync(path.join(REPO, "packages/wechat-ilink-core/tsconfig.json"))).toBe(true);
   });
 });

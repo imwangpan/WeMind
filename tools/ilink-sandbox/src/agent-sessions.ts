@@ -10,9 +10,10 @@
  * 换 agent 时靠能力声明自动适配：没声明就跳过并打印一行，不会静默假装清理过。
  */
 
-import { spawn } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
+
+import { spawnAgent } from "../../../packages/wechat-daemon/src/shared/process/spawn-agent.js";
 
 export interface CleanupResult {
   /** 实际用的适配器命令（找不到定义文件时是 `<agent>-acp`）。 */
@@ -66,12 +67,11 @@ export async function cleanAgentSessions(options: {
     result.error = `brain 工作区不存在：${options.cwd}`;
     return result;
   }
-  const child = spawn(bin, [], {
-    cwd: options.cwd,
-    shell,
-    stdio: ["pipe", "pipe", "pipe"],
-    env: { ...process.env, NODE_OPTIONS: "" },
-  });
+  // 起子进程走统一入口：Windows 的 `.cmd` 经 shell 时要逐条加引号，并禁止从 cwd 解析裸命令名。
+  const child = spawnAgent(
+    { bin, args: [], shell },
+    { cwd: options.cwd, env: { ...process.env, NODE_OPTIONS: "" } },
+  );
   let buffer = "";
   const waiting = new Map<number, { resolve: (value: any) => void; reject: (e: Error) => void }>();
   let seq = 0;

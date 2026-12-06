@@ -69,7 +69,7 @@ graph TD
 
 **先警告、再取消、最后才杀**：超过预算先打一条 warn（带在途工具与已跑/声明时长），再等 `WEMIND_PROMPT_GRACE_MS`（默认 60s）；宽限期内出帧就撤销警告。宽限过了发 ACP 的 `session/cancel` 通知，再等 `cancelMs`（默认 5s）把 `stopReason: "cancelled"` 收回来；仍无响应才掐进程。`session/cancel` 由 ACP SDK 转成适配器的 `agent.cancel()`，pi-acp 与 opencode 实测 11–28ms 就返回 cancelled；不实现 `cancel` 的适配器会当未知通知忽略，那就走最后一步硬杀。取消回来的回合算**停滞**（`isPromptStall`），交给上层重建并重试一次，不把半截回答当成功。
 
-**停滞（idle / 首帧没来）后同一回合重试一次**：重建进程 → `session/load` 恢复上下文 → 重发 prompt（附「先检查已完成的部分，不要重复」）。cap 超时**不重试**——已经跑满硬上限，再跑一轮只会把总时长翻倍。
+**停滞（idle / 首帧没来）后同一回合重试一次**：重建进程 → `session/load` 恢复上下文 → 重发 prompt（附「先检查已完成的部分，不要重复」）。cap 超时**不重试**——已经跑满硬上限，再跑一轮只会把总时长翻倍。判定顺序是**先 cap 后 idle**（在途工具把 idle 预算顶到 cap 时算 cap）；`session/cancel` 回来的 `cancelled` 沿用按当时预算判出的类型（`lastTimeoutWhy`），不会被误当成 idle 触发重建。
 
 > 首帧超时只对「一个帧都没收到」生效；一旦有帧，判据换成 idle。接 committed-only/慢启动 agent 时，**不要盲目把首帧调到大于 idle**；应先看它是否发 thought/tool 帧，再决定调 idle 还是心跳。
 

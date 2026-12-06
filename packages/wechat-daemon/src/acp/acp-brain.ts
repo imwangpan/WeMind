@@ -240,7 +240,7 @@ function reset(reason = "acp process reset"): void {
   pending.clear();
   userSessions.clear();
   sessionPerf.clear();
-  clearAcpTurn(turn);
+  clearAcpTurn(turn, host);
 }
 
 // ---- 磁盘 session 映射（`<agent>:<userId>` -> sessionId），跨进程重建保上下文 ----

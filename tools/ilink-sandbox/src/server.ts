@@ -92,6 +92,8 @@ export interface FakeILinkOptions {
   sendLimit?: number;
   /** 起始位置：让上一次运行留下的游标仍然有效（否则每次重启都会先吃一个 -1）。 */
   initialPos?: number;
+  /** 上一次运行留下的游标原文；它也算「服务端发出过」，重启后 --keep 不会平白吃一个 -1。 */
+  initialCursor?: string;
   /** 有长轮询进来时回调（用来判断 daemon 已经起来了，不写进时间线）。 */
   onPollStart?: () => void;
   onEvent?: (event: SandboxEvent) => void;
@@ -147,6 +149,9 @@ export class FakeILinkServer {
   /** 已投递到的位置；游标就是「位置 + 一次性盐」，盐让每次返回的游标都不重复（实测如此）。 */
   private nextPos = 0;
   private cursorSalt = 0;
+  /** 真正发出过的游标（有界）：没见过的 `c1-999` 必须回 -1，和真实服务端一致。 */
+  private readonly issuedCursors = new Set<string>();
+  private readonly cursorOrder: string[] = [];
   private pending: PendingMessage[] = [];
   private readonly waiters = new Set<PollWaiter>();
   /** 发出过的 context_token（旧的不失效，所以只增不减）。 */
@@ -171,6 +176,7 @@ export class FakeILinkServer {
     this.emptyPollMs = options.emptyPollMs ?? 18_250;
     this.sendLimit = options.sendLimit ?? 10;
     this.nextPos = options.initialPos ?? 0;
+    if (options.initialCursor) this.rememberCursor(options.initialCursor);
     this.onEvent = options.onEvent ?? (() => {});
     this.onPollStart = options.onPollStart ?? (() => {});
   }
@@ -336,14 +342,28 @@ export class FakeILinkServer {
   }
 
   private cursorFor(pos: number): string {
-    return `c${pos}-${++this.cursorSalt}`;
+    const cursor = `c${pos}-${++this.cursorSalt}`;
+    this.rememberCursor(cursor);
+    return cursor;
   }
 
-  /** 游标合法 ⇔ 形如 `c<pos>-<salt>` 且 pos 没超过已入站的消息数。空串是「首次拉取」，合法。 */
+  /** 记一个发出去的游标；只留最近 2000 个，够跑完任何一条剧本。 */
+  private rememberCursor(cursor: string): void {
+    if (this.issuedCursors.has(cursor)) return;
+    this.issuedCursors.add(cursor);
+    this.cursorOrder.push(cursor);
+    while (this.cursorOrder.length > 2000) {
+      const oldest = this.cursorOrder.shift();
+      if (oldest) this.issuedCursors.delete(oldest);
+    }
+  }
+
+  /** 游标合法 ⇔ 形如 `c<pos>-<salt>`、盐是本服务真的发过的，且 pos 没超过已入站的消息数。空串是「首次拉取」，合法。 */
   private parseCursor(raw: string | undefined): number | null {
     if (!raw) return 0;
     const m = /^c(\d+)-(\d+)$/.exec(raw);
     if (!m) return null;
+    if (!this.issuedCursors.has(raw)) return null;
     const pos = Number(m[1]);
     return pos <= this.nextPos ? pos : null;
   }
@@ -553,20 +573,26 @@ export class FakeILinkServer {
     // 挂起等消息；到点就回空结果（实测：空返回没有 ret/errcode，且带一个新游标）。
     await new Promise<void>((resolve) => {
       let settled = false;
+      let waiter: PollWaiter | null = null;
       const finish = (msgs: PendingMessage[]): void => {
         if (settled) return;
         settled = true;
+        // 立即从 waiters 摘掉并清定时器：定时器到点返回空结果时，不能等 res.close 才删。
+        if (waiter) {
+          clearTimeout(waiter.timer);
+          this.waiters.delete(waiter);
+        }
         this.respondUpdates(res, msgs);
         resolve();
       };
-      const waiter: PollWaiter = {
+      waiter = {
         resolve: finish,
         timer: setTimeout(() => finish([]), this.emptyPollMs),
       };
       this.waiters.add(waiter);
       res.on("close", () => {
-        clearTimeout(waiter.timer);
-        this.waiters.delete(waiter);
+        clearTimeout(waiter!.timer);
+        this.waiters.delete(waiter!);
         settled = true;
         resolve();
       });

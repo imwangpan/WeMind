@@ -28,7 +28,6 @@ import {
   cmdTaskResumeAll,
   cmdTaskStatus,
   cmdTaskStop,
-  parseTaskId,
   parseTaskReplyArgs,
 } from "./subcommands/cli-task.js";
 import {
@@ -42,7 +41,7 @@ import {
 } from "./account-commands.js";
 import { startDaemon, stopDaemon } from "./process-lifecycle.js";
 import { CLI_VERSION, versionLine } from "../shared/version.js";
-import { renderHelp, parseTaskIdList } from "../ipc/chat-commands.js";
+import { renderHelp, foldWidth, parseTaskIdList } from "../ipc/chat-commands.js";
 import { preloadAgentAdapters } from "../agents/agent-adapter-loader.js";
 
 export { pickKey } from "./cli-context.js";
@@ -202,10 +201,19 @@ export async function runManage(argv: string[]): Promise<void> {
     case "task-stop": {
       const a = rest[0];
       let id: number | "all" | number[] | undefined;
+      let sel = rest[1];
       if (a === "all" || a === "全部") id = "all";
-      else if (a && /^\d+$/.test(a)) id = parseTaskId(a);
-      else if (a) id = parseTaskIdList(a) ?? undefined; // `1,3` / `1 3` / `2-5`：与微信同一条解析
-      print(await cmdTaskStop(id === undefined ? a : rest[1], id));
+      else if (a && /^[#\d\s,、-]+$/.test(foldWidth(a))) {
+        // `3` / `1,3` / `1 3` / `2-5`：与微信同一条解析。看着像编号却认不出时报错，
+        // 不能默默当成「结束唯一那条」。
+        const ids = parseTaskIdList(a);
+        if (!ids) throw new Error(`认不出任务编号 ${a}（写成 1,3 或 2-5；编号必须是正整数）`);
+        id = ids.length === 1 ? ids[0] : ids;
+      } else if (a) {
+        // 只给了账号 key/label（`wemind task-stop wp`）：结束该账号下唯一那条。
+        sel = a;
+      }
+      print(await cmdTaskStop(sel, id));
       break;
     }
     case "label": {

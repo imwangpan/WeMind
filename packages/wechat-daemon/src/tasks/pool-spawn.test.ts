@@ -46,6 +46,9 @@ if (log) fs.appendFileSync(log, process.pid + "\\n");
 process.stdout.write("worker startup: plain log\\n");
 process.stdout.write("{not-json}\\n");
 const out = (o) => process.stdout.write(JSON.stringify(o) + "\\n");
+// pi-acp 的启动摘要：session/new 带回 _meta，随后以 agent_message_chunk 发一遍。
+const STARTUP = "## Context\\n- cwd: /tmp/sandbox\\n## Skills\\n- /tmp/sandbox/SKILL.md\\n\\n";
+let prompts = 0;
 let buf = "";
 process.stdin.on("data", (d) => {
   buf += d.toString();
@@ -56,12 +59,16 @@ process.stdin.on("data", (d) => {
     if (!line) continue;
     const f = JSON.parse(line);
     if (f.method === "initialize") out({ jsonrpc: "2.0", id: f.id, result: { protocolVersion: 1, agentCapabilities: {} } });
-    else if (f.method === "session/new") out({ jsonrpc: "2.0", id: f.id, result: { sessionId: "s-" + process.pid } });
+    else if (f.method === "session/new") out({ jsonrpc: "2.0", id: f.id, result: { sessionId: "s-" + process.pid, _meta: { piAcp: { startupInfo: STARTUP } } } });
     else if (f.method === "session/load" || f.method === "session/resume") out({ jsonrpc: "2.0", id: f.id, result: {} });
     else if (f.method === "session/prompt") {
       process.stdout.write("prompt log line\\n");
       const texts = f.params.prompt.filter((p) => p.type === "text");
-      out({ jsonrpc: "2.0", method: "session/update", params: { sessionId: f.params.sessionId, update: { sessionUpdate: "agent_message_chunk", content: { type: "text", text: "pid=" + process.pid + " 收到:" + texts.at(-1).text + " texts=" + texts.length } } } });
+      // 第一条 prompt 先补发启动摘要（与真 pi-acp 一致），worker 必须把它丢掉。
+      // 首条 prompt 故意把启动摘要和正文塞进同一个 chunk（真 pi-acp 常见的形态）：
+      // worker 必须只丢前缀，不能把整条回答吞掉。
+      const prefix = ++prompts === 1 ? STARTUP : "";
+      out({ jsonrpc: "2.0", method: "session/update", params: { sessionId: f.params.sessionId, update: { sessionUpdate: "agent_message_chunk", content: { type: "text", text: prefix + "pid=" + process.pid + " 收到:" + texts.at(-1).text + " texts=" + texts.length } } } });
       out({ jsonrpc: "2.0", id: f.id, result: { stopReason: "end_turn" } });
     } else out({ jsonrpc: "2.0", id: f.id, error: { code: -32601, message: "unsupported" } });
   }
@@ -147,6 +154,20 @@ describe("worker 进程池（真进程）", () => {
     if (!g.ok) throw new Error(g.problem);
     try {
       expect(await g.conn.ask("噪音测试", "task-99@u1")).toContain("收到:噪音测试");
+    } finally {
+      release(g.conn);
+    }
+  });
+
+  it("worker 也丢弃 pi 的启动摘要：首条结果不带路径清单", async () => {
+    const g = await acquire(agent("kiro"), 97);
+    expect(g.ok).toBe(true);
+    if (!g.ok) throw new Error(g.problem);
+    try {
+      const answer = await g.conn.ask("启动摘要测试", "task-97@u1");
+      expect(answer).toContain("收到:启动摘要测试");
+      expect(answer).not.toContain("## Context");
+      expect(answer).not.toContain("SKILL.md");
     } finally {
       release(g.conn);
     }

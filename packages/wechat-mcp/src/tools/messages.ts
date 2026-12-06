@@ -60,6 +60,8 @@ export async function getMessages(
   const pollMs = input.wait ? LONG_POLL_MS : (input.timeout ?? 10000);
   let state = loadState();
   const deadline = input.wait ? Date.now() + 7 * 24 * 3600_000 : 0;
+  /** 本轮连续清游标的次数：只给一次立即恢复，第二次就报错，避免把工具卡在热循环里。 */
+  let cursorRecoveries = 0;
 
   while (true) {
     // MCP 客户端取消/断开后，下一轮循环即退出，避免长轮询空转到 7 天 deadline（孤儿长轮询）
@@ -91,6 +93,13 @@ export async function getMessages(
       // 游标无效(-1)：服务端不认识这个 get_updates_buf，原样重试永远是 -1 → 清空游标重新同步
       // （与 daemon 的 recoverInvalidCursor 同一套自愈，否则一份坏 state 会把这个工具永久卡死）
       if (e instanceof ILinkError && e.kind === "invalid_cursor") {
+        cursorRecoveries += 1;
+        if (cursorRecoveries > 1) {
+          throw new ProtocolError(
+            ProtocolErrorCode.InternalError,
+            "服务端连续返回 -1（清空游标后仍无效）：请确认 baseUrl 与账号配置，别把这个工具当重试入口。",
+          );
+        }
         state.updatesBuf = "";
         saveState(state);
         continue;
@@ -117,6 +126,7 @@ export async function getMessages(
         `服务端错误：errcode=${resp.errcode} errmsg=${resp.errmsg ?? "未知"}`,
       );
     }
+    cursorRecoveries = 0;
 
     // 长轮询可能持续很久：处理响应前重新读一次 state，避免拿旧游标过滤、或把别的工具调用
     // 刚写入的 context_token 覆盖掉。下面的 load→改→save 全程同步，同一进程内不会被插入。

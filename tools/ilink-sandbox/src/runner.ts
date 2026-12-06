@@ -25,8 +25,10 @@ export interface SandboxOptions {
   repoRoot: string;
   /** WEMIND_HOME；模拟账号就放在它下面的 sandbox/。 */
   home?: string;
-  /** 覆盖模拟账号目录。 */
+  /** 覆盖模拟账号目录。默认 `<WEMIND_HOME>/sandbox`；自定义路径必须显式 allowUnsafeDataDir。 */
   dataDir?: string;
+  /** 允许把数据目录放到 `<WEMIND_HOME>/sandbox*` 之外（会写沙箱标记文件，并拒绝清空非空的无标记目录）。 */
+  allowUnsafeDataDir?: boolean;
   /** 从哪个真实账号拷 brain.json；不传就自动找第一个有 brain.json 的。 */
   brainFrom?: string;
   script: SandboxScript;
@@ -64,7 +66,12 @@ export async function runSandbox(options: SandboxOptions): Promise<SandboxReport
   const repoRoot = options.repoRoot;
   const home =
     options.home ?? process.env.WEMIND_HOME?.trim() ?? path.join(os.homedir(), ".wemind");
-  const dataDir = options.dataDir ?? path.join(home, "sandbox");
+  const { dataDir, unsafe } = resolveSandboxDataDir({
+    home,
+    repoRoot,
+    dataDir: options.dataDir,
+    allowUnsafe: options.allowUnsafeDataDir === true,
+  });
   const script = options.script;
   const log = (text: string): void => console.log(`[sandbox] ${text}`);
 
@@ -98,6 +105,7 @@ export async function runSandbox(options: SandboxOptions): Promise<SandboxReport
     }
   }
   fs.mkdirSync(dataDir, { recursive: true });
+  if (unsafe) writeSandboxMarker(dataDir);
 
   const brainFrom = ensureBrainConfig(dataDir, home, options.brainFrom);
   const stamp = new Date().toISOString().replace(/[:.]/g, "-");
@@ -107,13 +115,15 @@ export async function runSandbox(options: SandboxOptions): Promise<SandboxReport
 
   let pollWaiters: Array<() => void> = [];
   const emptyPollMs = script.emptyPollMs ?? 18_250;
+  const initial = readStateCursor(dataDir);
   const server = new FakeILinkServer({
     botToken: SANDBOX_TOKEN,
     botId: SANDBOX_BOT_ID,
     ownerId: SANDBOX_OWNER,
     emptyPollMs,
     sendLimit: 10,
-    initialPos: readStateCursor(dataDir),
+    initialPos: initial.pos,
+    initialCursor: initial.cursor,
     // 就绪信号锁在「长轮询到达」上：这时 daemon 已经启动完，比猜日志文案可靠。
     // 计数由 server.pollCount 提供，所以重启后能拿新的基线再等一次。
     onPollStart: () => {
@@ -313,16 +323,88 @@ function ensureBrainConfig(dataDir: string, home: string, brainFrom?: string): s
   );
 }
 
-/** 上一个进程留下的游标（`c<pos>-<盐>`）。沿用它的位置，重启后不会白吃一个 -1。 */
-function readStateCursor(dataDir: string): number {
+/** 沙箱标记文件：自定义目录里必须有它，才允许被清空/重写。 */
+const SANDBOX_MARKER = ".wemind-sandbox.json";
+
+/** 路径不存在时取最近一个存在祖先的 realpath，再把尾巴拼回去（防符号链接绕过）。 */
+function realPathLoose(target: string): string {
+  const abs = path.resolve(target);
+  let probe = abs;
+  const tail: string[] = [];
+  while (!fs.existsSync(probe)) {
+    const parent = path.dirname(probe);
+    if (parent === probe) return abs;
+    tail.unshift(path.basename(probe));
+    probe = parent;
+  }
+  const real = fs.realpathSync.native(probe);
+  return tail.length ? path.join(real, ...tail) : real;
+}
+
+function writeSandboxMarker(dir: string): void {
+  fs.writeFileSync(
+    path.join(dir, SANDBOX_MARKER),
+    `${JSON.stringify({ tool: "ilink-sandbox", createdAt: new Date().toISOString() }, null, 2)}\n`,
+    "utf-8",
+  );
+}
+
+/**
+ * 决定本次演练用哪个数据目录，并挡住「误填真实账号/仓库/家目录」这类会直接删数据的输入。
+ *
+ * 安全区只有 `<WEMIND_HOME>/sandbox*`；其它路径必须 `--allow-unsafe-data-dir`，
+ * 而且目录必须为空或带着沙箱标记文件——不能拿一个碰巧非空的自定义目录开刀。
+ */
+export function resolveSandboxDataDir(input: {
+  home: string;
+  repoRoot: string;
+  dataDir?: string;
+  allowUnsafe: boolean;
+}): { dataDir: string; unsafe: boolean } {
+  const home = realPathLoose(input.home);
+  const repo = realPathLoose(input.repoRoot);
+  const target = realPathLoose(input.dataDir ?? path.join(home, "sandbox"));
+  const refuse = (why: string): never => {
+    throw new Error(`拒绝使用数据目录 ${target}：${why}。演练台会删这个目录里的会话/任务/状态。`);
+  };
+  if (target === home) refuse("这是 WEMIND_HOME 本身");
+  if (target === repo) refuse("这是仓库根目录");
+  if (target === path.parse(target).root) refuse("这是盘符根目录");
+  if (home.startsWith(target + path.sep)) refuse("它包含 WEMIND_HOME");
+  if (repo.startsWith(target + path.sep)) refuse("它包含仓库");
+  const registered = Object.keys(readRegistryKeys(home)).map((key) => path.join(home, key));
+  if (registered.includes(target)) refuse("这是已登录的真实账号目录");
+  const safe =
+    path.dirname(target) === home && path.basename(target).toLowerCase().startsWith("sandbox");
+  if (safe) return { dataDir: target, unsafe: false };
+  if (!input.allowUnsafe) {
+    refuse(`只允许 ${path.join(home, "sandbox*")}（确需自定义请加 --allow-unsafe-data-dir）`);
+  }
+  fs.mkdirSync(target, { recursive: true });
+  const marker = path.join(target, SANDBOX_MARKER);
+  if (!fs.existsSync(marker)) {
+    const entries = fs.readdirSync(target);
+    if (entries.length > 0) {
+      throw new Error(
+        `拒绝清空 ${target}：目录非空且没有沙箱标记 ${SANDBOX_MARKER}。换一个空目录，或确认后手动放一个标记文件。`,
+      );
+    }
+    writeSandboxMarker(target);
+  }
+  return { dataDir: target, unsafe: true };
+}
+
+/** 上一个进程留下的游标（`c<pos>-<盐>`）。沿用它的位置与原文，重启后不会白吃一个 -1。 */
+function readStateCursor(dataDir: string): { pos: number; cursor?: string } {
   const file = path.join(dataDir, "state.json");
-  if (!fs.existsSync(file)) return 0;
+  if (!fs.existsSync(file)) return { pos: 0 };
   try {
     const parsed = JSON.parse(fs.readFileSync(file, "utf-8")) as { updatesBuf?: string };
-    const matched = /^c(\d+)-\d+$/.exec(parsed.updatesBuf ?? "");
-    return matched ? Number(matched[1]) : 0;
+    const cursor = parsed.updatesBuf ?? "";
+    const matched = /^c(\d+)-\d+$/.exec(cursor);
+    return matched ? { pos: Number(matched[1]), cursor } : { pos: 0 };
   } catch {
-    return 0;
+    return { pos: 0 };
   }
 }
 

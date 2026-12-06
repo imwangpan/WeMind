@@ -95,6 +95,8 @@ export async function pollerLoop(deps: PollerDeps): Promise<void> {
   const pollErrors = createRepeatLog((line, kind) =>
     kind === "recovery" ? log.info(line) : log.error("getUpdates error:", line),
   );
+  /** 本轮连续清游标的次数：只给一次立即恢复，第二次起退避，避免 -1 变成请求+写盘热循环。 */
+  let cursorRecoveries = 0;
   while (true) {
     if (isSessionPaused(account.botId)) {
       await sleep(Math.min(getRemainingPauseMs(account.botId), 60_000) || 60_000);
@@ -109,8 +111,16 @@ export async function pollerLoop(deps: PollerDeps): Promise<void> {
         timeoutMs: 25_000,
       });
     } catch (e) {
-      // 游标无效（-1）不算网络错误：清空游标立刻重拉，退避无意义
-      if (recoverInvalidCursor(state, e)) continue;
+      // 游标无效（-1）不算网络错误：清空游标立刻重拉一次；还回 -1 就退避，
+      // 否则服务端不认空游标时会变成「每 2s 一个请求 + 一次写盘」的热循环。
+      if (recoverInvalidCursor(state, e)) {
+        cursorRecoveries += 1;
+        if (cursorRecoveries > 1) {
+          pollErrors.error("清空游标后服务端仍返回 -1，退避 10s 再试");
+          await sleep(10_000);
+        }
+        continue;
+      }
       pollErrors.error(String(e));
       await sleep(2000);
       continue;
@@ -129,6 +139,7 @@ export async function pollerLoop(deps: PollerDeps): Promise<void> {
         continue;
       }
       pollErrors.success();
+      cursorRecoveries = 0;
       if (resp.get_updates_buf) state.updatesBuf = resp.get_updates_buf;
 
       const news = (resp.msgs ?? []).filter(

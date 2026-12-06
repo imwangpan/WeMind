@@ -1034,7 +1034,13 @@ export function stopTask(
 ): string {
   if (!Array.isArray(id)) return stopOne(to, id, ackId, opts);
   const ids = [...new Set(id)].filter((n) => Number.isInteger(n) && n > 0).sort((a, b) => a - b);
-  if (!ids.length) return stopOne(to, undefined, ackId, opts);
+  // 调用方已经决定「这是一批编号」：过滤后为空不能再回落成「结束唯一那条」。
+  if (!ids.length) {
+    const text = "没有可结束的编号：写成 1,3 或 2-5。";
+    opts.onOutcome?.(false);
+    ackIf(ackId, text);
+    return text;
+  }
   const okIds: number[] = [];
   const notes: string[] = [];
   for (const one of ids) {

@@ -37,8 +37,11 @@ npm run sandbox -- quote
 # 长命令不被看门狗误杀（4 分钟静默 bash，声明 timeout=300）
 npm run sandbox -- long-tool
 
-# 换个模拟账号目录（各自独立，互不影响）
+# 换个模拟账号目录（各自独立，互不影响；只接受 <WEMIND_HOME>/sandbox*）
 npm run sandbox -- --data-dir ~/.wemind/sandbox-b
+
+# 确需放到沙箱区之外：必须显式确认，目录要空或带 .wemind-sandbox.json 标记
+npm run sandbox -- --data-dir D:/tmp/sandbox-run --allow-unsafe-data-dir
 
 # 接着上一次的会话继续（默认每次都软重置，会把对话历史清掉）
 npm run sandbox -- --keep
@@ -56,6 +59,7 @@ npm run sandbox -- --script '{"name":"临时","steps":[{"send":"你好"},{"wait"
 ## 它做的事
 
 1. 准备模拟账号 `<WEMIND_HOME>/sandbox`（默认）：写 `account.json`（假 botToken/botId/owner + 假服务端地址）。第一次创建时从真实账号抄一份 `brain.json`，这样 Agent 用你平时那个；`--brain-from <key>` 可指定抄谁。
+   `--data-dir` 只接受 `<WEMIND_HOME>/sandbox*`（默认就是 `<WEMIND_HOME>/sandbox`）；指到真实账号目录、`WEMIND_HOME` 本身、仓库根、家目录或盘符根会被拒绝。确需自定义路径时加 `--allow-unsafe-data-dir`，演练台会在该目录写 `.wemind-sandbox.json` 标记，且拒绝清空「非空又没有标记」的目录。
    每次运行默认 **软重置**：清 `state.json` / `sessions` / `tasks` / `workspace` / `daemon.log`，只留配置（`brain.json`）。想要接着上次的会话（比如验证重启后的记忆）加 `--keep`；要连配置一起删就 `--hard`。
 2. 起假 iLink 服务端（`127.0.0.1` 随机端口）。假 CDN 就挂在同一个服务上（`/cdn/upload`、`/cdn/download`），daemon 用 `WECHAT_CDN_BASE_URL` 指过去，收发媒体都不碰真 CDN。
 3. `node --import tsx packages/wechat-daemon/src/cli.ts daemon` 起真 daemon，环境变量指向模拟账号目录；等它的第一次长轮询就算就绪。不走 `wemind start`：那个入口会丢掉 `WECHAT_DATA_DIR`，还会自动重启进程，让重启类剧本失真。
