@@ -35,6 +35,7 @@ import {
   acpTurnText,
   beginAcpTurn,
   clearAcpTurn,
+  noteAcpStartupInfo,
   drainAcpReplay,
   endAcpTurn,
   handleAcpFrame,
@@ -389,6 +390,7 @@ async function ensureSession(ag: ResolvedAgent, userId: string): Promise<string>
   };
   const sessionNewMs = Date.now() - tNew;
   if (!res?.sessionId) throw new Error("session/new returned no sessionId");
+  noteAcpStartupInfo(host, res.sessionId, res);
   await applyAcpModel(host, ag, res.sessionId, REQ_TIMEOUT);
   await applyAcpSessionMode(host, ag, res.sessionId, availableAcpModes(res), REQ_TIMEOUT);
   // brain-sessions.json 是「当前会话」的唯一权威：先落盘，再动内存与派生索引。

@@ -123,7 +123,39 @@ export type AcpHost = {
   write(payload: Record<string, unknown>): void;
   /** 帧级诊断默认 INFO；协议错误/降级（ERROR 帧、模型或模式设置失败）显式传 WARN。 */
   log(message: string, level?: "info" | "warn" | "error"): void;
+  /**
+   * 各会话的启动摘要原文（pi-acp 的 `_meta.piAcp.startupInfo`）。
+   * 它随 `session/new` 一起回来，随后被当作 `agent_message_chunk` 发一遍；这里记下来用于丢弃。
+   */
+  startupNotes?: Map<string, string>;
 };
+
+/**
+ * 记下 `session/new` 回包里的启动摘要。pi-acp 会先把这段（当前技能/上下文/扩展的路径清单）
+ * 包在 `agent_message_chunk` 里发一次——那是给人看的启动信息，进微信就是噪声，还带本机绝对路径。
+ * 只有 pi-acp 提供这个字段；其它 agent 拿不到就什么都不记。
+ */
+export function noteAcpStartupInfo(host: AcpHost, sessionId: string, res: unknown): void {
+  const text = (res as { _meta?: { piAcp?: { startupInfo?: unknown } } } | undefined)?._meta?.piAcp
+    ?.startupInfo;
+  if (typeof text !== "string" || !text.trim()) return;
+  (host.startupNotes ??= new Map()).set(sessionId, text);
+}
+
+/** 丢弃启动摘要本身；若它混在真回复前面（同一 chunk），只留后面的正文。 */
+function withoutStartupNote(host: AcpHost, sessionId: string, text: string): string | null {
+  const note = host.startupNotes?.get(sessionId);
+  if (!note) return text;
+  if (text === note) {
+    host.startupNotes?.delete(sessionId);
+    return null;
+  }
+  if (text.startsWith(note)) {
+    host.startupNotes?.delete(sessionId);
+    return text.slice(note.length).replace(/^\s+/, "");
+  }
+  return text;
+}
 
 export function newTurnState(): AcpTurnState {
   return {
@@ -276,14 +308,21 @@ export function handleAcpFrame(f: Record<string, any>, host: AcpHost): void {
       }
     }
     if (u?.sessionUpdate === "agent_message_chunk" && u.content?.type === "text") {
-      const arr = turn.assembling.get(f.params.sessionId);
-      if (arr) arr.push(String(u.content.text ?? ""));
-      if (!turn.answerStarted && turn.currentOnProgress) {
-        turn.answerStarted = true;
-        try {
-          turn.currentOnProgress({ type: "answer" });
-        } catch {
-          /* ignore */
+      const text = withoutStartupNote(
+        host,
+        String(f.params.sessionId ?? ""),
+        String(u.content.text ?? ""),
+      );
+      if (text !== null) {
+        const arr = turn.assembling.get(f.params.sessionId);
+        if (arr) arr.push(text);
+        if (!turn.answerStarted && turn.currentOnProgress) {
+          turn.answerStarted = true;
+          try {
+            turn.currentOnProgress({ type: "answer" });
+          } catch {
+            /* ignore */
+          }
         }
       }
     } else if (u?.sessionUpdate === "agent_thought_chunk") {

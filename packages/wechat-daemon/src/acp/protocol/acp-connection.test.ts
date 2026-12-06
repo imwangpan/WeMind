@@ -14,6 +14,7 @@ import {
   feedAcpStdout,
   handleAcpFrame,
   newTurnState,
+  noteAcpStartupInfo,
   promptAcp,
   requestAcp,
   writeRequestFrame,
@@ -197,6 +198,71 @@ describe("handleAcpFrame（响应 / 反向请求 / session/update）", () => {
     handleAcpFrame(tool, host);
     expect(events.filter((e) => e === "tool")).toHaveLength(1);
     expect(turn.seenUpdateTypes.has("tool_call")).toBe(true);
+  });
+
+  it("pi-acp 的启动摘要（## Skills 路径清单）不进答复，后面的真回复照常拼", () => {
+    const { host, turn } = fakeHost();
+    const events: string[] = [];
+    const note = "## Skills\n- C:\\Users\\me\\.pi\\agent\\skills\\x\\SKILL.md\n";
+    noteAcpStartupInfo(host, "s2", { _meta: { piAcp: { startupInfo: note } } });
+    beginAcpTurn(turn, "s2", (ev) => events.push(ev.type));
+    const chunk = (text: string) =>
+      handleAcpFrame(
+        {
+          method: "session/update",
+          params: {
+            sessionId: "s2",
+            update: { sessionUpdate: "agent_message_chunk", content: { type: "text", text } },
+          },
+        },
+        host,
+      );
+
+    chunk(note);
+    expect(turn.assembling.get("s2")?.join("")).toBe("");
+    expect(events).not.toContain("answer"); // 只有启动摘要的帧不该算「开始回答」
+
+    chunk("收到");
+    expect(turn.assembling.get("s2")?.join("")).toBe("收到");
+    expect(events).toContain("answer");
+  });
+
+  it("启动摘要混在同一个 chunk 前面时，只丢摘要；没有 _meta 的 agent 原样保留", () => {
+    const { host, turn } = fakeHost();
+    const note = "## Context\n- /repo/AGENTS.md\n";
+    noteAcpStartupInfo(host, "s3", { _meta: { piAcp: { startupInfo: note } } });
+    expect(host.startupNotes?.get("s3")).toBe(note);
+    beginAcpTurn(turn, "s3");
+    handleAcpFrame(
+      {
+        method: "session/update",
+        params: {
+          sessionId: "s3",
+          update: {
+            sessionUpdate: "agent_message_chunk",
+            content: { type: "text", text: `${note}\n跑完了` },
+          },
+        },
+      },
+      host,
+    );
+    expect(turn.assembling.get("s3")?.join("")).toBe("跑完了");
+
+    // 其它 agent 的 session/new 不带 _meta → 不记、不过滤
+    noteAcpStartupInfo(host, "s4", { sessionId: "s4" });
+    expect(host.startupNotes?.has("s4")).toBe(false);
+    beginAcpTurn(turn, "s4");
+    handleAcpFrame(
+      {
+        method: "session/update",
+        params: {
+          sessionId: "s4",
+          update: { sessionUpdate: "agent_message_chunk", content: { type: "text", text: note } },
+        },
+      },
+      host,
+    );
+    expect(turn.assembling.get("s4")?.join("")).toBe(note);
   });
 
   it("思考帧每回合只报一次 thinking；工具 purpose/detail 从 rawInput 提取", () => {

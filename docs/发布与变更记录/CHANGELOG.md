@@ -34,6 +34,7 @@
 
 ### Fixed
 
+- **direct 模式下 pi 的启动信息不再混进微信回复（2026-12-06）**：此前只有 `managed` 副本靠 `settingsDefaults.quietStartup: true` 关掉 pi-acp 的启动摘要，而默认 `homeMode=direct` 不注入 `PI_CODING_AGENT_DIR`，pi 读真实 `~/.pi/agent/settings.json`（没有该键 → 默认开），于是每次 `session/new` 后第一段 `agent_message_chunk` 就是 `## Context` / `## Skills` 的绝对路径清单，会顶替或前缀首条回复。现在 `session/new` 回包里的 `_meta.piAcp.startupInfo` 由 `noteAcpStartupInfo()` 记下，`handleAcpFrame` 丢弃完全相同的 chunk（混在正文前时只丢前缀）；其它 agent 不带该字段，行为不变。
 - **ACP 进程重置不再同步等 800ms（2026-12-01）**：`killChildProcess()` 只服务 ACP 回合重置、进程重建与探针收尾，而这些回合本来就不能优雅取消；POSIX 现在收集后代后直接整棵树 `SIGKILL`，不再先 `SIGTERM` 再阻塞事件循环等宽限期。`wemind stop` 仍走 `killProcessTrees()` 的 `SIGTERM→800ms→SIGKILL`，给进程留清理会话的机会。
 - **启动失败文案区分超时、启动失败与早退（2026-12-01）**：`wemind start` 不再把三种情况都说成「后台守护进程没有起来」。超时提示「还没等到它就绪，可能还在启动」，并建议 `wemind list` 查看；`spawn` 失败带出真实原因；wrapper 很快退出则如实说早退，不再让人空等 10 秒。
 - **拆分设计不再把未实施的对象化写成已完成（2026-12-01）**：`daemon-context.ts` 里没有调用方的 `DaemonContext` / `RuntimeConfig` / 共享 `TurnState` 脚手架已删除；设计文档标注文件拆分已完成、§2.1 状态对象化未实施，并记录拆分期间丢失退出清理的回归。
