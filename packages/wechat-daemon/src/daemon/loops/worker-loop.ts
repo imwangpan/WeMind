@@ -186,12 +186,17 @@ export async function sweepMediaRecipients(deps: SweepDeps): Promise<void> {
         : `\n📎 超时前收到的 ${count} 个附件没能交给 #${targetId}。`;
       extra = note ? `${headline}\n${note}` : headline;
     }
+    // 临时档到期只撤这一档：设了常驻就回落到它，别一路退回大脑（用户设「默认收件人」就是要它接着收）。
+    const sticky = mediaRoute.stickyRecipient(userId);
+    const tail = sticky
+      ? `之后的文字和附件仍交给 #${sticky.taskId}（常驻）。`
+      : "之后的文字和附件交给大脑。";
     log.info(`media-route: recipient #${recipient.taskId} expired for ${userId}`);
     await sends
       .sendNotice(
         userId,
         token,
-        `⌛ 提醒：收件人 #${recipient.taskId} 已超时自动取消，之后的文字和附件交给大脑。${extra}\n（这是定时器单独发的提醒，不是对你上一条消息的回复。）`,
+        `⌛ 提醒：临时收件人 #${recipient.taskId} 已超时自动取消，${tail}${extra}\n（这是定时器单独发的提醒，不是对你上一条消息的回复。）`,
         token,
       )
       .catch(() => {});

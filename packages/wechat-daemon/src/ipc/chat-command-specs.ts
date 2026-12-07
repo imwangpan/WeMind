@@ -89,6 +89,8 @@ export type TaskCommand =
   | { kind: "reply"; id: number; text: string }
   /** 只把某条任务设为「收件人」（不产生文本回合）：之后的文字、图片、文件都交给它。 */
   | { kind: "recipient"; id: number }
+  /** 设/查常驻收件人：`id` = 设为 #N，`off` = 回到大脑，都不给 = 查询当前交给谁。 */
+  | { kind: "defaultRecipient"; id?: number; off?: boolean }
   /** 任务列表。 */
   | { kind: "tasks" }
   /** 「任务」：任务条数 + 常用指令。 */
@@ -535,6 +537,33 @@ export const TASK_COMMAND_SPECS: CommandSpec<TaskCommand>[] = [
     match: (t) => {
       const m = t.match(/^(?:[#＃](\d+)|发给任务\s*(\d+)|[/／]\s*task-focus\s+(\d+))\s*$/i);
       return m ? { kind: "recipient", id: Number(m[1] ?? m[2] ?? m[3]) } : null;
+    },
+  },
+  {
+    id: "task.defaultRecipient",
+    section: "task",
+    zh: "默认收件人、默认收件人 <编号>、默认收件人 大脑",
+    slash: "/to [<编号>|brain]",
+    brief: "设/查常驻收件人：不超时，直到「默认收件人 大脑」；不带编号 = 看现在交给谁",
+    variants: [
+      "默认收件人",
+      "默认收件人 <编号>",
+      "默认收件人 大脑",
+      "默认收件人 回大脑",
+      "/to",
+      "/to <编号>",
+      "/to brain",
+    ],
+    match: (t) => {
+      const s = foldWidth(t).trim();
+      const m = s.match(/^(?:默认收件人|\/to)(?:\s+(.+))?$/i);
+      if (!m) return null;
+      if (!m[1]) return { kind: "defaultRecipient" };
+      const arg = m[1].trim();
+      if (/^(?:大脑|回大脑|brain)$/i.test(arg)) return { kind: "defaultRecipient", off: true };
+      // 只认编号：写成别的（`默认收件人 worker`）当普通消息，别让人以为设成功了。
+      const id = arg.match(/^#?(\d+)$/);
+      return id ? { kind: "defaultRecipient", id: Number(id[1]) } : null;
     },
   },
   {

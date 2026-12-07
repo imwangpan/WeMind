@@ -28,7 +28,12 @@ import {
 import { extractInbound } from "../daemon-routing.js";
 import { finishPollBatch } from "../messaging/poller-batch.js";
 import { isAuthorizedSender } from "../access.js";
-import { awaitingTasks, hasActiveTask, interruptedTasks } from "../../tasks/task-manager.js";
+import {
+  awaitingTasks,
+  findRecipientTask,
+  hasActiveTask,
+  interruptedTasks,
+} from "../../tasks/task-manager.js";
 import { decideInboundRoute, type MediaRoute, type PendingBatch } from "../media-route.js";
 import type { QueuedMsg } from "../daemon-context.js";
 import type { WorkQueue } from "../queues.js";
@@ -235,7 +240,25 @@ export async function pollerLoop(deps: PollerDeps): Promise<void> {
         const ctrl = parseControl(text);
         const tctrl = parseTaskControl(text);
         const brainEscape = text ? parseBrainEscape(text) : null;
-        const recipient = mediaRoute.recipient(from);
+        let recipient = mediaRoute.recipient(from);
+        // 收件人指着一条已经不在表里的任务（被结束、记录被清）：别把消息投给幽灵。
+        // 清掉指着它的档位、说明之后交给谁，然后照常往下走到大脑——不报错，也不丢这条消息。
+        if (recipient && !findRecipientTask(from, recipient.taskId)) {
+          const gone = recipient.taskId;
+          mediaRoute.clearPointingTo(from, gone);
+          const left = mediaRoute.stickyRecipient(from);
+          void sends
+            .sendNotice(
+              from,
+              msg.context_token,
+              left
+                ? `📭 #${gone} 已经不在了，收件人回退到常驻 #${left.taskId}。`
+                : `📭 #${gone} 已经不在了，收件人回到大脑。`,
+              state.contextTokens[`${account.botId}:${from}`],
+            )
+            .catch(() => {});
+          recipient = mediaRoute.recipient(from);
+        }
         const route = decideInboundRoute({
           recipientTaskId: recipient?.taskId ?? null,
           attachmentCount: parts.attachments.length,

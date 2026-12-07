@@ -332,6 +332,22 @@ describe("任务指令", () => {
     expect(parseTaskCommand("发给任务")).toBeNull();
   });
 
+  it("默认收件人：设常驻 / 查 / 回大脑", () => {
+    expect(parseTaskCommand("默认收件人")).toEqual({ kind: "defaultRecipient" });
+    expect(parseTaskCommand("默认收件人 #5")).toEqual({ kind: "defaultRecipient", id: 5 });
+    expect(parseTaskCommand("默认收件人 5")).toEqual({ kind: "defaultRecipient", id: 5 });
+    expect(parseTaskCommand("默认收件人 大脑")).toEqual({ kind: "defaultRecipient", off: true });
+    // 帮助里渲染的斜杠写法必须真能解析
+    expect(parseTaskCommand("/to")).toEqual({ kind: "defaultRecipient" });
+    expect(parseTaskCommand("/to 5")).toEqual({ kind: "defaultRecipient", id: 5 });
+    expect(parseTaskCommand("/to brain")).toEqual({ kind: "defaultRecipient", off: true });
+    // 全角
+    expect(parseTaskCommand("默认收件人 ＃５")).toEqual({ kind: "defaultRecipient", id: 5 });
+    // 参数不对就还是普通消息（交给大脑，别让人以为设成功了）
+    expect(parseTaskCommand("默认收件人 worker")).toBeNull();
+    expect(parseTaskCommand("默认收件人选谁")).toBeNull();
+  });
+
   it("全部子模式都在表里（帮助不会漏项）", () => {
     const ids = TASK_COMMAND_SPECS.map((s) => s.id);
     expect(ids).toEqual([
@@ -339,6 +355,7 @@ describe("任务指令", () => {
       "task.dispatch",
       "task.reply",
       "task.recipient",
+      "task.defaultRecipient",
       "task.list",
       "task.resumeAll",
       "task.stop",

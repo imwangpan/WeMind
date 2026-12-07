@@ -72,6 +72,7 @@ export type FastLaneDeps = {
     from: string,
     taskId: number,
     notify: (text: string) => void | Promise<void>,
+    sticky?: boolean,
   ) => void;
   deliverPending: (params: {
     from: string;
@@ -83,6 +84,51 @@ export type FastLaneDeps = {
     onOutcome?: (ok: boolean) => void;
   }) => Promise<string>;
 };
+
+/** `默认收件人`（不带参数）：说清现在交给谁、临时档还剩多久、到期回落到哪。 */
+function describeRecipient(route: MediaRoute, from: string): string {
+  const temp = route.tempRecipient(from);
+  const sticky = route.stickyRecipient(from);
+  const hush = "想收回发「默认收件人 大脑」；只想问大脑一句发「问大脑：…」。";
+  if (!temp && !sticky)
+    return "📭 现在没有收件人：文字、图片、文件都交给大脑。\n设一个用「默认收件人 #<编号>」；只想临时设 180 秒用「#<编号>」。";
+  const secs = (r: { expiresAt: number }) =>
+    Math.max(1, Math.round((r.expiresAt - Date.now()) / 1000));
+  if (temp && sticky)
+    return (
+      `📮 现在交给 #${temp.taskId}（临时，还剩 ${secs(temp)} 秒）→ 到期` +
+      `${sticky.taskId === temp.taskId ? "仍是" : "回退"} #${sticky.taskId}（常驻）。\n${hush}`
+    );
+  if (temp)
+    return (
+      `📮 现在交给 #${temp.taskId}（临时，还剩 ${secs(temp)} 秒）→ 到期回大脑。\n` +
+      `想长期用它发「默认收件人 #${temp.taskId}」；${hush}`
+    );
+  return `📮 默认收件人：#${sticky!.taskId}（常驻）。文字、图片、文件都交给它。\n${hush}`;
+}
+
+/**
+ * 退出收件人模式：临时档与常驻档一起清；待投递队列里已攒的附件尽力交给原收件人后，再说之后的去向。
+ * 附件归属以批次自己的 taskId 为准（指针可能已过期、15 秒清扫还没轮到），绝不静默丢。
+ */
+async function leaveRecipientMode(params: {
+  from: string;
+  messageId: string;
+  route: MediaRoute;
+  deliverPending: FastLaneDeps["deliverPending"];
+  headline: string;
+}): Promise<string> {
+  const { from, messageId, route, deliverPending, headline } = params;
+  const had = route.recipient(from);
+  route.clear(from);
+  const batch = route.takePending(from);
+  if (!batch.items.length) return headline;
+  const targetId = had?.taskId ?? batch.taskId;
+  if (targetId === undefined)
+    return `${headline}\n（另有 ${batch.items.length} 个暂存的附件已超时，没能交出去，需要的话重新发一次。）`;
+  const extra = await deliverPending({ from, taskId: targetId, batch, head: "", messageId });
+  return extra ? `${headline}\n${extra}` : headline;
+}
 
 export async function handleFastItem(deps: FastLaneDeps, item: QueuedMsg): Promise<void> {
   const {
@@ -184,7 +230,8 @@ export async function handleFastItem(deps: FastLaneDeps, item: QueuedMsg): Promi
     } else {
       r = injectTask(from, head || item.text.trim(), targetId, undefined, {});
       if (r && !findRecipientTask(from, targetId)) {
-        if (mediaRoute.recipient(from)?.taskId === targetId) mediaRoute.clear(from);
+        // 任务不在了：只清指着它的档位（回落常驻或回大脑），别把后来设的收件人一起清掉。
+        mediaRoute.clearPointingTo(from, targetId);
         if (mediaRoute.pendingOwner(from) === targetId) mediaRoute.clearPending(from);
       } else {
         mediaRoute.touch(from);
@@ -213,28 +260,15 @@ export async function handleFastItem(deps: FastLaneDeps, item: QueuedMsg): Promi
       await notice(r);
       return;
     }
-    // 退出收件人模式：把待投递队列里已攒的附件尽力交给原收件人后，之后的文字/附件回到大脑。
+    // 退出收件人模式：临时档与常驻档一起清，把待投递队列里已攒的附件尽力交给原收件人后再回大脑。
     if (ctrl.kind === "toBrain") {
-      const had = mediaRoute.recipient(from);
-      mediaRoute.clear(from);
-      const batch = mediaRoute.takePending(from);
-      let r = "🏠 好，之后的文字和附件交给大脑。";
-      if (batch.items.length) {
-        // 指针可能已过期（队列却还没被 15s 清扫搬走）：归属以批次自己的 taskId 为准，仍交回去，绝不静默丢。
-        const targetId = had?.taskId ?? batch.taskId;
-        if (targetId !== undefined) {
-          const extra = await deliverPending({
-            from,
-            taskId: targetId,
-            batch,
-            head: "",
-            messageId: item.messageId,
-          });
-          if (extra) r = `${r}\n${extra}`;
-        } else {
-          r = `${r}\n（另有 ${batch.items.length} 个暂存的附件已超时，没能交出去，需要的话重新发一次。）`;
-        }
-      }
+      const r = await leaveRecipientMode({
+        from,
+        messageId: item.messageId,
+        route: mediaRoute,
+        deliverPending,
+        headline: "🏠 好，之后的文字和附件交给大脑。",
+      });
       log.info("control: toBrain ->", r.replace(/\n/g, " | "));
       await notice(r);
       return;
@@ -275,13 +309,56 @@ export async function handleFastItem(deps: FastLaneDeps, item: QueuedMsg): Promi
     switch (tcmd.kind) {
       case "stop": {
         // 多条：逐个清暂存的附件（stopTask 内部逐条结束并汇总回执）
+        const hadRecipient = mediaRoute.recipient(from)?.taskId;
         const dropped = Array.isArray(tcmd.ids)
           ? tcmd.ids.reduce((n, id) => n + purgeMediaRouteForStopped(from, id), 0)
           : purgeMediaRouteForStopped(from, tcmd.id);
         let r = stopTask(from, tcmd.ids ?? tcmd.id);
         if (dropped > 0) r += "\n（还有 " + dropped + " 个暂存的附件没有提交，已一并丢弃。）";
+        // 收件人指针已经被 purge 清掉了：说清之后的文字/附件去哪，别让人下一条消息才发现回到大脑。
+        if (hadRecipient !== undefined && mediaRoute.recipient(from)?.taskId !== hadRecipient) {
+          const left = mediaRoute.stickyRecipient(from);
+          r += left ? `\n📭 收件人回退到常驻 #${left.taskId}。` : "\n📭 收件人已回到大脑。";
+        }
         log.info("task: stop ->", r.replace(/\n/g, " | "));
         await notice(r);
+        return;
+      }
+      case "defaultRecipient": {
+        if (tcmd.id === undefined && !tcmd.off) {
+          const r = describeRecipient(mediaRoute, from);
+          log.info("task: default-recipient(query):", r.split("\n")[0]);
+          await notice(r);
+          return;
+        }
+        if (tcmd.off) {
+          const r = await leaveRecipientMode({
+            from,
+            messageId: item.messageId,
+            route: mediaRoute,
+            deliverPending,
+            headline: "🏠 已清掉默认收件人，之后的文字和附件交给大脑。",
+          });
+          log.info("task: default-recipient(off) ->", r.replace(/\n/g, " | "));
+          await notice(r);
+          return;
+        }
+        const id = tcmd.id!;
+        const t = findRecipientTask(from, id);
+        if (!t) {
+          await notice(`没有 #${id} 号任务。发「任务列表」看现有编号。`);
+          return;
+        }
+        // 常驻档会盖掉临时档：说了「默认」就该立刻生效，不能让临时档还挡在前面到期。
+        const temp = mediaRoute.tempRecipient(from);
+        const replaced = temp && temp.taskId !== id ? temp.taskId : undefined;
+        armAndFlush(from, id, notice, true);
+        log.info(`task: default-recipient(#${id}) armed`);
+        await notice(
+          `✅ 已把 #${id} 设为默认收件人：之后你发的文字、图片、文件都交给它，直到你发「默认收件人 大脑」。` +
+            (replaced ? `\n（原来的临时收件人 #${replaced} 已撤掉。）` : "") +
+            "\n只想问大脑一句发「问大脑：…」。",
+        );
         return;
       }
       case "overview": {
@@ -314,7 +391,7 @@ export async function handleFastItem(deps: FastLaneDeps, item: QueuedMsg): Promi
         log.info(`task: recipient(#${t.id}) armed`);
         await notice(
           `✅ 已把 #${t.id} 设为收件人：接下来 ${secs} 秒内你发的文字、图片、文件都交给它。\n` +
-            "想回大脑发「回到大脑」，只想问大脑一句发「问大脑：…」。",
+            `想长期用它发「默认收件人 #${t.id}」；想回大脑发「回到大脑」，只想问大脑一句发「问大脑：…」。`,
         );
         return;
       }

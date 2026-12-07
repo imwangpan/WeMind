@@ -98,7 +98,7 @@ export async function deliverPending(params: {
     `media-route: deliver to #${taskId} attachments=${batch.items.length} images=${prepared.images.length} failures=${prepared.failures.length}`,
   );
   let delivered = true;
-  const note = injectTask(from, text, taskId, undefined, {
+  let note = injectTask(from, text, taskId, undefined, {
     images: prepared.images.length ? prepared.images : undefined,
     // 返回值里既有错误也有「正在续跑」这类人话回执，不能拿「非空」当失败判据。
     onOutcome: (ok) => {
@@ -108,11 +108,22 @@ export async function deliverPending(params: {
   });
   if (!delivered) {
     log.warn(`media-route: deliver to #${taskId} failed:`, note.replace(/\n/g, " | "));
-    // 任务不在了：只清**属于这条任务**的指针/队列，如实交代（绝不静默丢附件）。
+    // 任务不在了：只清**属于这条任务**的档位/队列，如实交代（绝不静默丢附件）。
     // 不能无条件 clear：调用方可能在旧批次投递期间已经设了 #2，清掉就把新收件人和新附件一起毁了。
     if (!findRecipientTask(from, taskId)) {
-      if (mediaRoute.recipient(from)?.taskId === taskId) mediaRoute.clear(from);
+      const cleared = mediaRoute.clearPointingTo(from, taskId);
       if (mediaRoute.pendingOwner(from) === taskId) mediaRoute.clearPending(from);
+      if (cleared.temp || cleared.sticky) {
+        const left = mediaRoute.stickyRecipient(from);
+        note = [
+          note,
+          left
+            ? `📭 #${taskId} 已经不在了，收件人回退到常驻 #${left.taskId}。`
+            : `📭 #${taskId} 已经不在了，收件人回到大脑。`,
+        ]
+          .filter(Boolean)
+          .join("\n");
+      }
     }
     return note;
   }
@@ -122,13 +133,17 @@ export async function deliverPending(params: {
   return [failNote ? `⚠️ ${failNote}` : "", note].filter(Boolean).join("\n");
 }
 
-/** 设置收件人；若还有指向旧任务的暂存附件，先提交给旧任务再切换（绝不静默错投/丢弃）。 */
+/**
+ * 设置收件人；若还有指向旧任务的暂存附件，先提交给旧任务再切换（绝不静默错投/丢弃）。
+ * `sticky = true` 是常驻档（`默认收件人 #N`），否则是 `#N` 的临时档。
+ */
 export function armAndFlush(
   from: string,
   taskId: number,
   notify: (text: string) => void | Promise<void>,
+  sticky = false,
 ): void {
-  const displaced = mediaRoute.swapRecipient(from, taskId, taskKeyOf(taskId, from));
+  const displaced = mediaRoute.swapRecipient(from, taskId, taskKeyOf(taskId, from), sticky);
   if (!displaced) return;
   const { oldTaskId, batch } = displaced;
   log.info(

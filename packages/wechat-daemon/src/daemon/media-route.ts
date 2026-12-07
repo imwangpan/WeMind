@@ -4,12 +4,15 @@ import type { InboundAttachment } from "./daemon-routing.js";
  * 「收件人」+「待投递队列」：让 worker 也能收到图片/文件这类**没有文字可寻址**的消息。
  *
  * 微信侧一条消息塞不下「文字 + 图片」，所以图片/文件总是单独到达、正文为空，路由只能靠上文状态。
- * 这里维护一个**按发送者**的内存指针（收件人）：
- *  - 收件人指向某条任务；在它到期前，非文本消息进「待投递队列」，纯文本（非命令）标记为一起提交；
+ * 这里维护**按发送者**的内存指针，分两档：
+ *  - 临时档（`#3`）：滑动空闲 TTL（默认 180 秒），到期只清这一档；
+ *  - 常驻档（`默认收件人 #3`）：不超时，只由 `默认收件人 大脑` / `回到大脑` / 任务消失来清。
+ *  解析顺序是「临时档 → 常驻档 → 大脑」：临时档到期后自动回落到常驻档，不会一路退回大脑。
+ *  - 收件人指向某条任务；在它有效期内，非文本消息进「待投递队列」，纯文本（非命令）标记为一起提交；
  *  - 提交点（文本到达 / `好了` / 空闲到期）把队列里的附件与文字**合成一个多模态回合**交给任务；
  *  - 到期（滑动空闲 TTL）自动取消并回执，绝不静默切换归属。
  *
- * 内存态、不落盘：daemon 重启后指针消失（安全默认——之后的非文本消息回到大脑），pending 也一并丢弃。
+ * 内存态、不落盘：daemon 重启后两档都消失（安全默认——之后的消息回到大脑），pending 也一并丢弃。
  */
 
 export interface Recipient {
@@ -18,6 +21,8 @@ export interface Recipient {
   taskKey: string;
   armedAt: number;
   expiresAt: number;
+  /** true = 常驻档（`默认收件人 #N`，不超时）；false/undefined = 临时档（`#N`，滑动 TTL）。 */
+  sticky?: boolean;
 }
 
 export interface PendingBatch {
@@ -28,7 +33,10 @@ export interface PendingBatch {
 }
 
 export class MediaRoute {
+  /** 临时档（`#N`）：带滑动 TTL，到期由 `dueExpired()` 扫掉。 */
   private readonly recipients = new Map<string, Recipient>();
+  /** 常驻档（`默认收件人 #N`）：没有到期时间，只能被显式清除或任务消失带走。 */
+  private readonly defaults = new Map<string, Recipient>();
   private readonly pending = new Map<string, PendingBatch>();
   /** 上次往队列里放附件的时间：用于「等后到的图并批」的静默窗口。 */
   private readonly lastBuffered = new Map<string, number>();
@@ -38,10 +46,41 @@ export class MediaRoute {
     private readonly now: () => number = Date.now,
   ) {}
 
-  /** 把某条任务设为收件人（重复设置即重置计时）。 */
+  /** 把某条任务设为**临时**收件人（`#N`；重复设置即重置计时）。常驻档不受影响。 */
   arm(userId: string, taskId: number, taskKey: string): void {
     const at = this.now();
     this.recipients.set(userId, { taskId, taskKey, armedAt: at, expiresAt: at + this.ttlMs });
+  }
+
+  /**
+   * 把某条任务设为**常驻**收件人（`默认收件人 #N`）：不超时，只能显式清除。
+   * 顺手撤掉临时档——否则临时档还挡在前面，用户会以为设置没生效。
+   */
+  armSticky(userId: string, taskId: number, taskKey: string): void {
+    this.recipients.delete(userId);
+    this.defaults.set(userId, {
+      taskId,
+      taskKey,
+      armedAt: this.now(),
+      expiresAt: Number.POSITIVE_INFINITY,
+      sticky: true,
+    });
+  }
+
+  /** 常驻档指针（不论临时档在不在）。 */
+  stickyRecipient(userId: string): Recipient | null {
+    return this.defaults.get(userId) ?? null;
+  }
+
+  /** 临时档指针（已过期视为没有）。 */
+  tempRecipient(userId: string): Recipient | null {
+    const r = this.recipients.get(userId);
+    return r && r.expiresAt > this.now() ? r : null;
+  }
+
+  /** 清掉常驻档（`默认收件人 大脑`）；临时档另由 `clear()`/到期处理。 */
+  clearSticky(userId: string): void {
+    this.defaults.delete(userId);
   }
 
   /**
@@ -52,6 +91,7 @@ export class MediaRoute {
     userId: string,
     taskId: number,
     taskKey: string,
+    sticky = false,
   ): { oldTaskId: number; batch: PendingBatch } | null {
     // 指针可能已过期（15s 清扫还没轮到），但队列里的附件归属仍是旧任务：按批次自己的 taskId 认账，
     // 不能因为 `recipient()` 返回 null 就把旧附件留给下一条任务（那会错投）。
@@ -63,7 +103,8 @@ export class MediaRoute {
       if (owner !== undefined && owner !== taskId) displaced = { oldTaskId: owner, batch };
       else this.pending.set(userId, batch); // 同一任务 / 归属不明：原样留着继续攒
     }
-    this.arm(userId, taskId, taskKey);
+    if (sticky) this.armSticky(userId, taskId, taskKey);
+    else this.arm(userId, taskId, taskKey);
     return displaced;
   }
 
@@ -73,19 +114,31 @@ export class MediaRoute {
     if (r && r.expiresAt > this.now()) r.expiresAt = this.now() + this.ttlMs;
   }
 
-  /** 当前收件人（已过期视为没有）。 */
+  /** 当前收件人：临时档未过期就是它，否则看常驻档；都没有 = 大脑。 */
   recipient(userId: string): Recipient | null {
-    const r = this.recipients.get(userId);
-    return r && r.expiresAt > this.now() ? r : null;
+    return this.tempRecipient(userId) ?? this.stickyRecipient(userId);
   }
 
   isArmed(userId: string): boolean {
     return this.recipient(userId) !== null;
   }
 
-  /** 取消收件人（不动待投递队列）。 */
+  /** 彻底退出收件人模式（`回到大脑` / 停掉任务）：两档都清（不动待投递队列）。 */
   clear(userId: string): void {
     this.recipients.delete(userId);
+    this.defaults.delete(userId);
+  }
+
+  /**
+   * 任务不在了：把**指着这条任务**的档位清掉，别的任务不受牵连。
+   * 返回清掉了哪几档（调用方据此交代「收件人回到大脑 / 回落到常驻 #N」）。
+   */
+  clearPointingTo(userId: string, taskId: number): { temp: boolean; sticky: boolean } {
+    const temp = this.recipients.get(userId)?.taskId === taskId;
+    const sticky = this.defaults.get(userId)?.taskId === taskId;
+    if (temp) this.recipients.delete(userId);
+    if (sticky) this.defaults.delete(userId);
+    return { temp, sticky };
   }
 
   /** 附件入队；返回是否本批第一条（用于只回一次「已收到附件」）与当前累计条数。 */
@@ -146,7 +199,8 @@ export class MediaRoute {
   ): number {
     const hit = (taskId: number | undefined): boolean =>
       taskId !== undefined && (id === "all" || id === taskId || !isAlive(taskId));
-    if (hit(this.recipients.get(userId)?.taskId)) this.clear(userId);
+    if (hit(this.recipients.get(userId)?.taskId)) this.recipients.delete(userId);
+    if (hit(this.defaults.get(userId)?.taskId)) this.defaults.delete(userId);
     if (!hit(this.pending.get(userId)?.taskId)) return 0;
     const dropped = this.pendingCount(userId);
     this.clearPending(userId);
@@ -189,6 +243,7 @@ export class MediaRoute {
   /** 测试用：清空全部状态。 */
   reset(): void {
     this.recipients.clear();
+    this.defaults.clear();
     this.pending.clear();
     this.lastBuffered.clear();
   }

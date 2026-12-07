@@ -13,6 +13,60 @@ const att = (id: string) =>
   ({ kind: "image", item: { media: { id } } }) as unknown as InboundAttachment;
 
 describe("MediaRoute（收件人 + 待投递队列）", () => {
+  it("常驻档：临时档到期回退常驻；两档都清才回大脑", () => {
+    let now = 1_000;
+    const route = new MediaRoute(60_000, () => now);
+    route.armSticky("u", 5, "task-5@u");
+    expect(route.recipient("u")?.taskId).toBe(5);
+    expect(route.recipient("u")?.sticky).toBe(true);
+    expect(route.recipient("u")?.expiresAt).toBe(Number.POSITIVE_INFINITY);
+
+    // 临时档 #3 盖在常驻档上，到期后回落到 #5（不是回大脑）
+    route.arm("u", 3, "task-3@u");
+    expect(route.recipient("u")?.taskId).toBe(3);
+    expect(route.recipient("u")?.sticky).toBeFalsy();
+    now += 61_000;
+    expect(route.dueExpired()).toHaveLength(1); // 只扫临时档：常驻档永不进到期表
+    expect(route.recipient("u")?.taskId).toBe(5);
+
+    // `默认收件人 #7` 盖掉临时档；清常驻档后回大脑
+    route.arm("u", 3, "task-3@u");
+    route.armSticky("u", 7, "task-7@u");
+    expect(route.tempRecipient("u")).toBeNull();
+    expect(route.recipient("u")?.taskId).toBe(7);
+    route.clearSticky("u");
+    expect(route.recipient("u")).toBeNull();
+  });
+
+  it("任务消失：clearPointingTo 只清指着它的那一档", () => {
+    let now = 1_000;
+    const route = new MediaRoute(60_000, () => now);
+    route.armSticky("u", 5, "task-5@u");
+    route.arm("u", 3, "task-3@u");
+    // 停掉常驻的 #5：临时档 #3 不受牵连
+    expect(route.clearPointingTo("u", 5)).toEqual({ temp: false, sticky: true });
+    expect(route.recipient("u")?.taskId).toBe(3);
+    // 停掉临时档 #3：常驻档已经没了 → 回大脑
+    expect(route.clearPointingTo("u", 3)).toEqual({ temp: true, sticky: false });
+    expect(route.recipient("u")).toBeNull();
+    // 什么都不指着时无所谓
+    expect(route.clearPointingTo("u", 9)).toEqual({ temp: false, sticky: false });
+  });
+
+  it("purgeForStopped 同时看两档；swapRecipient(sticky) 设常驻", () => {
+    let now = 1_000;
+    const route = new MediaRoute(60_000, () => now);
+    route.armSticky("u", 5, "task-5@u");
+    route.buffer("u", [att("a")], "m1", 5);
+    expect(route.purgeForStopped("u", 5, () => true)).toBe(1);
+    expect(route.recipient("u")).toBeNull();
+
+    route.arm("u", 3, "task-3@u");
+    expect(route.swapRecipient("u", 7, "task-7@u", true)).toBeNull();
+    expect(route.recipient("u")?.taskId).toBe(7);
+    expect(route.recipient("u")?.sticky).toBe(true);
+  });
+
   it("arm → recipient 生效；clear 后没有", () => {
     let now = 1_000;
     const route = new MediaRoute(60_000, () => now);
