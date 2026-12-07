@@ -31,6 +31,17 @@ import {
   parseTaskReplyArgs,
 } from "./subcommands/cli-task.js";
 import {
+  cmdTaskDispatchJson,
+  cmdTaskListJson,
+  cmdTaskReplyJson,
+  cmdTaskShow,
+  cmdTaskShowJson,
+  cmdTaskStopJson,
+  parseTaskJsonArgs,
+  taskJsonParseError,
+  taskUsageError,
+} from "./subcommands/cli-task-api.js";
+import {
   cmdAdopt,
   cmdDelete,
   cmdList,
@@ -181,39 +192,114 @@ export async function runManage(argv: string[]): Promise<void> {
       break;
     }
     case "task":
-      print(await cmdTask(rest[0], cwd, rest[1], agentKey));
+      {
+        const parsed = parseTaskJsonArgs(rest);
+        const argError = taskJsonParseError(parsed);
+        if (argError) {
+          print(argError);
+          break;
+        }
+        if (parsed.json)
+          print(
+            await cmdTaskDispatchJson(parsed.args[1], parsed.args[0] ?? "", {
+              ...(cwd ? { cwd } : {}),
+              ...(agentKey ? { agent: agentKey } : {}),
+              ...(parsed.requestId ? { requestId: parsed.requestId } : {}),
+            }),
+          );
+        else print(await cmdTask(rest[0], cwd, rest[1], agentKey));
+      }
       break;
     case "task-reply": {
       // 编号与正文可同参数也可分开：`"#3 内容"` / `"#3" "内容"` / `3 "内容"` / `"内容"`。
-      const { text, sel, id } = parseTaskReplyArgs(rest);
-      print(await cmdTaskReply(text, sel, id));
+      const parsed = parseTaskJsonArgs(rest);
+      const argError = taskJsonParseError(parsed);
+      if (argError) {
+        print(argError);
+        break;
+      }
+      const { text, sel, id } = parseTaskReplyArgs(parsed.args);
+      if (parsed.json)
+        print(
+          await cmdTaskReplyJson(
+            sel,
+            text,
+            id ? String(id) : undefined,
+            parsed.from,
+            parsed.requestId,
+            parsed.expectsReply,
+          ),
+        );
+      else print(await cmdTaskReply(text, sel, id));
       break;
     }
     case "task-resume-all":
       print(await cmdTaskResumeAll(rest[0]));
       break;
-    case "task-list":
-      print(cmdTaskList(rest[0]));
+    case "task-list": {
+      const parsed = parseTaskJsonArgs(rest);
+      const argError = taskJsonParseError(parsed);
+      if (argError) {
+        print(argError);
+        break;
+      }
+      if (parsed.json) print(await cmdTaskListJson(parsed.args[0]));
+      else print(cmdTaskList(rest[0]));
       break;
+    }
+    case "task-show": {
+      const parsed = parseTaskJsonArgs(rest);
+      const argError = taskJsonParseError(parsed);
+      if (argError) {
+        print(argError);
+        break;
+      }
+      if (!parsed.args[0]) {
+        const message = "用法: wemind task-show <编号> [<key|label>] [--json]";
+        if (parsed.json) {
+          print(taskUsageError(message));
+          break;
+        }
+        throw new Error(message);
+      }
+      if (parsed.json) print(await cmdTaskShowJson(parsed.args[1], parsed.args[0]));
+      else print(await cmdTaskShow(pickKey(parsed.args[1]), parsed.args[0]));
+      break;
+    }
     case "task-status":
       print(cmdTaskStatus(rest[0]));
       break;
     case "task-stop": {
-      const a = rest[0];
+      const parsed = parseTaskJsonArgs(rest);
+      const argError = taskJsonParseError(parsed);
+      if (argError) {
+        print(argError);
+        break;
+      }
+      const a = parsed.args[0];
       let id: number | "all" | number[] | undefined;
-      let sel = rest[1];
+      let sel = parsed.args[1];
       if (a === "all" || a === "全部") id = "all";
       else if (a && /^[#\d\s,、-]+$/.test(foldWidth(a))) {
         // `3` / `1,3` / `1 3` / `2-5`：与微信同一条解析。看着像编号却认不出时报错，
         // 不能默默当成「结束唯一那条」。
         const ids = parseTaskIdList(a);
-        if (!ids) throw new Error(`认不出任务编号 ${a}（写成 1,3 或 2-5；编号必须是正整数）`);
+        if (!ids) {
+          const message = `认不出任务编号 ${a}（写成 1,3 或 2-5；编号必须是正整数）`;
+          if (parsed.json) {
+            print(taskUsageError(message));
+            break;
+          }
+          throw new Error(message);
+        }
         id = ids.length === 1 ? ids[0] : ids;
       } else if (a) {
         // 只给了账号 key/label（`wemind task-stop wp`）：结束该账号下唯一那条。
         sel = a;
       }
-      print(await cmdTaskStop(sel, id));
+      if (parsed.json) {
+        print(await cmdTaskStopJson(sel, id));
+      } else print(await cmdTaskStop(sel, id));
       break;
     }
     case "label": {
@@ -347,6 +433,8 @@ export function helpText(): string {
 读命令照常可用，部分写命令会只改文件或提示先启动。
 
 ${renderHelp("owner", "cli", { sections: ["brain", "session", "task", "misc"] })}
+  task-show <编号> [<key|label>] [--json]
+                                 查看单条任务：状态、agent、轮次、工作目录、排队消息、最近输出
 
 说明：key = 由微信 botId 派生的唯一标识（目录名）；label = 人类可读别名。多数命令可用 key 或 label。
 省略账号的命令（start/stop 与会话/任务类）用**默认账号**：首个登记的账号自动成为默认，可用 set-default 改、list 里看 [默认]。

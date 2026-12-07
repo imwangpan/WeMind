@@ -97,6 +97,7 @@
 - [WeMind 接入本机 Agent 工作模式设计与实现](设计文档/WeMind-接入本机-Agent-工作模式设计与实现.md) —— `direct`（默认）/ `managed`、微信 overlay、工作区、MCP 策略
 - [控制 MCP：本地控制面设计与实现](设计文档/控制MCP-本地控制面设计与实现.md) —— daemon 内 HTTP 端点、stdio bridge、config 型 Agent 注入、认证与 runtime
 - [brain 通过控制 MCP 主动派活设计与实现](设计文档/brain-控制MCP-主动派活设计与实现.md) —— 10 秒 pending 拒绝窗、任务 digest、通知唯一出口、delegation 开关
+- [worker 协作通道与任务指派设计](设计文档/worker协作通道与任务指派设计.md) —— worker 只读 + inject、daemon 任务 API、稳定 JSON CLI、平级任务与低延迟取舍
 - [远程任务（Worker）human-in-the-loop 设计与实现](<设计文档/远程任务（Worker）human-in-the-loop 设计与实现.md>) —— 多任务 + 进程池、消息路由与状态机、会话恢复、重启续跑
 - [远程任务（Worker）接收、发送非文本消息设计与实现](设计文档/远程任务（Worker）接收、发送非文本消息设计与实现.md) —— 收件人模式、出站图片/文件/视频、安全闸
 - [Agent 接入：配置化与插件化设计与实现](设计文档/Agent-接入配置化与插件化设计与实现.md) —— agent 定义、adapter 边界、探针与自助接入、`agent add/remove`

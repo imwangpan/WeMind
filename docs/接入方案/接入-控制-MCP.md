@@ -1,6 +1,6 @@
 # 接入控制 MCP（本机 Agent 管理 WeMind 任务）
 
-> 最后核对：2026-11-30
+> 最后核对：2026-12-07
 >
 > 适用：WeMind daemon（`wemind`）正在运行，你想让 brain 之外的 Agent——Claude Desktop、Cursor、OpenCode、自己的脚本——查询/派发/回复/结束这台机器上的 WeMind 任务。
 >
@@ -101,6 +101,10 @@ brain 回合内调用 `wemind_task_dispatch` 会先进入 **10 秒 `pending`**�
 
 如果不想用 ACP 自动注入，仍可手动配置：用 `wemind control-mcp print-config --stdio` 生成条目，按 Agent 的 MCP 配置方式加进去，重开会话后让它先调 `wemind_help`。不要把 `wemind-mcp` 配给 brain。那是另一个微信 poller。
 
+**worker 的自动注入（2026-12-07）**：daemon 给 ACP worker 建会话时也会下发 `wemind_control`，但 `--source worker`：worker 只看到列任务、看详情、补话三个任务工具，`wemind_task_dispatch` / `wemind_task_stop` 不注册。`managed` 的配置文件型 worker 会在副本里拿到同样的条目；`WEMIND_CONTROL_WORKER=0` / `WEMIND_CONTROL_MCP=0` 可关闭。worker 之间不直连，所有消息仍由 daemon 排队、投递和审计。
+
+worker 的 ACP 会话控制条目会把当前任务编号放进这次 MCP 进程的 `WEMIND_TASK_ID`；连接复用时不把编号放进 worker 主进程 env。配置文件型 worker 的 MCP 进程可能复用，因此 `wemind_task_inject` 需要显式 `from_task_id`，CLI 对应 `--from <编号>`。不传会返回 `worker_identity_required`；给自己发消息返回 `self_message_forbidden`。
+
 ### 3.2 配置型 Agent（direct 下写一次）
 
 `pi`、Copilot 这类 Agent 不读 ACP `session/new.mcpServers`，只在启动时读自己的 MCP 配置文件。`managed` 下不用管；`direct` 下执行一次：
@@ -145,17 +149,19 @@ wemind control-mcp remove --agent pi
 
 ## 5. 工具
 
-| 工具                   | 参数                                            | 返回 / 行为                                                                                                                      |
-| ---------------------- | ----------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------- |
-| `wemind_help`          | 无                                              | 返回本页的使用说明（前提、接法、工具、委派流程）                                                                                 |
-| `wemind_daemon_status` | 无                                              | daemon 版本、pid、登录者、数据目录、任务计数                                                                                     |
-| `wemind_task_list`     | 无                                              | 文本任务表 + JSON；含编号、agent、状态、轮次、cwd、最近输出                                                                      |
-| `wemind_task_status`   | `task_id`                                       | 单条任务详情                                                                                                                     |
-| `wemind_task_dispatch` | `instruction`，可选 `context` / `agent` / `cwd` | 返回 `task_id` 和 `MUST_SEND_VERBATIM` 标记下方那段；brain 回合内先进入 10 秒 `pending`，外部 MCP 立即执行；结果仍推给微信登录者 |
-| `wemind_task_inject`   | `task_id` + `text`                              | 给任务补话：等你回复 → 立即交付；运行中 → 排队进下一轮；已中断 → 续跑                                                            |
-| `wemind_task_stop`     | 可选 `task_id`（数字或 `"all"`）                | 结束一条/全部；正在跑的任务会被杀，等回复的任务保留给池复用                                                                      |
+| 工具                   | 参数                                                      | 返回 / 行为                                                                                                                      |
+| ---------------------- | --------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------- |
+| `wemind_help`          | 无                                                        | 返回本页的使用说明（前提、接法、工具、委派流程）                                                                                 |
+| `wemind_daemon_status` | 无                                                        | daemon 版本、pid、登录者、数据目录、任务计数                                                                                     |
+| `wemind_task_list`     | 无                                                        | 文本任务表 + JSON；含编号、agent、状态、轮次、cwd、最近输出                                                                      |
+| `wemind_task_status`   | `task_id`                                                 | 单条任务详情                                                                                                                     |
+| `wemind_task_dispatch` | `instruction`，可选 `context` / `agent` / `cwd`           | 返回 `task_id` 和 `MUST_SEND_VERBATIM` 标记下方那段；brain 回合内先进入 10 秒 `pending`，外部 MCP 立即执行；结果仍推给微信登录者 |
+| `wemind_task_inject`   | `task_id` + `text`，可选 `expects_reply` / `from_task_id` | 给任务补话：等你回复 → 立即交付；运行中 → 排队进下一轮；已中断 → 续跑；worker 必须带自己的任务身份                               |
+| `wemind_task_stop`     | 可选 `task_id`（数字或 `"all"`）                          | 结束一条/全部；正在跑的任务会被杀，等回复的任务保留给池复用                                                                      |
 
 `instruction` 上限 4000 字。worker **看不到当前对话**，所以指令要自包含：目标、输入、输出位置、验收标准；需要少量聊天背景时用 `context`（同样上限 4000 字），不要整段粘贴聊天记录。`cwd` 必须是已存在的绝对目录；UNC/网络路径会被拒绝。
+
+任务工具同时返回 `content`（中文文本）和 `structuredContent`（`{schemaVersion:1, ok, data|error}`）；当前 MCP SDK 没有 `outputSchema`，以 `structuredContent` 为准。worker 的协作消息返回的是投递回执（`immediate` / `queued` / `resumed`），不是目标任务的结果；要结果就让对方 `task-reply`，或稍后查 `wemind_task_status` / CLI `task-show`。
 
 brain 回合内的派发默认进入 10 秒 `pending`：工具返回 `MUST_SEND_VERBATIM` 标记下方那段，brain 作为最终回复发出后 daemon 才开始计时；用户回「拒绝」会取消并让 brain 在当前对话继续，不回则自动开始。`wechat-settings.json` 的 `delegation: "off"` 只关 brain 自动派发，外部 MCP 不受影响。
 
@@ -175,6 +181,7 @@ brain 回合内的派发默认进入 10 秒 `pending`：工具返回 `MUST_SEND_
 - 工具只接收纯数据：没有 `user` / `bin` / `args` / `shell` 参数；操作对象永远是 daemon 的 `owner`。
 - 不暴露微信收发工具，避免第二个 poller / 回环。
 - 本机同用户的其它进程本来就能读账号目录；token 主要防误连和跨机访问，不是强隔离。
+- **worker 角色不是强隔离**：`WEMIND_CONTROL_ROLE` 只约束 WeMind 注入的 stdio proxy；`direct` Agent 自己配置的 HTTP 版 `wemind_control` 不会被 env 降权。需要强隔离时用独立 OS 用户、容器或任务级 token。
 
 ## 7. 故障排查
 

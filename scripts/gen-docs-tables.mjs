@@ -178,23 +178,31 @@ const CLI_NOTES = {
     desc: "会话列表 / 新建 / 恢复 / 重命名 / 删除，与微信里的指令等价",
   },
   task: {
-    usage: 'task "<任务描述>" [--cwd 目录] [--agent <名字>] [<key|label>]',
+    usage: 'task "<任务描述>" [--cwd 目录] [--agent <名字>] [<key|label>] [--json]',
     desc: "把一条任务交给后台 agent 跑",
   },
-  "task-list": { usage: "task-list [<key|label>]", desc: "列出该账号的后台任务" },
+  "task-list": { usage: "task-list [<key|label>] [--json]", desc: "列出该账号的后台任务" },
   "task-status": {
     usage: "task-status [<key|label>]",
     desc: "任务表；没有 tasks.json 时退回旧的单任务状态文件",
   },
   "task-reply": {
-    usage: 'task-reply "#编号 正文" [<key|label>]',
+    usage:
+      'task-reply <编号> "正文" [<key|label>] [--from <编号>] [--expects-reply] [--request-id <id>] [--json]',
     desc: "给正在等你的任务回一句话",
   },
   "task-resume-all": {
     usage: "task-resume-all [<key|label>]",
     desc: "把所有「待继续」的任务接着跑起来",
   },
-  "task-stop": { usage: "task-stop <编号|all> [<key|label>]", desc: "结束一条任务，或全部" },
+  "task-show": {
+    usage: "task-show <编号> [<key|label>] [--json]",
+    desc: "查看单条任务的状态、agent、轮次、工作目录、排队消息与最近输出",
+  },
+  "task-stop": {
+    usage: "task-stop <编号|all> [<key|label>] [--json]",
+    desc: "结束一条任务，或全部",
+  },
 };
 
 /**
@@ -416,7 +424,16 @@ const CLI_GROUPS = [
   ["权限", ["allow", "allowlist", "revoke"]],
   [
     "会话与任务",
-    ["session", "task", "task-list", "task-status", "task-reply", "task-resume-all", "task-stop"],
+    [
+      "session",
+      "task",
+      "task-list",
+      "task-status",
+      "task-reply",
+      "task-resume-all",
+      "task-show",
+      "task-stop",
+    ],
   ],
 ];
 

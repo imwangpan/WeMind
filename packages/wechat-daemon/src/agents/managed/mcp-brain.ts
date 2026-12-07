@@ -321,19 +321,26 @@ export function controlBrainEnabled(env: NodeJS.ProcessEnv = process.env): boole
   return !off(brain) && !off(env.WEMIND_CONTROL_MCP);
 }
 
+/** worker 默认开启只读 + inject；`WEMIND_CONTROL_WORKER=0` 可关闭。 */
+export function controlWorkerEnabled(env: NodeJS.ProcessEnv = process.env): boolean {
+  const off = (v: string | undefined): boolean => /^(?:0|false|off|no)$/i.test((v ?? "").trim());
+  const worker = env.WEMIND_CONTROL_WORKER ?? process.env.WEMIND_CONTROL_WORKER;
+  return !off(worker) && !off(env.WEMIND_CONTROL_MCP);
+}
+
 /**
  * brain 的 `wemind_control` stdio 条目：daemon 起 `node dist/cli.js control-mcp proxy`。
  * 不把 token 写进 env：proxy 读 `control-mcp.json`，daemon 重启后会自动重连。
  * 开发态（entry 是 .ts）没有可执行的 CLI 文件，返回空数组并提示用构建后的 CLI。
  */
-function defaultControlEntry(): string | undefined {
+export function defaultControlEntry(): string | undefined {
   const self = fileURLToPath(import.meta.url);
   // 构建产物里 import.meta.url 就是 dist/cli.js；源码/测试里是 .ts，退回 argv 让测试能模拟。
   return /\.(?:js|mjs|cjs)$/i.test(self) ? self : process.argv[1];
 }
 
 /** proxy 子进程需要知道自定义根目录/数据目录，否则会回落到默认 ~/.wemind。 */
-function controlEntryEnv(env: NodeJS.ProcessEnv): { name: string; value: string }[] {
+export function controlEntryEnv(env: NodeJS.ProcessEnv): { name: string; value: string }[] {
   const out: { name: string; value: string }[] = [];
   const home = env.WEMIND_HOME?.trim();
   if (home) out.push({ name: "WEMIND_HOME", value: home });

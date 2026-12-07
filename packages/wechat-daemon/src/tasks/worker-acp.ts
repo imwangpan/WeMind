@@ -364,6 +364,11 @@ export class WorkerConn {
     // 必须在 ensureWorkerHome 之后取：否则把自己的写入误判成「终端改配置」而每次复用都重启
     const fp = configFingerprint(this.agent, rt);
     const env = agentEnv(this.agent, rt.home, kept, DATA_DIR, { direct: rt.mode === "direct" }); // 父进程 env → 副本目录（direct 跳过）→ 预设 env（direct 跳过）→ 预设 envDefaults
+    if (process.argv[1] && /\.[cm]?js$/i.test(process.argv[1])) env.WEMIND_CLI = process.argv[1];
+    // 角色必须由进程注入：存量配置里的 --source brain 不能把 worker 变成主管。
+    // 任务编号不在这里写：连接会在多条任务间复用，环境变量会过期；
+    // ACP 会话的控制条目按会话带编号，配置文件型 worker 用 from_task_id 显式传。
+    env.WEMIND_CONTROL_ROLE = "worker";
     if (kept.length) log.info(`${this.id} env defaults kept from parent: ${kept.join(",")}`);
     prepareAgent(this.agent); // 启动前落盘 agent 需要的派生配置（DSH 的 session-root patch）
     const cwd = rt.cwd;
@@ -425,7 +430,7 @@ export class WorkerConn {
     if (existing) return existing;
     // direct：Agent 自己加载真实配置，只补 overlay.mcp.extra；
     // managed：mcpDelivery=acp 的 Agent 拿全量集（除 wechat），其余 Agent 自己读副本配置文件。
-    const mcpServers = workerSessionMcpServers(this.agent, this.runtime);
+    const mcpServers = workerSessionMcpServers(this.agent, this.runtime, DATA_DIR, this.taskId);
     const mapKey = sessionKey(this.agent.name, key);
     const map = loadSessionMap(this.agent);
     const saved = map[mapKey];

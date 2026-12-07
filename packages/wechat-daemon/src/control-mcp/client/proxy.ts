@@ -24,7 +24,8 @@ export async function connectBackend(
     requestInit: {
       headers: {
         authorization: `Bearer ${backend.token}`,
-        ...(source === "brain" ? { "x-wemind-source": "brain" } : {}),
+        ...(source !== "external" ? { "x-wemind-source": source } : {}),
+        ...(process.env.WEMIND_TASK_ID ? { "x-wemind-task-id": process.env.WEMIND_TASK_ID } : {}),
       },
     },
   });

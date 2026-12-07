@@ -2,7 +2,7 @@
 
 > 上一页：[6. ACP 大脑与副本](06-ACP-大脑与副本.md) ｜ 下一页：[8. 数据存储与多账号](08-数据存储与多账号.md)
 >
-> **最后核对**：2026-12-01
+> **最后核对**：2026-12-07
 
 除了「对话大脑」，daemon 还能把**漫长任务**交给**受控的 ACP worker 进程**跑。你在电脑上派发任务后离开，它在「需要你决策」（列方案让你选）或「中断」时把情况推到微信，你回一句就能让它续跑。这就是**远程 human-in-the-loop（人在回路）**。
 
@@ -143,6 +143,7 @@ stateDiagram-v2
 | 持久化    | `brain-sessions.json`（键 `<agent>:userId`）                                                                     | `worker-sessions.json`（键 `<agent>:task-<编号>@<userId>`）                                               |
 | cwd       | 账号 `workspace/brain`（或 `session-cwd.json` 记录；恢复时用 `usableSessionCwd()` 校验 UNC/不存在/非目录并回落） | **任务工作目录**：`--cwd` > `WEMIND_WORKER_CWD` > `<账号>/workspace/worker`                               |
 | 配置 home | 默认 `direct` 直接用真实 home（`managed` 才是 `BRAIN_HOME`；managed 下 brain 默认空 MCP）                        | 默认 `direct` 直接用真实 home（`managed` 才是 `WORKER_HOME`；WeMind 生成的 worker 集为真实全量除 wechat） |
+| 控制面    | ACP 会话自动挂 `wemind_control`，可列任务、看详情、派发、补话、结束                                              | 同样自动挂 `wemind_control`，但只保留列任务、看详情、补话；派发/结束工具不下发                            |
 | 超时      | idle 120s / cap 15min / 首帧 25s（有在途工具时按它声明的 timeout 放宽）                                          | idle 180s / cap 30min / 首帧 30s（更宽松，同样按在途工具放宽）                                            |
 
 子进程 cwd 在 spawn 时固定，**且 cwd 是连接身份的一部分**（`connKey = agent 身份 + 实际生效 cwd`）：换 `--cwd` 会起新进程，绝不会复用停在上一个项目里的旧进程。中断恢复靠 `reset()` 后下次 `ensureSession` 走 `session/load`（不支持时 `session/resume`）。
@@ -281,19 +282,49 @@ graph LR
 
 ### 本地命令
 
-| 命令                                                                | 作用                                                                                                           |
-| ------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------- |
-| `task "<描述>" [--cwd <目录>] [--agent <名字>] [<key\|label>]`      | 派发任务（默认 cwd=终端当前目录；相对路径按终端当前目录解析，不存在/非目录提前报错）                           |
-| `task-list [<key\|label>]`                                          | 任务列表（CLI 自己画**对齐表格**：编号/状态/最近输出/agent/轮次/时长，按显示宽度补齐；微信侧是 markdown 表格） |
-| `task-status [<key\|label>]`                                        | 任务概览（任务表有记录时与 `task-list` 同一份；表为空才退回读 `task-state.json` 记录）                         |
-| `task-resume-all [<key\|label>]`                                    | 把「待继续」的任务全部恢复运行（并行；与微信「全部继续」同一实现）                                             |
-| `task-reply <编号> "<内容>" [<key\|label>]`                         | 回复/发话给任务（编号也可写成 `"#2 继续"` 放在第一个参数里；不给编号 = 唯一那条）                              |
-| `task-stop [<编号…\|全部\|all>] [<key\|label>]`                     | 结束任务（不给编号 = 唯一那条，多条并存回一份编号清单；多个编号可写 `1,3` / `2-5`，与微信共用解析）            |
-| `brain switch <agent 名\|auto> [--worker]`                          | 热切换对话大脑 / 设默认任务大脑                                                                                |
-| `session list\|new\|resume\|rename\|delete\|current [<key\|label>]` | 会话管理（走控制桥；省略账号 = 默认账号）                                                                      |
-| `brain handoff`                                                     | 生成交接摘要                                                                                                   |
+| 命令                                                                                   | 作用                                                                                   |
+| -------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------- |
+| `task "<描述>" [--cwd <目录>] [--agent <名字>] [<key\|label>]`                         | 派发任务（默认 cwd=终端当前目录；相对路径按终端当前目录解析，不存在/非目录提前报错）   |
+| `task-list [<key\|label>] [--json]`                                                    | 任务列表（CLI 自己画**对齐表格**；`--json` 走 daemon 任务 API，输出稳定 JSON）         |
+| `task-status [<key\|label>]`                                                           | 任务概览（任务表有记录时与 `task-list` 同一份；表为空才退回读 `task-state.json` 记录） |
+| `task-show <编号> [<key\|label>] [--json]`                                             | 查看单条任务：状态、agent、轮次、工作目录、排队消息、最近输出                          |
+| `task-resume-all [<key\|label>]`                                                       | 把「待继续」的任务全部恢复运行（并行；与微信「全部继续」同一实现）                     |
+| `task-reply <编号> "<内容>" [<key\|label>] [--from <编号>] [--expects-reply] [--json]` | 回复/发话给任务；worker 用 `--from` 声明发送方任务；`--json` 走 daemon 任务 API        |
+| `task-stop [<编号…\|全部\|all>] [<key\|label>] [--json]`                               | 结束任务（不给编号 = 唯一那条；多个编号可写 `1,3` / `2-5`，与微信共用解析）            |
+| `brain switch <agent 名\|auto> [--worker]`                                             | 热切换对话大脑 / 设默认任务大脑                                                        |
+| `session list\|new\|resume\|rename\|delete\|current [<key\|label>]`                    | 会话管理（走控制桥；省略账号 = 默认账号）                                              |
+| `brain handoff`                                                                        | 生成交接摘要                                                                           |
 
 两个入口最终都汇到同一套 task-manager，微信侧行为不变。
+
+### worker 协作通道（2026-12-07）
+
+worker 之间不建立直连 socket，也不互相暴露 ACP stdin；**daemon 仍是唯一 broker**。worker 需要另一个任务配合时，只向已有任务投递一条消息，由目标任务自己决定什么时候处理、要不要回复。任务没有父子关系，worker 不能派发新任务，也不能结束别的任务。
+
+| 角色     | 列任务/看详情 | 给已有任务发消息 | 派发新任务 | 结束任务 |
+| -------- | ------------- | ---------------- | ---------- | -------- |
+| brain    | 是            | 是               | 是         | 是       |
+| worker   | 是            | 是               | 否         | 否       |
+| external | 是            | 是               | 是         | 是       |
+
+通道按延迟从低到高：
+
+1. **控制 MCP（首选）**：ACP 型 worker 在 `session/new|resume` 时拿到带 `--source worker` 的 `wemind_control`；配置文件型 worker 在 `managed` 副本里拿到同样的条目。worker 只看到 `wemind_help`、`wemind_daemon_status`、`wemind_task_list`、`wemind_task_status`、`wemind_task_inject`，看不到派发/结束工具。
+2. **JSON CLI（无 MCP 兜底）**：`node <dist/cli.js> task-list --json`、`task-show <id> --json`、`task-reply <id> "..." --from <自己的任务编号> --json` 直接调用 daemon 本地 `POST /api/tasks`，不经过 `task-inbox/` 的 1 秒扫描。
+3. **`task-inbox/` 文件桥**：继续服务旧 CLI 和人类命令，但不再是 Agent 协作主路径。
+
+身份和权限：
+
+- ACP 会话的控制条目把当前任务编号写进这次会话的 MCP 进程 env（`WEMIND_TASK_ID`）；连接会在多条任务间复用，所以**不把任务编号写进 worker 主进程 env**。
+- 配置文件型 worker 可能复用 MCP 进程，调用 `wemind_task_inject` 时必须显式传 `from_task_id`，或 CLI 用 `--from <编号>`。
+- worker 给自己发消息返回 `self_message_forbidden`；缺少身份返回 `worker_identity_required`；跨账号按 `task_not_found` 处理，不泄露任务是否存在。
+- `WEMIND_CONTROL_ROLE=worker` 优先于存量配置里的 `--source brain`；`WEMIND_CONTROL_WORKER=0` 或 `WEMIND_CONTROL_MCP=0` 可关掉 worker 控制 MCP。关闭后仍可用 JSON CLI。
+
+回执语义：
+
+- `task-reply` / `wemind_task_inject` 返回的是**投递回执**（`immediate` / `queued` / `resumed`），不是目标任务的执行结果。
+- 发送方不会自动收到结果；需要时用 `task-show <id> --json` 查看 `lastOutput`，或发消息时带 `expectsReply`，由目标任务用 `task-reply` 显式回复。`expectsReply` 只是提示，不是强制协议。
+- worker 的协作消息不再额外给用户推「已记下」；目标任务的最终结果仍按原通知规则发给用户，所以发送方应在正文里写清楚「只回消息，不要给用户发最终汇报」这类边界。
 
 ## 7.6 安全
 
@@ -301,6 +332,7 @@ worker 指向真实目录 + 默认免审批（内置预设各用自己 agent 的
 
 - **微信侧**：**平台只发送登录者本人的消息**（必须扫码登录该 bot 才能给它发消息）；代码里另有 `allowFrom` 登录者白名单兜底（默认拒绝、默认只放行登录者；poller 已对所有消息鉴权）。账号级指令（切脑/交接）由非登录者发会被短提示拒绝、不进大脑（兜底校验）。
 - **本地侧**：能写 `task-inbox/`（或 `control-inbox/`）= 本机当前用户 = 机主，无需额外鉴权；控制桥的额外约束是**只收 agent 名与纯数据**（§7.5），所以「本机用户」这个前提被伪造请求利用时，最坏也只是选一个已装的 agent。
+- **worker 控制面是防误用，不是强隔离**：worker 的角色靠 MCP 协议头/环境变量声明，同一 OS 用户仍可直接读 `control-mcp.json` 的 token、伪造本地 HTTP。`direct` Agent 若自己配置了 HTTP 版 `wemind_control`，WeMind 不改用户配置，进程 env 也不能给这个 HTTP 条目降权；需要强隔离时用独立 OS 用户、容器或任务级凭据。
 - WeMind 写入 worker 副本的 MCP 集**永久排除 `wechat`**，防它抢自己的连接；Agent 真实配置里的 `wechat` 只告警，不阻止启动。
 
 ## 7.7 局限
@@ -331,6 +363,10 @@ worker 指向真实目录 + 默认免审批（内置预设各用自己 agent 的
 | `WEMIND_WORKER_MCP_EXCLUDE`    | `wechat`                  | 不继承的 MCP（`wechat` 强制排除）                                                                                                          |
 | `WEMIND_TASK_SCAN_MS`          | 1000                      | daemon 扫描 `task-inbox/` 与 `control-inbox/` 的间隔                                                                                       |
 | `WEMIND_CONTROL_TIMEOUT_MS`    | 30000                     | CLI 等 daemon 回话的上限（`brain switch` 自动放大）                                                                                        |
+| `WEMIND_CONTROL_WORKER`        | 开启                      | 设为 `0`/`false`/`off`/`no` 时关闭 worker 控制 MCP 注入                                                                                    |
+| `WEMIND_CONTROL_ROLE`          | —                         | 控制 MCP/CLI 的角色来源；worker 进程由 WeMind 注入 `worker`，优先于存量 `--source`                                                         |
+| `WEMIND_CLI`                   | —                         | worker prompt 里的 CLI 入口覆盖；未设置时用 daemon 的 `process.argv[1]`                                                                    |
+| `WEMIND_TASK_ID`               | —                         | 控制 MCP proxy 当前会话的任务编号；只放在单会话的 MCP env，不放 worker 主进程 env                                                          |
 
 ## 7.9 测试覆盖
 
@@ -339,6 +375,8 @@ worker 指向真实目录 + 默认免审批（内置预设各用自己 agent 的
 - `pool-spawn.test.ts`：**真起进程**验池的行为——同 agent + 同 cwd 第二次任务复用同一条连接（只 spawn 一次）、换 cwd 起新进程、回收后进程消失。
 - `task-store.test.ts`：`tasks.json` 往返、损坏降级为空表、中断态标记、编号跨重启连续。
 - `pid-record.test.ts`：`brain.pid`/`workers.pid.json` 的整数/JSON/数组三种形态兼容读。
+- `control-mcp/server/task-api.test.ts` / `cli/subcommands/cli-task-api.test.ts`：worker 权限、自消息、`requestId` 幂等、JSON 信封与参数错误。
+- `agents/managed/mcp-brain-control.test.ts`：worker 角色注入、开关、managed 副本替换 brain 控制条目。
 
 **已实测（2026-10-29）**：同 agent 并发（opencode 两条）一轮样本未见互踩（长期风险仍在）；被强杀后 DSH（`resume`）/opencode（`load`）能接回原任务会话；qoder 任务续跑已实测（2026-10-27，1.1.78）。**仍未单独测**：`taskkill /T /F` 在 `session/load` 途中、以及杀池中某个特定 pid 的行为。结论与测量脚本见 [开发指南的端到端验收](11-开发指南.md)。
 

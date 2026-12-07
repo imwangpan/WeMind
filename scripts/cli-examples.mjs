@@ -57,11 +57,13 @@ export const CLI_EXAMPLES = {
   help: "wemind help",
   finalize: "wemind finalize",
   "session <list|new|resume|rename|delete> [参数]": "wemind session list --page 2",
-  'task "<任务描述>" [--cwd 目录] [--agent <名字>] [<key|label>]':
+  'task "<任务描述>" [--cwd 目录] [--agent <名字>] [<key|label>] [--json]':
     'wemind task "检查登录页" --agent codex --cwd D:\\work\\demo',
-  "task-list [<key|label>]": "wemind task-list",
+  "task-list [<key|label>] [--json]": "wemind task-list --json",
   "task-status [<key|label>]": "wemind task-status",
-  'task-reply "#编号 正文" [<key|label>]': 'wemind task-reply "#3 先别改样式"',
+  'task-reply <编号> "正文" [<key|label>] [--from <编号>] [--expects-reply] [--request-id <id>] [--json]':
+    'wemind task-reply 51 "看一下日志" --from 52 --expects-reply --json',
+  "task-show <编号> [<key|label>] [--json]": "wemind task-show 51 --json",
   "task-resume-all [<key|label>]": "wemind task-resume-all",
-  "task-stop <编号|all> [<key|label>]": "wemind task-stop 3",
+  "task-stop <编号|all> [<key|label>] [--json]": "wemind task-stop 3 --json",
 };

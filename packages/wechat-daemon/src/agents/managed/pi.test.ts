@@ -34,6 +34,10 @@ const mcpCatalog = {
     wechat: { command: "wemind-mcp" },
     demo: { command: "node", args: ["demo-server.js"] },
     off: { command: "x", disabled: true },
+    wemind_control: {
+      command: "node",
+      args: ["brain-cli.js", "control-mcp", "proxy", "--source", "brain"],
+    },
   },
 };
 
@@ -114,6 +118,8 @@ describe("worker 副本（pi）", () => {
     expect(fs.existsSync(path.join(workerCfg, "models.json"))).toBe(true);
 
     const servers = readJson(path.join(workerCfg, "mcp.json")).mcpServers;
-    expect(Object.keys(servers)).toEqual(["demo"]);
+    expect(Object.keys(servers).sort()).toEqual(["demo", "wemind_control"]);
+    expect(servers.wemind_control.args).toContain("worker");
+    expect(servers.wemind_control.args).not.toContain("brain");
   });
 });

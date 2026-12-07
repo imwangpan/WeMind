@@ -63,6 +63,7 @@
 - [docs/设计文档/WeMind-接入本机-Agent-工作模式设计与实现.md](docs/设计文档/WeMind-接入本机-Agent-工作模式设计与实现.md): direct / managed、overlay、工作区、MCP 策略
 - [docs/设计文档/控制MCP-本地控制面设计与实现.md](docs/设计文档/控制MCP-本地控制面设计与实现.md): 控制 MCP 的 HTTP/stdio、config 型 Agent 注入、认证
 - [docs/设计文档/brain-控制MCP-主动派活设计与实现.md](docs/设计文档/brain-控制MCP-主动派活设计与实现.md): brain 主动派活、10 秒 pending、通知唯一出口
+- [docs/设计文档/worker协作通道与任务指派设计.md](docs/设计文档/worker协作通道与任务指派设计.md): worker 只读 + inject、daemon 任务 API、稳定 JSON CLI、平级任务与低延迟取舍
 - [docs/设计文档/远程任务（Worker）human-in-the-loop 设计与实现.md](<docs/设计文档/远程任务（Worker）human-in-the-loop 设计与实现.md>): 远程任务的路由、状态机、进程池、会话恢复
 - [docs/设计文档/远程任务（Worker）接收、发送非文本消息设计与实现.md](<docs/设计文档/远程任务（Worker）接收、发送非文本消息设计与实现.md>): 收件人模式与出站媒体
 - [docs/设计文档/Agent-接入配置化与插件化设计与实现.md](docs/设计文档/Agent-接入配置化与插件化设计与实现.md): agent 定义、adapter 边界、自助接入

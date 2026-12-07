@@ -7,6 +7,7 @@ import {
   controlDataDir,
   controlProxyEnv,
   renderControlConfig,
+  resolveProxySource,
 } from "./cli-control-mcp.js";
 import { CONTROL_MCP_GUIDE } from "../../control-mcp/shared/instructions.js";
 import type { ControlRuntime } from "../../control-mcp/shared/protocol.js";
@@ -130,5 +131,14 @@ describe("control-mcp print-config", () => {
 
   it("instructions 打印共享说明", async () => {
     await expect(cmdControlMcp(["instructions"])).resolves.toBe(CONTROL_MCP_GUIDE);
+  });
+});
+
+describe("control-mcp proxy 角色", () => {
+  it("环境里的 WEMIND_CONTROL_ROLE 优先于存量配置的 --source", () => {
+    expect(resolveProxySource("brain", { WEMIND_CONTROL_ROLE: "worker" })).toBe("worker");
+    expect(resolveProxySource("worker", { WEMIND_CONTROL_ROLE: "brain" })).toBe("brain");
+    expect(resolveProxySource("brain", {})).toBe("brain");
+    expect(resolveProxySource("brain", { WEMIND_CONTROL_ROLE: "nonsense" })).toBe("brain");
   });
 });

@@ -122,7 +122,8 @@ describe("worker 副本（Cline）", () => {
     ensureWorkerHome();
 
     const cfg = readJson(path.join(workerCfg, "mcp.json"));
-    expect(Object.keys(cfg.mcpServers).sort()).toEqual(["demo"]);
+    expect(Object.keys(cfg.mcpServers).sort()).toEqual(["demo", "wemind_control"]);
+    expect(cfg.mcpServers.wemind_control.args).toContain("worker");
     expect(
       readJson(path.join(workerCfg, "data", "settings", "providers.json")).lastUsedProvider,
     ).toBe("openai-compatible");

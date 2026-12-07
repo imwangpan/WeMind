@@ -472,7 +472,7 @@ export const TASK_COMMAND_SPECS: CommandSpec<TaskCommand>[] = [
     section: "task",
     zh: "任务 [<agent 名>：]正文",
     slash: "/task [<agent 名>] 正文",
-    cli: 'wemind task "正文" [--agent <名字>] [--cwd 目录] [<key|label>]',
+    cli: 'wemind task "正文" [--agent <名字>] [--cwd 目录] [<key|label>] [--json]',
     brief: "派发新任务（一律新建，不追加到已有任务）；带 agent 名就由它执行（只影响这一条）",
     variants: [
       "任务：<正文>",
@@ -510,7 +510,7 @@ export const TASK_COMMAND_SPECS: CommandSpec<TaskCommand>[] = [
     section: "task",
     zh: "#<编号> 正文",
     slash: "/reply <编号> 正文",
-    cli: 'wemind task-reply <编号> "正文" [<key|label>]',
+    cli: 'wemind task-reply <编号> "正文" [<key|label>] [--from <编号>] [--expects-reply] [--request-id <id>] [--json]',
     brief: "给指定编号的任务回话（回任务都用它；无前缀消息走大脑）",
     variants: ["#<编号> <正文>", "＃<编号>：<正文>", "/reply <编号> <正文>"],
     match: (t) => {
@@ -571,7 +571,7 @@ export const TASK_COMMAND_SPECS: CommandSpec<TaskCommand>[] = [
     section: "task",
     zh: "任务列表",
     slash: "/tasks",
-    cli: "wemind task-list [<key|label>]",
+    cli: "wemind task-list [<key|label>] [--json]",
     brief: "列出所有任务：编号、状态、最近输出、agent、轮次、时长",
     variants: ["任务列表", "任务清单", "列出任务", "/tasks", "/task"],
     match: (t) => (/^(?:任务列表|任务清单|列出任务|\/tasks?)$/i.test(t) ? { kind: "tasks" } : null),
@@ -594,7 +594,7 @@ export const TASK_COMMAND_SPECS: CommandSpec<TaskCommand>[] = [
     section: "task",
     zh: "结束任务 [编号…]、全部结束",
     slash: "/stop [编号…|全部]",
-    cli: "wemind task-stop [编号…|全部] [<key|label>]",
+    cli: "wemind task-stop [编号…|全部] [<key|label>] [--json]",
     brief:
       "结束任务：可写多个编号/区间（1,3-5，全角数字与符号同样生效），跑着的杀掉，等回复的留着进程复用",
     variants: [

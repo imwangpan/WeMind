@@ -81,6 +81,35 @@ function rawRequest(
   });
 }
 
+function postJson(
+  port: number,
+  urlPath: string,
+  headers: Record<string, string>,
+  body: unknown,
+): Promise<{ status: number; body: string }> {
+  return new Promise((resolve, reject) => {
+    const req = http.request(
+      {
+        host: "127.0.0.1",
+        port,
+        path: urlPath,
+        method: "POST",
+        headers: { "content-type": "application/json", ...headers },
+      },
+      (res) => {
+        let text = "";
+        res.setEncoding("utf-8");
+        res.on("data", (chunk: string) => {
+          text += chunk;
+        });
+        res.on("end", () => resolve({ status: res.statusCode ?? 0, body: text }));
+      },
+    );
+    req.on("error", reject);
+    req.end(JSON.stringify(body));
+  });
+}
+
 async function start(
   extra: Partial<Parameters<typeof startControlMcpServer>[0]> = {},
 ): Promise<ControlMcpHandle> {
@@ -305,6 +334,50 @@ describe("控制 MCP HTTP 端点", () => {
     await client.close();
   });
 
+  it("worker 角色只保留只读与 inject，派发/结束工具不可见", async () => {
+    const started = await start();
+    const client = await connect(started, {
+      "x-wemind-source": "worker",
+      "x-wemind-task-id": "9",
+    });
+    try {
+      const tools = await client.listTools();
+      const names = tools.tools.map((t) => t.name);
+      expect(names).toContain("wemind_task_list");
+      expect(names).toContain("wemind_task_status");
+      expect(names).toContain("wemind_task_inject");
+      expect(names).not.toContain("wemind_task_dispatch");
+      expect(names).not.toContain("wemind_task_stop");
+      const help = await client.callTool({ name: "wemind_help", arguments: {} });
+      expect(textOf(help)).toContain("Worker role");
+    } finally {
+      await client.close();
+    }
+  });
+
+  it("任务 API 拒绝 worker 派发，并返回稳定 JSON 信封", async () => {
+    const started = await start();
+    const res = await postJson(
+      started.port,
+      "/api/tasks",
+      {
+        authorization: `Bearer ${started.runtime.token}`,
+        "x-wemind-source": "worker",
+        "x-wemind-task-id": "9",
+      },
+      { action: "dispatch", instruction: "新任务" },
+    );
+    expect(res.status).toBe(400);
+    const body = JSON.parse(res.body) as {
+      schemaVersion: number;
+      ok: boolean;
+      error: { code: string };
+    };
+    expect(body.schemaVersion).toBe(1);
+    expect(body.ok).toBe(false);
+    expect(body.error.code).toBe("task_forbidden");
+  });
+
   it("dispatch 拒绝相对路径，inject/status/stop 对不存在的任务给出可读错误", async () => {
     const started = await start();
     const client = await connect(started);
@@ -315,6 +388,9 @@ describe("控制 MCP HTTP 端点", () => {
     });
     expect(bad.isError).toBe(true);
     expect(textOf(bad)).toContain("绝对路径");
+    expect(
+      (bad as { structuredContent?: { error?: { code?: string } } }).structuredContent?.error?.code,
+    ).toBe("invalid_argument");
 
     const missing = await client.callTool({
       name: "wemind_task_status",
@@ -322,6 +398,10 @@ describe("控制 MCP HTTP 端点", () => {
     });
     expect(missing.isError).toBe(true);
     expect(textOf(missing)).toContain("没有 #999 号任务");
+    expect(
+      (missing as { structuredContent?: { error?: { code?: string } } }).structuredContent?.error
+        ?.code,
+    ).toBe("task_not_found");
 
     const inject = await client.callTool({
       name: "wemind_task_inject",
@@ -336,6 +416,10 @@ describe("控制 MCP HTTP 端点", () => {
     });
     expect(stop.isError).toBe(true);
     expect(textOf(stop)).toContain("没有 #999");
+    expect(
+      (stop as { structuredContent?: { error?: { code?: string } } }).structuredContent?.error
+        ?.code,
+    ).toBe("task_not_found");
     await client.close();
   });
 

@@ -18,7 +18,7 @@ const USAGE = `用法: wemind control-mcp <print-config|proxy|instructions|insta
 
   print-config [--http|--stdio] [--key <key|label>]
       打印客户端配置：HTTP 直连带 token；stdio 用 wemind control-mcp proxy
-  proxy [--key <key|label>] [--source brain|external]
+  proxy [--key <key|label>] [--source brain|worker|external]
       启动 stdio 代理，把客户端请求转给运行中的 daemon（供 MCP 客户端启动）
   instructions
       打印给 Agent 看的使用/配置说明
@@ -144,7 +144,7 @@ export async function cmdControlMcp(rest: string[]): Promise<string> {
   }
   if (sub === "proxy") {
     let keySel: string | undefined;
-    let source: "brain" | "external" = "external";
+    let source: "brain" | "worker" | "external" = "external";
     while (rest.length) {
       const arg = rest.shift()!;
       if (arg === "--key") {
@@ -153,13 +153,16 @@ export async function cmdControlMcp(rest: string[]): Promise<string> {
         keySel = value;
       } else if (arg === "--source") {
         const value = rest.shift();
-        if (value !== "brain" && value !== "external")
-          throw new Error("--source 只支持 brain 或 external");
+        if (value !== "brain" && value !== "worker" && value !== "external")
+          throw new Error("--source 只支持 brain、worker 或 external");
         source = value;
       } else
         throw new Error(`未知参数：${arg}
 ${USAGE}`);
     }
+    // 角色由启动方注入，不能被存量配置里写死的 --source 覆盖：worker 进程里
+    // 可能继承 brain 的 MCP 条目，若仍按 --source brain 连接就会拿到派发/结束权限。
+    source = resolveProxySource(source);
     const key = keySel ? pickKey(keySel) : undefined;
     const { runControlProxy } = await import("../../control-mcp/client/proxy.js");
     await runControlProxy(controlDataDir(key), source);
@@ -247,4 +250,13 @@ export function controlProxyEnv(
   const runtime = source.WEMIND_CONTROL_RUNTIME?.trim();
   if (runtime) env.WEMIND_CONTROL_RUNTIME = runtime;
   return Object.keys(env).length ? env : undefined;
+}
+
+/** 角色以启动方注入的环境为准；`--source` 只是没有环境时的兜底。 */
+export function resolveProxySource(
+  flagSource: "brain" | "worker" | "external",
+  env: NodeJS.ProcessEnv = process.env,
+): "brain" | "worker" | "external" {
+  const role = env.WEMIND_CONTROL_ROLE?.trim().toLowerCase();
+  return role === "brain" || role === "worker" || role === "external" ? role : flagSource;
 }

@@ -8,6 +8,8 @@ export type ControlRuntime = {
   protocol: 1;
   pid: number;
   url: string;
+  /** CLI 用的本地 REST 地址；旧 runtime 没有时按 url 推导。 */
+  apiUrl?: string;
   token: string;
   /** 是否校验 Bearer；`WEMIND_CONTROL_AUTH=0` 时为 false。旧文件缺省按 true。 */
   auth: boolean;
@@ -18,4 +20,10 @@ export type ControlRuntime = {
 export const CONTROL_RUNTIME_FILE = "control-mcp.json";
 export const CONTROL_PROTOCOL = 1 as const;
 
-export type ControlSource = "brain" | "external";
+export type ControlSource = "brain" | "worker" | "external";
+
+export type ControlContext = {
+  source: ControlSource;
+  /** 控制 MCP 来自哪条 worker 任务；brain/external 通常没有。 */
+  taskId?: number;
+};

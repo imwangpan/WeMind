@@ -112,7 +112,7 @@ describe("brain 副本（gemini）", () => {
     expect(addMcp("demo").text).toMatch(/已加载/);
 
     const cfg = readJson(path.join(brainCfg, "settings.json"));
-    expect(Object.keys(cfg.mcpServers)).toEqual(["demo"]);
+    expect(Object.keys(cfg.mcpServers).sort()).toEqual(["demo"]);
     expect(cfg.model).toEqual({ name: "auto/hy3" });
   });
 });
@@ -125,7 +125,8 @@ describe("worker 副本（gemini）", () => {
     const cfg = readJson(path.join(workerCfg, "settings.json"));
     expect(cfg.model).toEqual({ name: "auto/hy3" });
     expect(cfg.general.enableAutoUpdate).toBe(false);
-    expect(Object.keys(cfg.mcpServers)).toEqual(["demo"]);
+    expect(Object.keys(cfg.mcpServers).sort()).toEqual(["demo", "wemind_control"]);
+    expect(cfg.mcpServers.wemind_control.args).toContain("worker");
     expect(fs.readFileSync(path.join(workerCfg, ".env"), "utf-8")).toBe(envFile);
     expect(fs.readFileSync(path.join(workerCfg, "oauth_creds.json"), "utf-8")).toBe(oauthCreds);
     expect(fs.readFileSync(path.join(workerCfg, "google_accounts.json"), "utf-8")).toBe(

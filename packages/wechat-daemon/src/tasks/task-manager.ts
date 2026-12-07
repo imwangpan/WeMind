@@ -1,4 +1,5 @@
 import { createLogger, DATA_DIR } from "@wemind/wechat-ilink-core";
+import { randomUUID } from "node:crypto";
 
 import { getAgent } from "../agents/agent-slot.js";
 import { agentConfigFor, loadBrainConfig } from "../agents/brain-config.js";
@@ -44,7 +45,19 @@ export type { TaskOrigin };
 export type InjectPayload = {
   text: string;
   images?: PromptImage[];
+  meta?: TaskMessageMeta;
 };
+
+export type TaskMessageMeta = {
+  messageId: string;
+  requestId?: string;
+  fromTaskId?: number;
+  fromRole: "brain" | "worker" | "external";
+  expectsReply: boolean;
+  createdAt: number;
+};
+
+export type InjectDelivery = "immediate" | "queued" | "resumed";
 
 export type Task = {
   id: number;
@@ -397,13 +410,35 @@ function resolveTaskAgent(
   return r.ok ? { ok: true, ag: r.agent } : { ok: false, problem: r.problem };
 }
 
+function shellArg(value: string): string {
+  return `"${value.replace(/"/g, '\\"')}"`;
+}
+
+/** 给 worker 的短命令提示：告诉它自己的编号、怎么查、怎么联系别的任务。 */
+export function collabHint(taskId: number): string {
+  const entry = process.env.WEMIND_CLI?.trim() || process.argv[1];
+  const base =
+    entry && /\.[cm]?js$/i.test(entry)
+      ? `${shellArg(process.execPath)} ${shellArg(entry)}`
+      : "wemind";
+  return [
+    `你的任务编号是 #${taskId}。`,
+    "你不能派发新任务；需要别人配合时，给已有任务发消息。",
+    "需要查看或联系其它任务时，运行：",
+    `${base} task-list --json`,
+    `${base} task-show <编号> --json`,
+    `${base} task-reply <编号> "内容" --from ${taskId} --json`,
+  ].join("\n");
+}
+
 /** 把任务说明和可选背景拼成 worker 的首轮 prompt；背景截断，避免把整段聊天塞给 worker。 */
-export function composeTaskPrompt(instruction: string, context?: string): string {
+export function composeTaskPrompt(instruction: string, context?: string, taskId?: number): string {
   const body = (instruction ?? "").trim();
   const bg = (context ?? "").trim();
-  if (!bg) return body;
+  const collab = taskId ? `\n\n[协作命令]\n${collabHint(taskId)}` : "";
+  if (!bg) return body + collab;
   const clipped = bg.length > 4000 ? `${bg.slice(0, 4000)}…` : bg;
-  return `[任务]\n${body}\n\n[背景]\n${clipped}`;
+  return `[任务]\n${body}${collab}\n\n[背景]\n${clipped}`;
 }
 
 /** 一句话摘要：确认文案和拒绝后的 brain 提示都用它，避免把整段任务再复述一遍。 */
@@ -529,7 +564,7 @@ export function dispatchTask(
   };
   if (opts.cwd) task.cwd = opts.cwd;
   if (opts.ackId) task.ackId = opts.ackId;
-  const prompt = composeTaskPrompt(text, opts.context);
+  const prompt = composeTaskPrompt(text, opts.context, id);
   if (grace > 0) {
     task.rejectUntil = Date.now() + grace;
     task.heldStart = () => void runTask(task, prompt, opts.images);
@@ -819,6 +854,11 @@ export function injectTask(
     images?: PromptImage[];
     /** 目标确定后回调其编号（收件人模式据此把指针指向这条任务）。 */
     onTaskId?: (id: number) => void;
+    /** worker/brain 协作消息的来源、幂等键和是否需要回执。 */
+    meta?: TaskMessageMeta;
+    /** worker 的协作消息不再额外给用户推一条「已记下」。 */
+    silent?: boolean;
+    onDelivery?: (delivery: InjectDelivery) => void;
     /**
      * 是否真的交到了任务手里。返回值里既有错误也有人话回执（如「正在续跑」），
      * 调用方不能靠「返回值非空」判断失败——收件人模式要靠这个标记决定是否续期、记 WARN。
@@ -837,6 +877,19 @@ export function injectTask(
   const intr = interruptedTasks(to);
   const body = (text ?? "").trim();
   if (!body && !opts.images?.length) return fail("要回给任务的内容是空的。");
+  const meta: TaskMessageMeta | undefined = opts.meta
+    ? {
+        ...opts.meta,
+        messageId: opts.meta.messageId || randomUUID(),
+        createdAt: opts.meta.createdAt || Date.now(),
+        expectsReply: opts.meta.expectsReply === true,
+      }
+    : undefined;
+  const messageText = meta?.fromTaskId
+    ? `[协作消息 ${meta.messageId} 来自 #${meta.fromTaskId}${
+        meta.expectsReply ? `；需要回复，用 task-reply ${meta.fromTaskId} --from 当前任务编号` : ""
+      }]\n${body}`
+    : body;
 
   let target: Task | undefined;
   if (id !== undefined) {
@@ -851,7 +904,8 @@ export function injectTask(
     else if (live.length === 0) {
       if (intr.length === 1) {
         opts.onTaskId?.(intr[0].id);
-        return ok(resumeTask(intr[0], body, opts.images));
+        opts.onDelivery?.("resumed");
+        return ok(resumeTask(intr[0], messageText, opts.images));
       }
       if (intr.length > 1)
         return fail(
@@ -867,15 +921,24 @@ export function injectTask(
   }
 
   opts.onTaskId?.(target.id);
-  if (target.status === "interrupted") return ok(resumeTask(target, body, opts.images));
+  if (target.status === "interrupted") {
+    opts.onDelivery?.("resumed");
+    return ok(resumeTask(target, messageText, opts.images));
+  }
   if (target.status === "waiting" && target.injectResolver) {
     const r = target.injectResolver;
     target.injectResolver = undefined;
-    r({ text: body, images: opts.images });
+    opts.onDelivery?.("immediate");
+    r({ text: messageText, images: opts.images, ...(meta ? { meta } : {}) });
     return ok("");
   }
-  (target.pendingInjects ??= []).push({ text: body, images: opts.images }); // running 期间：按序累积，等这一步跑完一并处理（不覆盖前一条）
-  push(to, `📝 已记下给 #${target.id} 的补充，等当前这步做完就处理。`);
+  (target.pendingInjects ??= []).push({
+    text: messageText,
+    images: opts.images,
+    ...(meta ? { meta } : {}),
+  }); // running 期间：按序累积，等这一步跑完一并处理（不覆盖前一条）
+  opts.onDelivery?.("queued");
+  if (!opts.silent) push(to, `📝 已记下给 #${target.id} 的补充，等当前这步做完就处理。`);
   return ok("");
 }
 

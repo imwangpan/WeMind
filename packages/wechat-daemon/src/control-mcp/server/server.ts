@@ -9,6 +9,8 @@ import { toNodeHandler } from "@modelcontextprotocol/node";
 import type { LeveledLog } from "../../shared/io/leveled-log.js";
 import { CONTROL_MCP_GUIDE } from "../shared/instructions.js";
 import { registerControlTools } from "./tools.js";
+import { handleTaskApi } from "./task-api.js";
+import { TASK_API_PATH } from "../shared/task-api.js";
 import {
   controlMcpAuthEnabled,
   controlMcpEnabled,
@@ -16,7 +18,7 @@ import {
   removeControlRuntime,
   writeControlRuntime,
 } from "./runtime.js";
-import type { ControlRuntime, ControlSource } from "../shared/protocol.js";
+import type { ControlContext, ControlRuntime, ControlSource } from "../shared/protocol.js";
 import type { TaskDelegation } from "../../daemon/task-delegation.js";
 
 export type ControlMcpOptions = {
@@ -43,7 +45,7 @@ const MCP_PATH = "/mcp";
 const HEALTH_PATH = "/health";
 const MAX_BODY_BYTES = 4 * 1024 * 1024;
 
-function createControlServer(opts: ControlMcpOptions, source: ControlSource): McpServer {
+function createControlServer(opts: ControlMcpOptions, ctx: ControlContext): McpServer {
   const server = new McpServer(
     { name: "wemind_control", version: opts.version },
     { instructions: CONTROL_MCP_GUIDE },
@@ -53,8 +55,10 @@ function createControlServer(opts: ControlMcpOptions, source: ControlSource): Mc
     dataDir: opts.dataDir,
     version: opts.version,
     log: opts.log,
+    source: ctx.source,
+    fromTaskId: ctx.taskId,
     delegation: opts.delegation,
-    isBrainTurn: opts.isBrainTurn ? () => opts.isBrainTurn?.(source) ?? false : undefined,
+    isBrainTurn: opts.isBrainTurn ? () => opts.isBrainTurn?.(ctx.source) ?? false : undefined,
     delegationEnabled: opts.delegationEnabled,
     onTaskStopped: opts.onTaskStopped,
   });
@@ -120,6 +124,19 @@ function writeUnauthorized(res: http.ServerResponse): void {
   res.end(JSON.stringify({ error: "unauthorized" }));
 }
 
+async function readJsonBody(req: http.IncomingMessage): Promise<unknown> {
+  let size = 0;
+  const chunks: Buffer[] = [];
+  for await (const chunk of req) {
+    const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
+    size += buf.length;
+    if (size > MAX_BODY_BYTES) throw new Error("request body too large");
+    chunks.push(buf);
+  }
+  if (!size) return {};
+  return JSON.parse(Buffer.concat(chunks).toString("utf-8"));
+}
+
 /**
  * 启动 daemon 内的本地控制 MCP 端点。
  *
@@ -135,9 +152,9 @@ export async function startControlMcpServer(
   }
   const token = randomBytes(32).toString("hex");
   const auth = controlMcpAuthEnabled();
-  const sourceStorage = new AsyncLocalStorage<ControlSource>();
+  const contextStorage = new AsyncLocalStorage<ControlContext>();
   const handler = createMcpHandler(
-    () => createControlServer(opts, sourceStorage.getStore() ?? "external"),
+    () => createControlServer(opts, contextStorage.getStore() ?? { source: "external" }),
     {
       responseMode: "auto",
       maxRequestBodySize: MAX_BODY_BYTES,
@@ -168,6 +185,58 @@ export async function startControlMcpServer(
       writeJson(res, 200, { ok: true, protocol: 1, version: opts.version, pid: process.pid });
       return;
     }
+    if (url.pathname === TASK_API_PATH) {
+      if (req.method !== "POST") {
+        writeJson(res, 405, { error: "method not allowed" });
+        return;
+      }
+      if (auth && !tokenMatches(bearerToken(req), token)) {
+        writeUnauthorized(res);
+        return;
+      }
+      const source: ControlSource =
+        req.headers["x-wemind-source"] === "worker"
+          ? "worker"
+          : req.headers["x-wemind-source"] === "brain"
+            ? "brain"
+            : "external";
+      const rawTaskId = req.headers["x-wemind-task-id"];
+      const taskId =
+        typeof rawTaskId === "string" &&
+        Number.isInteger(Number(rawTaskId)) &&
+        Number(rawTaskId) > 0
+          ? Number(rawTaskId)
+          : undefined;
+      void readJsonBody(req)
+        .then((body) =>
+          handleTaskApi(
+            {
+              owner: opts.owner,
+              source,
+              ...(taskId ? { fromTaskId: taskId } : {}),
+              log: opts.log,
+            },
+            body,
+          ),
+        )
+        .then((result) => writeJson(res, result.ok ? 200 : 400, result))
+        .catch((e) => {
+          opts.log("warn", "control task API failed:", String(e));
+          if (!res.headersSent && !res.destroyed) {
+            writeJson(res, 400, {
+              schemaVersion: 1,
+              ok: false,
+              error: {
+                code: "invalid_argument",
+                message: "任务 API 请求体不是合法 JSON，或超过了大小上限。",
+                retryable: false,
+              },
+              meta: { daemonPid: process.pid, generatedAt: Date.now(), source: "daemon" },
+            });
+          }
+        });
+      return;
+    }
     if (url.pathname !== MCP_PATH) {
       writeJson(res, 404, { error: "not found" });
       return;
@@ -176,8 +245,18 @@ export async function startControlMcpServer(
       writeUnauthorized(res);
       return;
     }
-    const source: ControlSource = req.headers["x-wemind-source"] === "brain" ? "brain" : "external";
-    sourceStorage.run(source, () => {
+    const source: ControlSource =
+      req.headers["x-wemind-source"] === "worker"
+        ? "worker"
+        : req.headers["x-wemind-source"] === "brain"
+          ? "brain"
+          : "external";
+    const rawTaskId = req.headers["x-wemind-task-id"];
+    const taskId =
+      typeof rawTaskId === "string" && Number.isInteger(Number(rawTaskId)) && Number(rawTaskId) > 0
+        ? Number(rawTaskId)
+        : undefined;
+    contextStorage.run({ source, ...(taskId ? { taskId } : {}) }, () => {
       void mcpNode(req, res).catch((e) => {
         opts.log("warn", "control MCP request failed:", String(e));
         if (!res.headersSent && !res.destroyed) writeJson(res, 500, { error: "internal error" });
@@ -217,11 +296,14 @@ export async function startControlMcpServer(
     await closeHttp();
     throw new Error("control MCP failed to bind a port");
   }
-  const url = `http://${HOST}:${address.port}${MCP_PATH}`;
+  const base = `http://${HOST}:${address.port}`;
+  const url = `${base}${MCP_PATH}`;
+  const apiUrl = `${base}${TASK_API_PATH}`;
   const runtime: ControlRuntime = {
     protocol: 1,
     pid: process.pid,
     url,
+    apiUrl,
     token,
     auth,
     version: opts.version,

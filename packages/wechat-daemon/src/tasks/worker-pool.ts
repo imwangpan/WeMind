@@ -223,6 +223,7 @@ export async function acquire(
     if (e) {
       e.state = "busy";
       e.taskId = taskId;
+      e.conn.taskId = taskId;
       e.lastUsedAt = Date.now();
       e.conn.setCwd(cwd); // 身份键已保证 cwd 相同；这里同步一次，防止连接被别处改过
       writeRecords();
@@ -238,6 +239,7 @@ export async function acquire(
       writeRecords(); // 进程刚起来就落记录（握手之前），`wemind stop` 才来得及抓到它
     }
   });
+  conn.taskId = taskId;
   conn.setCwd(cwd);
   const entry: Entry = {
     conn,
@@ -272,6 +274,7 @@ export function release(conn: WorkerConn, limits: PoolLimits = poolLimits()): vo
   }
   e.state = "idle";
   delete e.taskId;
+  e.conn.taskId = undefined;
   e.lastUsedAt = Date.now();
   reapByIds(planReap(poolInfo(), limits, Date.now(), conn.id));
   writeRecords();

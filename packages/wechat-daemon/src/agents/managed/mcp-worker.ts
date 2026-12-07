@@ -16,8 +16,11 @@ import {
 } from "./managed-common.js";
 import { syncInherited } from "./inherit.js";
 import { overlayExtraAcpServers } from "./mcp-brain.js";
+import { controlEntryEnv, controlWorkerEnabled, defaultControlEntry } from "./mcp-brain.js";
+import type { AcpMcpServer } from "./agent-mcp.js";
 import { agentRuntime, type AgentRuntime } from "../config/runtime.js";
 import { overlayDisableSet, overlayExtraServers, readOverlay } from "../config/overlay.js";
+import { stableExecPath } from "../../shared/launcher-env.js";
 const log = createLogger("wechat-daemon/mcp");
 
 /**
@@ -54,6 +57,66 @@ function excludeSet(): Set<string> {
   return s;
 }
 
+function workerControlEntry(
+  cliEntry: string | undefined,
+  env: NodeJS.ProcessEnv,
+  accountKey?: string,
+  taskId?: number,
+): AcpMcpServer | undefined {
+  if (!cliEntry || !/\.(?:js|mjs|cjs)$/i.test(cliEntry)) return undefined;
+  return {
+    name: "wemind_control",
+    command: stableExecPath(process.execPath),
+    args: [
+      path.resolve(cliEntry),
+      "control-mcp",
+      "proxy",
+      "--source",
+      "worker",
+      ...(accountKey ? ["--key", accountKey] : []),
+    ],
+    env: [
+      ...controlEntryEnv(env),
+      { name: "WEMIND_CONTROL_ROLE", value: "worker" },
+      ...(taskId ? [{ name: "WEMIND_TASK_ID", value: String(taskId) }] : []),
+    ],
+  };
+}
+
+export function workerControlServer(
+  cliEntry: string | undefined = defaultControlEntry(),
+  env: NodeJS.ProcessEnv = process.env,
+  accountKey?: string,
+  taskId?: number,
+): AcpMcpServer | undefined {
+  if (!controlWorkerEnabled(env)) return undefined;
+  return workerControlEntry(cliEntry, env, accountKey, taskId);
+}
+
+export function workerControlConfigEntry(
+  cliEntry: string | undefined = defaultControlEntry(),
+  env: NodeJS.ProcessEnv = process.env,
+  accountKey?: string,
+):
+  | {
+      name: string;
+      definition: { command: string; args: string[]; env?: Record<string, string> };
+    }
+  | undefined {
+  const server = workerControlServer(cliEntry, env, accountKey);
+  if (!server) return undefined;
+  return {
+    name: server.name,
+    definition: {
+      command: server.command,
+      args: server.args,
+      ...(server.env.length
+        ? { env: Object.fromEntries(server.env.map((e) => [e.name, e.value])) }
+        : {}),
+    },
+  };
+}
+
 function loadCatalog(ag: ResolvedAgent, dir: string = DATA_DIR): Record<string, unknown> {
   const file = mcpCatalogPath(ag);
   const base = file ? mcpAdapterForFile(ag, file).readCatalog(file) : {};
@@ -80,6 +143,16 @@ function applyWorkerCopy(ag: ResolvedAgent, rt?: AgentRuntime, dir: string = DAT
       continue; // 跳过用户已禁用的
     servers[name] = def;
   }
+  // 副本里不能保留 brain 的 wemind_control：它带着 --source brain，worker 会继承派发权限。
+  for (const name of Object.keys(servers)) {
+    if (normalizeMcpName(name) === "wemind_control") delete servers[name];
+  }
+  const control = workerControlConfigEntry(
+    undefined,
+    process.env,
+    process.env.WECHAT_ACCOUNT?.trim() || undefined,
+  );
+  if (control) servers[control.name] = control.definition;
   const file = workerMcpJson(ag, rt);
   mcpAdapterForFile(ag, file).writeCatalog(file, servers);
 }
@@ -112,10 +185,26 @@ export function workerSessionMcpServers(
   ag: ResolvedAgent = getAgent("worker"),
   rt?: AgentRuntime,
   dir: string = DATA_DIR,
+  taskId?: number,
 ) {
-  if (!rt || rt.mode === "direct") return overlayExtraAcpServers(ag, dir);
-  if (ag.mcpDelivery !== "acp") return [];
-  return workerMcpServers(ag, dir);
+  const base =
+    !rt || rt.mode === "direct"
+      ? overlayExtraAcpServers(ag, dir)
+      : ag.mcpDelivery === "acp"
+        ? workerMcpServers(ag, dir)
+        : [];
+  // 配置文件型 worker（managed + 非 acp）已经把控制条目写进副本；
+  // 再从 ACP 追加一份会启动两个同名 MCP，工具列表也会重复。
+  if (rt?.mode === "managed" && ag.mcpDelivery !== "acp") return base;
+  const control = workerControlServer(
+    undefined,
+    process.env,
+    process.env.WECHAT_ACCOUNT?.trim() || undefined,
+    taskId,
+  );
+  if (!control) return base;
+  // direct 的真实配置里可能有 brain 条目；从本次会话列表里剔掉，换成 worker 角色。
+  return [...base.filter((s) => normalizeMcpName(s.name) !== "wemind_control"), control];
 }
 
 /** 按适配器继承该 Agent 的「非 MCP」设置（kiro 的 settings/*；opencode 的 model 等同文件设置）。 */

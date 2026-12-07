@@ -185,7 +185,9 @@ describe("task-manager 状态机（单任务：行为与改造前一致）", () 
     await vi.waitFor(() => expect(hasActiveTask("u1")).toBe(true));
     const conn = conns[0];
     await vi.waitFor(() => expect(conn.ask).toHaveBeenCalledTimes(1));
-    expect(conn.ask.mock.calls[0][0]).toBe("做X");
+    const firstPrompt = String(conn.ask.mock.calls[0][0]);
+    expect(firstPrompt).toContain("做X");
+    expect(firstPrompt).toContain("你的任务编号是 #1");
 
     r1.resolve("方案 A 还是 B？");
     await vi.waitFor(() => expect(has(pushed, "方案 A 还是 B？")).toBe(true));

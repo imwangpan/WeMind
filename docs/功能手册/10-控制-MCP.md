@@ -1,6 +1,6 @@
 # 10 控制 MCP
 
-> 最后核对：2026-12-06
+> 最后核对：2026-12-07
 
 **一句话**：让本机别的 AI（或大脑自己）通过 MCP 接口，管这台机器上正在跑的 WeMind 任务。
 
@@ -8,13 +8,14 @@
 
 ## 10.1 它能干什么
 
-| 能                           | 不能               |
-| ---------------------------- | ------------------ |
-| 查 daemon 在不在、有多少任务 | 收发微信消息       |
-| 列任务、看某条任务详情       | 改账号、改配置     |
-| 派一条后台任务               | 起第二个微信机器人 |
-| 给任务补话（等回复/运行中）  | 直接操作文件系统   |
-| 停一条或全部任务             |                    |
+| 能                                 | 不能                      |
+| ---------------------------------- | ------------------------- |
+| 查 daemon 在不在、有多少任务       | 收发微信消息              |
+| 列任务、看某条任务详情             | 改账号、改配置            |
+| 派一条后台任务                     | 起第二个微信机器人        |
+| 给任务补话（等回复/运行中）        | 直接操作文件系统          |
+| 停一条或全部任务                   |                           |
+| 让 worker 查看任务并给别的任务补话 | worker 派新任务或结束任务 |
 
 **边界**：
 
@@ -22,7 +23,7 @@
 - 必须先有 daemon 在跑；daemon 没跑时这套工具直接用不了。
 - 本机服务，只听 `127.0.0.1`。
 
-**依据**：`packages/wechat-daemon/src/control-mcp/shared/instructions.ts`、`packages/wechat-daemon/src/control-mcp/server/server.ts:41`。
+**依据**：`packages/wechat-daemon/src/control-mcp/shared/instructions.ts`、`packages/wechat-daemon/src/control-mcp/server/server.ts:startControlMcpServer`。
 
 ## 10.2 怎么让本机 Agent 连上
 
@@ -71,26 +72,32 @@ wemind control-mcp remove --agent pi         # 卸载
 
 **依据**：`packages/wechat-daemon/src/cli/subcommands/cli-control-mcp.ts:USAGE`、`packages/wechat-daemon/src/control-mcp/config-install.ts`。
 
-## 10.3 七个工具
+**worker 的自动注入**：daemon 给 ACP worker 建会话时，会额外下发一个带 `--source worker` 的 `wemind_control`；配置文件型 worker 在 `managed` 副本里也会拿到同样的条目。worker 只看得到 `wemind_help`、`wemind_daemon_status`、`wemind_task_list`、`wemind_task_status`、`wemind_task_inject`；派发/结束工具不会出现在工具列表里。`WEMIND_CONTROL_WORKER=0` 或 `WEMIND_CONTROL_MCP=0` 可以关掉这条注入，关闭后 worker 仍可用 JSON CLI 给已有任务发消息。
 
-| 工具                   | 参数                                        | 干什么                                                      |
-| ---------------------- | ------------------------------------------- | ----------------------------------------------------------- |
-| `wemind_help`          | 无                                          | 打印使用说明（和 `wemind control-mcp instructions` 同一份） |
-| `wemind_daemon_status` | 无                                          | 版本、pid、登录者、数据目录、各状态任务数                   |
-| `wemind_task_list`     | 无                                          | 列出任务（表格 + JSON）                                     |
-| `wemind_task_status`   | `task_id`                                   | 看一条任务的详情                                            |
-| `wemind_task_dispatch` | `instruction`、`context?`、`agent?`、`cwd?` | 派一条后台任务，返回 `#N`                                   |
-| `wemind_task_inject`   | `task_id`、`text`                           | 给任务补话：等你回复→立即交付；运行中→排队进下一轮          |
-| `wemind_task_stop`     | `task_id` 或 `"all"`                        | 停一条或全部                                                |
+## 10.3 工具（按角色）
+
+| 工具                   | 参数                                                 | 干什么                                                      | worker 可用 |
+| ---------------------- | ---------------------------------------------------- | ----------------------------------------------------------- | ----------- |
+| `wemind_help`          | 无                                                   | 打印使用说明（和 `wemind control-mcp instructions` 同一份） | 是          |
+| `wemind_daemon_status` | 无                                                   | 版本、pid、登录者、数据目录、各状态任务数                   | 是          |
+| `wemind_task_list`     | 无                                                   | 列出任务（表格 + JSON）                                     | 是          |
+| `wemind_task_status`   | `task_id`                                            | 看一条任务的详情                                            | 是          |
+| `wemind_task_dispatch` | `instruction`、`context?`、`agent?`、`cwd?`          | 派一条后台任务，返回 `#N`                                   | 否（隐藏）  |
+| `wemind_task_inject`   | `task_id`、`text`、`expects_reply?`、`from_task_id?` | 给任务补话：等你回复→立即交付；运行中→排队进下一轮          | 是          |
+| `wemind_task_stop`     | `task_id` 或 `"all"`                                 | 停一条或全部                                                | 否（隐藏）  |
 
 **边界**：
 
 - `wemind_task_dispatch` 的 `instruction` 要**写全**：worker 看不到你当前的对话；需要背景就放 `context`（有长度上限）。
 - `cwd` 必须是已存在的绝对路径，否则直接报错。
 - `wemind_task_inject` 对三种状态都有效：等你回复 → 立即交付；运行中 → 按序排队，当前这步做完后作为下一条 prompt 生效（回执「已记下…等当前这步做完就处理」）；已中断 → 按续跑处理。任务不存在会报“没有 #N 号任务”。
+- worker 调用 `wemind_task_inject` 时必须能证明自己是谁：ACP 会话由 WeMind 自动带当前任务编号；配置文件型 worker 复用 MCP 进程时，要显式传 `from_task_id`。worker 不能给自己发消息，也不能结束任务。
+- `expects_reply` 只是请对方在合适时用 `task-reply` 回一条，不是强制回执；发送方需要结果时，后续用 `wemind_task_status` 或 CLI `task-show` 查看。
 - `wemind_task_stop` 不传 `task_id` 时，只在“恰好一条在跑”时才停；多条会要求指明。
 
-**依据**：`packages/wechat-daemon/src/control-mcp/server/tools.ts`。
+任务工具除文本外还会返回 `structuredContent`：`{schemaVersion:1, ok, data|error}`，方便 Agent 直接读编号、投递状态和错误码。当前 MCP SDK 没有 `outputSchema`，所以以 `structuredContent` 为准。
+
+**依据**：`packages/wechat-daemon/src/control-mcp/server/tools.ts`、`packages/wechat-daemon/src/control-mcp/server/task-api.ts`。
 
 ## 10.4 派活流程：大脑回合 vs 外部 Agent
 
@@ -130,26 +137,30 @@ wemind_task_stop "all"
 - `stop` 一个正在跑的任务会**杀进程**；一个“等你回复”的任务只是保留下来，供进程池复用。
 - 停任务时如果还有暂存的附件没提交，会一并丢弃，并在结果里告诉你丢了几个。
 - 这些操作和微信里发 `任务列表`/`结束任务` 是同一套底层逻辑，效果一致。
+- worker 需要看结果时，用 `task-show <id> --json`，不要假设对方会自动回传。
 
-**依据**：`packages/wechat-daemon/src/control-mcp/server/tools.ts:244-330`、`packages/wechat-daemon/src/tasks/task-manager.ts:stopTask`。
+**依据**：`packages/wechat-daemon/src/control-mcp/server/tools.ts:wemind_task_stop`、`packages/wechat-daemon/src/tasks/task-manager.ts:stopTask`。
 
 ## 10.6 安全与开关
 
-| 项                      | 默认        | 说明                                                                   |
-| ----------------------- | ----------- | ---------------------------------------------------------------------- |
-| 监听地址                | `127.0.0.1` | 只本机可连                                                             |
-| 鉴权                    | 开          | `Authorization: Bearer <token>`；token 在账号目录的 `control-mcp.json` |
-| Host/Origin 检查        | 开          | 只接受本机来源；关了鉴权也仍然检查                                     |
-| `WEMIND_CONTROL_MCP=0`  | —           | 完全关掉本地控制端点                                                   |
-| `WEMIND_CONTROL_AUTH=0` | —           | 关掉 Bearer 鉴权（Host/Origin 仍然生效）                               |
+| 项                        | 默认        | 说明                                                                   |
+| ------------------------- | ----------- | ---------------------------------------------------------------------- |
+| 监听地址                  | `127.0.0.1` | 只本机可连                                                             |
+| 鉴权                      | 开          | `Authorization: Bearer <token>`；token 在账号目录的 `control-mcp.json` |
+| Host/Origin 检查          | 开          | 只接受本机来源；关了鉴权也仍然检查                                     |
+| `WEMIND_CONTROL_MCP=0`    | —           | 完全关掉本地控制端点                                                   |
+| `WEMIND_CONTROL_AUTH=0`   | —           | 关掉 Bearer 鉴权（Host/Origin 仍然生效）                               |
+| `WEMIND_CONTROL_WORKER=0` | 开启        | 关掉 worker 自动注入；worker 仍可用 JSON CLI                           |
+| `WEMIND_CONTROL_ROLE`     | —           | worker 进程由 WeMind 注入 `worker`，优先于存量配置里的 `--source`      |
 
 **边界**：
 
 - 关鉴权只适合完全信任的本机环境；同一台机器上的其它程序就能派任务、停任务。
 - `control-mcp.json` 里有 token，别提交到仓库或发给别人。
 - 控制桥只接受 agent 名和纯数据，不接受 `bin`/`args`/`shell`——避免变成任意命令执行。
+- **这是防误用，不是强隔离**：同一 OS 用户仍可直接读 runtime token、伪造本地 HTTP。`direct` Agent 如果自己配置了 HTTP 版 `wemind_control`，WeMind 不改用户配置，进程 env 也不能给这个 HTTP 条目降权。
 
-**依据**：`packages/wechat-daemon/src/control-mcp/server/server.ts:41-180`、`AGENTS.md` 硬约束“控制桥只收 agent 名和纯数据”。
+**依据**：`packages/wechat-daemon/src/control-mcp/server/server.ts:startControlMcpServer`、`AGENTS.md` 硬约束“控制桥只收 agent 名和纯数据”。
 
 ## 10.7 常见问题
 

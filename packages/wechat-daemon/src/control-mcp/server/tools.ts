@@ -17,12 +17,17 @@ import { statusLabel } from "../../tasks/task-table.js";
 import type { LeveledLog } from "../../shared/io/leveled-log.js";
 import type { TaskDelegation } from "../../daemon/task-delegation.js";
 import { CONTROL_MCP_GUIDE } from "../shared/instructions.js";
+import { randomUUID } from "node:crypto";
+import type { ControlSource } from "../shared/protocol.js";
 
 export type ControlToolDeps = {
   owner: string;
   dataDir: string;
   version: string;
   log: LeveledLog;
+  source: ControlSource;
+  /** 来自 worker 控制 MCP 的任务编号；外部/brain 通常没有。 */
+  fromTaskId?: number;
   /** 当前 brain 回合里的 brain 主动派活（10 秒拒绝窗）；外部 MCP 不传。 */
   delegation?: TaskDelegation;
   /** 工具调用是否发生在 brain 的当前回合；是则把 dispatch 转成 pending。 */
@@ -41,6 +46,22 @@ function textResult(text: string, isError = false) {
     content: [{ type: "text" as const, text }],
     ...(isError ? { isError: true } : {}),
   };
+}
+
+function structuredResult(text: string, data: unknown, isError = false) {
+  return {
+    content: [{ type: "text" as const, text }],
+    structuredContent: {
+      schemaVersion: 1,
+      ok: !isError,
+      ...(isError ? { error: data } : { data }),
+    },
+    ...(isError ? { isError: true } : {}),
+  };
+}
+
+function errorResult(code: string, message: string, text = message) {
+  return structuredResult(text, { code, message, retryable: false }, true);
 }
 
 function jsonText(value: unknown): string {
@@ -63,6 +84,7 @@ function taskView(t: Task) {
     cwd: t.cwd ?? null,
     origin: t.origin ?? null,
     last_output: clip(t.lastOutput),
+    queued_messages: t.pendingInjects?.length ?? 0,
   };
 }
 
@@ -84,6 +106,7 @@ function cwdProblem(cwd: string | undefined): string | null {
 
 export function registerControlTools(server: McpServer, deps: ControlToolDeps): void {
   const { owner } = deps;
+  const isWorker = deps.source === "worker";
 
   server.registerTool(
     "wemind_help",
@@ -93,7 +116,12 @@ export function registerControlTools(server: McpServer, deps: ControlToolDeps): 
         "Show how to use and configure this WeMind control MCP server: prerequisites, tool list, delegation workflow, and client configuration.",
       inputSchema: z.object({}),
     },
-    async () => textResult(CONTROL_MCP_GUIDE),
+    async () =>
+      textResult(
+        isWorker
+          ? `${CONTROL_MCP_GUIDE}\n\nWorker role: list/status/inject only. You cannot dispatch or stop tasks. Use task_id explicitly when sending a message; never guess the target.`
+          : CONTROL_MCP_GUIDE,
+      ),
   );
 
   server.registerTool(
@@ -121,7 +149,7 @@ export function registerControlTools(server: McpServer, deps: ControlToolDeps): 
         data_dir: deps.dataDir,
         tasks: counts,
       };
-      return textResult(jsonText(status));
+      return structuredResult(jsonText(status), status);
     },
   );
 
@@ -135,8 +163,9 @@ export function registerControlTools(server: McpServer, deps: ControlToolDeps): 
     },
     async () => {
       const tasks = listTasks(owner);
-      if (!tasks.length) return textResult("（没有任务）\n\n" + jsonText({ tasks: [] }));
-      return textResult(`${renderTaskList(owner)}\n\n${jsonText({ tasks: tasks.map(taskView) })}`);
+      const data = { tasks: tasks.map(taskView) };
+      if (!tasks.length) return structuredResult("（没有任务）\n\n" + jsonText(data), data);
+      return structuredResult(`${renderTaskList(owner)}\n\n${jsonText(data)}`, data);
     },
   );
 
@@ -152,93 +181,111 @@ export function registerControlTools(server: McpServer, deps: ControlToolDeps): 
     },
     async ({ task_id }) => {
       const task = findRecipientTask(owner, task_id);
-      if (!task) return textResult(`没有 #${task_id} 号任务。`, true);
-      return textResult(jsonText({ task: taskView(task) }));
+      if (!task)
+        return structuredResult(
+          `没有 #${task_id} 号任务。`,
+          { code: "task_not_found", message: `没有 #${task_id} 号任务。`, retryable: false },
+          true,
+        );
+      const data = { task: taskView(task) };
+      return structuredResult(jsonText(data), data);
     },
   );
 
-  server.registerTool(
-    "wemind_task_dispatch",
-    {
-      title: "Dispatch a WeMind background task",
-      description:
-        "Start a WeMind background task with the worker agent. Write a self-contained instruction: the worker does not see the current chat; pass context for the part it needs. This task survives the current turn, appears in wemind_task_list as #N, and has a 10-second reject window. It is different from a temporary subtask you may run inside the current turn (if your agent supports one): that temporary subtask does not create a WeMind #N task. In a brain turn, copy the block under the MUST_SEND_VERBATIM marker into your final reply; the daemon does not send a separate dispatch notification.",
-      inputSchema: z.object({
-        instruction: z
-          .string()
-          .trim()
-          .min(1)
-          .max(INSTRUCTION_MAX)
-          .describe("Self-contained task instruction for the worker agent."),
-        context: z
-          .string()
-          .trim()
-          .max(INSTRUCTION_MAX)
-          .optional()
-          .describe("Optional background the worker needs from this chat; keep it short."),
-        agent: z
-          .string()
-          .trim()
-          .min(1)
-          .optional()
-          .describe("Optional worker agent name; defaults to the configured worker."),
-        cwd: z
-          .string()
-          .trim()
-          .min(1)
-          .optional()
-          .describe("Optional absolute working directory. Must already exist."),
-      }),
-    },
-    async ({ instruction, context, agent, cwd }) => {
-      const badCwd = cwdProblem(cwd);
-      if (badCwd) return textResult(badCwd, true);
-      if (deps.delegation && deps.isBrainTurn?.() && deps.delegationEnabled?.() === false) {
-        return textResult(
-          "当前关闭了自动派发（delegation: off），请你在当前对话里直接完成。",
-          true,
-        );
-      }
-      if (deps.delegation && deps.isBrainTurn?.() && deps.delegationEnabled?.()) {
-        const result = await deps.delegation.dispatch(owner, {
-          instruction,
-          context,
-          agentKey: agent,
-          cwd,
-        });
-        const head = result.ok
-          ? `MUST_SEND_VERBATIM:\n${result.text}\n\n（把标记下方这一段原样放进最终回复；必须保留 #N 和拒绝规则，可以前后加自己的话，但不要发送本行标记。）`
-          : result.text;
-        return textResult(head, !result.ok);
-      }
-      let created: number | undefined;
-      let ok = false;
-      try {
-        const text = dispatchTask(owner, instruction, {
-          agentKey: agent,
-          cwd,
-          context,
-          origin: "mcp",
-          onTaskId: (id) => {
-            created = id;
-          },
-          onOutcome: (value) => {
-            ok = value;
-          },
-        });
-        const succeeded = ok && created !== undefined;
-        return textResult(
-          succeeded
-            ? `${text}\n\n${jsonText({ ok: true, task_id: created, status: "running" })}`
-            : `${text}\n\n${jsonText({ ok: false, task_id: created ?? null })}`,
-          !succeeded,
-        );
-      } catch (e) {
-        deps.log("warn", "control-mcp: dispatch failed:", String(e));
-        return textResult(`派发任务失败：${String(e)}`, true);
-      }
-    },
-  );
+  if (!isWorker) {
+    server.registerTool(
+      "wemind_task_dispatch",
+      {
+        title: "Dispatch a WeMind background task",
+        description:
+          "Start a WeMind background task with the worker agent. Write a self-contained instruction: the worker does not see the current chat; pass context for the part it needs. This task survives the current turn, appears in wemind_task_list as #N, and has a 10-second reject window. It is different from a temporary subtask you may run inside the current turn (if your agent supports one): that temporary subtask does not create a WeMind #N task. In a brain turn, copy the block under the MUST_SEND_VERBATIM marker into your final reply; the daemon does not send a separate dispatch notification.",
+        inputSchema: z.object({
+          instruction: z
+            .string()
+            .trim()
+            .min(1)
+            .max(INSTRUCTION_MAX)
+            .describe("Self-contained task instruction for the worker agent."),
+          context: z
+            .string()
+            .trim()
+            .max(INSTRUCTION_MAX)
+            .optional()
+            .describe("Optional background the worker needs from this chat; keep it short."),
+          agent: z
+            .string()
+            .trim()
+            .min(1)
+            .optional()
+            .describe("Optional worker agent name; defaults to the configured worker."),
+          cwd: z
+            .string()
+            .trim()
+            .min(1)
+            .optional()
+            .describe("Optional absolute working directory. Must already exist."),
+        }),
+      },
+      async ({ instruction, context, agent, cwd }) => {
+        const badCwd = cwdProblem(cwd);
+        if (badCwd) return errorResult("invalid_argument", badCwd);
+        if (deps.delegation && deps.isBrainTurn?.() && deps.delegationEnabled?.() === false) {
+          return errorResult(
+            "task_forbidden",
+            "当前关闭了自动派发（delegation: off），请你在当前对话里直接完成。",
+          );
+        }
+        if (deps.delegation && deps.isBrainTurn?.() && deps.delegationEnabled?.()) {
+          const result = await deps.delegation.dispatch(owner, {
+            instruction,
+            context,
+            agentKey: agent,
+            cwd,
+          });
+          const head = result.ok
+            ? `MUST_SEND_VERBATIM:\n${result.text}\n\n（把标记下方这一段原样放进最终回复；必须保留 #N 和拒绝规则，可以前后加自己的话，但不要发送本行标记。）`
+            : result.text;
+          return structuredResult(
+            head,
+            result.ok
+              ? { taskId: result.taskId ?? null, status: "pending", text: result.text }
+              : { code: "internal_error", message: result.text, retryable: false },
+            !result.ok,
+          );
+        }
+        let created: number | undefined;
+        let ok = false;
+        try {
+          const text = dispatchTask(owner, instruction, {
+            agentKey: agent,
+            cwd,
+            context,
+            origin: "mcp",
+            onTaskId: (id) => {
+              created = id;
+            },
+            onOutcome: (value) => {
+              ok = value;
+            },
+          });
+          const succeeded = ok && created !== undefined;
+          const data = succeeded
+            ? { taskId: created, status: "starting" }
+            : { code: "internal_error", message: text || "派发任务失败。", retryable: false };
+          return structuredResult(
+            succeeded
+              ? `${text}\n\n${jsonText({ ok: true, task_id: created, status: "running" })}`
+              : `${text}\n\n${jsonText({ ok: false, task_id: created ?? null })}`,
+            data,
+            !succeeded,
+          );
+        } catch (e) {
+          deps.log("warn", "control-mcp: dispatch failed:", String(e));
+          return errorResult("internal_error", `派发任务失败：${String(e)}`);
+        }
+      },
+    );
+  }
 
   server.registerTool(
     "wemind_task_inject",
@@ -249,63 +296,117 @@ export function registerControlTools(server: McpServer, deps: ControlToolDeps): 
       inputSchema: z.object({
         task_id: z.number().int().positive().describe("Task id shown by wemind_task_list."),
         text: z.string().trim().min(1).max(INSTRUCTION_MAX).describe("Reply text for the task."),
+        expects_reply: z
+          .boolean()
+          .optional()
+          .describe("Ask the target to reply explicitly with task-reply."),
+        from_task_id: z
+          .number()
+          .int()
+          .positive()
+          .optional()
+          .describe("Only for config-file workers that cannot receive WEMIND_TASK_ID."),
       }),
     },
-    async ({ task_id, text }) => {
+    async ({ task_id, text, expects_reply, from_task_id }) => {
       try {
+        if (isWorker && !deps.fromTaskId && !from_task_id) {
+          return errorResult(
+            "worker_identity_required",
+            "worker 发消息缺少任务身份：设置 WEMIND_TASK_ID 或传 from_task_id。",
+          );
+        }
+        if (deps.fromTaskId && from_task_id && deps.fromTaskId !== from_task_id) {
+          return errorResult(
+            "invalid_argument",
+            `from_task_id（#${from_task_id}）与当前 worker 身份（#${deps.fromTaskId}）不一致。`,
+          );
+        }
+        const fromTaskId = deps.fromTaskId ?? from_task_id;
+        if (isWorker && fromTaskId === task_id) {
+          return errorResult("self_message_forbidden", "worker 不能给自己发消息。");
+        }
         let ok = true;
         let target: number | undefined;
+        let delivery: "immediate" | "queued" | "resumed" = "queued";
         const result = injectTask(owner, text, task_id, undefined, {
+          ...(fromTaskId
+            ? {
+                meta: {
+                  messageId: randomUUID(),
+                  fromTaskId,
+                  fromRole: deps.source,
+                  expectsReply: expects_reply === true,
+                  createdAt: Date.now(),
+                },
+              }
+            : {}),
+          silent: isWorker,
           onOutcome: (v) => {
             ok = v;
           },
           onTaskId: (id) => {
             target = id;
           },
+          onDelivery: (value) => {
+            delivery = value;
+          },
         });
-        if (ok && !result.trim()) return textResult(`✅ 已交给 #${target ?? task_id} 号任务。`);
-        return textResult(result, !ok);
+        const data = {
+          taskId: target ?? task_id,
+          delivery,
+          expectsReply: expects_reply === true,
+        };
+        if (ok && !result.trim())
+          return structuredResult(`✅ 已交给 #${target ?? task_id} 号任务。`, data);
+        if (!ok) return errorResult("task_not_found", result || `没有 #${task_id} 号任务。`);
+        return structuredResult(result, data);
       } catch (e) {
         deps.log("warn", "control-mcp: inject failed:", String(e));
-        return textResult(`回复任务失败：${String(e)}`, true);
+        return errorResult("internal_error", `回复任务失败：${String(e)}`);
       }
     },
   );
 
-  server.registerTool(
-    "wemind_task_stop",
-    {
-      title: "Stop a WeMind task",
-      description:
-        'Stop one task, or all running tasks with task_id="all". A running task is killed; a task waiting for a reply is kept for reuse by the pool. Omit task_id to stop the only running task.',
-      inputSchema: z.object({
-        task_id: z
-          .union([z.number().int().positive(), z.literal("all")])
-          .optional()
-          .describe('Task id, or the string "all".'),
-      }),
-    },
-    async ({ task_id }) => {
-      try {
-        if (typeof task_id === "number" && deps.delegation?.cancelForTask(owner, task_id)) {
-          return textResult(`🧹 已取消 #${task_id} 号任务（还没开始）。`);
+  if (!isWorker) {
+    server.registerTool(
+      "wemind_task_stop",
+      {
+        title: "Stop a WeMind task",
+        description:
+          'Stop one task, or all running tasks with task_id="all". A running task is killed; a task waiting for a reply is kept for reuse by the pool. Omit task_id to stop the only running task.',
+        inputSchema: z.object({
+          task_id: z
+            .union([z.number().int().positive(), z.literal("all")])
+            .optional()
+            .describe('Task id, or the string "all".'),
+        }),
+      },
+      async ({ task_id }) => {
+        try {
+          if (typeof task_id === "number" && deps.delegation?.cancelForTask(owner, task_id)) {
+            const text = `🧹 已取消 #${task_id} 号任务（还没开始）。`;
+            return structuredResult(text, { text });
+          }
+          let ok = false;
+          const result = stopTask(owner, task_id, undefined, {
+            onOutcome: (value) => {
+              ok = value;
+            },
+          });
+          const dropped = deps.onTaskStopped?.(task_id) ?? 0;
+          const text =
+            dropped > 0
+              ? `${result}\n（还有 ${dropped} 个暂存的附件没有提交，已一并丢弃。）`
+              : result;
+          return ok
+            ? structuredResult(text, { text })
+            : errorResult("task_not_found", text || `没有 #${task_id ?? "指定"} 号任务。`, text);
+        } catch (e) {
+          deps.log("warn", "control-mcp: stop failed:", String(e));
+          return errorResult("internal_error", `结束任务失败：${String(e)}`);
         }
-        let ok = false;
-        const result = stopTask(owner, task_id, undefined, {
-          onOutcome: (value) => {
-            ok = value;
-          },
-        });
-        const dropped = deps.onTaskStopped?.(task_id) ?? 0;
-        const text =
-          dropped > 0
-            ? `${result}\n（还有 ${dropped} 个暂存的附件没有提交，已一并丢弃。）`
-            : result;
-        return textResult(text, !ok);
-      } catch (e) {
-        deps.log("warn", "control-mcp: stop failed:", String(e));
-        return textResult(`结束任务失败：${String(e)}`, true);
-      }
-    },
-  );
+      },
+    );
+  }
 }

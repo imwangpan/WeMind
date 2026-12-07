@@ -129,7 +129,8 @@ describe("worker 副本（Qoder）", () => {
     ensureWorkerHome();
 
     const cfg = readJson(path.join(workerCfg, "settings.json"));
-    expect(Object.keys(cfg.mcpServers).sort()).toEqual(["demo"]);
+    expect(Object.keys(cfg.mcpServers).sort()).toEqual(["demo", "wemind_control"]);
+    expect(cfg.mcpServers.wemind_control.args).toContain("worker");
     expect(cfg.providers).toEqual(realSettings.providers);
     expect(cfg.general.enableAutoUpdate).toBe(false);
     expect(fs.readFileSync(path.join(workerCfg, ".auth", "machine_id"), "utf-8")).toBe(

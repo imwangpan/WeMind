@@ -7,6 +7,11 @@ import {
   controlBrainEnabled,
   controlBrainServer,
 } from "./mcp-brain.js";
+import {
+  workerControlConfigEntry,
+  workerControlServer,
+  workerSessionMcpServers,
+} from "./mcp-worker.js";
 
 describe("brain 控制 MCP 注入", () => {
   it("构建后的 CLI 入口：给 brain 一个 stdio proxy 条目", () => {
@@ -66,6 +71,53 @@ describe("brain 控制 MCP 注入", () => {
       WECHAT_DATA_DIR: "C:/custom-data",
       WEMIND_CONTROL_RUNTIME: "C:/custom-data/control-mcp.json",
     });
+  });
+});
+
+describe("worker 控制 MCP 注入", () => {
+  it("构建后的 CLI 入口：给 worker 一个只读 + inject 的 stdio proxy 条目", () => {
+    const server = workerControlServer("/opt/wemind/dist/cli.js", {}, "acct-1", 9);
+    expect(server).toMatchObject({
+      name: "wemind_control",
+      command: stableExecPath(process.execPath),
+    });
+    expect(server?.env).toEqual(
+      expect.arrayContaining([
+        { name: "WEMIND_CONTROL_ROLE", value: "worker" },
+        { name: "WEMIND_TASK_ID", value: "9" },
+      ]),
+    );
+    expect(server?.args).toEqual([
+      expect.stringMatching(/dist[\\/]cli\.js$/),
+      "control-mcp",
+      "proxy",
+      "--source",
+      "worker",
+      "--key",
+      "acct-1",
+    ]);
+  });
+
+  it("WEMIND_CONTROL_WORKER=0 / WEMIND_CONTROL_MCP=0 时关闭", () => {
+    expect(workerControlServer("/opt/wemind/dist/cli.js", { WEMIND_CONTROL_WORKER: "0" })).toBe(
+      undefined,
+    );
+    expect(workerControlServer("/opt/wemind/dist/cli.js", { WEMIND_CONTROL_MCP: "off" })).toBe(
+      undefined,
+    );
+  });
+
+  it("配置文件型 worker 不在 ACP 里重复追加；条目里带 worker 角色", () => {
+    const entry = workerControlConfigEntry("/opt/wemind/dist/cli.js", {}, "acct-1");
+    expect(entry?.definition.args).toContain("worker");
+    expect(entry?.definition.env).toMatchObject({ WEMIND_CONTROL_ROLE: "worker" });
+
+    const servers = workerSessionMcpServers(
+      { name: "pi", mcpDelivery: "config" } as never,
+      { mode: "managed", configDir: "/tmp/pi", home: "/tmp" } as never,
+      "/tmp",
+    );
+    expect(servers).toEqual([]);
   });
 });
 

@@ -59,6 +59,10 @@ export const PARAM_NOTES = {
   "task --agent": "这条任务交给哪个 agent 跑；不写就用当前的默认任务大脑。",
   "task --cwd":
     "这条任务在哪个目录里跑。不写就用该账号 worker 的默认工作区，不会拿你终端当前目录顶替。",
+  "task-reply --from":
+    "发送方任务编号。worker 给别的任务发消息时必填；同时决定消息来源，不能用来冒充别的任务。",
+  "task-reply --expects-reply": "让对方在合适的时候显式回一条；只是提示，不保证对方一定回复。",
+  "task-reply --request-id": "幂等键；同一个 requestId 重复调用不会重复入队（daemon 重启后失效）。",
 
   "workspace --role": "改哪一侧的默认工作区：brain（对话）或 worker（后台任务），默认 brain。",
 

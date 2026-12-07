@@ -104,15 +104,15 @@ describe("Copilot 副本", () => {
     expect(fs.readFileSync(path.join(workerHome, "config.json"), "utf-8")).toBe(
       JSON.stringify({ loggedInUsers: [] }),
     );
-    expect(JSON.parse(fs.readFileSync(path.join(workerHome, "mcp-config.json"), "utf-8"))).toEqual({
-      mcpServers: {
-        [sampleServerName]: {
-          type: "local",
-          command: "node",
-          args: ["demo-server.js"],
-          env: { DEMO: "1" },
-        },
-      },
+    const workerMcp = JSON.parse(
+      fs.readFileSync(path.join(workerHome, "mcp-config.json"), "utf-8"),
+    ) as { mcpServers: Record<string, { args?: string[]; [key: string]: unknown }> };
+    expect(workerMcp.mcpServers[sampleServerName]).toEqual({
+      type: "local",
+      command: "node",
+      args: ["demo-server.js"],
+      env: { DEMO: "1" },
     });
+    expect(workerMcp.mcpServers.wemind_control?.args).toContain("worker");
   });
 });
