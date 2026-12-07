@@ -104,6 +104,18 @@ export function setTaskTyping(fn: (to: string) => void): void {
 }
 
 /**
+ * 依赖注入：告诉用户「没有前缀的消息现在归谁」。
+ *
+ * 任务推送末尾那句话以前写死成「不带前缀的消息默认交给大脑」，但设了「默认收件人 #N」或
+ * 临时收件人后无前缀的消息其实归任务——写死就是假消息。由 boot 用 `mediaRoute` 的真实现状回答。
+ */
+type DestinationFn = (userId: string) => string;
+let describeDestination: DestinationFn = () => NO_RECIPIENT_NOTE;
+export function setTaskDestination(fn: DestinationFn): void {
+  describeDestination = fn;
+}
+
+/**
  * 依赖注入：答复出口（CLI 写 `task-out/<id>.json`）。
  *
  * 只在「本地命令问结果」时用到：`wemind task` 这类命令丢完命令就只能猜，
@@ -348,8 +360,10 @@ export function taskHints(task: Task, kind: "result" | "interrupted" = "result")
     : `回这条任务发「${id} 正文」，想连续发消息先发「${id}」设为收件人，结束发「结束任务 ${task.id}」。`;
 }
 
+const NO_RECIPIENT_NOTE = "不带前缀的消息默认交给大脑。";
+
 function replyFooter(task: Task, kind: "result" | "interrupted"): string {
-  return `\n↩ ${taskHints(task, kind)}不带前缀的消息默认交给大脑。`;
+  return `\n↩ ${taskHints(task, kind)}${describeDestination(task.userId)}`;
 }
 
 /** `任务列表`：markdown 表格——编号 / 状态 / 最近输出 / agent / 轮次 / 已运行。 */

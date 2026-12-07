@@ -32,6 +32,7 @@ import {
   initTasks,
   setTaskPush,
   setTaskTyping,
+  setTaskDestination,
   setTaskStateSink,
   setTaskAckSink,
   type TaskStateSnapshot,
@@ -69,7 +70,7 @@ import {
 } from "./context.js";
 
 import { workerLoop, sweepMediaRecipients } from "../loops/worker-loop.js";
-import { fastWorkerLoop } from "../loops/fast-lane.js";
+import { fastWorkerLoop, recipientNote } from "../loops/fast-lane.js";
 import { pollerLoop } from "../loops/poller.js";
 import { createSendPipeline, setTyping } from "../turn/turn-reply.js";
 import { sendReplyMedia } from "../turn/reply-media.js";
@@ -235,6 +236,8 @@ export async function runDaemon(): Promise<void> {
   setTaskTyping((to) => {
     void setTyping(account, to, state.contextTokens[`${account.botId}:${to}`], 1);
   });
+  // 任务推送末尾的「无前缀消息归谁」按当前收件人现状说：设了收件人就不再说「默认给大脑」
+  setTaskDestination((to) => recipientNote(mediaRoute, to));
   // 任务状态写入磁盘：worker 状态记录原子写 task-state.json，供本地 `manage.js task-status` 读
   setTaskStateSink((snap: TaskStateSnapshot) => {
     try {

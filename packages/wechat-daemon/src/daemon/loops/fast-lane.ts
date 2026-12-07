@@ -85,6 +85,22 @@ export type FastLaneDeps = {
   }) => Promise<string>;
 };
 
+/** 任务推送末尾那句「不带前缀的消息归谁」：只一句、说真话（收件人会变，不能用固定文案）。 */
+export function recipientNote(route: MediaRoute, from: string): string {
+  const temp = route.tempRecipient(from);
+  const sticky = route.stickyRecipient(from);
+  const back = temp ? "回到大脑" : "默认收件人 大脑";
+  if (temp && sticky)
+    return (
+      `不带前缀的消息现在交给 #${temp.taskId}（临时）→ 到期` +
+      `${sticky.taskId === temp.taskId ? "仍是" : "回落到"} #${sticky.taskId}（默认收件人）；要回大脑发「${back}」。`
+    );
+  if (temp) return `不带前缀的消息现在交给 #${temp.taskId}（临时）；要回大脑发「${back}」。`;
+  if (sticky)
+    return `不带前缀的消息现在交给 #${sticky.taskId}（默认收件人）；要回大脑发「${back}」。`;
+  return "不带前缀的消息默认交给大脑。";
+}
+
 /** `默认收件人`（不带参数）：说清现在交给谁、临时档还剩多久、到期回落到哪。 */
 function describeRecipient(route: MediaRoute, from: string): string {
   const temp = route.tempRecipient(from);

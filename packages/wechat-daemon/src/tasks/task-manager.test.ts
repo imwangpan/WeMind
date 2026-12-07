@@ -68,6 +68,7 @@ const {
   setTaskPush,
   setTaskStateSink,
   setTaskAckSink,
+  setTaskDestination,
   stripWorkerContextEcho,
 } = await import("./task-manager.js");
 import type { TaskStateSnapshot } from "./task-manager.js";
@@ -142,7 +143,27 @@ afterEach(() => {
   setTaskStateSink(() => {});
   setTaskPush(() => {});
   setTaskAckSink(() => {});
+  setTaskDestination(() => "不带前缀的消息默认交给大脑。");
   fs.rmSync(tmpDir, { recursive: true, force: true });
+});
+
+describe("推送末尾的「无前缀消息归谁」", () => {
+  it("默认说给大脑；设了收件人就照实说，不再写死", async () => {
+    setTaskDestination(() => "不带前缀的消息现在交给 #7（默认收件人）。");
+    const r = deferred();
+    acquire.mockImplementationOnce(async () => {
+      const c = fakeConn();
+      c.ask.mockReturnValueOnce(r.promise);
+      conns.push(c);
+      return { ok: true, conn: c };
+    });
+    dispatchTask("u1", "做Y");
+    await vi.waitFor(() => expect(conns.length).toBe(1));
+    r.resolve("结果");
+    await vi.waitFor(() => expect(has(pushed, "结果")).toBe(true));
+    expect(has(pushed, "不带前缀的消息现在交给 #7")).toBe(true);
+    expect(has(pushed, "不带前缀的消息默认交给大脑")).toBe(false);
+  });
 });
 
 describe("task-manager 状态机（单任务：行为与改造前一致）", () => {

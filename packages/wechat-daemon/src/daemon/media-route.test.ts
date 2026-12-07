@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 
+import { recipientNote } from "./loops/fast-lane.js";
 import type { InboundAttachment } from "./daemon-routing.js";
 import {
   decideInboundRoute,
@@ -424,5 +425,22 @@ describe("MediaRoute.lastBufferedAt（防抖依据）", () => {
     expect(route.lastBufferedAt("u")).toBe(250);
     route.takePending("u");
     expect(route.lastBufferedAt("u")).toBeUndefined();
+  });
+});
+
+describe("推送末尾的「无前缀消息归谁」（recipientNote）", () => {
+  it("没有收件人时说交给大脑", () => {
+    expect(recipientNote(new MediaRoute(180_000), "u")).toBe("不带前缀的消息默认交给大脑。");
+  });
+
+  it("设了收件人就照实说，并给出收回的写法", () => {
+    const route = new MediaRoute(180_000, () => 1_000);
+    route.arm("u", 7, "task-7@u");
+    expect(recipientNote(route, "u")).toContain("现在交给 #7");
+    expect(recipientNote(route, "u")).not.toContain("默认交给大脑");
+
+    route.armSticky("u", 7, "task-7@u");
+    expect(recipientNote(route, "u")).toContain("默认收件人");
+    expect(recipientNote(route, "u")).toContain("默认收件人 大脑");
   });
 });
