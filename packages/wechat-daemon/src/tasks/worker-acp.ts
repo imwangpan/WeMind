@@ -79,7 +79,7 @@ export function effectiveWorkerCwd(cwd?: string): string {
 }
 const REQ_TIMEOUT = 30_000; // initialize / session/new / session/load
 const PROMPT_IDLE_MS = Number(process.env.WEMIND_WORKER_IDLE_MS) || 180_000; // 无任何帧多久算"卡死"（比 brain 宽松：3min）
-const PROMPT_CAP_MS = Number(process.env.WEMIND_WORKER_CAP_MS) || 1_800_000; // 单轮硬上限 30min（漫长任务）
+const PROMPT_CAP_MS = Number(process.env.WEMIND_WORKER_CAP_MS) || 5_400_000; // 单轮硬上限 90min。后台编码任务（改码+跑测试+合分支）实测 30min 很容易撞线；真死循环由 idle 兜底，cap 只做最后一道保险
 // 在途工具没声明 timeout 时的空闲预算（读文件/抓网页这类）。
 const PROMPT_TOOL_IDLE_MS = Number(process.env.WEMIND_TOOL_IDLE_MS) || 300_000;
 // 超预算先警告，再给一格宽限才判死。

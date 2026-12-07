@@ -329,15 +329,16 @@ export function parseTaskControl(text: string): TaskCommand | null {
 
 /**
  * 解析「明确问大脑」逃逸前缀，命中返回去前缀后的文本（强制走 brain，即使收件人/worker 在等你）。
- * 支持：`问大脑 xxx` / `问大脑：xxx`（历史宽松，分隔符可选）、`大脑：xxx` / `大脑 xxx`、`brain: xxx` / `brain xxx`（大小写不敏感）。
+ * 支持：`问大脑 xxx` / `问大脑：xxx`（历史宽松，分隔符可选）、`给大脑：xxx`、`大脑：xxx` / `大脑 xxx`、`brain: xxx` / `brain xxx`（大小写不敏感）。
  * `大脑` / `brain` 必须带分隔符（冒号或空白）：「大脑的工作原理…」「brainstorm」是普通消息，不是逃逸。
+ * `给大脑` 只认**冒号**（`给大脑：`）：「给大脑一点时间」这类自然句带空格，不该被当成逃逸吞掉正文。
  * 带斜杠的 `/brain` 是「切换大脑」指令，不在此列。逃逸是**一次性**的：问完仍留在收件人模式。
  */
 export function parseBrainEscape(text: string): string | null {
   const m = text
     .trim()
     .match(
-      /^(?:问大脑\s*[:：]?\s*|(?:大脑|brain)\s*[:：]\s*|(?:大脑|brain)\s+)([^:：\s][\s\S]*)$/i,
+      /^(?:问大脑\s*[:：]?\s*|给大脑\s*[:：]\s*|(?:大脑|brain)\s*[:：]\s*|(?:大脑|brain)\s+)([^:：\s][\s\S]*)$/i,
     );
   return m ? m[1].trim() : null;
 }

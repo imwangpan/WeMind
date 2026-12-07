@@ -776,7 +776,10 @@ async function runTask(
 
 function reason(e: unknown): string {
   const s = String(e instanceof Error ? e.message : e);
-  if (/no-first-frame|idle|cap|timeout/i.test(s)) return "超时/卡住";
+  // cap 不是卡死：这一轮一直在干活，只是到了单轮硬上限。说清是「上限」并交给末尾的「续跑发 #N 继续」，
+  // 别写成「超时/卡住」——那会让用户以为 worker 挂了、去查网络和进程。
+  if (/session\/prompt cap timeout/i.test(s)) return "到单轮上限";
+  if (/no-first-frame|idle|timeout/i.test(s)) return "超时/卡住";
   return "执行出错";
 }
 

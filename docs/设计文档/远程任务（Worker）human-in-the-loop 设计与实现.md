@@ -301,7 +301,7 @@ worker 与 brain 都按「无人值守」跑：ACP 反向请求里的权限默�
 | `WEMIND_IDLE_MAX`              | 2                         | 池中保留的**空闲** worker 进程数上限                                                                                            |
 | `WEMIND_WORKER_REAP_MS`        | 300000                    | 空闲 worker 进程回收时间（**不是**单轮空闲超时）                                                                                |
 | `WEMIND_WORKER_IDLE_MS`        | 180000                    | 单轮 prompt 空闲超时                                                                                                            |
-| `WEMIND_WORKER_CAP_MS`         | 1800000                   | 单轮硬上限（30min）                                                                                                             |
+| `WEMIND_WORKER_CAP_MS`         | 5400000                   | 单轮硬上限（90min）                                                                                                             |
 | `WEMIND_WORKER_FIRST_FRAME_MS` | 30000                     | 首帧超时（预设可覆盖）                                                                                                          |
 | `WEMIND_WORKER_PROGRESS`       | `0`                       | 是否推全程文字进度                                                                                                              |
 | `WEMIND_WORKER_HOME`           | `<数据目录>/worker-home`  | **仅 `managed` 模式**的 worker 副本目录；`direct` 直接用真实 home                                                               |

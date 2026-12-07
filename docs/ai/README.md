@@ -82,7 +82,7 @@ core 发布时由 tsdown 内联进两个 bin 包。同一个 bot token 同时只
 | 项               | 默认值                                             | 位置                                                                         |
 | ---------------- | -------------------------------------------------- | ---------------------------------------------------------------------------- |
 | 大脑回合超时     | 首帧 25s、空闲 120s、上限 15 分钟                  | `acp/acp-brain.ts`（`WECHAT_BRAIN_*_MS`）                                    |
-| worker 回合超时  | 首帧 30s、空闲 180s、上限 30 分钟                  | `tasks/worker-acp.ts`（`WEMIND_WORKER_*_MS`）                                |
+| worker 回合超时  | 首帧 30s、空闲 180s、上限 90 分钟                  | `tasks/worker-acp.ts`（`WEMIND_WORKER_*_MS`）                                |
 | ACP 普通请求超时 | 30s                                                | `acp/acp-brain.ts`、`tasks/worker-acp.ts` 的 `REQ_TIMEOUT`                   |
 | 切换大脑         | 等在途回合 30s、启动新大脑 120s                    | `acp/brain-switch.ts`                                                        |
 | 进程池           | 同时运行 3、空闲保留 2、空闲 5 分钟回收            | `tasks/worker-pool.ts` 的 `poolLimits()`；测试 `worker-pool.test.ts`         |

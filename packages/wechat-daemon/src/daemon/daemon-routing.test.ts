@@ -308,6 +308,14 @@ describe("parseBrainEscape（一次性问大脑的逃逸前缀）", () => {
     expect(parseBrainEscape("大脑：   ")).toBeNull();
   });
 
+  it("给大脑：与问大脑同义（只认冒号）", () => {
+    expect(parseBrainEscape("给大脑：这个报错什么意思")).toBe("这个报错什么意思");
+    expect(parseBrainEscape("给大脑: 在吗")).toBe("在吗");
+    // 只认冒号：带空格的「给大脑 一点时间」是普通句子，不能吞掉正文
+    expect(parseBrainEscape("给大脑 一点时间")).toBeNull();
+    expect(parseBrainEscape("给大脑")).toBeNull();
+  });
+
   it("普通消息不逃逸", () => {
     expect(parseBrainEscape("帮我写个函数")).toBeNull();
     expect(parseBrainEscape("任务：做X")).toBeNull();

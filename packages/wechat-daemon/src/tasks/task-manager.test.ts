@@ -252,6 +252,27 @@ describe("task-manager 状态机（单任务：行为与改造前一致）", () 
     expect(interruptedTasks("u1").length).toBe(0);
   });
 
+  it("撞单轮上限：说「到单轮上限」而不是「超时/卡住」", async () => {
+    const r = deferred();
+    acquire.mockImplementationOnce(async () => {
+      const c = fakeConn();
+      conns.push(c);
+      c.ask.mockReturnValueOnce(r.promise);
+      return { ok: true, conn: c };
+    });
+    dispatchTask("u1", "长任务");
+    await vi.waitFor(() => expect(conns[0]?.ask).toHaveBeenCalled());
+    r.reject(
+      new Error(
+        "session/prompt cap timeout (idle=0ms total=5400123ms budget=180000ms inflight=[])",
+      ),
+    );
+    await vi.waitFor(() => expect(has(pushed, "到单轮上限")).toBe(true));
+    expect(has(pushed, "超时/卡住")).toBe(false);
+    expect(has(pushed, "#1 继续")).toBe(true);
+    await vi.waitFor(() => expect(awaitingTasks("u1").length).toBe(1));
+  });
+
   it("provider 报错（余额不足）→ 转「待继续」；回「继续」能续跑", async () => {
     const r1 = deferred();
     const r2 = deferred();
