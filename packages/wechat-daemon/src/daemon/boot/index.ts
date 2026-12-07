@@ -23,6 +23,7 @@ import { ControlInboxRunner } from "../control-inbox-runner.js";
 import { mediaInboxDir, pruneInboundMediaIfDue } from "../messaging/media-store.js";
 import { handleControlRequest } from "../daemon-control.js";
 import { shouldDeferTaskPush } from "../messaging/pending-push.js";
+import { clearTurnMarker, readTurnMarker } from "../turn/turn-marker.js";
 import {
   dispatchTask,
   injectTask,
@@ -41,7 +42,7 @@ import { sweep as sweepWorkerPool } from "../../tasks/worker-pool.js";
 import { ensureWorkerHome } from "../../agents/managed/mcp-worker.js";
 import { bindLogger } from "../../shared/io/leveled-log.js";
 import { CLI_VERSION } from "../../shared/version.js";
-import { prepareBoot } from "./instance.js";
+import { prepareBoot, setDaemonBeforeExit } from "./instance.js";
 import { ensureBrainHome } from "../../agents/managed/mcp-brain.js";
 import { TaskDelegation } from "../task-delegation.js";
 import type { ControlMcpHandle } from "../../control-mcp/server/server.js";
@@ -151,6 +152,36 @@ export async function runDaemon(): Promise<void> {
     minGapMs: Number(process.env.WECHAT_MIN_SEND_GAP_MS) || 1500,
     consecLimit: CONSEC_SEND_LIMIT,
     getRunId: () => turnState.activeTurn?.runId,
+  });
+  const tokenFor = (to: string) => state.contextTokens[`${account.botId}:${to}`];
+  // 上次是在回合中途断的（重启/崩溃）：标记还在，用户却在等一个永远不会到的结果。开机先补一句。
+  const staleTurn = readTurnMarker(DATA_DIR);
+  if (staleTurn) {
+    clearTurnMarker(DATA_DIR);
+    const staleSince = staleTurn.startedAt ? `（开始于 ${staleTurn.startedAt}）` : "";
+    log.warn(`上次退出时有回合没跑完：from=${staleTurn.from}${staleSince}；已补发说明`);
+    void sends
+      .sendOrdered(
+        staleTurn.from,
+        tokenFor(staleTurn.from),
+        "⚠️ 上一条消息的处理被 daemon 重启打断了，结果没跑完，不是还在后台跑。需要的话重发一次，我接着做。",
+        MessageState.FINISH,
+      )
+      .catch(() => {});
+  }
+  // 停机前先打招呼：正在跑的这一轮会断，别让用户对着「继续在后台处理」干等。
+  setDaemonBeforeExit(async () => {
+    const turn = turnState.activeTurn;
+    if (!turn) return;
+    log.warn(`daemon 退出时回合仍在跑（from=${turn.from}），已通知用户`);
+    await sends
+      .sendOrdered(
+        turn.from,
+        tokenFor(turn.from) ?? turn.token,
+        "⚠️ daemon 要重启（我在改代码 / 手动重启），这一轮会中断、结果可能没跑完；重启后我会再说明一次。",
+        MessageState.GENERATING,
+      )
+      .catch(() => {});
   });
   // worker 任务推送：先按与 brain 相同的口子解析出站图片/文件/视频，再发正文；
   // 按用户串行（媒体要下载/读盘，若并发解析，后到的短回复可能抢先发出）。

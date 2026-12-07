@@ -23,7 +23,22 @@ export type DaemonCleanupDeps = {
   killAll?: () => void;
   on?: (event: CleanupEvent, handler: () => void) => void;
   exit?: (code: number) => void;
+  beforeExit?: () => Promise<void> | void;
+  clearTimer?: (timer: ReturnType<typeof setTimeout>) => void;
 };
+
+/**
+ * 退出前要说一声（正在跑的回合会被打断）：boot 后期才有 sends，所以钩子挂在这里，
+ * 不塞进 prepareBoot 的参数里。
+ */
+let beforeExitHook: (() => Promise<void> | void) | null = null;
+
+export function setDaemonBeforeExit(fn: (() => Promise<void> | void) | null): void {
+  beforeExitHook = fn;
+}
+
+/** 通知最多等这么久：停机不能被「发消息」卡住（信号通道本来就不保证送达）。 */
+const BEFORE_EXIT_TIMEOUT_MS = 4000;
 
 /**
  * daemon 退出时清 pid 并收掉 worker 池。
@@ -42,7 +57,11 @@ export function registerDaemonCleanup(pidFile: string, deps: DaemonCleanupDeps =
       else process.on(event, handler);
     });
   const exit = deps.exit ?? ((code: number) => process.exit(code));
+  const beforeExit = deps.beforeExit ?? (() => beforeExitHook?.());
+  const clearTimer =
+    deps.clearTimer ?? ((timer: ReturnType<typeof setTimeout>) => clearTimeout(timer));
   let cleaned = false;
+  let stopping = false;
   const cleanup = (): void => {
     if (cleaned) return;
     cleaned = true;
@@ -58,14 +77,27 @@ export function registerDaemonCleanup(pidFile: string, deps: DaemonCleanupDeps =
     }
   };
   on("exit", cleanup);
-  on("SIGINT", () => {
-    cleanup();
-    exit(0);
-  });
-  on("SIGTERM", () => {
-    cleanup();
-    exit(0);
-  });
+  /** 信号退出：先让用户知道这轮要断，再清理退出；通知失败/超时都不拦着退出。 */
+  const stopOnSignal = (): void => {
+    if (stopping) return;
+    stopping = true;
+    let finished = false;
+    const finish = (): void => {
+      if (finished) return;
+      finished = true;
+      clearTimer(timer);
+      cleanup();
+      exit(0);
+    };
+    const timer = setTimeout(finish, BEFORE_EXIT_TIMEOUT_MS);
+    timer.unref?.();
+    void Promise.resolve()
+      .then(() => beforeExit())
+      .catch((e) => log.warn("退出前通知失败:", describeError(e, import.meta.url)))
+      .then(finish, finish);
+  };
+  on("SIGINT", stopOnSignal);
+  on("SIGTERM", stopOnSignal);
   return cleanup;
 }
 

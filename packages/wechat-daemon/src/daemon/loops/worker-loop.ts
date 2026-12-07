@@ -22,6 +22,7 @@ import {
   injectTask,
 } from "../../tasks/task-manager.js";
 import { handleMessage, type TurnState } from "../turn/turn.js";
+import { clearTurnMarker, writeTurnMarker } from "../turn/turn-marker.js";
 import {
   contentlessNotice,
   formatQuote,
@@ -131,6 +132,8 @@ export async function workerLoop(deps: WorkerLoopDeps): Promise<void> {
     if (htext)
       log.info(`handoff injected from=${pending?.fromAgent} to=${goal} chars=${htext.length}`);
     try {
+      // 回合进行中落盘标记：被重启/崩溃打断时 finally 不会跑，启动时据此给用户一句交代。
+      writeTurnMarker(DATA_DIR, { from, startedAt: new Date().toISOString() });
       const answered = await handleMessage(
         turnState,
         account,
@@ -157,6 +160,9 @@ export async function workerLoop(deps: WorkerLoopDeps): Promise<void> {
     } catch (e) {
       log.error("handleMessage error:", describeError(e, import.meta.url));
       await sends.sendNotice(from, token, "处理这条消息时出错了，请再发一次试试。", latestToken());
+    } finally {
+      // 正常结束（含括号内报错）就撤标记；只有进程被杀才会留下来。
+      clearTurnMarker(DATA_DIR);
     }
   }
 }

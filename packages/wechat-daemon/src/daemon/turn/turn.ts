@@ -137,7 +137,7 @@ export async function handleMessage(
           sends.sendOrdered(
             to,
             cx(),
-            "⚠️ 接近微信连续消息上限，我先暂停进度提示、继续在后台处理；完成后会把结果直接发给你。想立刻恢复进度可回复「继续」。",
+            "⚠️ 接近微信连续消息上限，我先暂停进度提示、继续在后台处理；完成后会把结果直接发给你。想立刻恢复进度可回复「继续」（只对这一轮有效，回合结束后就不算了）。",
             MessageState.GENERATING,
             undefined,
             undefined,
