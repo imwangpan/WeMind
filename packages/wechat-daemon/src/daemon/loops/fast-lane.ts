@@ -14,11 +14,13 @@ import {
   interruptedTasks,
   injectTask,
   liveTasks,
+  listTasks,
   renderTaskList,
   resumeAllInterrupted,
   shouldResumeTask,
   stopTask,
 } from "../../tasks/task-manager.js";
+import { renderTaskOverview } from "../../tasks/task-table.js";
 import { isOwnerOnly } from "../../ipc/chat-command-specs.js";
 import { handleControl } from "../daemon-control.js";
 import {
@@ -279,6 +281,12 @@ export async function handleFastItem(deps: FastLaneDeps, item: QueuedMsg): Promi
         let r = stopTask(from, tcmd.ids ?? tcmd.id);
         if (dropped > 0) r += "\n（还有 " + dropped + " 个暂存的附件没有提交，已一并丢弃。）";
         log.info("task: stop ->", r.replace(/\n/g, " | "));
+        await notice(r);
+        return;
+      }
+      case "overview": {
+        const r = renderTaskOverview(listTasks(from));
+        log.info(`task: overview(${from}):`, r.split("\n")[0]);
         await notice(r);
         return;
       }

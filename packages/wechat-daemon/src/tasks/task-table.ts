@@ -1,9 +1,10 @@
 /**
- * 任务列表的两种渲染共用这一层：状态 → 图标/中文、时长、按显示宽度截断。
+ * 任务的三种渲染共用这一层：状态 → 图标/中文、时长、按显示宽度截断，外加「只看条数」的总览。
  *
  * 微信侧（`renderTaskList()`）输出 markdown 表格，由客户端排版、可左右滑动；
  * CLI 侧（`renderTaskTable()`）输出**自己算好列宽的纯文本表格**——终端不渲染 markdown，
  * 直接打 `| a | b |` 只会看到一堆管道符，所以这里按显示宽度补齐/截断，画一张终端里能对齐的表。
+ * 微信发的裸「任务」（`renderTaskOverview()`）只要一个数字和几条常用指令，不贴每行输出。
  */
 
 export type TaskRow = {
@@ -161,4 +162,34 @@ export function renderTaskTable(
   const rule = `─${cols.map((c) => "─".repeat(widths[c])).join("─┼─")}`;
   // 表头也走同一行渲染，宽度全列后一定对得齐。
   return [line(head), rule, ...body.map((b) => line(b))].map((l) => l.trimEnd()).join("\n");
+}
+
+/**
+ * 微信里的「任务」：先回条数（按状态分开），再给常用指令。
+ *
+ * 与「任务列表」分工：这个只回答「现在有多少」，不贴每行输出——手机上先看到数字，不用横滑一张表。
+ * 收 `TaskRow[]` 而不是自己查库，是为了和上面两张表共用同一份「状态 → 中文」口径。
+ */
+export function renderTaskOverview(tasks: { status: string }[]): string {
+  const count = (status: string): number => tasks.filter((t) => t.status === status).length;
+  // 为 0 的状态不显示：一句话里塞四个「0 条」看不出重点。
+  const parts = ["running", "waiting", "pending", "interrupted"]
+    .map((s) => ({ s, n: count(s) }))
+    .filter((x) => x.n > 0)
+    .map((x) => `${statusLabel(x.s)} ${x.n}`);
+  const head = tasks.length
+    ? `📋 一共有 ${tasks.length} 条任务：${parts.join("、")}`
+    : "📋 现在没有任务。";
+  const lines = [
+    head,
+    "",
+    "常用指令：",
+    "`任务列表` 看每条任务的编号、状态、最近输出",
+    "`任务 <agent 名>：正文` 派新任务（不带 agent 名就沿用默认 agent）",
+    "`#<编号> 正文` 给某条任务回话",
+    "`#<编号>` 设为收件人：之后的文字、图片、文件都交给它",
+    "`结束任务 <编号>`｜`结束全部任务`",
+  ];
+  if (count("interrupted")) lines.push("`全部继续` 把「待继续」的任务全部恢复运行");
+  return lines.join("\n");
 }

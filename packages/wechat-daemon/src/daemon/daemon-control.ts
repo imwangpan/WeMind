@@ -60,6 +60,24 @@ function agentLine(ag: ResolvedAgent): string {
   return `${ag.name}（来源：${SOURCE_LABEL[ag.source]}）`;
 }
 
+/** 「大脑」：只回当前大脑 Agent 和常用指令（想看全部 agent / 进程池用 `AI`）。 */
+function brainOverview(): string {
+  const brain = getAgent("brain");
+  const worker = getAgent("worker");
+  return [
+    "🧠 当前大脑",
+    `对话大脑：${agentLine(brain)}`,
+    `任务大脑：${agentLine(worker)}${worker.name === brain.name ? "（随对话大脑）" : ""}`,
+    "",
+    "常用指令：",
+    "`AI` 看全部 agent、开关状态和进程池",
+    "`切换大脑 <agent 名>` 换对话大脑（`auto` = 自动探测）",
+    "`切换任务大脑 <agent 名>` 换派活用的 agent",
+    "`新会话 [名字]`｜`会话列表`｜`恢复会话 <序号>`",
+    "`交接` 让当前大脑写一份切换用摘要",
+  ].join("\n");
+}
+
 /** `AI` / `/ai`：可选 agent（带「装了没」）+ 当前对话大脑/默认任务大脑 + 池中进程。 */
 function agentOverview(): string {
   const cfg = loadBrainConfig();
@@ -209,6 +227,7 @@ export async function handleControl(
       return `${r.text}\n（当前回合正在生成，重启已排队到回合结束，不打断输出。）`;
     return r.text;
   }
+  if (c.kind === "brainOverview") return brainOverview();
   if (c.kind === "ai") return agentOverview();
   if (c.kind === "brain")
     return c.target

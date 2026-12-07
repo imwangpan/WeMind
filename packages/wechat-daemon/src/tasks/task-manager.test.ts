@@ -71,6 +71,7 @@ const {
   stripWorkerContextEcho,
 } = await import("./task-manager.js");
 import type { TaskStateSnapshot } from "./task-manager.js";
+import { renderTaskOverview } from "./task-table.js";
 
 const AG = (name: string) => ({ name, bin: "node", args: ["acp"], shell: false }) as never;
 
@@ -628,6 +629,30 @@ describe("多任务与编号", () => {
     expect(list).toContain("等你回复");
     expect(list).toContain("| 1 |");
     expect(list).toContain("我先问你一件事");
+  });
+
+  it("任务总览：按状态分条数 + 常用指令（无任务时也说清楚）", async () => {
+    const empty = renderTaskOverview(listTasks("u1"));
+    expect(empty).toContain("现在没有任务");
+    expect(empty).toContain("任务列表");
+
+    const a1 = deferred();
+    acquire.mockImplementationOnce(async () => {
+      const c = fakeConn("qoder");
+      conns.push(c);
+      c.ask.mockReturnValueOnce(a1.promise);
+      return { ok: true, conn: c };
+    });
+    dispatchTask("u1", "做X", { agentKey: "qoder" });
+    await vi.waitFor(() => expect(conns[0]?.ask).toHaveBeenCalled());
+    const running = renderTaskOverview(listTasks("u1"));
+    expect(running).toContain("一共有 1 条任务：运行中 1");
+    // 为 0 的状态不啰嗝（手机上先看得到数字，不想多刷两行空的）
+    expect(running).not.toContain("待继续 0");
+
+    a1.resolve("我先问你一件事");
+    await vi.waitFor(() => expect(awaitingTasks("u1").length).toBe(1));
+    expect(renderTaskOverview(listTasks("u1"))).toContain("等你回复 1");
   });
 
   it("指定 agent 只影响本条任务：不改默认任务大脑（worker 槽位保持 kiro）", async () => {

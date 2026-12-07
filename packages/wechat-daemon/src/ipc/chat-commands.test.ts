@@ -131,6 +131,7 @@ describe("大脑指令", () => {
           "恢复会话 1",
           "重命名会话 1 x",
           "删除会话 1",
+          "大脑",
           "AI",
           "切换大脑",
           "切换任务大脑",
@@ -168,6 +169,25 @@ describe("MCP 指令（原样保留）", () => {
 });
 
 describe("任务指令", () => {
+  it("任务指令", () => {
+    expect(parseTaskCommand("任务")).toEqual({ kind: "overview" });
+    expect(parseTaskCommand("当前任务")).toEqual({ kind: "overview" });
+  });
+
+  it("大脑：只认整句，带内容的仍是普通消息 / 逃逸", () => {
+    expect(parseChatCommand("大脑")).toEqual({ kind: "brainOverview" });
+    expect(parseChatCommand("当前大脑")).toEqual({ kind: "brainOverview" });
+    // 这两个不是「问当前大脑」：一个在聊天里问原理，一个是给大脑回话的逃逸前缀
+    expect(parseChatCommand("大脑的工作原理是什么")).toBeNull();
+    expect(parseChatCommand("大脑：帮我看一下")).toBeNull();
+  });
+
+  it("任务：只有裸「任务」才是总览，带正文仍走派发", () => {
+    expect(parseTaskCommand("任务：写个脚本")).toEqual({ kind: "toWorker", text: "写个脚本" });
+    expect(parseTaskCommand("任务很重要")).toBeNull();
+    expect(parseTaskCommand("任务列表")).toEqual({ kind: "tasks" });
+  });
+
   it("派发：冒号形式 + > 别名（沿用旧写法）", () => {
     expect(parseTaskCommand("任务：写个脚本")).toEqual({ kind: "toWorker", text: "写个脚本" });
     expect(parseTaskCommand("task: do it")).toEqual({ kind: "toWorker", text: "do it" });
@@ -315,6 +335,7 @@ describe("任务指令", () => {
   it("全部子模式都在表里（帮助不会漏项）", () => {
     const ids = TASK_COMMAND_SPECS.map((s) => s.id);
     expect(ids).toEqual([
+      "task.overview",
       "task.dispatch",
       "task.reply",
       "task.recipient",

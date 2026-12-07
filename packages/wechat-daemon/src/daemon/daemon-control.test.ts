@@ -204,6 +204,21 @@ describe("handleControl（微信控制指令分派）", () => {
     expect(text).not.toContain("已重启");
   });
 
+  it("大脑：只回当前 / 任务大脑，不列全部 agent", async () => {
+    m.getAgent.mockImplementation((role: string) => m.agent(role === "worker" ? "pi" : "gemini"));
+    const t = await handleControl({ kind: "brainOverview" }, "u1", ctx("u1"));
+    expect(t).toContain("对话大脑：gemini（来源：brain.json）");
+    expect(t).toContain("任务大脑：pi（来源：brain.json）");
+    expect(t).toContain("常用指令");
+    expect(t).toContain("切换大脑");
+    expect(t).not.toContain("可选 agent：");
+    // 同一个 agent 时标明关系，免得用户以为两处可以分开配
+    m.getAgent.mockImplementation(() => m.agent("gemini"));
+    expect(await handleControl({ kind: "brainOverview" }, "u1", ctx("u1"))).toContain(
+      "任务大脑：gemini（来源：brain.json）（随对话大脑）",
+    );
+  });
+
   it("AI 总览与 MCP 列表直接走查询实现", async () => {
     m.listMcp.mockReturnValue("mcp-list");
     expect(await handleControl({ kind: "list" }, "u1", ctx("u1"))).toBe("mcp-list");

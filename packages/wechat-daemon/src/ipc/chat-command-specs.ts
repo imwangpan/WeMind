@@ -60,6 +60,8 @@ export type ChatCommand =
   | { kind: "resume"; ref: string }
   | { kind: "rename"; ref: string; name: string }
   | { kind: "delete"; ref: string }
+  /** 「大脑」：当前大脑 Agent + 常用指令（比 `ai` 短：不列全部 agent 与进程池）。 */
+  | { kind: "brainOverview" }
   /** AI 总览：可选 agent + 当前对话大脑 / 默认任务大脑 / 池中进程。 */
   | { kind: "ai" }
   /** 切换对话大脑（无参 = 显示当前）。 */
@@ -89,11 +91,14 @@ export type TaskCommand =
   | { kind: "recipient"; id: number }
   /** 任务列表。 */
   | { kind: "tasks" }
+  /** 「任务」：任务条数 + 常用指令。 */
+  | { kind: "overview" }
   /** 把「待继续」的任务全部恢复运行。 */
   | { kind: "resumeAll" };
 
 /** owner-only 的指令：非登录者发送 → 短提示拒绝，**不**转发给大脑（避免大脑替用户执行越权动作）。 */
 export const OWNER_ONLY_KINDS: ReadonlySet<ChatCommand["kind"]> = new Set([
+  "brainOverview",
   "ai",
   "brain",
   "workerBrain",
@@ -274,6 +279,16 @@ export const COMMAND_SPECS: CommandSpec<ChatCommand>[] = [
     },
   },
   {
+    id: "brain.overview",
+    section: "brain",
+    ownerOnly: true,
+    zh: "大脑",
+    cli: "wemind brain",
+    brief: "看当前大脑 Agent（对话/任务）和常用指令",
+    variants: ["大脑", "当前大脑"],
+    match: (t) => (/^(?:大脑|当前大脑)$/i.test(t) ? { kind: "brainOverview" } : null),
+  },
+  {
     id: "agent.overview",
     section: "brain",
     ownerOnly: true,
@@ -442,6 +457,14 @@ export const COMMAND_SPECS: CommandSpec<ChatCommand>[] = [
 ];
 
 export const TASK_COMMAND_SPECS: CommandSpec<TaskCommand>[] = [
+  {
+    id: "task.overview",
+    section: "task",
+    zh: "任务",
+    brief: "看任务条数（按状态分开）和常用指令",
+    variants: ["任务", "当前任务"],
+    match: (t) => (/^(?:任务|当前任务)$/i.test(t) ? { kind: "overview" } : null),
+  },
   {
     id: "task.dispatch",
     section: "task",
