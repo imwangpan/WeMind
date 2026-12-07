@@ -144,6 +144,7 @@ afterEach(() => {
   setTaskPush(() => {});
   setTaskAckSink(() => {});
   setTaskDestination(() => "不带前缀的消息默认交给大脑。");
+  delete process.env.WEMIND_WORKER_CAP_MS; // 报警阈值测试会改它，别漏到下一条用例
   fs.rmSync(tmpDir, { recursive: true, force: true });
 });
 
@@ -252,7 +253,7 @@ describe("task-manager 状态机（单任务：行为与改造前一致）", () 
     expect(interruptedTasks("u1").length).toBe(0);
   });
 
-  it("撞单轮上限：说「到单轮上限」而不是「超时/卡住」", async () => {
+  it("跑满单轮阈值：先推一条「还在跑」+ 任务列表亮 ⏰，不杀进程", async () => {
     const r = deferred();
     acquire.mockImplementationOnce(async () => {
       const c = fakeConn();
@@ -260,17 +261,18 @@ describe("task-manager 状态机（单任务：行为与改造前一致）", () 
       c.ask.mockReturnValueOnce(r.promise);
       return { ok: true, conn: c };
     });
+    // 阈值现读环境变量：设成 4s，跟 typing 定时器（5s）同一拍，不必真等 90 分钟。
+    process.env.WEMIND_WORKER_CAP_MS = "4000";
     dispatchTask("u1", "长任务");
     await vi.waitFor(() => expect(conns[0]?.ask).toHaveBeenCalled());
-    r.reject(
-      new Error(
-        "session/prompt cap timeout (idle=0ms total=5400123ms budget=180000ms inflight=[])",
-      ),
-    );
-    await vi.waitFor(() => expect(has(pushed, "到单轮上限")).toBe(true));
-    expect(has(pushed, "超时/卡住")).toBe(false);
-    expect(has(pushed, "#1 继续")).toBe(true);
-    await vi.waitFor(() => expect(awaitingTasks("u1").length).toBe(1));
+    await vi.waitFor(() => expect(has(pushed, "⏰ #1")).toBe(true), { timeout: 12_000 });
+    // 文案必须说清「一直在跑，不是卡住」——两种状态用户最容易混。
+    expect(has(pushed, "不是卡住")).toBe(true);
+    expect(has(pushed, "结束任务 1")).toBe(true);
+    expect(listTasks("u1")[0]?.status).toBe("running"); // 没有被杀、没有转中断
+    expect(renderTaskList("u1")).toContain("⏰");
+    r.resolve("做完了");
+    await vi.waitFor(() => expect(listTasks("u1")[0]?.status).toBe("waiting"));
   });
 
   it("provider 报错（余额不足）→ 转「待继续」；回「继续」能续跑", async () => {

@@ -79,7 +79,9 @@ export function effectiveWorkerCwd(cwd?: string): string {
 }
 const REQ_TIMEOUT = 30_000; // initialize / session/new / session/load
 const PROMPT_IDLE_MS = Number(process.env.WEMIND_WORKER_IDLE_MS) || 180_000; // 无任何帧多久算"卡死"（比 brain 宽松：3min）
-const PROMPT_CAP_MS = Number(process.env.WEMIND_WORKER_CAP_MS) || 5_400_000; // 单轮硬上限 90min。后台编码任务（改码+跑测试+合分支）实测 30min 很容易撞线；真死循环由 idle 兜底，cap 只做最后一道保险
+/** 单轮报警阈值 90min（**不再杀进程**，只发推送 + 任务列表亮 ⏰）。同一个数也当空闲预算天花板。
+ *  后台编码任务（改码 + 跑测试 + 合分支）实测 30 分钟很容易撞线；判卡死交给 idle（3min 无帧），跑得久只提醒。 */
+export const PROMPT_ALARM_MS = Number(process.env.WEMIND_WORKER_CAP_MS) || 5_400_000;
 // 在途工具没声明 timeout 时的空闲预算（读文件/抓网页这类）。
 const PROMPT_TOOL_IDLE_MS = Number(process.env.WEMIND_TOOL_IDLE_MS) || 300_000;
 // 超预算先警告，再给一格宽限才判死。
@@ -299,7 +301,7 @@ export class WorkerConn {
         { sessionId: sid, prompt },
         {
           idleMs: PROMPT_IDLE_MS,
-          capMs: PROMPT_CAP_MS,
+          idleCeilingMs: PROMPT_ALARM_MS,
           firstFrameMs: firstFrameMs(this.agent),
           toolIdleMs: PROMPT_TOOL_IDLE_MS,
           graceMs: PROMPT_GRACE_MS,

@@ -144,11 +144,11 @@ stateDiagram-v2
 | cwd       | 账号 `workspace/brain`（或 `session-cwd.json` 记录；恢复时用 `usableSessionCwd()` 校验 UNC/不存在/非目录并回落） | **任务工作目录**：`--cwd` > `WEMIND_WORKER_CWD` > `<账号>/workspace/worker`                               |
 | 配置 home | 默认 `direct` 直接用真实 home（`managed` 才是 `BRAIN_HOME`；managed 下 brain 默认空 MCP）                        | 默认 `direct` 直接用真实 home（`managed` 才是 `WORKER_HOME`；WeMind 生成的 worker 集为真实全量除 wechat） |
 | 控制面    | ACP 会话自动挂 `wemind_control`，可列任务、看详情、派发、补话、结束                                              | 同样自动挂 `wemind_control`，但只保留列任务、看详情、补话；派发/结束工具不下发                            |
-| 超时      | idle 120s / cap 15min / 首帧 25s（有在途工具时按它声明的 timeout 放宽）                                          | idle 180s / cap 90min / 首帧 30s（更宽松，同样按在途工具放宽）                                            |
+| 超时      | idle 120s / 首帧 25s（有在途工具时按它声明的 timeout 放宽；满 15min 只提醒）                                     | idle 180s / 首帧 30s（更宽松，同样按在途工具放宽；满 90min 只提醒，不杀）                                 |
 
 子进程 cwd 在 spawn 时固定，**且 cwd 是连接身份的一部分**（`connKey = agent 身份 + 实际生效 cwd`）：换 `--cwd` 会起新进程，绝不会复用停在上一个项目里的旧进程。中断恢复靠 `reset()` 后下次 `ensureSession` 走 `session/load`（不支持时 `session/resume`）。
 
-与 brain 共用 `acp-connection.ts` 的两条行为：**pi 的启动摘要同样被丢弃**——`session/new` 成功后按 `_meta.piAcp.startupInfo` 记下来，首条 chunk 整段或前缀命中就删掉，`kill()` 走 `clearAcpTurn(..., host)` 清记录；**cap 超时同样不重试**，判定先 cap 后 idle，`session/cancel` 回 `cancelled` 时沿用原始类型。
+与 brain 共用 `acp-connection.ts` 的两条行为：**pi 的启动摘要同样被丢弃**——`session/new` 成功后按 `_meta.piAcp.startupInfo` 记下来，首条 chunk 整段或前缀命中就删掉，`kill()` 走 `clearAcpTurn(..., host)` 清记录；两边都**没有单轮总时长闸**（2026-12-08 起）：跑得久只报警，不再杀进程；`session/cancel` 回 `cancelled` 时沿用原始类型。
 
 spawn 失败（cwd 不存在/权限不足）时，`WorkerConn` 把 `error` 事件的真实原因带进 pending 请求的拒绝信息（`进程启动失败：spawn … ENOENT`），不再被笼统的 `worker conn killed` 覆盖，也不会误贴「args 漏了 acp」的提示。
 
@@ -356,7 +356,7 @@ worker 指向真实目录 + 默认免审批（内置预设各用自己 agent 的
 | `WEMIND_PROMPT_GRACE_MS`       | 60000                     | 超空闲预算后先警告、再给这么多宽限才发 `session/cancel`                                                                                    |
 | `WEMIND_TOOL_IDLE_MS`          | 300000                    | 在途工具没声明 timeout 时的空闲预算                                                                                                        |
 | `WEMIND_WORKER_IDLE_MS`        | 180000                    | 单轮 prompt 空闲超时                                                                                                                       |
-| `WEMIND_WORKER_CAP_MS`         | 5400000                   | 单轮硬上限（90min）                                                                                                                        |
+| `WEMIND_WORKER_CAP_MS`         | 5400000                   | 单轮**报警**阈值（90min；不杀进程，只推送 + 任务列表亮 ⏰）；同一个数也是空闲预算天花板，每 5s 现读，改了不用重启                          |
 | `WEMIND_WORKER_FIRST_FRAME_MS` | 30000                     | 首帧超时                                                                                                                                   |
 | `WEMIND_WORKER_PROGRESS`       | `0`                       | 是否推全程文字进度                                                                                                                         |
 | `WEMIND_WORKER_HOME`           | `<数据目录>/worker-home`  | **仅 `managed` 模式**的 worker 副本目录；`direct` 直接用真实 home                                                                          |

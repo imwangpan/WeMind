@@ -21,6 +21,7 @@ const m = vi.hoisted(() => ({
 
 vi.mock("../../acp/acp-brain.js", () => ({
   askBrain: m.askBrain,
+  BRAIN_ALARM_MS: 900_000,
   supportsImages: () => true,
   heartbeatMs: () => 15_000,
 }));
@@ -96,6 +97,30 @@ describe("handleMessage 回合异常收尾", () => {
 
     expect(state.activeTurn).toBeNull();
     expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it("跑满单轮阈值：在对话里补一条「结果还没出来，还在跑」，不打断这一轮", async () => {
+    process.env.WECHAT_BRAIN_CAP_MS = "4000"; // 现读：4s 就过阈值，不必真等 15 分钟
+    let finish: (v: string) => void = () => {};
+    m.askBrain.mockReset().mockImplementationOnce(
+      () =>
+        new Promise<string>((res) => {
+          finish = res;
+        }),
+    );
+    const sends = fakeSends();
+    const state: TurnState = { activeTurn: null };
+    const r = run(state, sends);
+
+    await vi.advanceTimersByTimeAsync(6_000);
+    const texts = vi.mocked(sends.sendOrdered).mock.calls.map((c) => String(c[2]));
+    expect(texts.some((t) => t.includes("⏳ 这一轮已经跑了") && t.includes("结果还没出来"))).toBe(
+      true,
+    );
+    // 报警之后这一轮还在继续：askBrain 没被丢弃，回答照样发出去
+    finish("answer");
+    await expect(r).resolves.toBeTruthy();
+    delete process.env.WECHAT_BRAIN_CAP_MS;
   });
 
   it("最终发送抛错后 activeTurn 归零、定时器全部清掉", async () => {

@@ -438,7 +438,9 @@ export function requestAcp(
 
 export type PromptTimeouts = {
   idleMs: number;
-  capMs: number;
+  /** 空闲预算天花板：在途工具自己声明的时长最多把 idle 放宽到这里，真死不会被无限放行。
+   *  **不**再用来杀进程——单轮跑多久都不杀（2026-12-08），超长由上层（任务推送 / 对话进度）报警。 */
+  idleCeilingMs: number;
   firstFrameMs: number;
   /** 在途工具**没声明**时长时的空闲预算（读文件、抓网页这类）。默认沿用 idleMs。 */
   toolIdleMs?: number;
@@ -460,7 +462,7 @@ function inflightLabels(turn: AcpTurnState): string[] {
 
 /**
  * 本回合的空闲预算：有在途工具就按它**自己声明的时长**放宽（B 方案），
- * 没声明用 `toolIdleMs`（B′ 兜底），最后仍被 `capMs` 夹住——真死不会被无限放行。
+ * 没声明用 `toolIdleMs`（B′ 兜底），最后仍被 `idleCeilingMs` 夹住——真死不会被无限放行。
  */
 export function idleBudgetMs(turn: AcpTurnState, timeouts: PromptTimeouts): number {
   const items = [...turn.inflightTools.values()];
@@ -470,11 +472,12 @@ export function idleBudgetMs(turn: AcpTurnState, timeouts: PromptTimeouts): numb
     declared.length > 0
       ? Math.max(timeouts.idleMs, Math.max(...declared) + INFLIGHT_MARGIN_MS)
       : (timeouts.toolIdleMs ?? timeouts.idleMs);
-  return Math.min(base, timeouts.capMs);
+  return Math.min(base, timeouts.idleCeilingMs);
 }
 
 /**
- * `session/prompt` 专用：空闲超时（预算内无任何帧才判卡死）+ 首帧超时 + 硬上限（`capMs`）。
+ * `session/prompt` 专用：空闲超时（预算内无任何帧才判卡死）+ 首帧超时。
+ * **没有总时长闸**：单轮跑多久都不杀——只看「是不是一直有帧」。跑得久由报警负责（见任务推送 / 对话进度提示）。
  * 空闲预算不是常量：在途工具声明了 `timeout` 就按它放宽（工具自己说多久，比「多久没声音」准）。
  * 判死分三步：超预算先 warn → 宽限期过了发 `session/cancel`（先礼）→ 再等 `cancelMs` 没结果才掐进程。
  * `session/cancel` 是 ACP 通知，走 SDK 适配器的 agent 都支持（pi-acp / opencode 实测 11–28ms 返回 cancelled）；
@@ -496,21 +499,20 @@ export function promptAcp(host: AcpHost, params: unknown, timeouts: PromptTimeou
     let warnedAt = 0;
     let cancelSentAt = 0;
     /** 发 session/cancel 时判定的超时类型：取消回包要沿用它，别一律当 idle（cap 不能重试）。 */
-    let lastTimeoutWhy: "no-first-frame" | "idle" | "cap" | null = null;
+    let lastTimeoutWhy: "no-first-frame" | "idle" | null = null;
     let cancelTimer: ReturnType<typeof setTimeout> | null = null;
     let settled = false;
     host.log(
-      `→ session/prompt#${id} (idle=${timeouts.idleMs}ms toolIdle=${timeouts.toolIdleMs ?? timeouts.idleMs}ms cap=${timeouts.capMs}ms firstFrame=${timeouts.firstFrameMs}ms grace=${graceMs}ms cancel=${cancelMs}ms)`,
+      `→ session/prompt#${id} (idle=${timeouts.idleMs}ms toolIdle=${timeouts.toolIdleMs ?? timeouts.idleMs}ms ceiling=${timeouts.idleCeilingMs}ms firstFrame=${timeouts.firstFrameMs}ms grace=${graceMs}ms cancel=${cancelMs}ms)`,
     );
     /** 只看「超没超预算」，不管宽限：宽限是第二步的事，混在一起会让警告永远发不出来。 */
-    const overBudgetWhy = (): "no-first-frame" | "idle" | "cap" | null => {
+    const overBudgetWhy = (): "no-first-frame" | "idle" | null => {
       const idle = Date.now() - host.state.lastFrameAt;
       const total = Date.now() - startedAt;
       if (host.state.frameSeq === startSeq && total > timeouts.firstFrameMs)
         return "no-first-frame";
-      // 先判 cap：在途工具声明时长会把 idle 预算顶到 cap，两者同时成立时
-      // 必须报 cap——cap 不重试，idle 会重建进程再跑一轮（最坏把上限翻倍）。
-      if (total > timeouts.capMs) return "cap";
+      // 只判「有没有帧」，不判总时长：跑满 3 小时的正常任务不该被杀（2026-12-08 实测 #52：
+      // 30 分钟吐 215 段、被杀那一刻 lastFrameAgo=0ms，一直在干活）。跑久了由上层报警，不在这里动手。
       const overIdle = idle > idleBudgetMs(host.turn, timeouts);
       if (overIdle) return "idle";
       return null;
@@ -540,7 +542,7 @@ export function promptAcp(host: AcpHost, params: unknown, timeouts: PromptTimeou
         return;
       }
       // 第一步：超预算先警告，不杀（宽限期出帧就把警告撤掉）。
-      if (why !== "cap" && graceMs > 0) {
+      if (graceMs > 0) {
         if (warnedAt === 0) {
           warnedAt = Date.now();
           const budgetMs = idleBudgetMs(host.turn, timeouts);
@@ -596,15 +598,12 @@ export function promptAcp(host: AcpHost, params: unknown, timeouts: PromptTimeou
   });
 }
 
-/** prompt 超时（idle / cap / no-first-frame）。 */
+/** prompt 超时（idle / no-first-frame）。2026-12-08 起没有 cap：单轮不再有总时长闸。 */
 export function isPromptTimeout(e: unknown): boolean {
-  return e instanceof Error && /^session\/prompt (idle|cap|no-first-frame) timeout/.test(e.message);
+  return e instanceof Error && /^session\/prompt (idle|no-first-frame) timeout/.test(e.message);
 }
 
-/**
- * 值得「重建 + 恢复会话 + 重试一次」的停滞：idle / 首帧没来。
- * cap 不算——已经跑满硬上限，再跑一轮只会把总时长翻倍，还是同一个结果。
- */
+/** 值得「重建 + 恢复会话 + 重试一次」的停滞：idle / 首帧没来。 */
 export function isPromptStall(e: unknown): boolean {
   return e instanceof Error && /^session\/prompt (idle|no-first-frame) timeout/.test(e.message);
 }

@@ -79,8 +79,10 @@ function resetOnConnectionError(e: unknown, where: string): void {
 
 const REQ_TIMEOUT = 30_000; // initialize / session/new / session/load
 const PROMPT_IDLE_MS = Number(process.env.WECHAT_BRAIN_IDLE_MS) || 120_000; // 多久没收到任何帧才算"卡死"。重任务单次慢抓取可静默较久（直连 kiro-cli 无此限制），放宽到 2min 兜底真死
-const PROMPT_CAP_MS = Number(process.env.WECHAT_BRAIN_CAP_MS) || 900_000; // 单回合硬上限 15min。实测重任务(联网核实)需 ~6.5min；context_token 无时间 TTL(官方)，长回合用本消息 token 仍可送达。卡死由 idle/首帧超时兜底
-// 在途工具没声明 timeout 时的空闲预算（读文件/抓网页这类）：比固定 2min 宽松，又不像 cap 那样等于不管。
+/** 单回合报警阈值 15min（**不再杀进程**，只在对话里发一条「结果还没出来，还在跑」）。实测重任务(联网核实)需 ~6.5min；
+ *  同一个数也当空闲预算天花板。卡死由 idle/首帧超时兜底。 */
+export const BRAIN_ALARM_MS = Number(process.env.WECHAT_BRAIN_CAP_MS) || 900_000;
+// 在途工具没声明 timeout 时的空闲预算（读文件/抓网页这类）：比固定 2min 宽松，但最终仍被 BRAIN_ALARM_MS 夹住。
 const PROMPT_TOOL_IDLE_MS = Number(process.env.WEMIND_TOOL_IDLE_MS) || 300_000;
 // 超预算先警告，再给一格宽限才判死——留出「工具刚好在收尾」的余量。
 const PROMPT_GRACE_MS = Number(process.env.WEMIND_PROMPT_GRACE_MS) || 60_000;
@@ -484,7 +486,7 @@ async function runTurn(
       { sessionId: sid, prompt },
       {
         idleMs: PROMPT_IDLE_MS,
-        capMs: PROMPT_CAP_MS,
+        idleCeilingMs: BRAIN_ALARM_MS,
         firstFrameMs: firstFrameMs(ag),
         toolIdleMs: PROMPT_TOOL_IDLE_MS,
         graceMs: PROMPT_GRACE_MS,

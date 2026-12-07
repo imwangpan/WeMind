@@ -32,7 +32,7 @@ daemon 使用 ACP 的一个**最小方法集**；不同 agent 的可用能力不
 
 **「当前是哪个 agent」来自槽位，不是模块常量**（1.2.0 起）：`agent-slot.ts` 的 `getAgent("brain")` 懒解析 + 记忆化，`setAgent` 供热切换改写；`acp-brain.ts` 的每个过程**显式接收** `ag`（`ensureProcess(ag)` / `ensureSession(ag, userId)`；模型与 prompt 超时分别调用共用协议层的 `applyAcpModel(host, ag, sid)` / `promptAcp(host, params, timeouts)`），入口取一次、过程内不再读槽位，所以「握手中途换 agent」在结构上不可能发生。心跳与首帧超时也改为**每回合现算**（`firstFrameMs(ag)`、回合内的 `heartbeatMsValue`），此前它们 import 期定死，切到 DSH 会继续用旧值。
 
-**与 worker 共用的协议层**：帧分类（响应/反向请求/`session/update` 的进度与文本拼接）、请求超时、`session/prompt` 的首帧/空闲/硬上限、`session/set_config_option` / `session/set_mode`、`load` 后的回放静默，都在 `acp-connection.ts`。brain 只保留常驻单例、按用户会话映射与切脑门；worker 只保留每任务连接、`worker-sessions.json` 与进程池协作。这样「改协议要记得同步两份」的范围缩到进程生命周期与会话持久化。**prompt 的媒体块组装也共用一层**：`acp/prompt-media.ts` 的 `applyMediaToPrompt(prompt, images, supportsImages, { unsupportedNote })` 由 `acp-brain.ts` 的 `runTurn` 与 `tasks/worker-acp.ts` 的 `ask(..., { images })` 同时调用，支持图片时逐张推 `{ type: "image", mimeType, data }`，不支持时只推一句降级说明（brain 用 `BRAIN_UNSUPPORTED_IMAGE_NOTE`，worker 用 `WORKER_UNSUPPORTED_IMAGE_NOTE`），两边都不臆测内容；image 能力仍只看 agent 定义的 `images` 字段（`agents/definitions/*.json` 或本机定义，均为数据字段；不读 `initialize` 回包）。
+**与 worker 共用的协议层**：帧分类（响应/反向请求/`session/update` 的进度与文本拼接）、请求超时、`session/prompt` 的首帧/空闲（没有总时长闸）、`session/set_config_option` / `session/set_mode`、`load` 后的回放静默，都在 `acp-connection.ts`。brain 只保留常驻单例、按用户会话映射与切脑门；worker 只保留每任务连接、`worker-sessions.json` 与进程池协作。这样「改协议要记得同步两份」的范围缩到进程生命周期与会话持久化。**prompt 的媒体块组装也共用一层**：`acp/prompt-media.ts` 的 `applyMediaToPrompt(prompt, images, supportsImages, { unsupportedNote })` 由 `acp-brain.ts` 的 `runTurn` 与 `tasks/worker-acp.ts` 的 `ask(..., { images })` 同时调用，支持图片时逐张推 `{ type: "image", mimeType, data }`，不支持时只推一句降级说明（brain 用 `BRAIN_UNSUPPORTED_IMAGE_NOTE`，worker 用 `WORKER_UNSUPPORTED_IMAGE_NOTE`），两边都不臆测内容；image 能力仍只看 agent 定义的 `images` 字段（`agents/definitions/*.json` 或本机定义，均为数据字段；不读 `initialize` 回包）。
 
 协议层的一条边界（2026-11-15）：`applyAcpModel()` 只吞 agent **明确回的 JSON-RPC error 帧**（连接层用 `AcpMethodError` 承载，判据是该类型 + 数字 `code`，不解析 `message` 文本）；超时、`acp process reset`、无进程、写帧失败一律抛出，让上层 kill 重建，不要把「模型没设上」当成「旧进程还能继续用」，也不要把所有异常都吞成 WARN。
 
@@ -59,17 +59,17 @@ graph TD
 
 `session/prompt` 用专门的超时策略，只要还在出帧就不打断（避免误杀「慢但在干活」的长查询）：
 
-| 超时   | 默认          | env                           | 含义                                                   |
-| ------ | ------------- | ----------------------------- | ------------------------------------------------------ |
-| 首帧   | 25s           | `WECHAT_BRAIN_FIRST_FRAME_MS` | prompt 发出后一直没出过帧 → 判「开局即卡死」，快速放弃 |
-| 空闲   | 120s          | `WECHAT_BRAIN_IDLE_MS`        | 多久没收到任何帧才算卡死（重任务单次慢抓取可静默较久） |
-| 硬上限 | 900s（15min） | `WECHAT_BRAIN_CAP_MS`         | 单回合总时长上限（实测重任务约 6.5min）                |
+| 超时     | 默认          | env                           | 含义                                                                              |
+| -------- | ------------- | ----------------------------- | --------------------------------------------------------------------------------- |
+| 首帧     | 25s           | `WECHAT_BRAIN_FIRST_FRAME_MS` | prompt 发出后一直没出过帧 → 判「开局即卡死」，快速放弃                            |
+| 空闲     | 120s          | `WECHAT_BRAIN_IDLE_MS`        | 多久没收到任何帧才算卡死（重任务单次慢抓取可静默较久）                            |
+| 单轮提醒 | 900s（15min） | `WECHAT_BRAIN_CAP_MS`         | 满阈值在对话里补一条「结果还没出来，还在跑」，**不杀进程**（实测重任务约 6.5min） |
 
-**空闲预算不是常量**：有在途工具（`tool_call` 进、终态 `tool_call_update` 出）时，按工具自己声明的 `rawInput.timeout` 放宽到 `声明值 + 30s`（pi 的 bash 用秒）；没声明 timeout 的工具（读文件、抓网页）用 `WEMIND_TOOL_IDLE_MS`（默认 300s）。放宽仍被 cap 夹住——真死不会被无限放行。
+**空闲预算不是常量**：有在途工具（`tool_call` 进、终态 `tool_call_update` 出）时，按工具自己声明的 `rawInput.timeout` 放宽到 `声明值 + 30s`（pi 的 bash 用秒）；没声明 timeout 的工具（读文件、抓网页）用 `WEMIND_TOOL_IDLE_MS`（默认 300s）。放宽仍被单轮提醒阈值夹住——真死不会被无限放行。
 
 **先警告、再取消、最后才杀**：超过预算先打一条 warn（带在途工具与已跑/声明时长），再等 `WEMIND_PROMPT_GRACE_MS`（默认 60s）；宽限期内出帧就撤销警告。宽限过了发 ACP 的 `session/cancel` 通知，再等 `cancelMs`（默认 5s）把 `stopReason: "cancelled"` 收回来；仍无响应才掐进程。`session/cancel` 由 ACP SDK 转成适配器的 `agent.cancel()`，pi-acp 与 opencode 实测 11–28ms 就返回 cancelled；不实现 `cancel` 的适配器会当未知通知忽略，那就走最后一步硬杀。取消回来的回合算**停滞**（`isPromptStall`），交给上层重建并重试一次，不把半截回答当成功。
 
-**停滞（idle / 首帧没来）后同一回合重试一次**：重建进程 → `session/load` 恢复上下文 → 重发 prompt（附「先检查已完成的部分，不要重复」）。cap 超时**不重试**——已经跑满硬上限，再跑一轮只会把总时长翻倍。判定顺序是**先 cap 后 idle**（在途工具把 idle 预算顶到 cap 时算 cap）；`session/cancel` 回来的 `cancelled` 沿用按当时预算判出的类型（`lastTimeoutWhy`），不会被误当成 idle 触发重建。
+**停滞（idle / 首帧没来）后同一回合重试一次**：重建进程 → `session/load` 恢复上下文 → 重发 prompt（附「先检查已完成的部分，不要重复」）。**没有单轮总时长闸**（2026-12-08 起）：跑满阈值只报警，进程不杀——判死只看「有没有帧」。`session/cancel` 回来的 `cancelled` 沿用按当时预算判出的类型（`lastTimeoutWhy`），不会被误当成 idle 触发重建。
 
 > 首帧超时只对「一个帧都没收到」生效；一旦有帧，判据换成 idle。接 committed-only/慢启动 agent 时，**不要盲目把首帧调到大于 idle**；应先看它是否发 thought/tool 帧，再决定调 idle 还是心跳。
 

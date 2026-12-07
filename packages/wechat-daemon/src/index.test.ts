@@ -122,9 +122,6 @@ describe("brainFailurePlan / brainErrorMessage（大脑失败的处置）", () =
     expect(
       brainFailurePlan(new Error("session/prompt idle timeout (idle=999ms)")).attemptLimit,
     ).toBe(1);
-    expect(
-      brainFailurePlan(new Error("session/prompt cap timeout (total=900000ms)")).attemptLimit,
-    ).toBe(1);
     expect(brainFailurePlan(new Error("initialize timeout after 30000ms")).attemptLimit).toBe(2);
     expect(brainFailurePlan(new Error("fetch failed")).attemptLimit).toBe(2);
     expect(brainErrorMessage(new Error("fetch failed"))).toMatch(/处理出错了/);

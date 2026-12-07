@@ -398,7 +398,7 @@ describe("requestAcp（写帧 / 超时）", () => {
   });
 });
 
-describe("promptAcp（首帧 / 空闲 / 硬上限）", () => {
+describe("promptAcp（首帧 / 空闲；没有总时长闸）", () => {
   it("本回合从未出帧 → no-first-frame", async () => {
     vi.useFakeTimers();
     const { host } = fakeHost();
@@ -407,7 +407,7 @@ describe("promptAcp（首帧 / 空闲 / 硬上限）", () => {
       { sessionId: "s", prompt: [] },
       {
         idleMs: 20_000,
-        capMs: 100_000,
+        idleCeilingMs: 100_000,
         firstFrameMs: 10_000,
       },
     );
@@ -425,7 +425,7 @@ describe("promptAcp（首帧 / 空闲 / 硬上限）", () => {
       { sessionId: "s", prompt: [] },
       {
         idleMs: 10_000,
-        capMs: 100_000,
+        idleCeilingMs: 100_000,
         firstFrameMs: 5_000,
       },
     );
@@ -437,26 +437,33 @@ describe("promptAcp（首帧 / 空闲 / 硬上限）", () => {
     await assertion;
   });
 
-  it("持续出帧但超过硬上限 → cap（idle 不触发时唯一的止损）", async () => {
+  it("一直在出帧就永不取消：跑过原来那个「硬上限」也照常等结果", async () => {
     vi.useFakeTimers();
-    const { host, pending } = fakeHost();
+    const { host, pending, written } = fakeHost();
     const p = promptAcp(
       host,
       { sessionId: "s", prompt: [] },
       {
         idleMs: 20_000,
-        capMs: 10_000,
+        idleCeilingMs: 10_000,
         firstFrameMs: 5_000,
       },
     );
-    const assertion = expect(p).rejects.toThrow("cap timeout");
-    await vi.advanceTimersByTimeAsync(6_000);
-    handleAcpFrame({ method: "session/update", params: { sessionId: "s", update: {} } }, host);
-    handleAcpFrame({ method: "session/update", params: { sessionId: "s", update: {} } }, host);
-    await vi.advanceTimersByTimeAsync(11_000); // 17s：idle 只有 11s，但 total 已过 cap
-    await vi.advanceTimersByTimeAsync(11_000); // cap 超时同样先发 session/cancel 再判死
-    await assertion;
-    expect(pending.size).toBe(0);
+    let settled = false;
+    void p.then(
+      () => (settled = true),
+      () => (settled = true),
+    );
+    // 每 5s 一帧：一直有动静，但早就跑过 10s「硬上限」的 5 倍
+    for (let i = 0; i < 12; i++) {
+      await vi.advanceTimersByTimeAsync(5_000);
+      handleAcpFrame({ method: "session/update", params: { sessionId: "s", update: {} } }, host);
+    }
+    expect(settled, "有帧就不该被判死").toBe(false);
+    expect(written.some((w) => w.method === "session/cancel")).toBe(false);
+    const [id] = [...pending.keys()];
+    handleAcpFrame({ jsonrpc: "2.0", id, result: { stopReason: "end_turn" } }, host);
+    await expect(p).resolves.toMatchObject({ stopReason: "end_turn" });
   });
 });
 
@@ -476,7 +483,7 @@ describe("promptAcp（在途工具自报时长 / 警告阶梯）", () => {
     const p = promptAcp(
       host,
       { sessionId: "s", prompt: [] },
-      { idleMs: 10_000, capMs: 600_000, firstFrameMs: 5_000, toolIdleMs: 20_000 },
+      { idleMs: 10_000, idleCeilingMs: 600_000, firstFrameMs: 5_000, toolIdleMs: 20_000 },
     );
     const assertion = expect(p).rejects.toThrow("idle timeout");
     await vi.advanceTimersByTimeAsync(1_000);
@@ -495,7 +502,7 @@ describe("promptAcp（在途工具自报时长 / 警告阶梯）", () => {
     const p = promptAcp(
       host,
       { sessionId: "s", prompt: [] },
-      { idleMs: 10_000, capMs: 600_000, firstFrameMs: 5_000, toolIdleMs: 60_000 },
+      { idleMs: 10_000, idleCeilingMs: 600_000, firstFrameMs: 5_000, toolIdleMs: 60_000 },
     );
     const assertion = expect(p).rejects.toThrow("idle timeout");
     await vi.advanceTimersByTimeAsync(1_000);
@@ -514,7 +521,7 @@ describe("promptAcp（在途工具自报时长 / 警告阶梯）", () => {
     const p = promptAcp(
       host,
       { sessionId: "s", prompt: [] },
-      { idleMs: 10_000, capMs: 600_000, firstFrameMs: 5_000 },
+      { idleMs: 10_000, idleCeilingMs: 600_000, firstFrameMs: 5_000 },
     );
     const assertion = expect(p).rejects.toThrow("idle timeout");
     await vi.advanceTimersByTimeAsync(1_000);
@@ -533,7 +540,7 @@ describe("promptAcp（在途工具自报时长 / 警告阶梯）", () => {
     const p = promptAcp(
       host,
       { sessionId: "s", prompt: [] },
-      { idleMs: 10_000, capMs: 600_000, firstFrameMs: 5_000, graceMs: 30_000 },
+      { idleMs: 10_000, idleCeilingMs: 600_000, firstFrameMs: 5_000, graceMs: 30_000 },
     );
     const assertion = expect(p).rejects.toThrow("idle timeout");
     await vi.advanceTimersByTimeAsync(1_000);
@@ -554,7 +561,7 @@ describe("promptAcp（在途工具自报时长 / 警告阶梯）", () => {
     const p = promptAcp(
       host,
       { sessionId: "s", prompt: [] },
-      { idleMs: 10_000, capMs: 600_000, firstFrameMs: 5_000, cancelMs: 5_000 },
+      { idleMs: 10_000, idleCeilingMs: 600_000, firstFrameMs: 5_000, cancelMs: 5_000 },
     );
     await vi.advanceTimersByTimeAsync(1_000);
     handleAcpFrame(
@@ -585,7 +592,7 @@ describe("promptAcp（在途工具自报时长 / 警告阶梯）", () => {
     const p = promptAcp(
       host,
       { sessionId: "s", prompt: [] },
-      { idleMs: 10_000, capMs: 600_000, firstFrameMs: 5_000, cancelMs: 30_000 },
+      { idleMs: 10_000, idleCeilingMs: 600_000, firstFrameMs: 5_000, cancelMs: 30_000 },
     );
     await vi.advanceTimersByTimeAsync(1_000);
     handleAcpFrame(
@@ -607,7 +614,7 @@ describe("promptAcp（在途工具自报时长 / 警告阶梯）", () => {
     await assertion;
   });
 
-  it("在途工具把 idle 预算顶过 cap 时归为 cap：cap 不重试，别报成 idle", async () => {
+  it("在途工具声明的时长被 idleCeilingMs 夹住：超了仍报 idle（可重建重试）", async () => {
     vi.useFakeTimers();
     const { host, turn, written } = fakeHost();
     beginAcpTurn(turn, "s");
@@ -616,7 +623,7 @@ describe("promptAcp（在途工具自报时长 / 警告阶梯）", () => {
       { sessionId: "s", prompt: [] },
       {
         idleMs: 10_000,
-        capMs: 12_000,
+        idleCeilingMs: 12_000,
         firstFrameMs: 5_000,
         toolIdleMs: 30_000,
         cancelMs: 5_000,
@@ -645,24 +652,30 @@ describe("promptAcp（在途工具自报时长 / 警告阶梯）", () => {
       },
       host,
     );
-    await vi.advanceTimersByTimeAsync(15_000); // 16s：idle 没超，5s 轮询在 15s 看到 cap 已过期
+    await vi.advanceTimersByTimeAsync(15_000); // 16s：声明的 300s 被夹到 12s，已超
     expect(written.some((w) => w.method === "session/cancel")).toBe(true);
     await vi.advanceTimersByTimeAsync(6_000);
     const res = await outcome;
-    expect(res.ok, "cap 必须拒绝，不能当成功").toBe(false);
+    expect(res.ok, "超预算必须拒绝，不能当成功").toBe(false);
     const err = res.ok ? new Error("resolved") : res.e;
-    expect(err.message).toContain("cap timeout");
-    expect(isPromptStall(err), "cap 不能走重建重试").toBe(false);
+    expect(err.message).toContain("idle timeout");
+    expect(isPromptStall(err), "idle 可以重建重试").toBe(true);
   });
 
-  it("cap 取消后 agent 立刻回 cancelled：仍报 cap，不降级成 idle", async () => {
+  it("idle 取消后 agent 立刻回 cancelled：仍报 idle，不会把半截当成功", async () => {
     vi.useFakeTimers();
     const { host, turn, pending } = fakeHost();
     beginAcpTurn(turn, "s");
     const p = promptAcp(
       host,
       { sessionId: "s", prompt: [] },
-      { idleMs: 10_000, capMs: 12_000, firstFrameMs: 5_000, toolIdleMs: 30_000, cancelMs: 30_000 },
+      {
+        idleMs: 10_000,
+        idleCeilingMs: 12_000,
+        firstFrameMs: 5_000,
+        toolIdleMs: 30_000,
+        cancelMs: 30_000,
+      },
     );
     const outcome = p.then(
       (v) => ({ ok: true as const, v }),
@@ -691,8 +704,8 @@ describe("promptAcp（在途工具自报时长 / 警告阶梯）", () => {
     const res = await outcome;
     expect(res.ok).toBe(false);
     const err = res.ok ? new Error("resolved") : res.e;
-    expect(err.message).toContain("cap timeout");
-    expect(isPromptStall(err)).toBe(false);
+    expect(err.message).toContain("idle timeout");
+    expect(isPromptStall(err)).toBe(true);
   });
 
   it("declaredToolTimeoutMs：小于 3600 当秒，否则当毫秒，非法值忽略", () => {

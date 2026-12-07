@@ -7,7 +7,12 @@ import { resolvePresetByName, type ResolvedAgent } from "../agents/brain-agents.
 import type { PromptImage } from "../acp/prompt-media.js";
 import { acquire, drop, release, poolSummary } from "./worker-pool.js";
 import { STATUS_ICON, STATUS_LABEL, since } from "./task-table.js";
-import { dropSessionRecord, type WorkerConn, type WorkerProgressEvent } from "./worker-acp.js";
+import {
+  dropSessionRecord,
+  PROMPT_ALARM_MS,
+  type WorkerConn,
+  type WorkerProgressEvent,
+} from "./worker-acp.js";
 import {
   emptyTaskStore,
   loadTaskStore,
@@ -88,6 +93,8 @@ export type Task = {
   heldStart?: () => void;
   /** 被 stopTask 取消 pending 时清掉调度器里的定时器（避免它稍后又 begin）。 */
   onHeldCancel?: () => void;
+  /** 本轮已发到第几级「跑得久」报警（1 = 满阈值，2 = 满两倍阈值）。内存态，不进 tasks.json。 */
+  alarm?: 0 | 1 | 2;
 };
 
 /** 依赖注入：把「推送文本给用户」交给 index 提供（内部走 sendOrdered + 最新 token）。 */
@@ -362,6 +369,10 @@ export function taskHints(task: Task, kind: "result" | "interrupted" = "result")
 
 const NO_RECIPIENT_NOTE = "不带前缀的消息默认交给大脑。";
 
+/** 任务列表里 ⏰ 的图例：说的必须是「跑得久」，不是「没动静」——后者是卡住，3 分钟就处理了。 */
+const ALARM_MIN = Math.max(1, Math.round(PROMPT_ALARM_MS / 60_000));
+const LEGEND_ALARM = `⏰ = 这一轮已经跑了 ${ALARM_MIN} 分钟，最终结果还没出来（一直在跑，不是卡住）；⏰⏰ = 已跑满 ${ALARM_MIN * 2} 分钟。要停发「结束任务 <编号>」。`;
+
 function replyFooter(task: Task, kind: "result" | "interrupted"): string {
   return `\n↩ ${taskHints(task, kind)}${describeDestination(task.userId)}`;
 }
@@ -378,7 +389,9 @@ export function renderTaskList(userId: string): string {
   const rows = all.map((t) => {
     const age = t.startedAt ? since(Date.now() - t.startedAt) : "?";
     const recent = t.lastOutput ? cell(t.lastOutput.replace(/\s+/g, " ").trim()).slice(0, 80) : "—";
-    return `| #${t.id} | ${STATUS_ICON[t.status]} ${STATUS_LABEL[t.status]} | ${recent} | ${cell(t.agent)} | ${t.turns} | ${age} |`;
+    // ⏰ 直接进状态列（不换行：markdown 表格里的换行会被 cell() 压成空格、微信端也不认 <br>），表下配一行图例。
+    const bell = t.status === "running" && t.alarm ? (t.alarm === 2 ? " ⏰⏰" : " ⏰") : "";
+    return `| #${t.id} | ${STATUS_ICON[t.status]} ${STATUS_LABEL[t.status]}${bell} | ${recent} | ${cell(t.agent)} | ${t.turns} | ${age} |`;
   });
   const title = intr.length
     ? `📋 任务（${all.length} 条 · ${intr.length} 个待继续）`
@@ -396,11 +409,22 @@ export function renderTaskList(userId: string): string {
     out.push(
       "多条正在运行：补一句话用「#<编号> 正文」，想连续发消息先发「#<编号>」设为收件人，结束用「结束任务 <编号>」。",
     );
+  if (all.some((t) => t.alarm)) out.push(LEGEND_ALARM);
   if (intr.length)
     out.push(
       `「待继续」= 进程不在了，发「继续」（或「#${intr[0].id} 继续」）接着运行；想全部继续就发「全部继续」，想连续发消息先发「#<编号>」设为收件人，不要的用「结束任务 <编号>」清掉。`,
     );
   return out.join("\n\n");
+}
+
+/** 跑得久的报警：只说「慢」，不说「卡住」——卡住是 idle（连续 3 分钟无帧），那条路自己会报「中断了（超时/卡住）」。 */
+function alarmText(task: Task, level: 1 | 2, alarmMs: number): string {
+  const mins = Math.round((alarmMs * level) / 60_000);
+  const span = mins >= 60 ? `${(mins / 60).toFixed(mins % 60 === 0 ? 0 : 1)} 小时` : `${mins} 分钟`;
+  return (
+    `⏰ #${task.id} 这一轮已经跑了 ${span}，最终结果还没出来` +
+    `（一直在跑，不是卡住）；任务列表里该任务会带 ⏰，要停发「结束任务 ${task.id}」。`
+  );
 }
 
 // ---- 派发与续跑 ----
@@ -687,7 +711,22 @@ async function runTask(
     conn = task.conn;
     const { text: instruction, images } = payload;
     typing(task.userId); // 立即一次「正在输入」
-    const ti = setInterval(() => typing(task.userId), 5000); // 每 5s 续命（客户端 typing 约 5–8s 过期；不占连发上限，请求量比 3s 少 40%）
+    // 每 5s 续命（客户端 typing 约 5–8s 过期；不占连发上限，请求量比 3s 少 40%）；
+    // 同一根定时器顺带看「这一轮跑了多久」：满阈值先推一条、任务列表亮 ⏰，但**不杀进程**（2026-12-08）。
+    const turnStartedAt = Date.now();
+    task.alarm = 0;
+    const ti = setInterval(() => {
+      typing(task.userId);
+      if (tasks.get(task.id) !== task) return;
+      const ran = Date.now() - turnStartedAt;
+      // 每 5s 现读一次阈值（不在模块顶层冻结）：改环境变量后不用重构派发逻辑就能调，也方便单测毫秒级验证。
+      const alarmMs = Number(process.env.WEMIND_WORKER_CAP_MS) || PROMPT_ALARM_MS;
+      const level: 0 | 1 | 2 = ran >= alarmMs * 2 ? 2 : ran >= alarmMs ? 1 : 0;
+      if (level === 0 || level <= (task.alarm ?? 0)) return;
+      task.alarm = level;
+      emitState();
+      push(task.userId, alarmText(task, level, alarmMs));
+    }, 5000);
     let wasResume = false;
     try {
       const onProgress = PROGRESS
@@ -741,6 +780,7 @@ async function runTask(
       push(task.userId, task.lastOutput + replyFooter(task, "interrupted"));
     } finally {
       clearInterval(ti); // 本轮结束停 typing
+      task.alarm = 0; // 报警只对「这一轮」有效：跑完/中断就归零，下次从 0 计
     }
     if (tasks.get(task.id) !== task) break;
     task.status = "waiting";
@@ -776,9 +816,6 @@ async function runTask(
 
 function reason(e: unknown): string {
   const s = String(e instanceof Error ? e.message : e);
-  // cap 不是卡死：这一轮一直在干活，只是到了单轮硬上限。说清是「上限」并交给末尾的「续跑发 #N 继续」，
-  // 别写成「超时/卡住」——那会让用户以为 worker 挂了、去查网络和进程。
-  if (/session\/prompt cap timeout/i.test(s)) return "到单轮上限";
   if (/no-first-frame|idle|timeout/i.test(s)) return "超时/卡住";
   return "执行出错";
 }

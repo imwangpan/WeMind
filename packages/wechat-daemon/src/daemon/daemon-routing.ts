@@ -61,7 +61,7 @@ function classifyBrainError(e: unknown): "timeout" | "backend" | "other" {
     )
   )
     return "backend";
-  if (/idle timeout|no-first-frame|cap timeout|timeout/i.test(s)) return "timeout";
+  if (/idle timeout|no-first-frame|timeout/i.test(s)) return "timeout";
   return "other";
 }
 /**
@@ -73,7 +73,7 @@ export function brainFailurePlan(e: unknown): { attemptLimit: number; category: 
   const prov = providerIssue(e);
   if (prov) return { attemptLimit: 1, category: `provider：${prov}` };
   const cat = classifyBrainError(e);
-  // prompt 超时已在回合内处理过（重建进程 + session/load + 重试一次；cap 不重试），这里再试只会把总时长翻倍。
+  // prompt 超时已在回合内处理过（重建进程 + session/load + 重试一次），这里再试只会把总时长翻倍。
   if (isPromptTimeout(e)) return { attemptLimit: 1, category: cat };
   return { attemptLimit: cat === "backend" ? 3 : 2, category: cat };
 }

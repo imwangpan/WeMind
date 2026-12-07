@@ -6,7 +6,7 @@ import {
   DATA_DIR,
   type AccountData,
 } from "@wemind/wechat-ilink-core";
-import { askBrain, supportsImages, heartbeatMs } from "../../acp/acp-brain.js";
+import { askBrain, BRAIN_ALARM_MS, supportsImages, heartbeatMs } from "../../acp/acp-brain.js";
 import { getAgent } from "../../agents/agent-slot.js";
 import { readWechatSettings, replyStyleHint } from "../../agents/config/wechat-settings.js";
 import { planImageTurn } from "../messaging/image-reply.js";
@@ -287,6 +287,21 @@ export async function handleMessage(
         ev.title?.trim() || ev.kind?.trim() || "tool";
       const toolStatus = (status?: string) =>
         status === "completed" || status === "failed" || status === "blocked" ? status : "unknown";
+      // 这一轮跑了多久：满阈值在对话里提醒一句，**不杀进程**（2026-12-08 与任务侧同一口径）。
+      // 跟任务侧的区别只在措辞：对话里没有「任务列表」可挂，只能靠这条消息自己说清「还在跑、没卡住」。
+      const alarmFrom = Date.now();
+      let alarmLevel = 0;
+      const alarmTimer = setInterval(() => {
+        const ran = Date.now() - alarmFrom;
+        const alarmMs = Number(process.env.WECHAT_BRAIN_CAP_MS) || BRAIN_ALARM_MS; // 现读，便于热调与单测
+        const level = ran >= alarmMs * 2 ? 2 : ran >= alarmMs ? 1 : 0;
+        if (level <= alarmLevel) return;
+        alarmLevel = level;
+        const mins = Math.round((alarmMs * level) / 60_000);
+        const span =
+          mins >= 60 ? `${(mins / 60).toFixed(mins % 60 === 0 ? 0 : 1)} 小时` : `${mins} 分钟`;
+        sendProgress(`⏳ 这一轮已经跑了 ${span}，结果还没出来，还在跑（不是卡住）。`);
+      }, 5000);
       return askBrain(
         to,
         promptText,
@@ -375,7 +390,7 @@ export async function handleMessage(
           }
         },
         imgs,
-      );
+      ).finally(() => clearInterval(alarmTimer));
     };
 
     // 带分类的重试：provider 侧永久错误只试 1 次；backend(模型后端瞬时错误 -32603 等)最多 3 次；timeout/other 最多 2 次
