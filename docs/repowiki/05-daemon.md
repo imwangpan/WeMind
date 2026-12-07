@@ -10,7 +10,7 @@ daemon 是 WeMind 的「完全体」：一个不依赖任何客户端、自己�
 
 <!-- BEGIN:auto daemon-files -->
 
-`src/` 是 **11 个一级目录及其二级目录**下的 156 个非测试源文件（另有 125 个与源码同目录的测试）。
+`src/` 是 **11 个一级目录及其二级目录**下的 158 个非测试源文件（另有 126 个与源码同目录的测试）。
 <!-- END:auto daemon-files -->
 
 下表按目录给出每个文件的职责。分层设计与迁移记录见 [`docs/设计文档/源码目录分层设计.md`](../设计文档/源码目录分层设计.md)。
@@ -159,6 +159,8 @@ graph TD
 - **PID 文件**：写 `daemon.pid` 供管理命令精确定位停止；`exit`/`SIGINT`/`SIGTERM` 时清理，并 `killWorkerPool()` 收掉池里全部 worker（Windows 上子进程不随父进程退出，漏掉就是一堆孤儿 agent 进程）。
 
 启动时的配置快照与待重载标记：daemon 启动 `readHomeMode(DATA_DIR)` 把 homeMode 快照成 `homeModeAtBoot`，poller / 快车道 / 微信设置告警只读这份快照，不逐条消息重读；`migrateLegacyHomes()` 改用 `readPersistedHomeMode()` 只看磁盘持久值，不受 `WEMIND_HOME_MODE` 一次性覆盖影响（避免持久 `managed` 账号的 `brain-home`/`worker-home` 被误备份）。启动同时读 `runtime.json` 的 `pendingReload` 标记：新进程已按当前配置启动，读后清掉并 WARN。配置/MCP 变更的重启走三态 `applied | queued | failed`（`restartForMcpChange()`）：有回合在跑就排到回合结束、不打断输出，并落盘 `pendingReload`。
+
+**daemon 级自重启**（`wemind_daemon_restart`）走另一条路径：`daemon/boot/self-restart.ts` 的 `scheduleSelfRestart()` 同样等当前回合结束（每 500ms 查一次 `turnState.activeTurn`，上限 120s），随后以 `DAEMON_SELF_RESTART_EXIT_CODE = 76`（`shared/process/exit-codes.ts`）退出，交给后台守护进程重拉——退出码在主进程里，wrapper 一定能看到，不依赖任何「脱离进程树」的技巧。重复调用幂等（只排一条）；拿不到退出通道的控制端（非 daemon 托管）如实报错；工具不下发给 worker（worker 重启 daemon 等于杀自己）。
 
 ## 5.3 poller / worker 解耦
 

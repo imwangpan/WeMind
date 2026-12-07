@@ -16,6 +16,7 @@ const log = bindLogger(createLogger("control-mcp-test"));
 const TOOLS = [
   "wemind_help",
   "wemind_daemon_status",
+  "wemind_daemon_restart",
   "wemind_task_list",
   "wemind_task_status",
   "wemind_task_dispatch",
@@ -311,7 +312,25 @@ describe("控制 MCP HTTP 端点", () => {
     expect(res.status).toBe(403);
   });
 
-  it("列出 7 个工具，并能读取 daemon/任务状态", async () => {
+  it("重启工具：daemon 自己托管时排队重启，拿不到退出通道时如实报错", async () => {
+    let restarted = 0;
+    const started = await start({ onDaemonRestart: () => ((restarted += 1), "✅ 已排队重启") });
+    const client = await connect(started);
+    const ok = await client.callTool({ name: "wemind_daemon_restart", arguments: {} });
+    expect(ok.isError).not.toBe(true);
+    expect(textOf(ok)).toContain("已排队重启");
+    expect(restarted).toBe(1);
+    await client.close();
+
+    const bare = await start();
+    const bareClient = await connect(bare);
+    const bad = await bareClient.callTool({ name: "wemind_daemon_restart", arguments: {} });
+    expect(bad.isError).toBe(true);
+    expect(textOf(bad)).toContain("拿不到 daemon 的退出通道");
+    await bareClient.close();
+  });
+
+  it("列出 8 个工具，并能读取 daemon/任务状态", async () => {
     const started = await start();
     const client = await connect(started);
     const tools = await client.listTools();
@@ -348,6 +367,7 @@ describe("控制 MCP HTTP 端点", () => {
       expect(names).toContain("wemind_task_inject");
       expect(names).not.toContain("wemind_task_dispatch");
       expect(names).not.toContain("wemind_task_stop");
+      expect(names).not.toContain("wemind_daemon_restart");
       const help = await client.callTool({ name: "wemind_help", arguments: {} });
       expect(textOf(help)).toContain("Worker role");
     } finally {

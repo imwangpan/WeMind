@@ -7,6 +7,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { DATA_DIR, accountDir } from "@wemind/wechat-ilink-core";
 import { BRAIN_CONFIG_EXIT_CODE } from "../agents/brain-agents.js";
+import { DAEMON_SELF_RESTART_EXIT_CODE } from "../shared/process/exit-codes.js";
 import { stripVscodeDebugEnv } from "../shared/debug-env.js";
 import { launcherEnv, stableExecPath } from "../shared/launcher-env.js";
 import { logLimitsFromEnv, RotatingLog } from "../shared/io/log-rotate.js";
@@ -37,6 +38,8 @@ export function nextRestartBudget(
  */
 export const DAEMON_ALREADY_RUNNING_EXIT_CODE = 75;
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+/** 自重启的交接间隔：只够旧进程把端口和 pid 文件放掉，不像崩溃重拉那样等 5s。 */
+const RESTART_SELF_DELAY_MS = 1000;
 
 /** 等 daemon 真正写出 pid 文件的最长时间（wrapper 起来不等于 daemon 起来）。 */
 const START_TIMEOUT_MS = 10_000;
@@ -173,6 +176,14 @@ export async function runWatchdog(): Promise<void> {
         ),
       );
       return;
+    }
+    if (code === DAEMON_SELF_RESTART_EXIT_CODE) {
+      // daemon 自己要求重启（`wemind_daemon_restart`）：不算崩溃，直接重拉。
+      rotator.writeLine(
+        wrapperLine("INFO", `daemon 主动要求重启 → 立刻重拉 ${new Date().toISOString()}`),
+      );
+      await sleep(RESTART_SELF_DELAY_MS);
+      continue;
     }
     if (code === BRAIN_CONFIG_EXIT_CODE) {
       // 大脑配置错误：重拉无益（需人工修），停在后台守护进程循环外，避免每 5s 刷一条。

@@ -36,6 +36,8 @@ export type ControlToolDeps = {
   delegationEnabled?: () => boolean;
   /** 结束任务后清理与它绑定的收件人指针和暂存附件；返回丢弃的附件数。 */
   onTaskStopped?: (id: number | "all" | undefined) => number;
+  /** 自重启（daemon 等当前回合结束再退、由后台守护进程重拉）；返回给 agent 的答复文案。 */
+  onDaemonRestart?: () => string;
 };
 
 const INSTRUCTION_MAX = 4_000;
@@ -193,6 +195,25 @@ export function registerControlTools(server: McpServer, deps: ControlToolDeps): 
   );
 
   if (!isWorker) {
+    server.registerTool(
+      "wemind_daemon_restart",
+      {
+        title: "Restart the WeMind daemon",
+        description:
+          "Restart this WeMind daemon so config or code changes take effect. Waits for the current turn to finish (max 120s) and lets the supervisor process start it again — never run `wemind stop` from inside a brain turn: it kills the brain process that is running you.",
+        inputSchema: z.object({}),
+      },
+      async () => {
+        if (!deps.onDaemonRestart)
+          return errorResult(
+            "restart_unavailable",
+            "这个控制端拿不到 daemon 的退出通道（不是 daemon 自己托管的控制 MCP），请让用户在机器上执行 `wemind start <账号>`。",
+          );
+        const text = deps.onDaemonRestart();
+        return structuredResult(text, { restart: true });
+      },
+    );
+
     server.registerTool(
       "wemind_task_dispatch",
       {

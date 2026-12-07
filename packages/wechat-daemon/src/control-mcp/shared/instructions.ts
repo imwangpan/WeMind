@@ -15,6 +15,7 @@ Prerequisites
 
 Tools
 - \`wemind_daemon_status\`: check whether the daemon is reachable and see task counts.
+- \`wemind_daemon_restart\`: restart the daemon so config or code changes take effect. It waits for the current turn to finish, then the daemon exits and the supervisor starts it again. Never run \`wemind stop\` from inside a brain turn: stop kills the brain process that is running you, so the \`start\` after it never runs and the bot stays down until someone starts it by hand.
 - \`wemind_task_list\`: list tasks owned by the daemon account.
 - \`wemind_task_status\`: read one task by id.
 - \`wemind_task_dispatch\`: start a WeMind background worker task and return its task id. A \`context\` field can pass the part of the chat the worker needs; the worker never sees the full conversation. A WeMind background task survives the current turn, appears in \`wemind_task_list\` as #N, and has a 10-second reject window. It is different from a temporary subtask or sub-agent you may run inside the current turn; that temporary work does not create a WeMind #N task.

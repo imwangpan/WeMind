@@ -44,6 +44,7 @@ import { ensureWorkerHome } from "../../agents/managed/mcp-worker.js";
 import { bindLogger } from "../../shared/io/leveled-log.js";
 import { CLI_VERSION } from "../../shared/version.js";
 import { prepareBoot, setDaemonBeforeExit } from "./instance.js";
+import { scheduleSelfRestart } from "./self-restart.js";
 import { ensureBrainHome } from "../../agents/managed/mcp-brain.js";
 import { TaskDelegation } from "../task-delegation.js";
 import type { ControlMcpHandle } from "../../control-mcp/server/server.js";
@@ -334,6 +335,14 @@ export async function runDaemon(): Promise<void> {
       isBrainTurn: (source) => source === "brain",
       delegationEnabled: () => readWechatSettings(DATA_DIR).settings.delegation === "auto",
       onTaskStopped: (id) => purgeMediaRouteForStopped(owner, id),
+      // 自重启：brain 改完代码/配置后调 wemind_daemon_restart，等这一轮跑完再退出，
+      // 由后台守护进程（wrapper）立刻重拉。别让 brain 去跑 `wemind stop`——那会把执行者自己杀掉。
+      onDaemonRestart: () =>
+        scheduleSelfRestart({
+          isTurnActive: () => Boolean(turnState.activeTurn),
+          exit: (code) => process.exit(code),
+          log: (line) => log.info(line),
+        }),
     });
   } catch (e) {
     log.warn("控制 MCP 启动失败（不影响微信）:", describeError(e, import.meta.url));
