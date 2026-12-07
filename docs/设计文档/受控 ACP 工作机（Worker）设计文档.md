@@ -82,7 +82,7 @@ ACP（Agent Client Protocol，JSON-RPC over stdio）天生为"外部程序控制
 1. **工作机 agent 进程（worker）**
    - 一个以 ACP 模式运行的 agent（默认 `kiro-cli acp`，复用 `brain-agents.ts` 的通用化 agent，可换其它 ACP agent；阶段 2 起**派发时可逐任务指定**）。
    - 持久会话：`worker-sessions.json` 存 `<agent>:task-<编号>@<userId> → sessionId`（带编号与用户，防多任务/多用户撞键），支持 daemon 重启后按 agent 能力 `session/load` → `session/resume` 续传。
-   - 任务表写入磁盘 `tasks.json`（`task-store.ts`）：编号 / agent / 状态 / 轮次 / 最近输出；daemon 重启后**不自动拉起**未完成任务，它们标为「待继续」，用户回「继续」才续跑。
+   - 任务表写入磁盘 `tasks.json`（`task-store.ts`）：编号 / agent / 状态 / 轮次 / 最近结果；daemon 重启后**不自动拉起**未完成任务，它们标为「待继续」，用户回「继续」才续跑。
    - 跑在自己的工作目录/沙箱（可与 brain 沙箱区分，或指向真实项目目录以便操作真实文件——按需配置）。
 
 2. **`worker-acp.ts` / `worker-pool.ts`**
@@ -95,7 +95,7 @@ ACP（Agent Client Protocol，JSON-RPC over stdio）天生为"外部程序控制
      - `任务：<描述>` / `task: <…>` / 行首 `>正文` → 派发新任务（用**默认任务大脑**）；
      - `任务 <agent 名>：<描述>` → 派发并**指定 agent**（冒号前必须是不带空格的已知 agent 名，否则不指定 agent、整串仍是正文派给任务侧）——**总是新开一条**（指定只影响这一条任务，不改默认任务大脑）；
      - `#<编号> 正文` / `/reply <编号> 正文` → 作为追加 `session/prompt` 发给该任务会话（**≥2 条活跃且没有唯一在等回复的那条时必须带编号**：唯一一条 waiting 优先，其次唯一一条活跃，0 条活跃且只有一条「待继续」则续跑；都不满足时 daemon 回一份清单让用户带编号重发）；
-     - `任务列表` / `/tasks` → 列任务（编号 / agent / 状态 / 轮次 / 已运行 / 最近输出）；`结束任务 [编号]` / `结束全部任务` → 结束；
+     - `任务列表` / `/tasks` → 列任务（编号 / agent / 状态 / 轮次 / 已运行 / 最近结果）；`结束任务 [编号]` / `结束全部任务` → 结束；
      - 其余普通消息 → 仍走对话大脑。
    - CLI（`wemind task` / `task-reply` / `task-stop` / `task-list`）是同一路由的另一个入口：派发/回复/结束经 `task-inbox` 抵达 daemon，列表直接读 `tasks.json`（daemon 没跑也能看）。
 
@@ -131,7 +131,7 @@ ACP（Agent Client Protocol，JSON-RPC over stdio）天生为"外部程序控制
   → 路由到该任务连接 → session/prompt(追加指令)（同一 session，多轮上下文）
 
 微信:「任务列表」
-  → 读任务表 → 回微信：编号 / agent / 状态 / 轮次 / 已运行 / 最近输出
+  → 读任务表 → 回微信：编号 / agent / 状态 / 轮次 / 已运行 / 最近结果
 ```
 
 ### 5.4 完成与重连

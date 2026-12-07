@@ -19,7 +19,7 @@ WeMind 的两种已有形态是：
 
 | 目标     | 说明                                                                         |
 | -------- | ---------------------------------------------------------------------------- |
-| 查询     | 看当前账号在跑哪些任务、状态、最近输出                                       |
+| 查询     | 看当前账号在跑哪些任务、状态、最近结果                                       |
 | 派发     | 从本机 Agent 创建一条 worker 任务，不占用微信对话                            |
 | 回话     | 给已有任务补充要求                                                           |
 | 结束     | 结束某条任务或全部任务                                                       |
@@ -144,7 +144,7 @@ HTTP 直连仍然保留，适合明确支持 Streamable HTTP、且能接受 toke
 | `wemind_help`          | 无                              | 返回控制 MCP 的使用说明（与 MCP `instructions` 同源） |
 | `wemind_daemon_status` | 无                              | 返回版本、pid、owner、数据目录、任务数量              |
 | `wemind_task_list`     | 无                              | 返回当前账号的任务列表（文本 + JSON）                 |
-| `wemind_task_status`   | `task_id`                       | 返回单条任务的状态、轮次、cwd、最近输出               |
+| `wemind_task_status`   | `task_id`                       | 返回单条任务的状态、轮次、cwd、最近结果               |
 | `wemind_task_dispatch` | `instruction`、`agent?`、`cwd?` | 新建一条 worker 任务；立即返回 `#N` 回执              |
 | `wemind_task_inject`   | `task_id`、`text`               | 给已有任务补充要求                                    |
 | `wemind_task_stop`     | `task_id?`（数字或 `all`）      | 结束任务；不传表示唯一那条                            |

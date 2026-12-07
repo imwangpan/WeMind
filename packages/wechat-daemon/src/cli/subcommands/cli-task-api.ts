@@ -211,7 +211,7 @@ function renderTask(t: TaskView): string {
     `轮次：${t.turns}`,
     `工作目录：${t.cwd ?? "账号默认"}`,
     `排队消息：${t.queuedMessages}`,
-    `最近输出：${t.lastOutput ?? "（无）"}`,
+    `最近结果：${t.lastOutput ?? "（无）"}`,
   ];
   return lines.join("\n");
 }

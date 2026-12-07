@@ -297,7 +297,7 @@ describe("task-manager 状态机（单任务：行为与改造前一致）", () 
     // 关键：不留在 waiting（这轮没跑完，别显示成还能接着干），而是「待继续」
     await vi.waitFor(() => expect(interruptedTasks("u1").map((t) => t.id)).toEqual([1]));
     expect(awaitingTasks("u1").length).toBe(0);
-    // 任务列表的「最近输出」也要是这条中断说明（别留着上一轮的旧输出，让人以为它跑完了）
+    // 任务列表的「最近结果」也要是这条中断说明（别留着上一轮的旧输出，让人以为它跑完了）
     expect(renderTaskList("u1")).toContain("额度/余额不足");
     expect(renderTaskList("u1")).toContain("待继续");
 
@@ -656,7 +656,7 @@ describe("多任务与编号", () => {
     expect(listTasks("u1").length).toBe(0);
   });
 
-  it("任务列表：编号/agent/状态/轮次/最近输出", async () => {
+  it("任务列表：编号/agent/状态/轮次/最近结果", async () => {
     const a1 = deferred();
     acquire.mockImplementationOnce(async () => {
       const c = fakeConn("qoder");
@@ -884,7 +884,7 @@ describe("任务表写入磁盘与重启续跑", () => {
     expect(conns.length).toBe(0); // 没起进程
   });
 
-  it("任务列表：一条任务一行，列序为编号 / 状态 / 最近输出 / agent / 轮次 / 时长", () => {
+  it("任务列表：一条任务一行，列序为编号 / 状态 / 最近结果 / agent / 轮次 / 时长", () => {
     fs.writeFileSync(
       path.join(tmpDir, "tasks.json"),
       JSON.stringify({
@@ -913,7 +913,7 @@ describe("任务表写入磁盘与重启续跑", () => {
     expect(list).toContain("全部继续");
     // 裸「#N」是设收件人，不是「看它最近在做什么」——近况就在表格里，别引导用户发错
     expect(list).not.toContain("看它最近在做什么");
-    // 运行中同样带最近输出：最想先看到的信息排在编号、状态之后
+    // 运行中同样带最近结果：最想先看到的信息排在编号、状态之后
     const [t] = listTasks("u1");
     t.status = "running";
     t.lastOutput = "运行中的输出也该出现在列表里";
@@ -1042,7 +1042,7 @@ describe("任务表写入磁盘与重启续跑", () => {
     expect(listTasks("u1").map((t) => t.id)).toEqual([1]);
     expect(interruptedTasks("u1").map((t) => t.id)).toEqual([1]);
     expect(has(pushed, "任务记录还在")).toBe(true);
-    expect(renderTaskList("u1")).toContain("没起得来"); // 最近输出说清为什么没动
+    expect(renderTaskList("u1")).toContain("没起得来"); // 最近结果说清为什么没动
   });
 
   it("「结束任务 <编号>」可清掉待继续任务的记录（不再占着编号）", () => {

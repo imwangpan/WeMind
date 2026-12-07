@@ -153,7 +153,7 @@ wemind control-mcp remove --agent pi
 | ---------------------- | --------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------- |
 | `wemind_help`          | 无                                                        | 返回本页的使用说明（前提、接法、工具、委派流程）                                                                                 |
 | `wemind_daemon_status` | 无                                                        | daemon 版本、pid、登录者、数据目录、任务计数                                                                                     |
-| `wemind_task_list`     | 无                                                        | 文本任务表 + JSON；含编号、agent、状态、轮次、cwd、最近输出                                                                      |
+| `wemind_task_list`     | 无                                                        | 文本任务表 + JSON；含编号、agent、状态、轮次、cwd、最近结果                                                                      |
 | `wemind_task_status`   | `task_id`                                                 | 单条任务详情                                                                                                                     |
 | `wemind_task_dispatch` | `instruction`，可选 `context` / `agent` / `cwd`           | 返回 `task_id` 和 `MUST_SEND_VERBATIM` 标记下方那段；brain 回合内先进入 10 秒 `pending`，外部 MCP 立即执行；结果仍推给微信登录者 |
 | `wemind_task_inject`   | `task_id` + `text`，可选 `expects_reply` / `from_task_id` | 给任务补话：等你回复 → 立即交付；运行中 → 排队进下一轮；已中断 → 续跑；worker 必须带自己的任务身份                               |

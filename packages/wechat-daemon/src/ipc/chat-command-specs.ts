@@ -572,7 +572,7 @@ export const TASK_COMMAND_SPECS: CommandSpec<TaskCommand>[] = [
     zh: "任务列表",
     slash: "/tasks",
     cli: "wemind task-list [<key|label>] [--json]",
-    brief: "列出所有任务：编号、状态、最近输出、agent、轮次、时长",
+    brief: "列出所有任务：编号、状态、最近结果、agent、轮次、时长",
     variants: ["任务列表", "任务清单", "列出任务", "/tasks", "/task"],
     match: (t) => (/^(?:任务列表|任务清单|列出任务|\/tasks?)$/i.test(t) ? { kind: "tasks" } : null),
   },

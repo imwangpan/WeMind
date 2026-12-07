@@ -148,7 +148,7 @@ export function renderTaskTable(
   const head = {
     id: "任务",
     status: "状态",
-    recent: "最近输出",
+    recent: "最近结果",
     agent: "Agent",
     turns: "轮次",
     age: "时长",
@@ -184,7 +184,7 @@ export function renderTaskOverview(tasks: { status: string }[]): string {
     head,
     "",
     "常用指令：",
-    "`任务列表` 看每条任务的编号、状态、最近输出",
+    "`任务列表` 看每条任务的编号、状态、最近结果",
     "`任务 <agent 名>：正文` 派新任务（不带 agent 名就沿用默认 agent）",
     "`#<编号> 正文` 给某条任务回话",
     "`#<编号>` 设为收件人：之后的文字、图片、文件都交给它",

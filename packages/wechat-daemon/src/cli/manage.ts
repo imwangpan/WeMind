@@ -434,7 +434,7 @@ export function helpText(): string {
 
 ${renderHelp("owner", "cli", { sections: ["brain", "session", "task", "misc"] })}
   task-show <编号> [<key|label>] [--json]
-                                 查看单条任务：状态、agent、轮次、工作目录、排队消息、最近输出
+                                 查看单条任务：状态、agent、轮次、工作目录、排队消息、最近结果
 
 说明：key = 由微信 botId 派生的唯一标识（目录名）；label = 人类可读别名。多数命令可用 key 或 label。
 省略账号的命令（start/stop 与会话/任务类）用**默认账号**：首个登记的账号自动成为默认，可用 set-default 改、list 里看 [默认]。

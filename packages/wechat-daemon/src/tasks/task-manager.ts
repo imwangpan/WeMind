@@ -377,7 +377,7 @@ function replyFooter(task: Task, kind: "result" | "interrupted"): string {
   return `\n↩ ${taskHints(task, kind)}${describeDestination(task.userId)}`;
 }
 
-/** `任务列表`：markdown 表格——编号 / 状态 / 最近输出 / agent / 轮次 / 已运行。 */
+/** `任务列表`：markdown 表格——编号 / 状态 / 最近结果 / agent / 轮次 / 已运行。 */
 export function renderTaskList(userId: string): string {
   const all = listTasks(userId);
   if (!all.length)
@@ -396,10 +396,10 @@ export function renderTaskList(userId: string): string {
   const title = intr.length
     ? `📋 任务（${all.length} 条 · ${intr.length} 个待继续）`
     : `📋 任务（${all.length} 条）`;
-  // 列序按「用户最想先看到什么」排：编号 → 状态 → 最近输出，后面才是 agent / 轮次 / 时长（手机端可左右滑动）。
+  // 列序按「用户最想先看到什么」排：编号 → 状态 → 最近结果，后面才是 agent / 轮次 / 时长（手机端可左右滑动）。
   // 图标不再单独占一列（2026-11-18 实测后调整），挪进状态列里保留。
   const table = [
-    "| 任务 | 状态 | 最近输出 | Agent | 轮次 | 时长 |",
+    "| 任务 | 状态 | 最近结果 | Agent | 轮次 | 时长 |",
     "| --- | --- | --- | --- | --- | --- |",
     ...rows,
   ].join("\n");
@@ -883,7 +883,7 @@ function resumeTask(task: Task, instruction: string, images?: PromptImage[]): st
   }
   task.ag = got.ag;
   task.strictResume = true; // 续跑要求「上下文真的接上」：恢复失败要报错，不能静默换空会话
-  // 会话恢复只带回历史，不一定带「最后那轮到底说了什么」；把最近输出一并给过去，省得它从头猜。
+  // 会话恢复只带回历史，不一定带「最后那轮到底说了什么」；把最近结果一并给过去，省得它从头猜。
   const recap = recapForResume(task.lastOutput);
   void runTask(
     task,

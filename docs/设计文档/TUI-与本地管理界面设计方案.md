@@ -132,7 +132,7 @@ ui-api/
 | -------------------------- | ---------- | ------------------------------------------------------------- | ----------------------------------------------------------------------------- |
 | `getOverview(ctx)`         | 账号上下文 | daemon 状态、账号、大脑 agent/model、任务计数、版本、数据目录 | 复用 `readPid`、`brainRecord`、`readBrainState`；从 `cmdList()` 抽结构化      |
 | `listTasks(ctx, filter)`   | 状态/数量  | 任务行（id、状态、标题、agent、耗时）                         | 从 `cli-task.ts:194` 的私有 `readTaskRows()` 抽出                             |
-| `getTask(ctx, id)`         | 任务 id    | 详情、prompt、workspace、worker、最近输出                     | 复用任务存储与内存任务表                                                      |
+| `getTask(ctx, id)`         | 任务 id    | 详情、prompt、workspace、worker、最近结果                     | 复用任务存储与内存任务表                                                      |
 | `tailLogs(ctx, n)`         | 行数       | 日志行、路径、是否截断                                        | 复用 `readLogTail()` `cli-log.ts:111`                                         |
 | `getConfigSummary(ctx)`    | —          | 路径、agent、MCP、自启状态（脱敏）                            | 复用 config/agent 读取；不返回密钥                                            |
 | `updateConfig(ctx, patch)` | 白名单字段 | 更新后的摘要、是否需重启                                      | 复用 `mergeBrainConfig`/`saveWechatSettings`/`writeHomeMode`；不接收原始 JSON |
@@ -240,7 +240,7 @@ CGO_ENABLED=0 GOOS=windows GOARCH=amd64 go build -trimpath -ldflags "-s -w" -o w
 | -------- | -------------------------------------------------------------------------------------------- | -------------------------------------- |
 | 总览     | daemon 状态、账号、大脑 agent/model、任务计数、版本、数据目录、自启状态                      | `r` 刷新                               |
 | 任务     | 任务表：状态、id、标题、agent、耗时；筛选                                                    | `↑↓` 移动、`enter` 详情、`/` 筛选      |
-| 任务详情 | 状态、prompt、workspace、worker、最近输出/日志                                               | `s` 停止、`r` 重试、`esc` 返回         |
+| 任务详情 | 状态、prompt、workspace、worker、最近结果/日志                                               | `s` 停止、`r` 重试、`esc` 返回         |
 | 日志     | `daemon.log` tail、时间/模块/等级颜色、自动换行、滚动条                                      | `PgUp/PgDn`、`e` 过滤、`p` 暂停        |
 | 配置     | 分组列出可编辑字段与只读信息（worker model、数据目录、端口、文件路径，脱敏）；白名单字段编辑 | `↑↓` 选择、`enter` 编辑/切换、`r` 刷新 |
 | 帮助     | 快捷键、命令、排障入口                                                                       | `?` 打开/关闭                          |

@@ -257,6 +257,6 @@ export function cmdTaskStatus(sel?: string): string {
   return [
     `账号 ${key} 任务状态：`,
     `  状态：${s.status}  轮次：${s.turns ?? 0}  已运行：${since}`,
-    `  最近输出：${s.lastOutput ? s.lastOutput.slice(0, 300) : "（无）"}`,
+    `  最近结果：${s.lastOutput ? s.lastOutput.slice(0, 300) : "（无）"}`,
   ].join("\n");
 }

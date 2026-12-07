@@ -83,7 +83,7 @@ describe("renderTaskTable（CLI 的对齐表格）", () => {
   it("表头是中文列名，数据行带编号与状态", () => {
     const out = renderTaskTable(rows, { now });
     expect(out).toContain("任务");
-    expect(out).toContain("最近输出");
+    expect(out).toContain("最近结果");
     expect(out).toContain("#17");
     expect(out).toContain("待继续");
     expect(out).toContain("2h0m");
@@ -93,7 +93,7 @@ describe("renderTaskTable（CLI 的对齐表格）", () => {
     expect(renderTaskTable([])).toBe("（没有任务）");
   });
 
-  it("最近输出太长按宽度截断，不破坏表格", () => {
+  it("最近结果太长按宽度截断，不破坏表格", () => {
     const long = renderTaskTable(
       [{ id: 1, agent: "pi", status: "waiting", turns: 1, lastOutput: "很长".repeat(60) }],
       { recentWidth: 12, now },
