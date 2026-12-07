@@ -67,7 +67,7 @@ function brainOverview(): string {
   return [
     "🧠 当前大脑",
     `对话大脑：${agentLine(brain)}`,
-    `任务大脑：${agentLine(worker)}${worker.name === brain.name ? "（随对话大脑）" : ""}`,
+    `默认任务大脑：${agentLine(worker)}${worker.name === brain.name ? "（随对话大脑）" : ""}`,
     "",
     "常用指令：",
     "`AI` 看全部 agent、开关状态和进程池",

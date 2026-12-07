@@ -208,14 +208,14 @@ describe("handleControl（微信控制指令分派）", () => {
     m.getAgent.mockImplementation((role: string) => m.agent(role === "worker" ? "pi" : "gemini"));
     const t = await handleControl({ kind: "brainOverview" }, "u1", ctx("u1"));
     expect(t).toContain("对话大脑：gemini（来源：brain.json）");
-    expect(t).toContain("任务大脑：pi（来源：brain.json）");
+    expect(t).toContain("默认任务大脑：pi（来源：brain.json）");
     expect(t).toContain("常用指令");
     expect(t).toContain("切换大脑");
     expect(t).not.toContain("可选 agent：");
     // 同一个 agent 时标明关系，免得用户以为两处可以分开配
     m.getAgent.mockImplementation(() => m.agent("gemini"));
     expect(await handleControl({ kind: "brainOverview" }, "u1", ctx("u1"))).toContain(
-      "任务大脑：gemini（来源：brain.json）（随对话大脑）",
+      "默认任务大脑：gemini（来源：brain.json）（随对话大脑）",
     );
   });
 
