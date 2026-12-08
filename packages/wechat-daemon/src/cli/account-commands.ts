@@ -253,6 +253,38 @@ export function cmdRestartKeys(sels: string[], runner?: string): string {
   return restartKeys([...new Set(keys)], runner);
 }
 
+/** 停一个账号；省略账号 = 默认账号（供显式写法与内部复用，不带参数的命令行已改成全部）。 */
+export function cmdStop(sel?: string): string {
+  const key = pickKey(sel);
+  return `账号 ${key}：${stopDaemon(key).msg}`;
+}
+
+/** 逐个停并汇总；单个失败不阻断其余（一个号卡住不该让其它号停不下来）。 */
+export function cmdStopKeys(sels: string[]): string {
+  const keys = [...new Set(sels.map((s) => resolveKey(s)))];
+  const done: string[] = [];
+  const failed: string[] = [];
+  for (const key of keys) {
+    const r = stopDaemon(key);
+    if (r.ok) done.push(key);
+    else failed.push(`${key}（${r.msg}）`);
+  }
+  const parts: string[] = [];
+  if (done.length) parts.push(`已停止：${done.join(", ")}`);
+  if (failed.length) {
+    parts.push(`未停干净：${failed.join("；")}`);
+    process.exitCode = 1;
+  }
+  return `${parts.join("；")}。用 list 查看运行状态。`;
+}
+
+/** 停所有已登记账号（`wemind stop` 不带参数）。 */
+export function cmdStopAll(): string {
+  const accs = listAccounts();
+  if (!accs.length) return "（无已登记账号）。用 `login` 添加。";
+  return cmdStopKeys(accs.map((a) => a.key));
+}
+
 /**
  * 启动指定的多个账号（`wemind start <key1> <key2> …`；Windows 计划任务在只装部分账号时用）。
  * 先全部解析再启动：任一 key/label 无效就整条命令失败，避免「一半起来了」的半成品状态。

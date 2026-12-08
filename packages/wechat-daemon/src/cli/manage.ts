@@ -52,8 +52,11 @@ import {
   cmdStart,
   cmdStartAll,
   cmdStartKeys,
+  cmdStop,
+  cmdStopAll,
+  cmdStopKeys,
 } from "./account-commands.js";
-import { restartDaemon, startDaemon, stopDaemon } from "./process-lifecycle.js";
+import { restartDaemon, startDaemon } from "./process-lifecycle.js";
 import { CLI_VERSION, versionLine } from "../shared/version.js";
 import { renderHelp, foldWidth, parseTaskIdList } from "../ipc/chat-commands.js";
 import { preloadAgentAdapters } from "../agents/agent-adapter-loader.js";
@@ -181,23 +184,26 @@ export async function runManage(argv: string[]): Promise<void> {
     case "adopt":
       print(cmdAdopt(rest[0], label));
       break;
-    case "start":
-      // --all / all / 全部：遍历注册表逐个启动（自启触发时用的就是它）
-      // 多个 key/label：逐个启动（Windows 计划任务只装部分账号时用）
-      if (["--all", "all", "全部"].includes((rest[0] ?? "").toLowerCase()))
-        print(cmdStartAll(runner));
-      else if (rest.length > 1) print(cmdStartKeys(rest, runner));
-      else print(cmdStart(rest[0], runner));
+    case "start": {
+      // 省略参数 = 启动**所有**已登记账号（与 restart 一致，避免“只起一个号”的意外分叉）
+      const sel = accountSelection(rest);
+      if (sel.all) print(cmdStartAll(runner));
+      else if (sel.keys.length > 1) print(cmdStartKeys(sel.keys, runner));
+      else print(cmdStart(sel.keys[0], runner));
       break;
+    }
     case "stop": {
-      const k = pickKey(rest[0]); // 省略账号 = 默认账号（答复带上解析到的账号，避免「静默换目标」）
-      print(`账号 ${k}：${stopDaemon(k).msg}`);
+      // 省略参数 = 停止**所有**已登记账号；只停一个要显式写 key/label
+      const sel = accountSelection(rest);
+      if (sel.all) print(cmdStopAll());
+      else if (sel.keys.length > 1) print(cmdStopKeys(sel.keys));
+      else print(cmdStop(sel.keys[0]));
       break;
     }
     case "restart": {
       // 省略参数 = 重启**所有**已登记账号：多号分两次起会各跑一套内存里的旧代码，行为会不一致。
       // 只重启一个号必须显式写出 key/label（自启/局部维护场景用）。
-      const sel = restartSelection(rest);
+      const sel = accountSelection(rest);
       if (sel.all) print(cmdRestartAll(runner));
       else if (sel.keys.length > 1) print(cmdRestartKeys(sel.keys, runner));
       else print(cmdRestart(sel.keys[0], runner));
@@ -379,13 +385,13 @@ export async function runManage(argv: string[]): Promise<void> {
 }
 
 /**
- * `restart` 的目标选择：省略参数或写 `--all` / `all` / `全部` → 全部已登记账号；
- * 否则按键位逐个重启（多个也行）。
+ * start / stop / restart 共用的目标选择：省略参数或写 `--all` / `all` / `全部` → 全部已登记账号；
+ * 否则按键位逐个处理（多个也行）。
  *
- * 为什么默认全部：每个账号是**独立进程**，旧代码只在各自启动时载入内存；只重启一个号，
- * 剩下的号继续跑旧代码，同一个 bot 群里会出现两套行为。想只重启一个必须显式写出。
+ * 为什么默认全部：每个账号是**独立进程**，旧代码只在各自启动时载入内存；只起/停/重启一个号，
+ * 剩下的号会跟它不同步（新旧两套行为）。想只动一个必须显式写出 key/label。
  */
-export function restartSelection(rest: string[]): { all: boolean; keys: string[] } {
+export function accountSelection(rest: string[]): { all: boolean; keys: string[] } {
   if (!rest.length) return { all: true, keys: [] };
   if (["--all", "all", "全部"].includes((rest[0] ?? "").toLowerCase()))
     return { all: true, keys: [] };
@@ -400,9 +406,10 @@ export function helpText(): string {
   list                           列出账号、别名、运行状态（含 brain 进程与 worker 池）
   log [key|label] [--lines N] [--errors] [--file N]
                                  看该账号 daemon.log 尾部（默认 50 行、全量日志；--errors 只筛错误行；--file 1 看轮转文件）
-  start [key|label]              启动某账号的 daemon（已在运行则只提示，不重复启动；省略 = 默认账号）
-  start --all | <key1> <key2>…   启动所有 / 指定的多个账号（开机自启触发时用 --all）
-  stop [key|label]               停止某账号的 daemon（连带 brain 与全部 worker 进程树；省略 = 默认账号）
+  start                          启动所有已登记账号（已在运行的只提示，不重复启动）
+  start <key|label> [<key>…]     只启动写出的账号（--all 同义于省略）
+  stop                           停止所有已登记账号（连带各自 brain 与全部 worker 进程树）
+  stop <key|label> [<key>…]      只停止写出的账号（--all 同义于省略）
   restart                        重启所有已登记账号（先停整条链，停干净再起；--all 同义）
   restart <key|label> [<key>…]   只重启写出的账号（一般不必要；多号分两次起会各跑一套旧代码）
   autostart install [--all|--key <key>|--label 名]
@@ -465,7 +472,7 @@ ${renderHelp("owner", "cli", { sections: ["brain", "session", "task", "misc"] })
                                  查看单条任务：状态、agent、轮次、工作目录、排队消息、最近结果
 
 说明：key = 由微信 botId 派生的唯一标识（目录名）；label = 人类可读别名。多数命令可用 key 或 label。
-省略账号的命令（start/stop 与会话/任务类）用**默认账号**：首个登记的账号自动成为默认，可用 set-default 改、list 里看 [默认]。
+省略账号的命令（start/stop/restart 不带参数 = **全部账号**）：每个号是独立进程，只动一个会让其余账号停在另一套代码上；只动一个要显式写 key/label。会话/任务类命令仍用**默认账号**：首个登记的账号自动成为默认，可用 set-default 改、list 里看 [默认]。
 logout/delete 等破坏性命令仍必须显式指定账号。`;
 }
 // 入口由 cli.ts 调用 runManage(argv)；此处不再顶层自启。

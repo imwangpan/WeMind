@@ -232,7 +232,7 @@ Register-ScheduledTask -TaskName "wemind-daemon" `
   -Settings (New-ScheduledTaskSettingsSet -ExecutionTimeLimit ([TimeSpan]::Zero) -MultipleInstances IgnoreNew) -Force
 ```
 
-- `-All`：启动所有已登记账号（等价 `wemind start --all`）；只起一个账号用 `-Account <key>`，交给 CLI 默认账号则省略；
+- `-All`：启动所有已登记账号（等价 `wemind start`，也等价 `wemind start --all`）；只起一个账号用 `-Account <key>`；
 - `-AtLogOn`：登录即触发；
 - `ExecutionTimeLimit = 0`：不限时长（否则计划任务默认 72 小时后杀掉常驻进程）；
 - `MultipleInstances IgnoreNew`：防重复触发。cli 模式的真正单实例守卫是 builtin watchdog 的 `wrapper.pid`；`-Mode shell` 才是脚本自己的 Mutex；

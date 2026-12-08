@@ -8,7 +8,7 @@
 
 ### Changed
 
-- **`start` 只启动，新增 `wemind restart`（2026-12-08）**：三条命令的语义拆开——`start` 发现该账号已经在跑（wrapper 或 daemon 活着且身份确属本程序）就只提示「已经在运行（pid N），本次没有重复启动」，不再先停旧进程；`stop` 只停止，没进程就提示「无运行中的进程」；新增 `restart`，先停整条链（wrapper / daemon / brain / worker）再启动，旧进程没停干净时拒绝启动。**`restart` 不带参数 = 重启所有已登记账号**：每个账号是独立进程，旧代码只在各自启动时载入内存，只重启一个号会让剩下的号继续跑旧代码；确实只想重启一个才写 `<key|label>`。pid 活着但命令行查不清（`unknown`）时 `start`/`restart` 都 fail-closed，避免两个 daemon 抢同一 bot token。重启自身所在进程链的边界也写进了硬约束：`stop` 用 `taskkill /T` 覆盖整棵子树，`detached` 在 Windows 只换控制台不换父进程；重启别的账号安全，重启自己那个号要么交给用户，要么用计划任务这类不在父链上的启动器。
+- **三条命令分工明确，不带参数都 = 全部账号（2026-12-08）**：`start` / `stop` / `restart` 的语义拆开——`start` 发现该账号已经在跑（wrapper 或 daemon 活着且身份确属本程序）就只提示「已经在运行（pid N），本次没有重复启动」，不再先停旧进程；`stop` 只停止，没进程就提示「无运行中的进程」；新增 `restart`，先停整条链（wrapper / daemon / brain / worker）再启动，旧进程没停干净时拒绝启动。**三条命令不带参数都 = 全部已登记账号**（写 `--all` 同义）：每个账号是独立进程，旧代码只在各自启动时载入内存，只动一个号会让剩下的号停在另一套代码上；确实只想动一个才写 `<key|label>`。`stop` 不带参数原来只停默认账号，现在停全部。pid 活着但命令行查不清（`unknown`）时 `start`/`restart` 都 fail-closed，避免两个 daemon 抢同一 bot token。重启自身所在进程链的边界也写进了硬约束：`stop` 用 `taskkill /T` 覆盖整棵子树，`detached` 在 Windows 只换控制台不换父进程；重启别的账号安全，重启自己那个号要么交给用户，要么用计划任务这类不在父链上的启动器。
 
 ### Added
 

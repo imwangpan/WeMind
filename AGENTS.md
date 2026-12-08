@@ -61,7 +61,7 @@ wemind control-mcp proxy|print-config|install|remove|status|instructions  # 本�
 15. **两个输出出口**：运行日志用 `createLogger(scope)` 写 stderr，前缀/级别由 logger 生成；CLI 结果用 `print()` 写 stdout。MCP 的 stdout 是 JSON-RPC 通道，不能写日志。
 16. **密钥不进代码和 agent 定义**：由 daemon 的进程环境提供。
 17. **运行时与发布**：只支持 Node ≥ 24.11；Bun 只验证过能启动，不对外承诺。判断运行时看 `process.versions.bun`。`@wemind/cli` 版本以 `packages/wechat-daemon/package.json` 为准，`package-lock.json` 同步；不要给 `@wemind/cli` 加第二个 bin。
-18. **重启用不在被停那条链上的进程**：`wemind restart` 杀 wrapper / daemon / brain / worker 整条链。重启**别的账号**可以；**不能用自己的子孙进程重启自己**——`taskkill /T` 覆盖整棵子树，Windows 的 `detached` 只换控制台不换父进程，能不能活看竞态。要重启自己所在的账号，交给用户在自己终端跑 `wemind restart`，或用计划任务这类脱离父链的启动器。命令分工：`start` 只启动（已在跑只提示），`stop` 只停止，`restart` 先停整链再起，**不带参数 = 全部账号**（多号分两次起会各跑一套旧代码）。
+18. **重启用不在被停那条链上的进程**：`wemind restart` 杀 wrapper / daemon / brain / worker 整条链。重启**别的账号**可以；**不能用自己的子孙进程重启自己**——`taskkill /T` 覆盖整棵子树，Windows 的 `detached` 只换控制台不换父进程，能不能活看竞态。要重启自己所在的账号，交给用户在自己终端跑 `wemind restart`，或用计划任务这类脱离父链的启动器。命令分工：`start` 只启动（已在跑只提示），`stop` 只停止，`restart` 先停整链再起；三条命令**不带参数都 = 全部账号**（多号分两次起会各跑一套旧代码）。
 
 ## 改代码的流程
 
