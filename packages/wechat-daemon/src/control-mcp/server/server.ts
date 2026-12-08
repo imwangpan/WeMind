@@ -31,8 +31,6 @@ export type ControlMcpOptions = {
   isBrainTurn?: (source: ControlSource) => boolean;
   delegationEnabled?: () => boolean;
   onTaskStopped?: (id: number | "all" | undefined) => number;
-  /** daemon 自重启（等当前回合结束再退，由后台守护进程重拉）；不传则该工具不可用。 */
-  onDaemonRestart?: () => string;
 };
 
 export type ControlMcpHandle = {
@@ -60,7 +58,6 @@ function createControlServer(opts: ControlMcpOptions, ctx: ControlContext): McpS
     source: ctx.source,
     fromTaskId: ctx.taskId,
     delegation: opts.delegation,
-    onDaemonRestart: opts.onDaemonRestart,
     isBrainTurn: opts.isBrainTurn ? () => opts.isBrainTurn?.(ctx.source) ?? false : undefined,
     delegationEnabled: opts.delegationEnabled,
     onTaskStopped: opts.onTaskStopped,

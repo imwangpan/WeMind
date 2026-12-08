@@ -76,16 +76,15 @@ wemind control-mcp remove --agent pi         # 卸载
 
 ## 10.3 工具（按角色）
 
-| 工具                    | 参数                                                 | 干什么                                                         | worker 可用 |
-| ----------------------- | ---------------------------------------------------- | -------------------------------------------------------------- | ----------- |
-| `wemind_help`           | 无                                                   | 打印使用说明（和 `wemind control-mcp instructions` 同一份）    | 是          |
-| `wemind_daemon_status`  | 无                                                   | 版本、pid、登录者、数据目录、各状态任务数                      | 是          |
-| `wemind_daemon_restart` | 无                                                   | 等当前回合结束再重启 daemon（改完配置/代码用），由守护进程重拉 | 否（隐藏）  |
-| `wemind_task_list`      | 无                                                   | 列出任务（表格 + JSON）                                        | 是          |
-| `wemind_task_status`    | `task_id`                                            | 看一条任务的详情                                               | 是          |
-| `wemind_task_dispatch`  | `instruction`、`context?`、`agent?`、`cwd?`          | 派一条后台任务，返回 `#N`                                      | 否（隐藏）  |
-| `wemind_task_inject`    | `task_id`、`text`、`expects_reply?`、`from_task_id?` | 给任务补话：等你回复→立即交付；运行中→排队进下一轮             | 是          |
-| `wemind_task_stop`      | `task_id` 或 `"all"`                                 | 停一条或全部                                                   | 否（隐藏）  |
+| 工具                   | 参数                                                 | 干什么                                                      | worker 可用 |
+| ---------------------- | ---------------------------------------------------- | ----------------------------------------------------------- | ----------- |
+| `wemind_help`          | 无                                                   | 打印使用说明（和 `wemind control-mcp instructions` 同一份） | 是          |
+| `wemind_daemon_status` | 无                                                   | 版本、pid、登录者、数据目录、各状态任务数                   | 是          |
+| `wemind_task_list`     | 无                                                   | 列出任务（表格 + JSON）                                     | 是          |
+| `wemind_task_status`   | `task_id`                                            | 看一条任务的详情                                            | 是          |
+| `wemind_task_dispatch` | `instruction`、`context?`、`agent?`、`cwd?`          | 派一条后台任务，返回 `#N`                                   | 否（隐藏）  |
+| `wemind_task_inject`   | `task_id`、`text`、`expects_reply?`、`from_task_id?` | 给任务补话：等你回复→立即交付；运行中→排队进下一轮          | 是          |
+| `wemind_task_stop`     | `task_id` 或 `"all"`                                 | 停一条或全部                                                | 否（隐藏）  |
 
 **边界**：
 

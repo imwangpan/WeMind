@@ -184,14 +184,6 @@ while ($true) {
     "[wemind/wechat-daemon/wrapper][WARN] 同账号已有 daemon 在跑（exit 75），已停止自动重启。$(Get-Date -Format o)" | Add-Content $log
     break
   }
-  # 退出码 76 = daemon 主动要求重启（见 shared/process/exit-codes.ts 的 DAEMON_SELF_RESTART_EXIT_CODE）：
-  # 配置/代码改完要让 daemon 生效，不是崩溃 → 不算进崩溃预算，1 秒后立刻重拉。
-  if ($code -eq 76) {
-    "[wemind/wechat-daemon/wrapper][INFO] daemon 主动要求重启（exit 76），1s 后重拉 $(Get-Date -Format o)" | Add-Content $log
-    $crashes = 0
-    Start-Sleep -Seconds 1
-    continue
-  }
   # 连续崩溃上限（与 pm2 / builtin watchdog 对齐）：跑满 10 分钟视为稳定、计数清零，
   # 短暂活一下就崩才连续计数；超过上限停在循环外，避免崩溃循环无限刷日志。
   if (((Get-Date) - $startedAt).TotalMilliseconds -ge 600000) { $crashes = 0 }

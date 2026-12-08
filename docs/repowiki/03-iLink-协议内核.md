@@ -56,17 +56,17 @@ POST 请求还会带：`Content-Type: application/json`、`AuthorizationType: il
 
 ### 核心 API 一览
 
-| 函数                         | 端点                                     | 作用                                                                                                                          | 超时     |
-| ---------------------------- | ---------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------- | -------- |
-| `getUpdates`                 | `ilink/bot/getupdates`                   | 长轮询收消息（携带游标 `get_updates_buf`；uint64 ID 无损解析）                                                                | 默认 35s |
-| `sendMessage`                | `ilink/bot/sendmessage`                  | 发消息（文本/图片/文件/视频；返回解析后的响应，`message_id` 为字符串）                                                        | 15s      |
-| `sendItem`                   | `ilink/bot/sendmessage`                  | 发单个结构化 item（工具进度 11/12 等），每次只放一个 item                                                                     | 15s      |
-| `sendTyping`                 | `ilink/bot/sendtyping`                   | 打字状态（显示/取消）                                                                                                         | 15s      |
-| `getConfig`                  | `ilink/bot/getconfig`                    | 取 `typing_ticket`（sendTyping 必需）                                                                                         | 15s      |
-| `getUploadUrl`               | `ilink/bot/getuploadurl`                 | 取 CDN 上传地址（发图/发文件）                                                                                                | 15s      |
-| `fetchQRCode`                | `ilink/bot/get_bot_qrcode`               | 取登录二维码（POST + `local_token_list`）                                                                                     | 15s      |
-| `pollQRStatus`               | `ilink/bot/get_qrcode_status`            | 轮询扫码状态                                                                                                                  | 35s      |
-| `notifyStart` / `notifyStop` | `ilink/bot/msg/notifystart` `notifystop` | 上线/下线通知（best-effort，失败不阻断）；在线状态靠长轮询维持，硬切进程会让微信侧显示「已断开」，新进程 `notifyStart` 后恢复 | 15s      |
+| 函数                         | 端点                                     | 作用                                                                   | 超时     |
+| ---------------------------- | ---------------------------------------- | ---------------------------------------------------------------------- | -------- |
+| `getUpdates`                 | `ilink/bot/getupdates`                   | 长轮询收消息（携带游标 `get_updates_buf`；uint64 ID 无损解析）         | 默认 35s |
+| `sendMessage`                | `ilink/bot/sendmessage`                  | 发消息（文本/图片/文件/视频；返回解析后的响应，`message_id` 为字符串） | 15s      |
+| `sendItem`                   | `ilink/bot/sendmessage`                  | 发单个结构化 item（工具进度 11/12 等），每次只放一个 item              | 15s      |
+| `sendTyping`                 | `ilink/bot/sendtyping`                   | 打字状态（显示/取消）                                                  | 15s      |
+| `getConfig`                  | `ilink/bot/getconfig`                    | 取 `typing_ticket`（sendTyping 必需）                                  | 15s      |
+| `getUploadUrl`               | `ilink/bot/getuploadurl`                 | 取 CDN 上传地址（发图/发文件）                                         | 15s      |
+| `fetchQRCode`                | `ilink/bot/get_bot_qrcode`               | 取登录二维码（POST + `local_token_list`）                              | 15s      |
+| `pollQRStatus`               | `ilink/bot/get_qrcode_status`            | 轮询扫码状态                                                           | 35s      |
+| `notifyStart` / `notifyStop` | `ilink/bot/msg/notifystart` `notifystop` | 上线/下线通知（best-effort，失败不阻断）                               | 15s      |
 
 ### 两个健壮性细节
 
