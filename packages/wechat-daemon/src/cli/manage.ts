@@ -2,6 +2,7 @@
 import path from "node:path";
 import {
   print,
+  listAccounts,
   WEMIND_ROOT,
   accountDir,
   setLabel,
@@ -56,6 +57,7 @@ import {
   cmdStopAll,
   cmdStopKeys,
 } from "./account-commands.js";
+import { scheduleRestart } from "./scheduled-restart.js";
 import { restartDaemon, startDaemon } from "./process-lifecycle.js";
 import { CLI_VERSION, versionLine } from "../shared/version.js";
 import { renderHelp, foldWidth, parseTaskIdList } from "../ipc/chat-commands.js";
@@ -203,7 +205,23 @@ export async function runManage(argv: string[]): Promise<void> {
     case "restart": {
       // 省略参数 = 重启**所有**已登记账号：多号分两次起会各跑一套内存里的旧代码，行为会不一致。
       // 只重启一个号必须显式写出 key/label（自启/局部维护场景用）。
-      const sel = accountSelection(rest);
+      const flags = parseRestartFlags(rest);
+      const sel = accountSelection(flags.rest);
+      if (flags.detach) {
+        // 交给系统（计划任务 / systemd 瞬时单元）延迟执行：整条链会被换掉，发起者自己也在其中，
+        // 所以在树内直接 stop 只会把自己杀掉、没人再拉起来。见 scheduled-restart.ts。
+        const keys = sel.all
+          ? listAccounts().map((a) => a.key)
+          : sel.keys.map((k) => resolveKey(k));
+        if (!keys.length) {
+          print("（无已登记账号）。用 `login` 添加。");
+          break;
+        }
+        const r = scheduleRestart([...new Set(keys)], { delaySec: flags.delaySec });
+        print(r.msg);
+        if (!r.ok) process.exitCode = 1;
+        break;
+      }
       if (sel.all) print(cmdRestartAll(runner));
       else if (sel.keys.length > 1) print(cmdRestartKeys(sel.keys, runner));
       else print(cmdRestart(sel.keys[0], runner));
@@ -385,6 +403,44 @@ export async function runManage(argv: string[]): Promise<void> {
 }
 
 /**
+ * 摘出 `restart` 的 `--detach` / `--delay <秒>`，剩下的才是账号参数。
+ * 单独成函数是为了让 `accountSelection` 不必认识连接方式上的开关。
+ */
+export function parseRestartFlags(rest: string[]): {
+  detach: boolean;
+  delaySec?: number;
+  rest: string[];
+} {
+  let detach = false;
+  let delaySec: number | undefined;
+  const keep: string[] = [];
+  for (let i = 0; i < rest.length; i++) {
+    const arg = rest[i];
+    if (arg === "--detach") {
+      detach = true;
+      continue;
+    }
+    if (arg === "--delay") {
+      const n = Number.parseInt(rest[i + 1] ?? "", 10);
+      if (Number.isFinite(n) && n >= 0) {
+        delaySec = n;
+        i++;
+        continue;
+      }
+      throw new Error("--delay 后面要跟一个秒数");
+    }
+    if (arg.startsWith("--delay=")) {
+      const n = Number.parseInt(arg.slice("--delay=".length), 10);
+      if (!Number.isFinite(n) || n < 0) throw new Error("--delay 后面要跟一个秒数");
+      delaySec = n;
+      continue;
+    }
+    keep.push(arg);
+  }
+  return { detach, delaySec, rest: keep };
+}
+
+/**
  * start / stop / restart 共用的目标选择：省略参数或写 `--all` / `all` / `全部` → 全部已登记账号；
  * 否则按键位逐个处理（多个也行）。
  *
@@ -412,6 +468,7 @@ export function helpText(): string {
   stop <key|label> [<key>…]      只停止写出的账号（--all 同义于省略）
   restart                        重启所有已登记账号（先停整条链，停干净再起；--all 同义）
   restart <key|label> [<key>…]   只重启写出的账号（一般不必要；多号分两次起会各跑一套旧代码）
+  restart --detach [--delay 秒]  交给系统延迟重启整条链（默认 30 秒；Agent 重启自己只能用它）
   autostart install [--all|--key <key>|--label 名]
                                  安装开机自启（默认所有账号；检测到 PM2 优先用 PM2，否则用系统触发器）
   autostart status               查看自启方式与冲突（none / native-only / pm2-only / mixed）

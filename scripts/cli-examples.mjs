@@ -15,6 +15,7 @@ export const CLI_EXAMPLES = {
   "stop <key|label> [<key>…]": "wemind stop 工作号",
   restart: "wemind restart",
   "restart <key|label> [<key>…]": "wemind restart 工作号",
+  "restart --detach [--delay 秒]": "wemind restart --detach --delay 20",
   "autostart install [--all|--key <key>|--label 名]": "wemind autostart install --all",
   "autostart status": "wemind autostart status",
   "autostart uninstall": "wemind autostart uninstall",

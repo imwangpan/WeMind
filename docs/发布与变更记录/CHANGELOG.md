@@ -12,6 +12,8 @@
 
 ### Added
 
+- **`wemind restart --detach`：Agent 可以重启包含 wrapper 的整条链（2026-12-08）**：原来「重启自己」只能是人在终端敲——`wemind restart` 会用 `taskkill /T` 杀掉 wrapper / daemon / brain / worker 整棵树，发起重启的 brain 和它刚 spawn 的启动器都在树里，一次竞态就把守护链留在「全死、无人重拉」的状态（当天实测断线 21 分钟）。`--detach` 改成把活交给系统：Windows 登记一条一次性计划任务（`schtasks /create /sc once` + `/run`，父进程是 `svchost.exe`），任务脚本 `timeout /t <延迟>` 后再执行 `wemind restart <key>`；Linux 用 `systemd-run --user --on-active=<延迟>s` 的瞬时单元。默认延迟 30 秒，让「马上重启」的回执先发出去；`--delay` 可调。失败（登记被策略拒绝、平台不支持）会明确说卡在哪一步，不会假装已安排。整条链包括 wrapper 都是新的，与手动重启完全一致。
+
 - **单轮不再按总时长杀进程，改成报警（2026-12-08）**：worker 满 90 分钟（`WEMIND_WORKER_CAP_MS`）、对话大脑满 15 分钟（`WECHAT_BRAIN_CAP_MS`）只推一条「这一轮已经跑了 X，最终结果还没出来（一直在跑，不是卡住）」，任务列表对应行的状态加 `⏰`（满两倍时间 `⏰⏰`），表下附图例；要停仍用 `结束任务 N`。动手杀进程的条件只剩「看帧」——首帧 30s 内没来、连续 3 分钟（大脑 2 分钟）没有任何帧、在途工具超出它自己声明的时长（仍被上面那个阈值夹住），外加 `session/cancel` 后 5s 不结束才真正 kill。原来那条「有帧也杀」的 `session/prompt cap timeout` 已删除，`isPromptTimeout` 只剩 idle 与 no-first-frame。两个阈值都每 5s 现读环境变量，改了不用重启 daemon。
 - **任务列表第三列改叫「最近结果」（2026-12-08）**：原来叫「最近输出」，但它放的是上一轮**跑完的结论**，不是过程帧；「输出」这个词让「90 分钟没输出」这类说法产生歧义。同步改了 CLI `task-show`、`任务列表` 的 brief 与文档措辞（字段名 `lastOutput` 不动，只改给人看的字）。
 - **worker 单轮上限 30 → 90 分钟，撞线说「到单轮上限」（2026-12-07，已被上一条取代）**：`WEMIND_WORKER_CAP_MS` 默认改为 `5400000`。后台编码任务（改码 + 跑测试 + 合分支）实测 30 分钟很容易撞线，撞线后进程被杀、这一轮丢掉；真死循环由 idle（`WEMIND_WORKER_IDLE_MS`，3 分钟无帧）兜底，cap 只做最后一道保险。撞线时任务推送由「中断了（超时/卡住）」改为「中断了（到单轮上限）」，续跑仍用 `#N 继续`，会话经 `session/load` 接着走。

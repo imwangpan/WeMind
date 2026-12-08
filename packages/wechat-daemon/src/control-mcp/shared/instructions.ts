@@ -38,7 +38,7 @@ Do not use this server for trivial chat, for reading WeChat messages, or for tas
 
 Restarting
 - \`wemind restart\` kills the whole chain (wrapper, daemon, brain, workers), including the brain process running this very tool call. Restarting **another** account is safe; restarting **your own** account from inside a turn is not: \`taskkill /T\` covers the whole subtree, and on Windows \`detached\` only detaches the console, not the parent link that \`/T\` follows.
-- To restart your own account, ask the owner to run \`wemind restart\` in their own terminal, or use a scheduler/task planner that launches outside the process tree. This server has no restart tool.
+- To restart your own account, run \`wemind restart --detach [--delay 秒]\` in a shell: it registers a one-shot OS job (Windows Task Scheduler, Linux \`systemd-run\`) that runs \`wemind restart\` after the delay (default 30s), so the whole chain including the wrapper is replaced from outside the process tree. Do not \`stop\`/\`start\` from inside the tree — that kills the caller and nothing relaunches it. Your current turn will not survive the restart; send the acknowledgement first. This server has no restart tool.
 - Command semantics: \`start\` only starts (an already running daemon is reported, not replaced), \`stop\` only stops, \`restart\` stops the whole chain first and then starts. \`start\`, \`stop\` and \`restart\` without arguments all target **all** registered accounts (each account is a separate process, so touching one leaves the others on old code).
 
 Configuration
