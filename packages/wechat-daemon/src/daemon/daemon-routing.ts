@@ -16,7 +16,7 @@ import {
   type ChatCommand,
   type TaskCommand,
 } from "../ipc/chat-commands.js";
-import { providerIssue, shouldResumeTask } from "../tasks/task-manager.js";
+import { looksLikeResume, providerIssue, shouldResumeTask } from "../tasks/task-manager.js";
 
 /**
  * 三档进度（按最终答案到达时间）：
@@ -343,7 +343,10 @@ export function parseBrainEscape(text: string): string | null {
   return m ? m[1].trim() : null;
 }
 
-/** 判断「继续」类短句时要用到的任务现状（由 task-manager 提供，纯函数便于单测）。 */
+/**
+ * 判断「继续」类短句时要用到的任务现状（由 task-manager 提供，纯函数便于单测）。
+ * `active` 指**有任务在 running**（waiting 不算）：跑着的时候「继续」不抢。
+ */
 export type TaskFacts = { awaiting: number; active: boolean; interrupted: number };
 
 /**
@@ -371,7 +374,10 @@ export function isFastLane(text: string, tasks: TaskFacts, attachmentCount = 0):
   if (!t || parseBrainEscape(t)) return false;
   if (parseControl(t) || parseTaskControl(t)) return true;
   if (isDelegationReject(t)) return true;
-  return shouldResumeTask(t, tasks);
+  if (shouldResumeTask(t, tasks)) return true;
+  // 「继续」但没有待继续的任务：也要进快车道，好当场说清「没有可续跑的」，
+  // 而不是丢给大脑让它自由发挥（已完成的任务收到「继续」只会让人误解）。
+  return looksLikeResume(t) && tasks.interrupted === 0 && tasks.awaiting > 0;
 }
 
 /**

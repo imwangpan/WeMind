@@ -287,8 +287,11 @@ export function looksLikeResume(text: string | undefined): boolean {
 }
 
 /**
- * 无编号消息是否该交给任务续跑：只有「继续」类短句 + 存在可续跑的任务（有 waiting；或没有活跃任务时存在 interrupted，多条时由 `injectTask` 回编号清单）。
- * 2026-11-02 起 waiting **不再**接管任意无编号消息——任务出完结果后还躺在 waiting，会把用户找大脑的日常消息吞掉（真机踩到两次：陈旧任务 #26、#28）。
+ * 无编号消息是否该交给任务续跑：只有「继续」类短句 + **确实有待继续的任务**，且没有任务正在跑。
+ *
+ * 「继续」是给 `interrupted`（这一轮被打断）设计的：waiting 表示上一轮已经完整结束、结果已推给用户，
+ * 对它说「继续」没有意义（2026-12-08 定调）——所以这里不再把 awaiting 算进来。
+ * `active` 指「有任务在 running」：跑着的时候别抢，让那条先跑完。
  * 其余消息一律走大脑；任务侧的追问用 `#<编号> 正文` / `> 正文` / `任务 …` 显式寻址。
  */
 export function shouldResumeTask(
@@ -296,8 +299,14 @@ export function shouldResumeTask(
   state: { awaiting: number; active: boolean; interrupted: number },
 ): boolean {
   if (!looksLikeResume(text)) return false;
-  return state.awaiting > 0 || (!state.active && state.interrupted > 0);
+  return state.interrupted > 0 && !state.active;
 }
+
+/** 是否有任务在跑（waiting 不算）。 */
+export const hasRunningTask = (to?: string): boolean =>
+  to === undefined
+    ? [...tasks.values()].some((t) => t.status === "running")
+    : [...tasks.values()].some((t) => t.userId === to && t.status === "running");
 
 /** 是否存在活跃任务（可选限定某用户）。 */
 export function hasActiveTask(to?: string): boolean {
@@ -776,8 +785,14 @@ async function runTask(
         push(task.userId, task.lastOutput + replyFooter(task, "interrupted"));
         break;
       }
+      // 这一轮没跑完，不能落回 waiting 假装「等你回复」——那会和「已出结果」混成一回事，
+      // 重启后再回「继续」就分不清该不该重跑。标「已中断」，续跑要用户显式回「继续」。
+      task.status = "interrupted";
       task.lastOutput = `⚠️【${label}】中断了（${reason(e)}）。`;
+      persist();
+      emitState();
       push(task.userId, task.lastOutput + replyFooter(task, "interrupted"));
+      break;
     } finally {
       clearInterval(ti); // 本轮结束停 typing
       task.alarm = 0; // 报警只对「这一轮」有效：跑完/中断就归零，下次从 0 计
@@ -873,8 +888,19 @@ export function recapForResume(lastOutput: string | undefined, max = 800): strin
   return `\n你上一轮的最后输出（用来接上进度；别照抄、也别重复已经做过的动作）：\n${brief}`;
 }
 
-/** 续跑一条「已中断」的任务：按原 agent 拉进程 + session/load 恢复上下文，然后照常跑循环。 */
-function resumeTask(task: Task, instruction: string, images?: PromptImage[]): string {
+/**
+ * 续跑一条任务：按原 agent 拉进程 + session/load 恢复上下文，然后照常跑循环。
+ *
+ * `mode`：
+ * - `resume`（默认）——这条任务上一轮**被打断**：要提醒它核对上一步的副作用，别重复动手。
+ * - `restart`——上一轮**已经完整结束**，只是 daemon 重启把进程带走了：会话接上就行，不吓唬它。
+ */
+function resumeTask(
+  task: Task,
+  instruction: string,
+  images?: PromptImage[],
+  mode: "resume" | "restart" = "resume",
+): string {
   const got = resolveTaskAgent(task.agent);
   if (!got.ok) {
     // 返回而不是 push：微信侧一样会看到（injectTask 的返回值由调用方当答复发出去），CLI 侧则能拿到真话，
@@ -883,6 +909,15 @@ function resumeTask(task: Task, instruction: string, images?: PromptImage[]): st
   }
   task.ag = got.ag;
   task.strictResume = true; // 续跑要求「上下文真的接上」：恢复失败要报错，不能静默换空会话
+  if (mode === "restart") {
+    // 上一轮完整结束、只是进程被重启带走：会话恢复就够了，不提「可能重复动作」。
+    void runTask(
+      task,
+      `（daemon 重启过，会话已从磁盘接回；接着处理下面这条消息。）\n${instruction}`,
+      images,
+    );
+    return `⏳ 正在接回 #${task.id} 号任务的会话（${got.ag.name}）。`;
+  }
   // 会话恢复只带回历史，不一定带「最后那轮到底说了什么」；把最近结果一并给过去，省得它从头猜。
   const recap = recapForResume(task.lastOutput);
   void runTask(
@@ -918,6 +953,8 @@ export function injectTask(
      * 调用方不能靠「返回值非空」判断失败——收件人模式要靠这个标记决定是否续期、记 WARN。
      */
     onOutcome?: (ok: boolean) => void;
+    /** 只找「待继续」的任务（无编号的「继续」走这条）：waiting 已完成，不是它的目标。 */
+    resumedOnly?: boolean;
   } = {},
 ): string {
   const done = (r: string, ok: boolean): string => {
@@ -950,6 +987,14 @@ export function injectTask(
     target = tasks.get(id);
     if (!target || target.userId !== to)
       return fail(`没有 #${id} 号任务。发「任务列表」看现有编号。`);
+  } else if (opts.resumedOnly) {
+    // 无编号的「继续」：只认待继续。waiting 是「上一轮已跑完」，跟它说「继续」没有意义。
+    if (intr.length === 1) target = intr[0];
+    else if (intr.length > 1)
+      return fail(
+        `有 ${intr.length} 条「待继续」的任务，请指明编号：${intr.map((t) => `#${t.id}`).join("、")}（写法：\`#${intr[0]?.id} 继续\`；不要了就「结束任务 ${intr[0]?.id}」）。`,
+      );
+    else return fail("没有「待继续」的任务。");
   } else {
     const awaiting = live.filter((t) => t.status === "waiting");
     // 「谁在等就喂谁」优先于「只有一条就喂它」：一条 running + 一条 waiting 时，无前缀消息显然是回给在等的那条
@@ -985,6 +1030,12 @@ export function injectTask(
     opts.onDelivery?.("immediate");
     r({ text: messageText, images: opts.images, ...(meta ? { meta } : {}) });
     return ok("");
+  }
+  if (target.status === "waiting") {
+    // 重启后等待中的任务没有内存里的回调，也没有循环在跑：直接把消息塞进 pendingInjects 会永远没人取。
+    // 这里拉进程 + 恢复会话后再发（上一轮已完成，所以是 restart 版前言，不吓唬它）。
+    opts.onDelivery?.("resumed");
+    return ok(resumeTask(target, messageText, opts.images, "restart"));
   }
   (target.pendingInjects ??= []).push({
     text: messageText,

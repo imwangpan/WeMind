@@ -120,7 +120,7 @@ describe("extractInbound（文本 + 附件 + 引用）", () => {
   });
 
   it("带任何附件都不把「继续」类短句交给旧任务", () => {
-    const tasks = { awaiting: 1, active: true, interrupted: 0 };
+    const tasks = { awaiting: 0, active: false, interrupted: 1 };
     expect(shouldResumeInBrainQueue("继续", 1, tasks)).toBe(false);
     expect(shouldResumeInBrainQueue("继续", 0, tasks)).toBe(true);
   });

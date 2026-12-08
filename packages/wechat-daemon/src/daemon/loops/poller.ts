@@ -31,7 +31,7 @@ import { isAuthorizedSender } from "../access.js";
 import {
   awaitingTasks,
   findRecipientTask,
-  hasActiveTask,
+  hasRunningTask,
   interruptedTasks,
 } from "../../tasks/task-manager.js";
 import { decideInboundRoute, type MediaRoute, type PendingBatch } from "../media-route.js";
@@ -232,7 +232,7 @@ export async function pollerLoop(deps: PollerDeps): Promise<void> {
         };
         const facts: TaskFacts = {
           awaiting: awaitingTasks(from).length,
-          active: hasActiveTask(from),
+          active: hasRunningTask(from),
           interrupted: interruptedTasks(from).length,
         };
         // 收件人模式：非文本消息进待投递队列；无前缀文字标记为交给收件人，与已攒附件一起提交。

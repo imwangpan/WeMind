@@ -10,7 +10,8 @@ import {
   awaitingTasks,
   dispatchTask,
   findRecipientTask,
-  hasActiveTask,
+  hasRunningTask,
+  looksLikeResume,
   interruptedTasks,
   injectTask,
   liveTasks,
@@ -183,7 +184,7 @@ export async function handleFastItem(deps: FastLaneDeps, item: QueuedMsg): Promi
   };
   const facts: TaskFacts = {
     awaiting: awaitingTasks(from).length,
-    active: hasActiveTask(from),
+    active: hasRunningTask(from),
     interrupted: interruptedTasks(from).length,
   };
 
@@ -456,9 +457,19 @@ export async function handleFastItem(deps: FastLaneDeps, item: QueuedMsg): Promi
   // poller 按**入队时**的任务状态把「继续」类短句送进快车道；出队时状态可能已变（任务刚出完结果），
   // 这时交回大脑队列，保持「到出队才最终判定」的旧语义。
   if (shouldResumeTask(item.text, facts)) {
-    const r = injectTask(from, item.text);
+    const r = injectTask(from, item.text, undefined, undefined, { resumedOnly: true });
     log.info("task: resume(unnumbered):", item.text.slice(0, 40), "->", r.replace(/\n/g, " | "));
     if (r) await notice(r);
+    return;
+  }
+  // 「继续」只对「待继续」有意义：已完成的任务当场说清，别让它以为有什么被接上了。
+  if (looksLikeResume(item.text) && facts.awaiting > 0) {
+    const ids = awaitingTasks(from)
+      .map((t) => `#${t.id}`)
+      .join("、");
+    await notice(
+      `没有「待继续」的任务。${ids} 是「等你回复」——上一轮已经跑完（结果见上一条）；要它接着做，直接说要求就行。`,
+    );
     return;
   }
   deps.mainQueue.push(item);

@@ -17,7 +17,7 @@ import {
 } from "../../sessions/handoff.js";
 import {
   awaitingTasks,
-  hasActiveTask,
+  hasRunningTask,
   interruptedTasks,
   injectTask,
 } from "../../tasks/task-manager.js";
@@ -94,7 +94,7 @@ export async function workerLoop(deps: WorkerLoopDeps): Promise<void> {
       !brainEscape &&
       shouldResumeInBrainQueue(item.text, item.attachments.length, {
         awaiting: awaitingTasks(from).length,
-        active: hasActiveTask(from),
+        active: hasRunningTask(from),
         interrupted: interruptedTasks(from).length,
       })
     ) {

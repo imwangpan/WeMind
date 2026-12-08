@@ -122,7 +122,10 @@ export function markInterrupted(store: TaskStore): StoredTask[] {
     // 标成 interrupted 只会让用户对一条从未开始的任务回「继续」。
     if (t.status === "pending") continue;
     kept.push(t);
-    if (t.status === "running" || t.status === "waiting") {
+    // 只有 running 是「这一轮跑到一半被打断」——才需要「继续」。
+    // waiting 是「这一轮已经完整结束」：结果已推给用户、lastOutput 已落盘、连接也早归还了，
+    // 进程没了不影响它的事实状态；标成待继续会让「继续」白跑一轮（2026-12-08 真机：#51）。
+    if (t.status === "running") {
       t.status = "interrupted";
       hit.push(t);
     }

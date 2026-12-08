@@ -81,7 +81,7 @@ describe("task-store 往返", () => {
 });
 
 describe("重启语义", () => {
-  it("markInterrupted：running/waiting → interrupted；待继续的不重复标", () => {
+  it("markInterrupted：只有 running → interrupted；waiting（已出完结果）原样保留", () => {
     const s = emptyTaskStore();
     s.tasks = [
       task({ id: 1, status: "running" }),
@@ -89,8 +89,8 @@ describe("重启语义", () => {
       task({ id: 3, status: "interrupted" }),
     ];
     const hit = markInterrupted(s);
-    expect(hit.map((t) => t.id)).toEqual([1, 2]);
-    expect(s.tasks.map((t) => t.status)).toEqual(["interrupted", "interrupted", "interrupted"]);
+    expect(hit.map((t) => t.id)).toEqual([1]);
+    expect(s.tasks.map((t) => t.status)).toEqual(["interrupted", "waiting", "interrupted"]);
   });
 
   it("pending 从未启动、没有会话可续：重启时直接丢弃", () => {

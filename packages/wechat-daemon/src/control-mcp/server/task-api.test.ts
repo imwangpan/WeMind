@@ -42,11 +42,11 @@ function seedTasks(): void {
   );
   resetTasksForTest(dir);
   initTasks(dir);
-  // initTasks 会把未完成任务标成「待继续」（模拟 daemon 重启）；测试要的是
-  // 正在等回复的状态，避免 injectTask 走恢复分支去真的拉进程。
+  // 测试要的是「本进程里活着的任务、消息按序排队」：running 才走 pendingInjects。
+  // （waiting 在没有循环时等于「重启后的等回复」，injectTask 会拉进程续跑——不是这里要测的路径。）
   for (const id of [1, 2]) {
     const task = findRecipientTask("owner-1", id);
-    if (task) task.status = "waiting";
+    if (task) task.status = "running";
   }
 }
 

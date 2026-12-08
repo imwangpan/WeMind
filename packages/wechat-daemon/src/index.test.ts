@@ -135,13 +135,13 @@ describe("shouldResumeInBrainQueue（大脑队列里的无编号消息）", () =
     expect(shouldResumeInBrainQueue("继续", 0, noTasks)).toBe(false);
   });
 
-  it("有 waiting 任务时，「继续」类短句交给任务", () => {
-    expect(shouldResumeInBrainQueue("继续", 0, { awaiting: 1, active: true, interrupted: 0 })).toBe(
-      true,
-    );
+  it("只有 waiting 任务时，「继续」不再交给任务（已完成的任务没有「继续」）", () => {
     expect(
-      shouldResumeInBrainQueue("接着跑", 0, { awaiting: 1, active: true, interrupted: 0 }),
-    ).toBe(true);
+      shouldResumeInBrainQueue("继续", 0, { awaiting: 1, active: false, interrupted: 0 }),
+    ).toBe(false);
+    expect(
+      shouldResumeInBrainQueue("接着跑", 0, { awaiting: 2, active: false, interrupted: 0 }),
+    ).toBe(false);
   });
 
   it("没有活跃任务、只有中断任务时，也允许「继续」续跑", () => {

@@ -248,9 +248,9 @@ describe("task-manager 状态机（单任务：行为与改造前一致）", () 
     expect(has(pushed, "中断")).toBe(true);
     expect(has(pushed, "超时/卡住")).toBe(true);
     expect(has(pushed, "#1 继续")).toBe(true); // 续跑写法直接给到编号（无前缀的普通消息不再自动喂任务）
-    // 超时这类「等一下重试就好」的失败仍停在「等你回复」，等用户显式回「继续」/`#1 继续`
-    await vi.waitFor(() => expect(awaitingTasks("u1").length).toBe(1));
-    expect(interruptedTasks("u1").length).toBe(0);
+    // 这一轮没跑完 → 标「已中断」，不能落回「等你回复」假装还在等（2026-12-08 定调）
+    await vi.waitFor(() => expect(interruptedTasks("u1").length).toBe(1));
+    expect(awaitingTasks("u1").length).toBe(0);
   });
 
   it("跑满单轮阈值：先推一条「还在跑」+ 任务列表亮 ⏰，不杀进程", async () => {
@@ -884,6 +884,52 @@ describe("任务表写入磁盘与重启续跑", () => {
     expect(conns.length).toBe(0); // 没起进程
   });
 
+  it("重启后「等你回复」的任务不再变成待继续；下条消息直接接回会话（restart 版前言）", async () => {
+    fs.writeFileSync(
+      path.join(tmpDir, "tasks.json"),
+      JSON.stringify({
+        version: 1,
+        nextId: { u1: 2 },
+        tasks: [
+          {
+            id: 1,
+            userId: "u1",
+            agent: "kiro",
+            key: "task-1@u1",
+            status: "waiting",
+            turns: 3,
+            startedAt: 1,
+            lastOutput: "🤖【任务 #1】\n上一轮已经跑完的结果",
+          },
+        ],
+      }),
+    );
+    // waiting = 上一轮完整结束：重启不改写它的状态（进程没了不影响这个事实）
+    const out = initTasks(tmpDir);
+    expect(out.interrupted).toEqual([]);
+    expect(listTasks("u1")[0].status).toBe("waiting");
+
+    // 「继续」是给待继续的：对它只回一句没有
+    expect(injectTask("u1", "继续", undefined, undefined, { resumedOnly: true })).toBe(
+      "没有「待继续」的任务。",
+    );
+    expect(conns.length).toBe(0);
+
+    // 但普通消息能正常送达：拉进程 + 严格恢复，前言是 restart 版（不吓唬它「可能重复动作」）
+    acquire.mockImplementationOnce(async () => {
+      const c = fakeConn("kiro");
+      conns.push(c);
+      c.ask.mockReturnValueOnce(deferred().promise);
+      return { ok: true, conn: c };
+    });
+    expect(injectTask("u1", "看下进度", 1)).toContain("正在接回 #1 号任务的会话");
+    await vi.waitFor(() => expect(conns[0]?.ask).toHaveBeenCalled());
+    const prompt = String(conns[0].ask.mock.calls[0][0]);
+    expect(prompt).toContain("daemon 重启过");
+    expect(prompt).not.toContain("核对上一步");
+    expect(conns[0].ask.mock.calls[0][3]).toEqual({ strictResume: true });
+  });
+
   it("任务列表：一条任务一行，列序为编号 / 状态 / 最近结果 / agent / 轮次 / 时长", () => {
     fs.writeFileSync(
       path.join(tmpDir, "tasks.json"),
@@ -952,8 +998,9 @@ describe("任务表写入磁盘与重启续跑", () => {
 
     // 2026-11-02 路由闸：普通消息一律走大脑；「继续」只在有可续跑任务时放行
     expect(shouldResumeTask("继续", { awaiting: 0, active: false, interrupted: 1 })).toBe(true);
-    expect(shouldResumeTask("继续", { awaiting: 1, active: true, interrupted: 0 })).toBe(true);
-    expect(shouldResumeTask("继续", { awaiting: 2, active: true, interrupted: 0 })).toBe(true); // 多条 → injectTask 回编号清单
+    // 只有 waiting（已完成）：没有「继续」可言
+    expect(shouldResumeTask("继续", { awaiting: 1, active: false, interrupted: 0 })).toBe(false);
+    expect(shouldResumeTask("继续", { awaiting: 2, active: false, interrupted: 0 })).toBe(false);
     expect(shouldResumeTask("在吗", { awaiting: 1, active: true, interrupted: 0 })).toBe(false);
     expect(shouldResumeTask("继续", { awaiting: 0, active: true, interrupted: 1 })).toBe(false); // 只有 running 在跑：不抢
     expect(shouldResumeTask("继续", { awaiting: 0, active: false, interrupted: 0 })).toBe(false);
