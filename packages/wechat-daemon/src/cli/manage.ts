@@ -194,13 +194,15 @@ export async function runManage(argv: string[]): Promise<void> {
       print(`账号 ${k}：${stopDaemon(k).msg}`);
       break;
     }
-    case "restart":
-      // 真正重启：先停整条链（wrapper/daemon/brain/worker）再启动；与 start 一样支持 --all / 多个 key
-      if (["--all", "all", "全部"].includes((rest[0] ?? "").toLowerCase()))
-        print(cmdRestartAll(runner));
-      else if (rest.length > 1) print(cmdRestartKeys(rest, runner));
-      else print(cmdRestart(rest[0], runner));
+    case "restart": {
+      // 省略参数 = 重启**所有**已登记账号：多号分两次起会各跑一套内存里的旧代码，行为会不一致。
+      // 只重启一个号必须显式写出 key/label（自启/局部维护场景用）。
+      const sel = restartSelection(rest);
+      if (sel.all) print(cmdRestartAll(runner));
+      else if (sel.keys.length > 1) print(cmdRestartKeys(sel.keys, runner));
+      else print(cmdRestart(sel.keys[0], runner));
       break;
+    }
     case "task":
       {
         const parsed = parseTaskJsonArgs(rest);
@@ -376,6 +378,20 @@ export async function runManage(argv: string[]): Promise<void> {
   }
 }
 
+/**
+ * `restart` 的目标选择：省略参数或写 `--all` / `all` / `全部` → 全部已登记账号；
+ * 否则按键位逐个重启（多个也行）。
+ *
+ * 为什么默认全部：每个账号是**独立进程**，旧代码只在各自启动时载入内存；只重启一个号，
+ * 剩下的号继续跑旧代码，同一个 bot 群里会出现两套行为。想只重启一个必须显式写出。
+ */
+export function restartSelection(rest: string[]): { all: boolean; keys: string[] } {
+  if (!rest.length) return { all: true, keys: [] };
+  if (["--all", "all", "全部"].includes((rest[0] ?? "").toLowerCase()))
+    return { all: true, keys: [] };
+  return { all: false, keys: rest };
+}
+
 export function helpText(): string {
   return `WeMind 多账号管理（wemind v${CLI_VERSION}）
 用法: wemind <command>            其余：wemind version | help
@@ -387,8 +403,8 @@ export function helpText(): string {
   start [key|label]              启动某账号的 daemon（已在运行则只提示，不重复启动；省略 = 默认账号）
   start --all | <key1> <key2>…   启动所有 / 指定的多个账号（开机自启触发时用 --all）
   stop [key|label]               停止某账号的 daemon（连带 brain 与全部 worker 进程树；省略 = 默认账号）
-  restart [key|label]            重启某账号：先停整条进程链，确认停干净后再启动（省略 = 默认账号）
-  restart --all | <key1> <key2>… 重启所有 / 指定的多个账号
+  restart                        重启所有已登记账号（先停整条链，停干净再起；--all 同义）
+  restart <key|label> [<key>…]   只重启写出的账号（一般不必要；多号分两次起会各跑一套旧代码）
   autostart install [--all|--key <key>|--label 名]
                                  安装开机自启（默认所有账号；检测到 PM2 优先用 PM2，否则用系统触发器）
   autostart status               查看自启方式与冲突（none / native-only / pm2-only / mixed）

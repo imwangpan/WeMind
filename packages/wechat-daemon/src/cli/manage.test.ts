@@ -11,6 +11,7 @@ import {
   parseTaskReplyArgs,
   resolveTaskCwd,
   runManage,
+  restartSelection,
   taskAckOutcome,
   deleteGuard,
   stopSummary,
@@ -95,6 +96,22 @@ describe("deleteGuard（daemon 没停干净不删目录）", () => {
     expect(msg).toMatch(/无法确认/);
     expect(msg).toMatch(/没有删除目录/);
     expect(msg).toMatch(/wemind list/);
+  });
+});
+
+describe("restartSelection（restart 不带参数 = 全部账号）", () => {
+  it("省略参数或写 --all / all / 全部 → 全部", () => {
+    for (const rest of [[], ["--all"], ["all"], ["全部"], ["ALL"]])
+      expect(restartSelection(rest)).toEqual({ all: true, keys: [] });
+  });
+
+  it("写出了账号 → 只重启这些（单个或多个）", () => {
+    expect(restartSelection(["wp"])).toEqual({ all: false, keys: ["wp"] });
+    expect(restartSelection(["a", "b"])).toEqual({ all: false, keys: ["a", "b"] });
+  });
+
+  it("帮助面说明「省略 = 全部」", () => {
+    expect(helpText()).toMatch(/^\s+restart\s+重启所有已登记账号/m);
   });
 });
 

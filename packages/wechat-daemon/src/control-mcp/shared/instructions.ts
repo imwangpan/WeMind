@@ -37,9 +37,9 @@ Brain turn rules
 Do not use this server for trivial chat, for reading WeChat messages, or for tasks that depend on the current conversation. Use \`@wemind/wechat-mcp\` only when you want to be the WeChat bot itself; it cannot run while the daemon is running.
 
 Restarting
-- Never restart WeMind from inside a turn. Do not spawn \`wemind stop\`, \`wemind restart\`, or \`wemind start\` as a child process: \`stop\` kills the whole process tree, including the brain process running this very tool call; on Windows \`detached\` only detaches the console, not the parent link that \`taskkill /T\` follows.
-- When code or config changed and must take effect, ask the owner to run \`wemind restart <account>\` in their own terminal. This server has no restart tool.
-- Command semantics: \`start\` only starts (an already running daemon is reported, not replaced), \`stop\` only stops, \`restart\` stops the whole chain first and then starts.
+- \`wemind restart\` kills the whole chain (wrapper, daemon, brain, workers), including the brain process running this very tool call. Restarting **another** account is safe; restarting **your own** account from inside a turn is not: \`taskkill /T\` covers the whole subtree, and on Windows \`detached\` only detaches the console, not the parent link that \`/T\` follows.
+- To restart your own account, ask the owner to run \`wemind restart\` in their own terminal, or use a scheduler/task planner that launches outside the process tree. This server has no restart tool.
+- Command semantics: \`start\` only starts (an already running daemon is reported, not replaced), \`stop\` only stops, \`restart\` stops the whole chain first and then starts. \`restart\` without arguments restarts **all** registered accounts (each account is a separate process, so restarting one leaves the others running old code).
 
 Configuration
 - \`wemind control-mcp print-config\`: HTTP JSON config (includes Authorization when auth is enabled).
