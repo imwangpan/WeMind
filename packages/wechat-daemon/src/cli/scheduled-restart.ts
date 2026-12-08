@@ -130,6 +130,9 @@ export function scheduleRestart(
         failed.push(`${key}：任务已登记但触发失败（${started.out || "schtasks 无输出"}）`);
         continue;
       }
+      // 起跑后就删：一次性任务的 /st 只是占位，留着会在那个时刻（默认 23:59）再触发一次重启。
+      // 删任务不会打断已经开始的那次运行（实测：删后 6 秒仍写完了标记文件），所以顺序是 run → delete。
+      run("schtasks", ["/delete", "/tn", name, "/f"]);
       ok.push(key);
     } else if (platform === "linux") {
       // 瞬时单元由 systemd 自己拉起，父进程不在 daemon 的进程树里，与计划任务同理。

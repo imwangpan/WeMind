@@ -40,6 +40,7 @@ describe("scheduleRestart（交给系统执行，避免自己杀自己）", () =
     expect(calls.map((c) => `${c.cmd} ${c.args[0]}`)).toEqual([
       "schtasks /create",
       "schtasks /run",
+      "schtasks /delete",
     ]);
     const create = calls[0].args.join(" ");
     expect(create).toContain(taskName("abc123"));
@@ -47,6 +48,15 @@ describe("scheduleRestart（交给系统执行，避免自己杀自己）", () =
     const script = fs.readFileSync(path.join(dir, "restart-task.cmd"), "utf-8");
     expect(script).toContain("timeout /t 45 /nobreak");
     expect(script).toContain("restart abc123");
+  });
+
+  it("Windows：跑完就删掉任务，免得占位时间到点再重启一次", () => {
+    const { calls, run } = recorder();
+    scheduleRestart(["k1"], {
+      delaySec: 0,
+      deps: { platform: "win32", run, nodePath: "n", cliPath: "c", dir: () => tmp() },
+    });
+    expect(calls.at(-1)?.args).toEqual(["/delete", "/tn", taskName("k1"), "/f"]);
   });
 
   it("Windows：任务脚本把 WEMIND_HOME 一起写进去（计划任务不继承当前 shell）", () => {
