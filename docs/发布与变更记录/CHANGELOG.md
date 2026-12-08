@@ -13,7 +13,7 @@
 
 ### Added
 
-- **轮询空闲心跳（2026-12-08）**：超过 15 分钟没收到消息就往 `daemon.log` 打一行 `poll idle 15m: polls=36 recv=0 buf=… last=…`，启动时另有 `poll start: buf=… last=…`。目的是把「服务端没投递」和「轮询卡死」分开：有 idle 行说明循环在正常拉、只是没人发消息；一行都没有才是卡住。只写日志，不进消息路径；间隔用 `WEMIND_POLL_HEARTBEAT_MIN` 调（默认 15，`0` 关闭）。起因是当天一条用户消息没到，日志有 80 分钟空白，事后无法区分是空转还是卡死。
+- **轮询空闲心跳（2026-12-08）**：超过 15 分钟没收到消息就往 `daemon.log` 打一行 `poll idle 15m: polls=36 recv=0 buf=… last=…`，启动时另有 `poll start: buf=… last=…`。目的是把「服务端没投递」和「轮询卡死」分开：有 idle 行说明循环在正常拉、只是没人发消息；一行都没有才是卡住。只写日志，不进消息路径；间隔用 `WEMIND_POLL_HEARTBEAT_MIN` 调（默认 15，`0` 关闭）。轮询相关的日志（`recv msg`、`poll start`、`poll idle`、`getUpdates error`、`session expired`）统一走 `[wemind/wechat-daemon/poll]` 前缀，不再混在 daemon 主日志里。起因是当天一条用户消息没到，日志有 80 分钟空白，事后无法区分是空转还是卡死。
 
 - **`wemind restart --detach`：Agent 可以重启包含 wrapper 的整条链（2026-12-08）**：原来「重启自己」只能是人在终端敲——`wemind restart` 会用 `taskkill /T` 杀掉 wrapper / daemon / brain / worker 整棵树，发起重启的 brain 和它刚 spawn 的启动器都在树里，一次竞态就把守护链留在「全死、无人重拉」的状态（当天实测断线 21 分钟）。`--detach` 改成把活交给系统：Windows 登记一条一次性计划任务（`schtasks /create /sc once` + `/run`，父进程是 `svchost.exe`），任务脚本 `timeout /t <延迟>` 后再执行 `wemind restart <key>`；Linux 用 `systemd-run --user --on-active=<延迟>s` 的瞬时单元。默认延迟 30 秒，让「马上重启」的回执先发出去；`--delay` 可调。任务触发后立刻删除（`/sc once` 的 `/st` 只是占位，留着会在 23:59 再重启一次；删除不会打断已经开始的那次运行）。失败（登记被策略拒绝、平台不支持）会明确说卡在哪一步，不会假装已安排。整条链包括 wrapper 都是新的，与手动重启完全一致。
 

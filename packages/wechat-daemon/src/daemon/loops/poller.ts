@@ -41,7 +41,7 @@ import type { WorkQueue } from "../queues.js";
 import type { SendPipeline } from "../messaging/send-pipeline.js";
 import type { TurnState } from "../turn/turn.js";
 
-const log = createLogger("wechat-daemon");
+const log = createLogger("wechat-daemon/poll");
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
 export type PollerDeps = {
