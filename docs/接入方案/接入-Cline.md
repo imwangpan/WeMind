@@ -83,7 +83,7 @@ wemind stop <账号>; wemind start <账号>
 
 注意：
 
-- 自动读取发生在**每次 spawn**：改了 `cline auth` / `providers.json` 后，**重启 daemon**（`wemind stop <key> && wemind start <key>`）或切到**另一个** agent 再切回来，才会重新读取；正在运行的 ACP 子进程不会热更新。**`wemind brain switch cline` 在已经是 cline 时不会重启进程**——`preflightSwitch()` 的 `sameAgent()` 判 name/bin/args/model 全相同即返回 `already`，直接答复「已经是它，无需切换」，只把选择落实到磁盘（改过 `providers.json` 这种情况尤其容易踩：切换「成功」了但 key 仍是旧的）。要强制重读：`wemind stop <key> && wemind start <key>`，或先 `wemind brain switch <别的 agent>` 再切回 cline。
+- 自动读取发生在**每次 spawn**：改了 `cline auth` / `providers.json` 后，**重启 daemon**（`wemind restart <key>`）或切到**另一个** agent 再切回来，才会重新读取；正在运行的 ACP 子进程不会热更新。**`wemind brain switch cline` 在已经是 cline 时不会重启进程**——`preflightSwitch()` 的 `sameAgent()` 判 name/bin/args/model 全相同即返回 `already`，直接答复「已经是它，无需切换」，只把选择落实到磁盘（改过 `providers.json` 这种情况尤其容易踩：切换「成功」了但 key 仍是旧的）。要强制重读：`wemind restart <key>`，或先 `wemind brain switch <别的 agent>` 再切回 cline。
 - 只读、不写、不打印 key；key 只进入子进程环境，不写进 `brain.json` 或源码（AGENTS「密钥不进代码和 agent 定义」）。
 - `wemind brain check` 和微信里的失败回复仍会给出可执行提示（`authHint()`），不会再只说「重启一次 daemon」。
 

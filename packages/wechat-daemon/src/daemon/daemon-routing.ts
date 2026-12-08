@@ -90,7 +90,7 @@ export function brainErrorMessage(e: unknown, agentName?: string): string {
     const hint = auth
       ? ` ${auth}`
       : prov === "密钥/鉴权有问题" || prov === "模型不可用"
-        ? "若刚在本机改过登录态或模型配置，还要重启一次 daemon（wemind stop && wemind start）才会读到。"
+        ? "若刚在本机改过登录态或模型配置，还要重启一次 daemon（wemind restart）才会读到。"
         : "";
     return `（这次没答上来：${prov}。这类问题重试不会好——把账号/模型处理好后把消息再发一次就行。${hint}）`;
   }

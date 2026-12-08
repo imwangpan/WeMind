@@ -215,7 +215,7 @@ export async function cmdConfig(rest: string[]): Promise<string> {
     const mode = normalizeHomeMode(raw);
     if (!mode) throw new Error("homeMode 只能是 direct / managed");
     writeHomeMode(mode as HomeMode, dir);
-    return `账号 ${key} 的 homeMode 已设为 ${mode}。重启 daemon 后生效：wemind stop ${key} && wemind start ${key}`;
+    return `账号 ${key} 的 homeMode 已设为 ${mode}。重启 daemon 后生效：wemind restart ${key}`;
   }
   if (sub === "reload") {
     if (bridgeReady(key)) return await viaBridge(key, { kind: "config.reload" });

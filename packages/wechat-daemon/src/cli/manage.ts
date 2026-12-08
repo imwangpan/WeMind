@@ -46,11 +46,14 @@ import {
   cmdDelete,
   cmdList,
   cmdLogout,
+  cmdRestart,
+  cmdRestartAll,
+  cmdRestartKeys,
   cmdStart,
   cmdStartAll,
   cmdStartKeys,
 } from "./account-commands.js";
-import { startDaemon, stopDaemon } from "./process-lifecycle.js";
+import { restartDaemon, startDaemon, stopDaemon } from "./process-lifecycle.js";
 import { CLI_VERSION, versionLine } from "../shared/version.js";
 import { renderHelp, foldWidth, parseTaskIdList } from "../ipc/chat-commands.js";
 import { preloadAgentAdapters } from "../agents/agent-adapter-loader.js";
@@ -98,7 +101,7 @@ export async function runManage(argv: string[]): Promise<void> {
   // `agent probe --cwd`、`brain ... --label` 等都应由子命令自己解析。
   const takesLabel = ["login", "adopt", "finalize"].includes(cmd ?? "");
   const takesStart = cmd === "login";
-  const takesRunner = cmd === "login" || cmd === "start";
+  const takesRunner = cmd === "login" || cmd === "start" || cmd === "restart";
   const takesTaskFlags = cmd === "task";
   const label = takesLabel ? takeValue("--label") : undefined;
   const si = takesStart ? rest.indexOf("--start") : -1;
@@ -135,7 +138,7 @@ export async function runManage(argv: string[]): Promise<void> {
       break;
     }
     case "brain":
-      print(await cmdBrain(rest, { startDaemon }));
+      print(await cmdBrain(rest, { restartDaemon }));
       break;
     case "agent":
       print(await cmdAgent(rest));
@@ -191,6 +194,13 @@ export async function runManage(argv: string[]): Promise<void> {
       print(`账号 ${k}：${stopDaemon(k).msg}`);
       break;
     }
+    case "restart":
+      // 真正重启：先停整条链（wrapper/daemon/brain/worker）再启动；与 start 一样支持 --all / 多个 key
+      if (["--all", "all", "全部"].includes((rest[0] ?? "").toLowerCase()))
+        print(cmdRestartAll(runner));
+      else if (rest.length > 1) print(cmdRestartKeys(rest, runner));
+      else print(cmdRestart(rest[0], runner));
+      break;
     case "task":
       {
         const parsed = parseTaskJsonArgs(rest);
@@ -374,9 +384,11 @@ export function helpText(): string {
   list                           列出账号、别名、运行状态（含 brain 进程与 worker 池）
   log [key|label] [--lines N] [--errors] [--file N]
                                  看该账号 daemon.log 尾部（默认 50 行、全量日志；--errors 只筛错误行；--file 1 看轮转文件）
-  start [key|label]              启动某账号的 daemon（省略 = 默认账号）
+  start [key|label]              启动某账号的 daemon（已在运行则只提示，不重复启动；省略 = 默认账号）
   start --all | <key1> <key2>…   启动所有 / 指定的多个账号（开机自启触发时用 --all）
   stop [key|label]               停止某账号的 daemon（连带 brain 与全部 worker 进程树；省略 = 默认账号）
+  restart [key|label]            重启某账号：先停整条进程链，确认停干净后再启动（省略 = 默认账号）
+  restart --all | <key1> <key2>… 重启所有 / 指定的多个账号
   autostart install [--all|--key <key>|--label 名]
                                  安装开机自启（默认所有账号；检测到 PM2 优先用 PM2，否则用系统触发器）
   autostart status               查看自启方式与冲突（none / native-only / pm2-only / mixed）

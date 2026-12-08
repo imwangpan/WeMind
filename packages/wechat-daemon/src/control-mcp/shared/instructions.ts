@@ -36,6 +36,11 @@ Brain turn rules
 
 Do not use this server for trivial chat, for reading WeChat messages, or for tasks that depend on the current conversation. Use \`@wemind/wechat-mcp\` only when you want to be the WeChat bot itself; it cannot run while the daemon is running.
 
+Restarting
+- Never restart WeMind from inside a turn. Do not spawn \`wemind stop\`, \`wemind restart\`, or \`wemind start\` as a child process: \`stop\` kills the whole process tree, including the brain process running this very tool call; on Windows \`detached\` only detaches the console, not the parent link that \`taskkill /T\` follows.
+- When code or config changed and must take effect, ask the owner to run \`wemind restart <account>\` in their own terminal. This server has no restart tool.
+- Command semantics: \`start\` only starts (an already running daemon is reported, not replaced), \`stop\` only stops, \`restart\` stops the whole chain first and then starts.
+
 Configuration
 - \`wemind control-mcp print-config\`: HTTP JSON config (includes Authorization when auth is enabled).
 - \`wemind control-mcp print-config --stdio\`: stdio proxy config.

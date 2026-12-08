@@ -42,16 +42,67 @@ export function brainRecord(dir: string): {
   const markers = recordMarkers(rec);
   return { pid: rec.pid, markers: markers.length ? markers : null, agent: rec.agent };
 }
-/** 启动某账号的 daemon（方案 a：委托 pm2 常驻，跑 `wemind daemon`，注入 WECHAT_ACCOUNT）。 */
-export function startDaemon(key: string, runner?: string): { ok: boolean; msg: string } {
+/**
+ * 该账号是否已经有常驻在跑（wrapper 或 daemon，按命令行特征确认）。
+ * `start` 用它判「已在运行」：只提示，不先停、不重复起。
+ * unknown=true 表示 pid 活着但查不到命令行（权限/查询失败）——fail-closed，当作「可能已在运行」。
+ */
+export function existingDaemon(key: string): { pid: number; unknown: boolean } | null {
+  const dir = accountDir(key);
+  // 只保留真的读到、并且活着的 pid；null 不能进 identifyProcess（会把「没有锁文件」误判成「有进程」）
+  const pids = [readPid(dir, "wrapper.pid"), readPid(dir, "daemon.pid")].filter(
+    (p): p is number => p !== null && isAlive(p),
+  );
+  if (!pids.length) return null;
+  const query = commandLines(pids);
+  let unknownPid: number | null = null;
+  for (const pid of pids) {
+    const identity = identifyProcess(pid, CLI_PID_MARKERS, query);
+    if (identity === "ours") return { pid: pid as number, unknown: false };
+    if (identity === "unknown") unknownPid = pid as number;
+  }
+  return unknownPid === null ? null : { pid: unknownPid, unknown: true };
+}
+
+/**
+ * 启动某账号的 daemon（方案 a：委托 pm2 常驻，跑 `wemind daemon`，注入 WECHAT_ACCOUNT）。
+ * **只启动**：已经在跑就只提示，不动旧进程（要替换用 `wemind restart`，要停用 `wemind stop`）。
+ */
+export function startDaemon(
+  key: string,
+  runner?: string,
+): { ok: boolean; msg: string; already?: boolean } {
   // 用 process.argv[1]（即正在执行的 cli.js 绝对路径），而不是 dirname(import.meta.url)：
   // 发布后 tsdown 把 manage.ts 内联进 dist/cli.js，两者恰好相同；但若将来拆成多 chunk，argv[1] 才是「用户装的那个 bin」，dirname(import.meta.url) 可能是 dist/chunks/ 下。
   const cliPath =
     process.argv[1] || path.join(path.dirname(fileURLToPath(import.meta.url)), "cli.js");
-  // start 前先停现有任何 runner（pm2 app / builtin 后台守护进程），避免同账号双跑抢 token
+  const existing = existingDaemon(key);
+  if (existing?.unknown) {
+    // pid 活着但查不到命令行：不能当「没在跑」处理——两个 daemon 抢同一个 bot token 会互相吞消息。
+    const msg = `账号 ${key}：pid ${existing.pid} 还活着，但查不到它的命令行（进程查询失败），无法确认它是不是本程序的常驻。为避免双开抢同一 bot token，本次没有启动。先 \`wemind stop ${key}\` 或手动确认后再试。`;
+    process.exitCode = 1;
+    print(msg);
+    return { ok: false, msg };
+  }
+  if (existing) {
+    // 不打印：由调用方决定怎么呈现（start/start --all/login --start 的措辞不同）。
+    const msg = `账号 ${key} 已经在运行（pid ${existing.pid}），本次没有重复启动。要换新进程用 \`wemind restart ${key}\`；要停用 \`wemind stop ${key}\`。`;
+    return { ok: true, msg, already: true };
+  }
+  const useRunner = (runner || process.env.WEMIND_RUNNER || "builtin").toLowerCase();
+  const r = useRunner === "pm2" ? pm2Start(key, cliPath) : watchdogStart(key, cliPath);
+  if (!r.ok) process.exitCode = 1; // runner 起不来时别让「已启动」的文案配一个成功退出码
+  print(r.msg);
+  return r;
+}
+
+/**
+ * 真正重启：先停整条链（wrapper/daemon/brain/worker），确认停干净后再启动。
+ * 旧进程没停干净（或无法确认）时绝不启动——两个 daemon 抢同一个 bot token 会互相吞消息。
+ */
+export function restartDaemon(key: string, runner?: string): { ok: boolean; msg: string } {
   const stop = stopDaemon(key);
   if (!stop.ok) {
-    // 旧进程没停干净（或无法确认是否停了）时绝不启动：两个 daemon 抢同一个 bot token 会互相吞消息。
     const msg = stop.unknown
       ? `无法确认账号 ${key} 的旧进程是否已停止（进程命令行查询失败），为避免双开抢同一 bot token，本次没有启动。先排查 PowerShell/CIM 可用性，再用 wemind list 确认状态。`
       : `账号 ${key} 的旧进程没有停干净（${stop.msg}），为避免双开抢同一 bot token，本次没有启动。先手动结束它，再重试。`;
@@ -59,11 +110,7 @@ export function startDaemon(key: string, runner?: string): { ok: boolean; msg: s
     print(msg);
     return { ok: false, msg };
   }
-  const useRunner = (runner || process.env.WEMIND_RUNNER || "builtin").toLowerCase();
-  const r = useRunner === "pm2" ? pm2Start(key, cliPath) : watchdogStart(key, cliPath);
-  if (!r.ok) process.exitCode = 1; // runner 起不来时别让「已启动」的文案配一个成功退出码
-  print(r.msg);
-  return r;
+  return startDaemon(key, runner);
 }
 
 export type StopResult = {

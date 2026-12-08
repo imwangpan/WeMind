@@ -23,7 +23,13 @@ import { agentLabel } from "./subcommands/cli-brain.js";
 import { daemonIdentity, pickKey, readPid, resolveKey } from "./cli-context.js";
 import { readPidRecords, recordMarkers } from "../shared/process/pid-record.js";
 import { readBrainState } from "../agents/brain-state.js";
-import { brainRecord, deleteGuard, startDaemon, stopDaemon } from "./process-lifecycle.js";
+import {
+  brainRecord,
+  deleteGuard,
+  restartDaemon,
+  startDaemon,
+  stopDaemon,
+} from "./process-lifecycle.js";
 
 /**
  * 账号维度的命令实现：list / adopt / logout / delete / start。
@@ -163,28 +169,43 @@ export function cmdDelete(sel: string): string {
 export function cmdStart(sel?: string, runner?: string): string {
   const key = pickKey(sel); // 省略账号 = 默认账号
   const r = startDaemon(key, runner);
+  if (r.already) return r.msg; // startDaemon 不打印这一句，避免重复
   return r.ok
     ? `已启动 daemon（账号 ${key}）。用 list 查看运行状态。`
     : `启动 daemon 失败（账号 ${key}），原因见上方输出。`;
 }
 
+export function cmdRestart(sel?: string, runner?: string): string {
+  const key = pickKey(sel);
+  const r = restartDaemon(key, runner);
+  return r.ok
+    ? `已重启 daemon（账号 ${key}）。用 list 查看运行状态。`
+    : `重启 daemon 失败（账号 ${key}），原因见上方输出。`;
+}
+
 /** 逐个启动并汇总；单个失败不阻断其余（自启场景宁可部分可用）。 */
 function startKeys(keys: string[], runner?: string): string {
   const started: string[] = [];
+  const already: string[] = [];
   const failed: string[] = [];
+  const notes: string[] = [];
   for (const key of keys) {
-    // startDaemon 内部逐个打印结果（成功/失败原因），这里只负责统计
+    // startDaemon 内部打印成功/失败原因；「已在运行」的详情收到 notes 里，和汇总一起返回
     const r = startDaemon(key, runner);
-    if (r.ok) started.push(key);
+    if (r.already) {
+      already.push(key);
+      notes.push(r.msg);
+    } else if (r.ok) started.push(key);
     else failed.push(key);
   }
-  const parts = [`已启动 ${started.length}/${keys.length} 个账号的 daemon`];
-  if (started.length) parts.push(`成功：${started.join(", ")}`);
+  const parts: string[] = [];
+  if (started.length) parts.push(`已启动：${started.join(", ")}`);
+  if (already.length) parts.push(`已在运行（未重复启动）：${already.join(", ")}`);
   if (failed.length) {
     parts.push(`失败：${failed.join(", ")}`);
     process.exitCode = 1;
   }
-  return `${parts.join("；")}。用 list 查看运行状态。`;
+  return [...notes, `${parts.join("；")}。用 list 查看运行状态。`].join("\n");
 }
 
 /**
@@ -198,6 +219,38 @@ export function cmdStartAll(runner?: string): string {
     accs.map((a) => a.key),
     runner,
   );
+}
+
+/** 逐个重启并汇总（stop → start 都在 restartDaemon 里）；单个失败不阻断其余。 */
+function restartKeys(keys: string[], runner?: string): string {
+  const done: string[] = [];
+  const failed: string[] = [];
+  for (const key of keys) {
+    // restartDaemon 内部打印停止/启动过程与失败原因，这里只统计
+    if (restartDaemon(key, runner).ok) done.push(key);
+    else failed.push(key);
+  }
+  const parts: string[] = [];
+  if (done.length) parts.push(`已重启：${done.join(", ")}`);
+  if (failed.length) {
+    parts.push(`失败：${failed.join(", ")}`);
+    process.exitCode = 1;
+  }
+  return `${parts.join("；")}。用 list 查看运行状态。`;
+}
+
+export function cmdRestartAll(runner?: string): string {
+  const accs = listAccounts();
+  if (!accs.length) return "（无已登记账号）。用 `login` 添加。";
+  return restartKeys(
+    accs.map((a) => a.key),
+    runner,
+  );
+}
+
+export function cmdRestartKeys(sels: string[], runner?: string): string {
+  const keys = sels.map((s) => resolveKey(s));
+  return restartKeys([...new Set(keys)], runner);
 }
 
 /**

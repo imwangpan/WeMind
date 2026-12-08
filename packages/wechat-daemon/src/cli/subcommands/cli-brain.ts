@@ -187,7 +187,7 @@ async function cmdBrainSet(
   if (opts.restart) {
     const dpid = readPid(dir, "daemon.pid");
     if (aliveOurs(dpid)) {
-      const r = deps.startDaemon(key);
+      const r = deps.restartDaemon(key);
       lines.push(
         r.ok
           ? `已重启 daemon（账号 ${key}）。`
@@ -204,11 +204,11 @@ async function cmdBrainSet(
       opts.extraArgs !== undefined ||
       opts.model !== undefined;
     lines.push(
-      `（带 --bin/--args/--extra-args/--shell/--model 的改动不能由 brain set 当场应用：控制桥只认 agent 名。重启后生效——wemind stop ${key} && wemind start ${key}${viaSwitch ? `；不想重启的话，接着执行 wemind brain switch ${agent} 也能当场应用（它按 name/bin/args/model 判断是不是同一个，改过就会真切换）` : ""}）`,
+      `（带 --bin/--args/--extra-args/--shell/--model 的改动不能由 brain set 当场应用：控制桥只认 agent 名。重启后生效——wemind restart ${key}${viaSwitch ? `；不想重启的话，接着执行 wemind brain switch ${agent} 也能当场应用（它按 name/bin/args/model 判断是不是同一个，改过就会真切换）` : ""}）`,
     );
   } else if (daemonAlive(key)) {
     lines.push(
-      `（daemon 在运行但不是当前版本（不认控制桥）：盘已写好，重启一次才生效——wemind stop ${key} && wemind start ${key}）`,
+      `（daemon 在运行但不是当前版本（不认控制桥）：盘已写好，重启一次才生效——wemind restart ${key}）`,
     );
   } else {
     lines.push(`（daemon 需重启才生效：wemind start ${key}）`);
@@ -240,7 +240,7 @@ async function cmdBrainCheck(key: string): Promise<string> {
 
 export type BrainCliDeps = {
   /** `--restart` 重启账号 daemon：由入口注入，避免 CLI 模块反向依赖 manage.ts。 */
-  startDaemon: (key: string) => { ok: boolean; msg: string };
+  restartDaemon: (key: string) => { ok: boolean; msg: string };
 };
 
 /** brain 子命令派发：show（默认）/ set / unset / check / switch / handoff。 */

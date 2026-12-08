@@ -61,6 +61,7 @@ wemind control-mcp proxy|print-config|install|remove|status|instructions  # 本�
 15. **两个输出出口**：运行日志用 `createLogger(scope)` 写 stderr，前缀/级别由 logger 生成；CLI 结果用 `print()` 写 stdout。MCP 的 stdout 是 JSON-RPC 通道，不能写日志。
 16. **密钥不进代码和 agent 定义**：由 daemon 的进程环境提供。
 17. **运行时与发布**：只支持 Node ≥ 24.11；Bun 只验证过能启动，不对外承诺。判断运行时看 `process.versions.bun`。`@wemind/cli` 版本以 `packages/wechat-daemon/package.json` 为准，`package-lock.json` 同步；不要给 `@wemind/cli` 加第二个 bin。
+18. **重启只能由人来做**：Agent（大脑、worker、任何会话里的助手）不得在自己的回合里用 `spawn` / 子进程执行 `wemind stop`、`wemind restart`、`wemind start`——`stop` 会杀掉整条进程链，包括正在执行这次调用的 brain 进程；Windows 的 `detached` 只换控制台不换父进程，`taskkill /T` 仍会顺着父进程链杀掉它。改完代码或配置要生效，就把 `wemind restart <账号>` 交给用户在自己的终端执行。命令分工：`start` 只启动（已在跑只提示），`stop` 只停止，`restart` 才先停整链再起。
 
 ## 改代码的流程
 

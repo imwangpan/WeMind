@@ -6,6 +6,10 @@
 
 ## [Unreleased]
 
+### Changed
+
+- **`start` 只启动，新增 `wemind restart`（2026-12-08）**：三条命令的语义拆开——`start` 发现该账号已经在跑（wrapper 或 daemon 活着且身份确属本程序）就只提示「已经在运行（pid N），本次没有重复启动」，不再先停旧进程；`stop` 只停止，没进程就提示「无运行中的进程」；新增 `restart [key|label]` / `restart --all` / `restart a b`，先停整条链（wrapper / daemon / brain / worker）再启动，旧进程没停干净时拒绝启动。pid 活着但命令行查不清（`unknown`）时 `start`/`restart` 都 fail-closed，避免两个 daemon 抢同一 bot token。同时把「Agent 不得用自己或子进程重启 WeMind」写成硬约束：`stop` 会杀掉正在执行这次调用的 brain 进程，Windows 的 `detached` 只换控制台不换父进程，`taskkill /T` 仍会顺着父进程链杀；要生效请用户在自己终端跑 `wemind restart`。
+
 ### Added
 
 - **单轮不再按总时长杀进程，改成报警（2026-12-08）**：worker 满 90 分钟（`WEMIND_WORKER_CAP_MS`）、对话大脑满 15 分钟（`WECHAT_BRAIN_CAP_MS`）只推一条「这一轮已经跑了 X，最终结果还没出来（一直在跑，不是卡住）」，任务列表对应行的状态加 `⏰`（满两倍时间 `⏰⏰`），表下附图例；要停仍用 `结束任务 N`。动手杀进程的条件只剩「看帧」——首帧 30s 内没来、连续 3 分钟（大脑 2 分钟）没有任何帧、在途工具超出它自己声明的时长（仍被上面那个阈值夹住），外加 `session/cancel` 后 5s 不结束才真正 kill。原来那条「有帧也杀」的 `session/prompt cap timeout` 已删除，`isPromptTimeout` 只剩 idle 与 no-first-frame。两个阈值都每 5s 现读环境变量，改了不用重启 daemon。

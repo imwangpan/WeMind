@@ -125,7 +125,7 @@ export async function viaBridge(
   if (bridgePidOf(dir) !== dpid)
     throw new Error(
       `账号 ${key} 的 daemon 还在跑**旧版本**（不认识控制桥），换大脑/会话命令发送过去只会白等超时。\n` +
-        `重启一次即可：wemind stop ${key} && wemind start ${key}\n` +
+        `重启一次即可：wemind restart ${key}\n` +
         `（只想改配置不动进程：wemind brain set <agent 名>，但它要等下次启动才生效。）`,
     );
   const timeoutMs = controlTimeoutMs(req.kind as ControlKind);

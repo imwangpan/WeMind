@@ -12,6 +12,8 @@ export const CLI_EXAMPLES = {
   "start [key|label]": "wemind start 工作号",
   "start --all | <key1> <key2>…": "wemind start --all",
   "stop [key|label]": "wemind stop 工作号",
+  "restart [key|label]": "wemind restart 工作号",
+  "restart --all | <key1> <key2>…": "wemind restart --all",
   "autostart install [--all|--key <key>|--label 名]": "wemind autostart install --all",
   "autostart status": "wemind autostart status",
   "autostart uninstall": "wemind autostart uninstall",

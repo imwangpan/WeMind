@@ -99,7 +99,7 @@ wemind brain set codex --bin /自定义路径           # 换可执行文件
 
 `--args` 是**整段替换**预设参数，容易把 `acp` 这类模式参数弄丢，慎用；要加东西用 `--extra-args`。
 
-改完想立刻生效，加 `--restart`，或手动 `wemind stop 我的号 && wemind start 我的号`。
+改完想立刻生效，加 `--restart`，或手动 `wemind restart 我的号`。
 
 ## 换大脑后上下文怎么办
 
