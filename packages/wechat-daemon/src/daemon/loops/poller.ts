@@ -27,6 +27,7 @@ import {
 } from "../daemon-routing.js";
 import { extractInbound } from "../daemon-routing.js";
 import { finishPollBatch } from "../messaging/poller-batch.js";
+import { formatIdleBeat, idleBeatMsFromEnv } from "../messaging/idle-beat.js";
 import { isAuthorizedSender } from "../access.js";
 import {
   awaitingTasks,
@@ -102,6 +103,15 @@ export async function pollerLoop(deps: PollerDeps): Promise<void> {
   );
   /** 本轮连续清游标的次数：只给一次立即恢复，第二次起退避，避免 -1 变成请求+写盘热循环。 */
   let cursorRecoveries = 0;
+  // 空闲心跳：长时间没有消息时周期性打一行，证明轮询循环还活着（排查「消息没到」时用来区分空转与卡死）。
+  const beatMs = idleBeatMsFromEnv();
+  let idleSince = Date.now();
+  let lastBeat = idleSince;
+  let polls = 0;
+  let recvCount = 0;
+  log.info(
+    `poll start: buf=${state.updatesBuf ? `${state.updatesBuf.slice(0, 12)}…` : "空"} last=${state.lastMessageId}`,
+  );
   while (true) {
     if (isSessionPaused(account.botId)) {
       await sleep(Math.min(getRemainingPauseMs(account.botId), 60_000) || 60_000);
@@ -153,6 +163,25 @@ export async function pollerLoop(deps: PollerDeps): Promise<void> {
           m.message_id &&
           compareMessageIds(m.message_id, state.lastMessageId) > 0,
       );
+      polls += 1;
+      if (news.length === 0) {
+        const now = Date.now();
+        if (beatMs > 0 && now - lastBeat >= beatMs) {
+          log.info(
+            formatIdleBeat({
+              idleMs: now - idleSince,
+              polls,
+              recv: recvCount,
+              buf: state.updatesBuf,
+              lastMessageId: state.lastMessageId,
+            }),
+          );
+          lastBeat = now;
+        }
+      } else {
+        idleSince = lastBeat = Date.now();
+        recvCount += news.length;
+      }
       const seenBefore = new Set(state.seenMessageIds ?? []);
       // 先登记本批所有最新 token（worker 发送时取最新）
       for (const m of news) {

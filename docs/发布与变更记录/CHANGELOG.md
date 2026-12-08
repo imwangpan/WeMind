@@ -13,6 +13,8 @@
 
 ### Added
 
+- **轮询空闲心跳（2026-12-08）**：超过 15 分钟没收到消息就往 `daemon.log` 打一行 `poll idle 15m: polls=36 recv=0 buf=… last=…`，启动时另有 `poll start: buf=… last=…`。目的是把「服务端没投递」和「轮询卡死」分开：有 idle 行说明循环在正常拉、只是没人发消息；一行都没有才是卡住。只写日志，不进消息路径；间隔用 `WEMIND_POLL_HEARTBEAT_MIN` 调（默认 15，`0` 关闭）。起因是当天一条用户消息没到，日志有 80 分钟空白，事后无法区分是空转还是卡死。
+
 - **`wemind restart --detach`：Agent 可以重启包含 wrapper 的整条链（2026-12-08）**：原来「重启自己」只能是人在终端敲——`wemind restart` 会用 `taskkill /T` 杀掉 wrapper / daemon / brain / worker 整棵树，发起重启的 brain 和它刚 spawn 的启动器都在树里，一次竞态就把守护链留在「全死、无人重拉」的状态（当天实测断线 21 分钟）。`--detach` 改成把活交给系统：Windows 登记一条一次性计划任务（`schtasks /create /sc once` + `/run`，父进程是 `svchost.exe`），任务脚本 `timeout /t <延迟>` 后再执行 `wemind restart <key>`；Linux 用 `systemd-run --user --on-active=<延迟>s` 的瞬时单元。默认延迟 30 秒，让「马上重启」的回执先发出去；`--delay` 可调。任务触发后立刻删除（`/sc once` 的 `/st` 只是占位，留着会在 23:59 再重启一次；删除不会打断已经开始的那次运行）。失败（登记被策略拒绝、平台不支持）会明确说卡在哪一步，不会假装已安排。整条链包括 wrapper 都是新的，与手动重启完全一致。
 
 - **单轮不再按总时长杀进程，改成报警（2026-12-08）**：worker 满 90 分钟（`WEMIND_WORKER_CAP_MS`）、对话大脑满 15 分钟（`WECHAT_BRAIN_CAP_MS`）只推一条「这一轮已经跑了 X，最终结果还没出来（一直在跑，不是卡住）」，任务列表对应行的状态加 `⏰`（满两倍时间 `⏰⏰`），表下附图例；要停仍用 `结束任务 N`。动手杀进程的条件只剩「看帧」——首帧 30s 内没来、连续 3 分钟（大脑 2 分钟）没有任何帧、在途工具超出它自己声明的时长（仍被上面那个阈值夹住），外加 `session/cancel` 后 5s 不结束才真正 kill。原来那条「有帧也杀」的 `session/prompt cap timeout` 已删除，`isPromptTimeout` 只剩 idle 与 no-first-frame。两个阈值都每 5s 现读环境变量，改了不用重启 daemon。
