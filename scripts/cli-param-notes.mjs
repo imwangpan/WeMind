@@ -59,6 +59,9 @@ export const PARAM_NOTES = {
   "task --agent": "这条任务交给哪个 agent 跑；不写就用当前的默认任务大脑。",
   "task --cwd":
     "这条任务在哪个目录里跑。不写就用该账号 worker 的默认工作区，不会拿你终端当前目录顶替。",
+  "task-list --limit": "只显示最新 N 条，默认 50；想翻更早的记录再调大，别长期开太大。",
+  "task-show --full":
+    "输出完整任务内容：排队消息和最近结果不再截断，适合要贴给 agent 或排查长回复时用。",
   "task-reply --from":
     "发送方任务编号。worker 给别的任务发消息时必填；同时决定消息来源，不能用来冒充别的任务。",
   "task-reply --expects-reply": "让对方在合适的时候显式回一条；只是提示，不保证对方一定回复。",

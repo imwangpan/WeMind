@@ -16,7 +16,7 @@ function toRow(task: {
   startedAt: number;
   lastOutput?: string;
   cwd?: string;
-  origin?: "brain" | "user" | "mcp";
+  origin?: "brain" | "user" | "mcp" | "cli";
 }): UiTaskRow {
   const durationMs = task.startedAt > 0 ? Math.max(0, Date.now() - task.startedAt) : 0;
   const row: UiTaskRow = {

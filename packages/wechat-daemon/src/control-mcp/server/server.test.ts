@@ -241,6 +241,45 @@ describe("控制 MCP HTTP 端点", () => {
     }
   });
 
+  it("stop 省略编号时也清理唯一那条活任务的媒体", async () => {
+    const seen: Array<number | "all" | undefined> = [];
+    const started = await start({
+      onTaskStopped: (id) => {
+        seen.push(id);
+        return 2;
+      },
+    });
+    fs.writeFileSync(
+      path.join(dir, "tasks.json"),
+      JSON.stringify({
+        version: 1,
+        tasks: [
+          {
+            id: 1,
+            userId: "owner-1",
+            agent: "worker",
+            key: "task-1@owner-1",
+            status: "waiting",
+            turns: 1,
+            startedAt: 1,
+          },
+        ],
+        nextId: { "owner-1": 2 },
+      }),
+    );
+    resetTasksForTest(dir);
+    initTasks(dir);
+    const client = await connect(started);
+    try {
+      const result = await client.callTool({ name: "wemind_task_stop", arguments: {} });
+      expect(result.isError).not.toBe(true);
+      expect(seen).toEqual([1]);
+      expect(textOf(result)).toContain("2 个暂存的附件");
+    } finally {
+      await client.close();
+    }
+  });
+
   it("写 runtime 文件（POSIX 0600），健康检查不需要 token", async () => {
     const started = await start();
     const file = controlRuntimePath(dir);
@@ -409,6 +448,27 @@ describe("控制 MCP HTTP 端点", () => {
     });
     expect(inject.isError).toBe(true);
     expect(textOf(inject)).toContain("没有 #999 号任务");
+
+    const spoofFrom = await client.callTool({
+      name: "wemind_task_inject",
+      arguments: { task_id: 999, text: "继续", from_task_id: 123 },
+    });
+    expect(spoofFrom.isError).toBe(true);
+    expect(textOf(spoofFrom)).toContain("没有 #123 号发送任务");
+    expect(
+      (spoofFrom as { structuredContent?: { error?: { code?: string } } }).structuredContent?.error
+        ?.code,
+    ).toBe("task_not_found");
+
+    const noSender = await client.callTool({
+      name: "wemind_task_inject",
+      arguments: { task_id: 999, text: "继续", expects_reply: true },
+    });
+    expect(noSender.isError).toBe(true);
+    expect(
+      (noSender as { structuredContent?: { error?: { code?: string } } }).structuredContent?.error
+        ?.code,
+    ).toBe("invalid_argument");
 
     const stop = await client.callTool({
       name: "wemind_task_stop",

@@ -121,7 +121,7 @@ worker 的“是”只代表同账号、同 owner 范围内的任务；跨账号
 需要结果时有两种方式：
 
 1. 发送方稍后 `task-show <id> --json` 查看 `lastOutput` / 状态；
-2. 发送时带 `expects_reply: true`（MCP）或 CLI 的 `--expects-reply`，目标 worker 在合适的时候用 `task-reply <发送方编号> "结果" --from <自己的编号>` 显式回复。
+2. 发送时带 `expects_reply: true`（MCP）或 CLI 的 `--expects-reply`，目标 worker 在合适的时候用 `task-reply <发送方编号> "结果" --from <自己的编号> --json` 显式回复。
 
 `expectsReply` 只是提示，不是强制协议；目标 worker 仍要自己判断是否值得回复、回复多长。
 
@@ -200,26 +200,26 @@ x-wemind-task-id: <number>             # worker 可选
 | `queue_full` / `pool_full` | 预留：当前任务队列/进程池满            |
 | `daemon_unavailable`       | runtime 文件不存在、进程退出、连接失败 |
 | `daemon_too_old`           | 旧 daemon 没有 `/api/tasks`            |
-| `request_conflict`         | 预留：同一 requestId 的请求体不一致    |
+| `request_conflict`         | 同一 requestId 的请求体不一致          |
 | `internal_error`           | daemon 内部异常                        |
 
 ### 7.3 幂等
 
-`requestId` 可选。daemon 在内存里保留 10 分钟，同一个 `(owner, source, fromTaskId, requestId)` 返回第一次的成功结果；失败不缓存。daemon 重启后缓存丢失，这是 v1 的已知边界。
+`requestId` 可选。daemon 在内存里保留 10 分钟，同一个 `(owner, source, fromTaskId, requestId)` 且请求体一致时返回第一次的成功结果；同一 key 但请求体不同返回 `request_conflict`。失败不缓存。daemon 重启后缓存丢失，这是 v1 的已知边界。
 
 ## 8. JSON CLI 契约
 
 ### 8.1 命令面
 
 ```text
-wemind task-list [key|label] --json
-wemind task-show <id> [key|label] --json
+wemind task-list [key|label] [--limit N] --json
+wemind task-show <id> [key|label] [--full] --json
 wemind task-reply <id> "正文" [key|label] --from <id> [--expects-reply] --json
 wemind task "任务说明" [key|label] --json
 wemind task-stop [<id>|all|<id列表>] [key|label] --json
 ```
 
-`task-reply` 必须显式给任务编号；省略编号时不会再猜“唯一那条”。`task` 的 JSON 模式仍可带全局 `--cwd` / `--agent`，但 worker 身份调用会被 daemon 拒绝。
+`task-reply` 必须显式给任务编号；省略编号时不会再猜“唯一那条”。`task` 的 JSON 模式仍可带全局 `--cwd` / `--agent`，但 worker 身份调用会被 daemon 拒绝。`task-list` 默认返回最新 50 条，`--limit` 只能缩小范围；`task-show --full` 返回完整的 `lastOutput`（默认截断 2000 字）。人类模式同样支持这两个开关。
 
 `task-stop` 的 JSON 模式支持单条、`all` 和 `1,3` / `2-5`；与微信同一条编号解析。
 

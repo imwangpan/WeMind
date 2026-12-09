@@ -7,7 +7,7 @@ import { McpServer, createMcpHandler } from "@modelcontextprotocol/server";
 import { toNodeHandler } from "@modelcontextprotocol/node";
 
 import type { LeveledLog } from "../../shared/io/leveled-log.js";
-import { CONTROL_MCP_GUIDE } from "../shared/instructions.js";
+import { CONTROL_MCP_GUIDE, WORKER_CONTROL_MCP_GUIDE } from "../shared/instructions.js";
 import { registerControlTools } from "./tools.js";
 import { handleTaskApi } from "./task-api.js";
 import { TASK_API_PATH } from "../shared/task-api.js";
@@ -48,7 +48,7 @@ const MAX_BODY_BYTES = 4 * 1024 * 1024;
 function createControlServer(opts: ControlMcpOptions, ctx: ControlContext): McpServer {
   const server = new McpServer(
     { name: "wemind_control", version: opts.version },
-    { instructions: CONTROL_MCP_GUIDE },
+    { instructions: ctx.source === "worker" ? WORKER_CONTROL_MCP_GUIDE : CONTROL_MCP_GUIDE },
   );
   registerControlTools(server, {
     owner: opts.owner,
@@ -215,6 +215,7 @@ export async function startControlMcpServer(
               source,
               ...(taskId ? { fromTaskId: taskId } : {}),
               log: opts.log,
+              onTaskStopped: opts.onTaskStopped,
             },
             body,
           ),

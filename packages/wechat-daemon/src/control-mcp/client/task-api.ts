@@ -29,6 +29,8 @@ export class TaskApiClientError extends Error {
 
 type ClientOptions = {
   key: string;
+  /** 覆盖账号目录（如 WECHAT_DATA_DIR），用于非默认数据目录里的 daemon。 */
+  dataDir?: string;
   source?: "brain" | "worker" | "external";
   fromTaskId?: number;
   timeoutMs?: number;
@@ -39,8 +41,8 @@ function envSource(): ClientOptions["source"] {
   return role === "brain" || role === "worker" || role === "external" ? role : undefined;
 }
 
-function runtimeFor(key: string): ControlRuntime {
-  const file = path.join(accountDir(key), CONTROL_RUNTIME_FILE);
+function runtimeFor(key: string, dataDir?: string): ControlRuntime {
+  const file = path.join(dataDir ?? accountDir(key), CONTROL_RUNTIME_FILE);
   const runtime = readControlRuntimeFile(file);
   if (!runtime) {
     throw new TaskApiClientError(
@@ -122,7 +124,7 @@ export async function callTaskApi(
   req: TaskApiRequest,
   opts: ClientOptions,
 ): Promise<TaskApiResponse<unknown>> {
-  const runtime = runtimeFor(opts.key);
+  const runtime = runtimeFor(opts.key, opts.dataDir);
   const source = opts.source ?? envSource();
   const body = JSON.stringify(req);
   let result: { status: number; text: string };

@@ -18,8 +18,8 @@ export const TASK_STORE_VERSION = 1;
 
 export type StoredTaskStatus = "pending" | "running" | "waiting" | "interrupted";
 
-/** 任务来源：brain 主动派发、用户微信指令、外部 MCP；旧数据按 user 读。 */
-export type TaskOrigin = "brain" | "user" | "mcp";
+/** 任务来源：brain 主动派发、用户微信指令、外部 MCP、本地 CLI；旧数据按 user 读。 */
+export type TaskOrigin = "brain" | "user" | "mcp" | "cli";
 
 export type StoredTask = {
   id: number;
@@ -83,7 +83,8 @@ export function loadTaskStore(dir: string = DATA_DIR): TaskStore {
       };
       if (typeof e.lastOutput === "string") t.lastOutput = e.lastOutput;
       if (typeof e.cwd === "string" && e.cwd) t.cwd = e.cwd;
-      if (e.origin === "brain" || e.origin === "user" || e.origin === "mcp") t.origin = e.origin;
+      if (e.origin === "brain" || e.origin === "user" || e.origin === "mcp" || e.origin === "cli")
+        t.origin = e.origin;
       tasks.push(t);
     }
   }

@@ -283,18 +283,18 @@ graph LR
 
 ### 本地命令
 
-| 命令                                                                                   | 作用                                                                                   |
-| -------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------- |
-| `task "<描述>" [--cwd <目录>] [--agent <名字>] [<key\|label>]`                         | 派发任务（默认 cwd=终端当前目录；相对路径按终端当前目录解析，不存在/非目录提前报错）   |
-| `task-list [<key\|label>] [--json]`                                                    | 任务列表（CLI 自己画**对齐表格**；`--json` 走 daemon 任务 API，输出稳定 JSON）         |
-| `task-status [<key\|label>]`                                                           | 任务概览（任务表有记录时与 `task-list` 同一份；表为空才退回读 `task-state.json` 记录） |
-| `task-show <编号> [<key\|label>] [--json]`                                             | 查看单条任务：状态、agent、轮次、工作目录、排队消息、最近结果                          |
-| `task-resume-all [<key\|label>]`                                                       | 把「待继续」的任务全部恢复运行（并行；与微信「全部继续」同一实现）                     |
-| `task-reply <编号> "<内容>" [<key\|label>] [--from <编号>] [--expects-reply] [--json]` | 回复/发话给任务；worker 用 `--from` 声明发送方任务；`--json` 走 daemon 任务 API        |
-| `task-stop [<编号…\|全部\|all>] [<key\|label>] [--json]`                               | 结束任务（不给编号 = 唯一那条；多个编号可写 `1,3` / `2-5`，与微信共用解析）            |
-| `brain switch <agent 名\|auto> [--worker]`                                             | 热切换对话大脑 / 设默认任务大脑                                                        |
-| `session list\|new\|resume\|rename\|delete\|current [<key\|label>]`                    | 会话管理（走控制桥；省略账号 = 默认账号）                                              |
-| `brain handoff`                                                                        | 生成交接摘要                                                                           |
+| 命令                                                                                                       | 作用                                                                                                                      |
+| ---------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------- |
+| `task "<描述>" [--cwd <目录>] [--agent <名字>] [<key\|label>]`                                             | 派发任务（默认 cwd=终端当前目录；相对路径按终端当前目录解析，不存在/非目录提前报错）                                      |
+| `task-list [<key\|label>] [--json] [--limit N]`                                                            | 任务列表（CLI 自己画**对齐表格**；默认只显示最新 50 条，`--limit` 可缩小；`--json` 走 daemon 任务 API，输出稳定 JSON）    |
+| `task-status [<key\|label>]`                                                                               | 任务概览（任务表有记录时与 `task-list` 同一份；表为空才退回读 `task-state.json` 记录）                                    |
+| `task-show <编号> [<key\|label>] [--json] [--full]`                                                        | 查看单条任务：状态、agent、轮次、工作目录、排队消息、最近结果；`--full` 不截断                                            |
+| `task-resume-all [<key\|label>]`                                                                           | 把「待继续」的任务全部恢复运行（并行；与微信「全部继续」同一实现）                                                        |
+| `task-reply <编号> "<内容>" [<key\|label>] [--from <编号>] [--expects-reply] [--request-id <id>] [--json]` | 回复/发话给任务；worker 用 `--from` 声明发送方任务；带 `--from`/`--request-id`/`--expects-reply` 时自动走 daemon 任务 API |
+| `task-stop [<编号…\|全部\|all>] [<key\|label>] [--json]`                                                   | 结束任务（不给编号 = 唯一那条；多个编号可写 `1,3` / `2-5`，与微信共用解析；JSON 模式会清理实际停掉任务的媒体/暂存）       |
+| `brain switch <agent 名\|auto> [--worker]`                                                                 | 热切换对话大脑 / 设默认任务大脑                                                                                           |
+| `session list\|new\|resume\|rename\|delete\|current [<key\|label>]`                                        | 会话管理（走控制桥；省略账号 = 默认账号）                                                                                 |
+| `brain handoff`                                                                                            | 生成交接摘要                                                                                                              |
 
 两个入口最终都汇到同一套 task-manager，微信侧行为不变。
 
@@ -319,6 +319,11 @@ worker 之间不建立直连 socket，也不互相暴露 ACP stdin；**daemon �
 - ACP 会话的控制条目把当前任务编号写进这次会话的 MCP 进程 env（`WEMIND_TASK_ID`）；连接会在多条任务间复用，所以**不把任务编号写进 worker 主进程 env**。
 - 配置文件型 worker 可能复用 MCP 进程，调用 `wemind_task_inject` 时必须显式传 `from_task_id`，或 CLI 用 `--from <编号>`。
 - worker 给自己发消息返回 `self_message_forbidden`；缺少身份返回 `worker_identity_required`；跨账号按 `task_not_found` 处理，不泄露任务是否存在。
+- `from_task_id` / `--from` 必须是当前账号下**真实存在**的任务；不存在返回 `task_not_found`，和 header 不一致返回 `worker_identity_mismatch`。配置文件型 worker 没有 `WEMIND_TASK_ID` 时，body 里的 `from_task_id` 就是身份来源。
+- `expects_reply: true` 必须同时有 `from_task_id`，否则返回 `invalid_argument`；不要指望不声明身份还能收到回复。
+- 幂等键是「发送方身份 + requestId + 请求体指纹」：同一个 requestId 换了正文/目标会返回 `request_conflict`，不会把上一条的成功回执当成这一条。daemon 重启后去重表清空。
+- `task-list --json` 默认取**最新** 50 条（不是最旧）；`task-show --full` 才返回不截断的排队消息与最近结果。
+- `task-stop` 无论单条、数组、`all` 还是省略编号，都按实际停掉的任务编号清理媒体指针与暂存；失败/未停掉的编号不会被误清。
 - `WEMIND_CONTROL_ROLE=worker` 优先于存量配置里的 `--source brain`；`WEMIND_CONTROL_WORKER=0` 或 `WEMIND_CONTROL_MCP=0` 可关掉 worker 控制 MCP。关闭后仍可用 JSON CLI。
 
 回执语义：

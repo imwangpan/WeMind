@@ -181,7 +181,10 @@ const CLI_NOTES = {
     usage: 'task "<任务描述>" [--cwd 目录] [--agent <名字>] [<key|label>] [--json]',
     desc: "把一条任务交给后台 agent 跑",
   },
-  "task-list": { usage: "task-list [<key|label>] [--json]", desc: "列出该账号的后台任务" },
+  "task-list": {
+    usage: "task-list [<key|label>] [--json] [--limit N]",
+    desc: "列出该账号的后台任务",
+  },
   "task-status": {
     usage: "task-status [<key|label>]",
     desc: "任务表；没有 tasks.json 时退回旧的单任务状态文件",
@@ -196,7 +199,7 @@ const CLI_NOTES = {
     desc: "把所有「待继续」的任务接着跑起来",
   },
   "task-show": {
-    usage: "task-show <编号> [<key|label>] [--json]",
+    usage: "task-show <编号> [<key|label>] [--json] [--full]",
     desc: "查看单条任务的状态、agent、轮次、工作目录、排队消息与最近输出",
   },
   "task-stop": {

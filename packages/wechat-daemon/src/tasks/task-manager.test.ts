@@ -60,6 +60,7 @@ const {
   renderTaskList,
   resumeAllInterrupted,
   recapForResume,
+  collabHint,
   initTasks,
   resetTasksForTest,
   providerIssue,
@@ -574,14 +575,17 @@ describe("多任务与编号", () => {
     await vi.waitFor(() => expect(conns.length).toBe(2));
 
     let ok: boolean | undefined;
+    const stopped: number[] = [];
     const r = stopTask("u1", [2, 1, 9], undefined, {
       onOutcome: (v) => {
         ok = v;
       },
+      onStopped: (ids) => stopped.push(...ids),
     });
     expect(r).toContain("已结束 2 条任务（#1、#2）");
     expect(r).toContain("没有 #9 号");
     expect(ok).toBe(true);
+    expect(stopped.sort()).toEqual([1, 2]);
     expect(hasActiveTask("u1")).toBe(false);
     await vi.waitFor(() => expect(drop).toHaveBeenCalledTimes(2));
   });
@@ -600,6 +604,27 @@ describe("多任务与编号", () => {
     expect(r).toContain("指明编号");
     expect(r).toContain("#1");
     expect(hasActiveTask("u1")).toBe(true);
+  });
+
+  it("无编号结束：onStopped 报出唯一活任务和顺带取消的待开始任务", async () => {
+    acquire.mockImplementation(async () => {
+      const c = fakeConn();
+      conns.push(c);
+      c.ask.mockReturnValueOnce(deferred().promise);
+      return { ok: true, conn: c };
+    });
+    dispatchTask("u1", "甲");
+    await vi.waitFor(() => expect(conns.length).toBe(1));
+    dispatchTask("u1", "乙", { graceMs: 60_000 });
+    dispatchTask("u1", "丙", { graceMs: 60_000 });
+    expect(pendingTasks("u1").length).toBe(2);
+
+    const stopped: number[] = [];
+    const r = stopTask("u1", undefined, undefined, {
+      onStopped: (ids) => stopped.push(...ids),
+    });
+    expect(r).toContain("已结束");
+    expect(stopped.sort()).toEqual([1, 2, 3]);
   });
 
   it("结束全部任务：连「待继续」的记录一起清掉（不再回「当前没有正在运行的任务」）", () => {
@@ -752,6 +777,50 @@ describe("续跑时的上下文回顾", () => {
     expect(prompt).toContain("上一轮的最后输出");
     expect(prompt).toContain("改好了 engine.ts，还剩文档没更新");
     expect(prompt).toContain("中断");
+  });
+
+  it("续跑的 agent 不可用 → 返回失败，不能报成功", () => {
+    fs.writeFileSync(
+      path.join(tmpDir, "tasks.json"),
+      JSON.stringify({
+        version: 1,
+        nextId: { u1: 10 },
+        tasks: [
+          {
+            id: 9,
+            userId: "u1",
+            agent: "no-such-agent",
+            key: "task-9@u1",
+            status: "running",
+            turns: 1,
+            startedAt: Date.now() - 60_000,
+          },
+        ],
+      }),
+    );
+    initTasks(tmpDir);
+    let outcome: boolean | undefined;
+    let failure: string | undefined;
+    const r = injectTask("u1", "继续", 9, undefined, {
+      onOutcome: (v) => {
+        outcome = v;
+      },
+      onFailure: (code) => {
+        failure = code;
+      },
+    });
+    expect(r).toContain("接不上");
+    expect(outcome).toBe(false);
+    expect(failure).toBe("internal_error");
+  });
+
+  it("协作提示带账号参数和 --json，命令可以直接跑通", () => {
+    const hint = collabHint(3, "acc-1");
+    expect(hint).toContain("task-list");
+    expect(hint).toContain("task-show <编号>");
+    expect(hint).toContain("acc-1");
+    expect(hint).toContain("--from 3 --json");
+    expect(hint.match(/--json/g)?.length).toBe(3);
   });
 });
 

@@ -16,7 +16,7 @@ import {
 import { statusLabel } from "../../tasks/task-table.js";
 import type { LeveledLog } from "../../shared/io/leveled-log.js";
 import type { TaskDelegation } from "../../daemon/task-delegation.js";
-import { CONTROL_MCP_GUIDE } from "../shared/instructions.js";
+import { CONTROL_MCP_GUIDE, WORKER_CONTROL_MCP_GUIDE } from "../shared/instructions.js";
 import { randomUUID } from "node:crypto";
 import type { ControlSource } from "../shared/protocol.js";
 
@@ -116,12 +116,7 @@ export function registerControlTools(server: McpServer, deps: ControlToolDeps): 
         "Show how to use and configure this WeMind control MCP server: prerequisites, tool list, delegation workflow, and client configuration.",
       inputSchema: z.object({}),
     },
-    async () =>
-      textResult(
-        isWorker
-          ? `${CONTROL_MCP_GUIDE}\n\nWorker role: list/status/inject only. You cannot dispatch or stop tasks. Use task_id explicitly when sending a message; never guess the target.`
-          : CONTROL_MCP_GUIDE,
-      ),
+    async () => textResult(isWorker ? WORKER_CONTROL_MCP_GUIDE : CONTROL_MCP_GUIDE),
   );
 
   server.registerTool(
@@ -157,8 +152,9 @@ export function registerControlTools(server: McpServer, deps: ControlToolDeps): 
     "wemind_task_list",
     {
       title: "List WeMind tasks",
-      description:
-        "List the tasks owned by this WeMind account. Shows task id, agent, status, turns, working directory, and the most recent output. Use it before dispatching or stopping a task.",
+      description: isWorker
+        ? "List the tasks owned by this WeMind account. Shows task id, agent, status, turns, working directory, and the most recent output. Use it before sending a message to another task."
+        : "List the tasks owned by this WeMind account. Shows task id, agent, status, turns, working directory, and the most recent output. Use it before dispatching or stopping a task.",
       inputSchema: z.object({}),
     },
     async () => {
@@ -323,11 +319,21 @@ export function registerControlTools(server: McpServer, deps: ControlToolDeps): 
           );
         }
         const fromTaskId = deps.fromTaskId ?? from_task_id;
-        if (isWorker && fromTaskId === task_id) {
+        if (fromTaskId && !findRecipientTask(owner, fromTaskId)) {
+          return errorResult("task_not_found", `没有 #${fromTaskId} 号发送任务。`);
+        }
+        if (fromTaskId === task_id) {
           return errorResult("self_message_forbidden", "worker 不能给自己发消息。");
+        }
+        if (expects_reply === true && !fromTaskId) {
+          return errorResult(
+            "invalid_argument",
+            "expects_reply 需要发送方身份：设置 WEMIND_TASK_ID 或传 from_task_id。",
+          );
         }
         let ok = true;
         let target: number | undefined;
+        let failureCode: "task_not_found" | "internal_error" = "task_not_found";
         let delivery: "immediate" | "queued" | "resumed" = "queued";
         const result = injectTask(owner, text, task_id, undefined, {
           ...(fromTaskId
@@ -351,6 +357,9 @@ export function registerControlTools(server: McpServer, deps: ControlToolDeps): 
           onDelivery: (value) => {
             delivery = value;
           },
+          onFailure: (code) => {
+            failureCode = code;
+          },
         });
         const data = {
           taskId: target ?? task_id,
@@ -359,7 +368,7 @@ export function registerControlTools(server: McpServer, deps: ControlToolDeps): 
         };
         if (ok && !result.trim())
           return structuredResult(`✅ 已交给 #${target ?? task_id} 号任务。`, data);
-        if (!ok) return errorResult("task_not_found", result || `没有 #${task_id} 号任务。`);
+        if (!ok) return errorResult(failureCode, result || `没有 #${task_id} 号任务。`);
         return structuredResult(result, data);
       } catch (e) {
         deps.log("warn", "control-mcp: inject failed:", String(e));
@@ -385,16 +394,25 @@ export function registerControlTools(server: McpServer, deps: ControlToolDeps): 
       async ({ task_id }) => {
         try {
           if (typeof task_id === "number" && deps.delegation?.cancelForTask(owner, task_id)) {
-            const text = `🧹 已取消 #${task_id} 号任务（还没开始）。`;
+            const dropped = deps.onTaskStopped?.(task_id) ?? 0;
+            const text = `🧹 已取消 #${task_id} 号任务（还没开始）。${
+              dropped > 0 ? `\n（还有 ${dropped} 个暂存的附件没有提交，已一并丢弃。）` : ""
+            }`;
             return structuredResult(text, { text });
           }
           let ok = false;
+          const stopped: number[] = [];
           const result = stopTask(owner, task_id, undefined, {
             onOutcome: (value) => {
               ok = value;
             },
+            onStopped: (ids) => stopped.push(...ids),
           });
-          const dropped = deps.onTaskStopped?.(task_id) ?? 0;
+          const dropped = !ok
+            ? 0
+            : task_id === "all"
+              ? (deps.onTaskStopped?.("all") ?? 0)
+              : stopped.reduce((sum, id) => sum + (deps.onTaskStopped?.(id) ?? 0), 0);
           const text =
             dropped > 0
               ? `${result}\n（还有 ${dropped} 个暂存的附件没有提交，已一并丢弃。）`

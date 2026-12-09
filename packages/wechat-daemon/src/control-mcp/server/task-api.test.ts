@@ -60,13 +60,19 @@ afterEach(() => {
   fs.rmSync(dir, { recursive: true, force: true });
 });
 
-function call(source: "brain" | "worker" | "external", fromTaskId?: number, body: unknown = {}) {
+function call(
+  source: "brain" | "worker" | "external",
+  fromTaskId?: number,
+  body: unknown = {},
+  onTaskStopped?: (id: number | "all" | undefined) => number,
+) {
   return handleTaskApi(
     {
       owner: "owner-1",
       source,
       ...(fromTaskId ? { fromTaskId } : {}),
       log,
+      ...(onTaskStopped ? { onTaskStopped } : {}),
     },
     body,
   );
@@ -123,6 +129,131 @@ describe("任务 API", () => {
     expect(res.ok).toBe(true);
     if (!res.ok) return;
     expect(res.data).toMatchObject({ taskId: 2, delivery: "queued" });
+  });
+
+  it("同一 requestId 但请求体不同 → request_conflict，不串消息", () => {
+    const first = call("worker", 1, {
+      action: "reply",
+      taskId: 2,
+      text: "第一条",
+      requestId: "req-conflict",
+    });
+    expect(first.ok).toBe(true);
+    const conflict = call("worker", 1, {
+      action: "reply",
+      taskId: 2,
+      text: "第二条",
+      requestId: "req-conflict",
+    });
+    expect(conflict.ok).toBe(false);
+    if (conflict.ok) return;
+    expect(conflict.error.code).toBe("request_conflict");
+    expect(findRecipientTask("owner-1", 2)?.pendingInjects).toHaveLength(1);
+  });
+
+  it("列表默认给最新 50 条，旧任务不会把新任务挤出窗口", () => {
+    fs.writeFileSync(
+      path.join(dir, "tasks.json"),
+      JSON.stringify({
+        version: 1,
+        tasks: Array.from({ length: 60 }, (_, i) => ({
+          id: i + 1,
+          userId: "owner-1",
+          agent: "kiro",
+          key: `task-${i + 1}@owner-1`,
+          status: "waiting",
+          turns: 1,
+          startedAt: i + 1,
+        })),
+        nextId: { "owner-1": 61 },
+      }),
+    );
+    resetTasksForTest(dir);
+    initTasks(dir);
+    const res = call("external", undefined, { action: "list" });
+    expect(res.ok).toBe(true);
+    if (!res.ok) return;
+    const tasks = res.data as { tasks: Array<{ taskId: number }> };
+    expect(tasks.tasks).toHaveLength(50);
+    expect(tasks.tasks[0]?.taskId).toBe(11);
+    expect(tasks.tasks.at(-1)?.taskId).toBe(60);
+  });
+
+  it("taskId / limit 只接受真正的正整数", () => {
+    const badId = call("external", undefined, { action: "show", taskId: true });
+    expect(badId.ok).toBe(false);
+    if (badId.ok) return;
+    expect(badId.error.code).toBe("invalid_argument");
+
+    const badHex = call("external", undefined, { action: "show", taskId: "0x10" });
+    expect(badHex.ok).toBe(false);
+
+    const badLimit = call("external", undefined, { action: "list", limit: true });
+    expect(badLimit.ok).toBe(true);
+    if (!badLimit.ok) return;
+    expect((badLimit.data as { tasks: unknown[] }).tasks).toHaveLength(2);
+  });
+
+  it("expectsReply 必须有发送方身份，否则明确报参数错误", () => {
+    const res = call("external", undefined, {
+      action: "reply",
+      taskId: 2,
+      text: "回我",
+      expectsReply: true,
+    });
+    expect(res.ok).toBe(false);
+    if (res.ok) return;
+    expect(res.error.code).toBe("invalid_argument");
+  });
+
+  it("stop 成功后调用 onTaskStopped 清理媒体/暂存", () => {
+    const seen: Array<number | "all" | undefined> = [];
+    const res = call("external", undefined, { action: "stop", taskId: 2 }, (id) => {
+      seen.push(id);
+      return 2;
+    });
+    expect(res.ok).toBe(true);
+    if (!res.ok) return;
+    expect(seen).toEqual([2]);
+    expect(res.data).toMatchObject({ text: expect.stringContaining("清理 2 个") });
+  });
+
+  it("stop taskIds 只清理真正停掉的任务，不误清失败编号", () => {
+    const seen: Array<number | "all" | undefined> = [];
+    const res = call("external", undefined, { action: "stop", taskIds: [2, 99] }, (id) => {
+      seen.push(id);
+      return 1;
+    });
+    expect(res.ok).toBe(true);
+    if (!res.ok) return;
+    expect(seen).toEqual([2]);
+  });
+
+  it("stop 省略编号时也清理唯一那条活任务", () => {
+    const first = findRecipientTask("owner-1", 1)!;
+    first.status = "interrupted";
+    const seen: Array<number | "all" | undefined> = [];
+    const res = call("external", undefined, { action: "stop" }, (id) => {
+      seen.push(id);
+      return 1;
+    });
+    expect(res.ok).toBe(true);
+    if (!res.ok) return;
+    expect(seen).toEqual([2]);
+    expect(res.data).toMatchObject({ text: expect.stringContaining("清理 1 个") });
+  });
+
+  it("show --full 返回完整 lastOutput", () => {
+    const task = findRecipientTask("owner-1", 1)!;
+    task.lastOutput = "x".repeat(2500);
+    const normal = call("external", undefined, { action: "show", taskId: 1 });
+    expect(normal.ok).toBe(true);
+    if (!normal.ok) return;
+    expect((normal.data as { task: { lastOutput: string } }).task.lastOutput).toHaveLength(2001);
+    const full = call("external", undefined, { action: "show", taskId: 1, full: true });
+    expect(full.ok).toBe(true);
+    if (!full.ok) return;
+    expect((full.data as { task: { lastOutput: string } }).task.lastOutput).toHaveLength(2500);
   });
 
   it("worker 不能给自己发消息，也不能冒用别的任务编号", () => {

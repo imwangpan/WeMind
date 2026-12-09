@@ -5,6 +5,7 @@ import {
   TaskApiClientError,
 } from "../../control-mcp/client/task-api.js";
 import type {
+  TaskApiReplyData,
   TaskApiRequest,
   TaskApiResponse,
   TaskApiShowData,
@@ -27,6 +28,14 @@ function keyFor(sel?: string): string {
   }
 }
 
+/** 尊重 WECHAT_DATA_DIR：daemon 可能不在默认账号目录里。 */
+function clientFor(keySel?: string): { key: string; dataDir?: string } {
+  const dataDir = process.env.WECHAT_DATA_DIR?.trim();
+  // 显式 data dir 时 runtime 文件就在这个目录，不需要账号注册表；不能因为没配默认账号就失败。
+  if (dataDir) return { key: keySel?.trim() || "data-dir", dataDir };
+  return { key: keyFor(keySel) };
+}
+
 function printJson(value: TaskApiResponse<unknown>): string {
   return JSON.stringify(value);
 }
@@ -46,6 +55,8 @@ export type ParsedTaskJsonArgs = {
   from?: number;
   requestId?: string;
   expectsReply?: boolean;
+  full?: boolean;
+  limit?: number;
   error?: TaskApiClientError;
 };
 
@@ -54,6 +65,8 @@ export function parseTaskJsonArgs(rest: string[]): ParsedTaskJsonArgs {
   let from: number | undefined;
   let requestId: string | undefined;
   let expectsReply = false;
+  let full = false;
+  let limit: number | undefined;
   let error: TaskApiClientError | undefined;
   const args: string[] = [];
   for (let i = 0; i < rest.length; i++) {
@@ -91,6 +104,23 @@ export function parseTaskJsonArgs(rest: string[]): ParsedTaskJsonArgs {
       expectsReply = true;
       continue;
     }
+    if (arg === "--full") {
+      full = true;
+      continue;
+    }
+    if (arg === "--limit") {
+      const raw = rest[++i];
+      if (!raw) {
+        error ??= new TaskApiClientError("invalid_argument", "--limit 缺少参数值", 2);
+        continue;
+      }
+      if (!/^[1-9]\d*$/.test(raw)) {
+        error ??= new TaskApiClientError("invalid_argument", `--limit 必须是正整数：${raw}`, 2);
+        continue;
+      }
+      limit = Number(raw);
+      continue;
+    }
     args.push(arg);
   }
   return {
@@ -99,6 +129,8 @@ export function parseTaskJsonArgs(rest: string[]): ParsedTaskJsonArgs {
     ...(from ? { from } : {}),
     ...(requestId ? { requestId } : {}),
     ...(expectsReply ? { expectsReply: true } : {}),
+    ...(full ? { full: true } : {}),
+    ...(limit ? { limit } : {}),
     ...(error ? { error } : {}),
   };
 }
@@ -117,8 +149,10 @@ export function taskUsageError(message: string): string {
   return JSON.stringify(taskApiErrorJson(error));
 }
 
-export async function cmdTaskListJson(keySel?: string): Promise<string> {
-  return runJson(() => callTaskApi({ action: "list" }, { key: keyFor(keySel) }));
+export async function cmdTaskListJson(keySel?: string, limit?: number): Promise<string> {
+  return runJson(() =>
+    callTaskApi({ action: "list", ...(limit ? { limit } : {}) }, clientFor(keySel)),
+  );
 }
 
 export async function cmdTaskShowJson(
@@ -129,7 +163,7 @@ export async function cmdTaskShowJson(
   return runJson(() =>
     callTaskApi(
       { action: "show", taskId: parseId(rawId), ...(full ? { full: true } : {}) },
-      { key: keyFor(keySel) },
+      clientFor(keySel),
     ),
   );
 }
@@ -155,9 +189,41 @@ export async function cmdTaskReplyJson(
         ...(requestId ? { requestId } : {}),
         ...(expectsReply ? { expectsReply: true } : {}),
       },
-      { key: keyFor(keySel), ...(from ? { source: "worker" as const, fromTaskId: from } : {}) },
+      { ...clientFor(keySel), ...(from ? { source: "worker" as const, fromTaskId: from } : {}) },
     );
   });
+}
+
+export async function cmdTaskReplyHuman(
+  keySel: string | undefined,
+  text: string,
+  rawId: string | undefined,
+  from?: number,
+  requestId?: string,
+  expectsReply?: boolean,
+): Promise<string> {
+  if (!rawId) throw new TaskApiClientError("invalid_argument", "task-reply 必须显式给任务编号", 2);
+  if (!text.trim()) throw new TaskApiClientError("invalid_argument", "消息正文不能为空", 2);
+  const res = await callTaskApi(
+    {
+      action: "reply",
+      taskId: parseId(rawId),
+      text,
+      ...(from ? { fromTaskId: from } : {}),
+      ...(requestId ? { requestId } : {}),
+      ...(expectsReply ? { expectsReply: true } : {}),
+    },
+    { ...clientFor(keySel), ...(from ? { source: "worker" as const, fromTaskId: from } : {}) },
+  );
+  if (!res.ok) throw new TaskApiClientError(res.error.code, res.error.message, 2);
+  const data = res.data as TaskApiReplyData;
+  const delivery =
+    data.delivery === "immediate"
+      ? "已直接送达"
+      : data.delivery === "resumed"
+        ? "已续跑"
+        : "已排队";
+  return `✅ 已交给 #${data.taskId} 号任务（${delivery}）${data.expectsReply ? "，等它回复" : ""}。`;
 }
 
 export async function cmdTaskDispatchJson(
@@ -174,7 +240,7 @@ export async function cmdTaskDispatchJson(
         ...(opts.agent ? { agent: opts.agent } : {}),
         ...(opts.requestId ? { requestId: opts.requestId } : {}),
       },
-      { key: keyFor(keySel) },
+      clientFor(keySel),
     ),
   );
 }
@@ -184,20 +250,23 @@ export async function cmdTaskStopJson(
   rawId: string | number | number[] | undefined,
 ): Promise<string> {
   return runJson(() => {
-    const key = keyFor(keySel);
+    const client = clientFor(keySel);
     if (Array.isArray(rawId)) {
       if (!rawId.length) throw new TaskApiClientError("invalid_argument", "没有可结束的编号", 2);
-      return callTaskApi({ action: "stop", taskIds: rawId }, { key });
+      return callTaskApi({ action: "stop", taskIds: rawId }, client);
     }
     const raw = rawId === undefined ? undefined : String(rawId);
     const taskId =
       raw === undefined ? undefined : raw === "all" || raw === "全部" ? "all" : parseId(raw);
-    return callTaskApi({ action: "stop", ...(taskId !== undefined ? { taskId } : {}) }, { key });
+    return callTaskApi({ action: "stop", ...(taskId !== undefined ? { taskId } : {}) }, client);
   });
 }
 
-export async function cmdTaskShow(key: string, rawId: string): Promise<string> {
-  const res = (await callTaskApi({ action: "show", taskId: parseId(rawId) }, { key })) as {
+export async function cmdTaskShow(key: string, rawId: string, full = false): Promise<string> {
+  const res = (await callTaskApi(
+    { action: "show", taskId: parseId(rawId), ...(full ? { full: true } : {}) },
+    clientFor(key),
+  )) as {
     data: TaskApiShowData;
   };
   return renderTask(res.data.task);

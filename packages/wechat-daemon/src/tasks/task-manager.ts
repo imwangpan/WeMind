@@ -429,31 +429,39 @@ function resolveTaskAgent(
 }
 
 function shellArg(value: string): string {
-  return `"${value.replace(/"/g, '\\"')}"`;
+  // 提示会被 worker 原样粘进 shell：POSIX 用单引号（路径里有 $、空格、括号都安全），Windows 用双引号。
+  if (process.platform === "win32") return `"${value.replace(/"/g, '""')}"`;
+  return `'${value.replace(/'/g, `'\\''`)}'`;
 }
 
 /** 给 worker 的短命令提示：告诉它自己的编号、怎么查、怎么联系别的任务。 */
-export function collabHint(taskId: number): string {
+export function collabHint(taskId: number, key?: string): string {
   const entry = process.env.WEMIND_CLI?.trim() || process.argv[1];
   const base =
     entry && /\.[cm]?js$/i.test(entry)
       ? `${shellArg(process.execPath)} ${shellArg(entry)}`
       : "wemind";
+  const account = key ? ` ${shellArg(key)}` : "";
   return [
     `你的任务编号是 #${taskId}。`,
     "你不能派发新任务；需要别人配合时，给已有任务发消息。",
     "需要查看或联系其它任务时，运行：",
-    `${base} task-list --json`,
-    `${base} task-show <编号> --json`,
-    `${base} task-reply <编号> "内容" --from ${taskId} --json`,
+    `${base} task-list${account} --json`,
+    `${base} task-show <编号>${account} --json`,
+    `${base} task-reply <编号> "内容"${account} --from ${taskId} --json`,
   ].join("\n");
 }
 
 /** 把任务说明和可选背景拼成 worker 的首轮 prompt；背景截断，避免把整段聊天塞给 worker。 */
-export function composeTaskPrompt(instruction: string, context?: string, taskId?: number): string {
+export function composeTaskPrompt(
+  instruction: string,
+  context?: string,
+  taskId?: number,
+  key?: string,
+): string {
   const body = (instruction ?? "").trim();
   const bg = (context ?? "").trim();
-  const collab = taskId ? `\n\n[协作命令]\n${collabHint(taskId)}` : "";
+  const collab = taskId ? `\n\n[协作命令]\n${collabHint(taskId, key)}` : "";
   if (!bg) return body + collab;
   const clipped = bg.length > 4000 ? `${bg.slice(0, 4000)}…` : bg;
   return `[任务]\n${body}${collab}\n\n[背景]\n${clipped}`;
@@ -582,7 +590,7 @@ export function dispatchTask(
   };
   if (opts.cwd) task.cwd = opts.cwd;
   if (opts.ackId) task.ackId = opts.ackId;
-  const prompt = composeTaskPrompt(text, opts.context, id);
+  const prompt = composeTaskPrompt(text, opts.context, id, to);
   if (grace > 0) {
     task.rejectUntil = Date.now() + grace;
     task.heldStart = () => void runTask(task, prompt, opts.images);
@@ -866,17 +874,22 @@ export function recapForResume(lastOutput: string | undefined, max = 800): strin
  * - `resume`（默认）——这条任务上一轮**被打断**：要提醒它核对上一步的副作用，别重复动手。
  * - `restart`——上一轮**已经完整结束**，只是 daemon 重启把进程带走了：会话接上就行，不吓唬它。
  */
+type ResumeResult = { ok: boolean; text: string };
+
 function resumeTask(
   task: Task,
   instruction: string,
   images?: PromptImage[],
   mode: "resume" | "restart" = "resume",
-): string {
+): ResumeResult {
   const got = resolveTaskAgent(task.agent);
   if (!got.ok) {
     // 返回而不是 push：微信侧一样会看到（injectTask 的返回值由调用方当答复发出去），CLI 侧则能拿到真话，
     // 否则「接不上」只进 daemon 日志、CLI 却报「已发送」。
-    return `⚠️ 接不上 #${task.id} 号任务（原 agent「${task.agent}」现在用不了）：${got.problem}`;
+    return {
+      ok: false,
+      text: `⚠️ 接不上 #${task.id} 号任务（原 agent「${task.agent}」现在用不了）：${got.problem}`,
+    };
   }
   task.ag = got.ag;
   task.strictResume = true; // 续跑要求「上下文真的接上」：恢复失败要报错，不能静默换空会话
@@ -887,7 +900,7 @@ function resumeTask(
       `（daemon 重启过，会话已从磁盘接回；接着处理下面这条消息。）\n${instruction}`,
       images,
     );
-    return `⏳ 正在接回 #${task.id} 号任务的会话（${got.ag.name}）。`;
+    return { ok: true, text: `⏳ 正在接回 #${task.id} 号任务的会话（${got.ag.name}）。` };
   }
   // 会话恢复只带回历史，不一定带「最后那轮到底说了什么」；把最近结果一并给过去，省得它从头猜。
   const recap = recapForResume(task.lastOutput);
@@ -896,7 +909,10 @@ function resumeTask(
     `（这条任务上一轮没跑完就中断了，现在续跑；上下文按会话恢复。动手前先核对上一步是否已经产生副作用，避免重复。）${recap}\n${instruction}`,
     images,
   );
-  return `⏳ 正在按 #${task.id} 号任务续跑（${got.ag.name}）。上一步可能已经改过文件或发过请求，核对时注意别重复动作。`;
+  return {
+    ok: true,
+    text: `⏳ 正在按 #${task.id} 号任务续跑（${got.ag.name}）。上一步可能已经改过文件或发过请求，核对时注意别重复动作。`,
+  };
 }
 
 /**
@@ -919,6 +935,8 @@ export function injectTask(
     /** worker 的协作消息不再额外给用户推一条「已记下」。 */
     silent?: boolean;
     onDelivery?: (delivery: InjectDelivery) => void;
+    /** 目标存在但续跑失败（agent 不可用等）时报告 internal_error；调用方不能把它误报成 task_not_found。 */
+    onFailure?: (code: "task_not_found" | "internal_error") => void;
     /**
      * 是否真的交到了任务手里。返回值里既有错误也有人话回执（如「正在续跑」），
      * 调用方不能靠「返回值非空」判断失败——收件人模式要靠这个标记决定是否续期、记 WARN。
@@ -945,12 +963,6 @@ export function injectTask(
         expectsReply: opts.meta.expectsReply === true,
       }
     : undefined;
-  const messageText = meta?.fromTaskId
-    ? `[协作消息 ${meta.messageId} 来自 #${meta.fromTaskId}${
-        meta.expectsReply ? `；需要回复，用 task-reply ${meta.fromTaskId} --from 当前任务编号` : ""
-      }]\n${body}`
-    : body;
-
   let target: Task | undefined;
   if (id !== undefined) {
     target = tasks.get(id);
@@ -962,16 +974,12 @@ export function injectTask(
     if (awaiting.length === 1) target = awaiting[0];
     else if (live.length === 1) target = live[0];
     else if (live.length === 0) {
-      if (intr.length === 1) {
-        opts.onTaskId?.(intr[0].id);
-        opts.onDelivery?.("resumed");
-        return ok(resumeTask(intr[0], messageText, opts.images));
-      }
       if (intr.length > 1)
         return fail(
           `有 ${intr.length} 条「待继续」的任务，请指明编号：${intr.map((t) => `#${t.id}`).join("、")}（写法：\`#${intr[0].id} 继续\`；不要了就「结束任务 ${intr[0].id}」）。`,
         );
-      return fail("");
+      if (intr.length === 0) return fail("");
+      target = intr[0];
     } else {
       const rows = live.map((t) => `#${t.id} [${t.agent}] ${STATUS_LABEL[t.status]}`).join("  ");
       return fail(
@@ -981,9 +989,24 @@ export function injectTask(
   }
 
   opts.onTaskId?.(target.id);
+  const messageText = meta?.fromTaskId
+    ? `[协作消息 ${meta.messageId} 来自 #${meta.fromTaskId}${
+        meta.expectsReply
+          ? `；需要回复，用 task-reply ${meta.fromTaskId} "结果" ${shellArg(target.userId)} --from ${target.id} --json`
+          : ""
+      }]\n${body}`
+    : body;
+  const resume = (mode?: "restart"): string => {
+    const r = resumeTask(target!, messageText, opts.images, mode);
+    if (!r.ok) {
+      opts.onFailure?.("internal_error");
+      return fail(r.text);
+    }
+    return ok(r.text);
+  };
   if (target.status === "interrupted") {
     opts.onDelivery?.("resumed");
-    return ok(resumeTask(target, messageText, opts.images));
+    return resume();
   }
   if (target.status === "waiting" && target.injectResolver) {
     const r = target.injectResolver;
@@ -996,7 +1019,7 @@ export function injectTask(
     // 重启后等待中的任务没有内存里的回调，也没有循环在跑：直接把消息塞进 pendingInjects 会永远没人取。
     // 这里拉进程 + 恢复会话后再发（上一轮已完成，所以是 restart 版前言，不吓唬它）。
     opts.onDelivery?.("resumed");
-    return ok(resumeTask(target, messageText, opts.images, "restart"));
+    return resume("restart");
   }
   (target.pendingInjects ??= []).push({
     text: messageText,
@@ -1028,10 +1051,16 @@ function stopOne(
   to: string,
   id?: number | "all",
   ackId?: string,
-  opts: { onOutcome?: (ok: boolean) => void } = {},
+  opts: {
+    onOutcome?: (ok: boolean) => void;
+    /** 实际停掉的任务编号（含顺带取消的 pending），供调用方清理媒体/暂存。 */
+    onStopped?: (ids: number[]) => void;
+  } = {},
 ): string {
+  const stopped: number[] = [];
   const done = (r: string, ok = false): string => {
     opts.onOutcome?.(ok);
+    if (ok) opts.onStopped?.([...stopped]);
     ackIf(ackId, r);
     return r;
   };
@@ -1068,6 +1097,7 @@ function stopOne(
     t.onHeldCancel?.();
     tasks.delete(t.id);
     removeStoredTask(store, t.id);
+    stopped.push(t.id);
   }
   if (!targets.length && !pendingTargets.length) {
     if (id === undefined) return done("当前没有正在运行的任务。");
@@ -1075,6 +1105,7 @@ function stopOne(
       // 「结束全部任务」要连「待继续」的记录一起清：否则用户以为收完了，列表里还挂着一串
       const purged = purgeInterrupted(intr);
       if (!purged.length) return done("没有要结束的任务：当前没有正在运行的任务，也没有待继续的。");
+      stopped.push(...purged);
       persist();
       emitState();
       return done(`🧹 已清掉 ${purged.length} 条待继续的任务记录（${listIds(purged)}）。`, true);
@@ -1083,6 +1114,7 @@ function stopOne(
     if (t && t.userId === to && t.status === "interrupted") {
       tasks.delete(id);
       removeStoredTask(store, id);
+      stopped.push(id);
       persist();
       emitState();
       return done(
@@ -1096,6 +1128,7 @@ function stopOne(
   for (const t of targets) {
     const wasWaiting = t.status === "waiting";
     tasks.delete(t.id); // 先删：循环里的 `tasks.get(id) !== task` 据此感知被停
+    stopped.push(t.id);
     if (t.injectResolver) {
       const r = t.injectResolver;
       t.injectResolver = undefined;
@@ -1122,6 +1155,7 @@ function stopOne(
   if (!targets.length) {
     if (id === "all") {
       const purged = purgeInterrupted(intr);
+      stopped.push(...purged);
       if (purged.length) {
         persist();
         emitState();
@@ -1141,6 +1175,7 @@ function stopOne(
   }
   if (id === "all") {
     const purged = purgeInterrupted(intr);
+    stopped.push(...purged);
     const extra = purged.length
       ? `\n🧹 另清掉 ${purged.length} 条待继续的记录（${listIds(purged)}）。`
       : "";
@@ -1159,7 +1194,10 @@ export function stopTask(
   to: string,
   id?: number | "all" | number[],
   ackId?: string,
-  opts: { onOutcome?: (ok: boolean) => void } = {},
+  opts: {
+    onOutcome?: (ok: boolean) => void;
+    onStopped?: (ids: number[]) => void;
+  } = {},
 ): string {
   if (!Array.isArray(id)) return stopOne(to, id, ackId, opts);
   const ids = [...new Set(id)].filter((n) => Number.isInteger(n) && n > 0).sort((a, b) => a - b);
@@ -1171,6 +1209,7 @@ export function stopTask(
     return text;
   }
   const okIds: number[] = [];
+  const stoppedIds: number[] = [];
   const notes: string[] = [];
   for (const one of ids) {
     let ok = false;
@@ -1178,6 +1217,7 @@ export function stopTask(
       onOutcome: (v) => {
         ok = v;
       },
+      onStopped: (ids) => stoppedIds.push(...ids),
     });
     if (ok) okIds.push(one);
     else if (!notes.includes(r)) notes.push(r);
@@ -1187,6 +1227,7 @@ export function stopTask(
       .filter(Boolean)
       .join("\n") || "当前没有正在运行的任务。";
   opts.onOutcome?.(okIds.length > 0);
+  opts.onStopped?.(stoppedIds);
   ackIf(ackId, text);
   return text;
 }

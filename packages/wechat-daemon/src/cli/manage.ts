@@ -35,6 +35,7 @@ import {
   cmdTaskDispatchJson,
   cmdTaskListJson,
   cmdTaskReplyJson,
+  cmdTaskReplyHuman,
   cmdTaskShow,
   cmdTaskShowJson,
   cmdTaskStopJson,
@@ -266,6 +267,17 @@ export async function runManage(argv: string[]): Promise<void> {
             parsed.expectsReply,
           ),
         );
+      else if (parsed.from || parsed.requestId || parsed.expectsReply)
+        print(
+          await cmdTaskReplyHuman(
+            sel,
+            text,
+            id ? String(id) : undefined,
+            parsed.from,
+            parsed.requestId,
+            parsed.expectsReply,
+          ),
+        );
       else print(await cmdTaskReply(text, sel, id));
       break;
     }
@@ -279,8 +291,8 @@ export async function runManage(argv: string[]): Promise<void> {
         print(argError);
         break;
       }
-      if (parsed.json) print(await cmdTaskListJson(parsed.args[0]));
-      else print(cmdTaskList(rest[0]));
+      if (parsed.json) print(await cmdTaskListJson(parsed.args[0], parsed.limit));
+      else print(cmdTaskList(parsed.args[0], parsed.limit));
       break;
     }
     case "task-show": {
@@ -291,15 +303,15 @@ export async function runManage(argv: string[]): Promise<void> {
         break;
       }
       if (!parsed.args[0]) {
-        const message = "用法: wemind task-show <编号> [<key|label>] [--json]";
+        const message = "用法: wemind task-show <编号> [<key|label>] [--json] [--full]";
         if (parsed.json) {
           print(taskUsageError(message));
           break;
         }
         throw new Error(message);
       }
-      if (parsed.json) print(await cmdTaskShowJson(parsed.args[1], parsed.args[0]));
-      else print(await cmdTaskShow(pickKey(parsed.args[1]), parsed.args[0]));
+      if (parsed.json) print(await cmdTaskShowJson(parsed.args[1], parsed.args[0], parsed.full));
+      else print(await cmdTaskShow(pickKey(parsed.args[1]), parsed.args[0], parsed.full));
       break;
     }
     case "task-status":
@@ -525,7 +537,7 @@ export function helpText(): string {
 读命令照常可用，部分写命令会只改文件或提示先启动。
 
 ${renderHelp("owner", "cli", { sections: ["brain", "session", "task", "misc"] })}
-  task-show <编号> [<key|label>] [--json]
+  task-show <编号> [<key|label>] [--json] [--full]
                                  查看单条任务：状态、agent、轮次、工作目录、排队消息、最近结果
 
 说明：key = 由微信 botId 派生的唯一标识（目录名）；label = 人类可读别名。多数命令可用 key 或 label。

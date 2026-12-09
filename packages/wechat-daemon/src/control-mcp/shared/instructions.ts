@@ -49,3 +49,31 @@ Configuration
 - \`wemind control-mcp instructions\`: print this guide.
 - \`WEMIND_CONTROL_MCP=0\`: disable the local control endpoint.
 - \`WEMIND_CONTROL_AUTH=0\`: disable Bearer auth on loopback (Host/Origin checks remain).`;
+
+/**
+ * worker 角色专用说明：只列它真能用的工具，避免把「不能派发」和完整工具表放在一起造成误判。
+ * 配置型 worker 没有 WEMIND_TASK_ID，发消息时必须显式传 from_task_id。
+ */
+export const WORKER_CONTROL_MCP_GUIDE = `Worker role: this WeMind control MCP server lets you read and message the daemon owner's existing background tasks.
+You cannot dispatch new tasks or stop tasks; ask an existing task or the user instead.
+
+Prerequisites
+- The daemon must be running: \`wemind start\`.
+- stdio clients: \`wemind control-mcp proxy\`.
+- HTTP clients: \`wemind control-mcp print-config\` prints the URL and headers.
+- If the daemon is not running, this server cannot work.
+
+Tools available to a worker
+- \`wemind_daemon_status\`: check whether the daemon is reachable.
+- \`wemind_task_list\`: list tasks owned by the daemon account.
+- \`wemind_task_status\`: read one task by id.
+- \`wemind_task_inject\`: send text into an existing task. Pass an explicit \`task_id\`. If your \`WEMIND_TASK_ID\` is not set (for example a config-file worker), also pass \`from_task_id\` so the recipient can reply. \`expects_reply: true\` requires a sender identity.
+- \`wemind_help\`: print this guide again.
+
+How to collaborate
+1. Call \`wemind_task_list\` or \`wemind_task_status\` before sending, so you do not guess a task id.
+2. Keep the message self-contained: goal, constraints, files, expected output. The other task cannot see your conversation.
+3. Set \`expects_reply: true\` only when you need an answer; the recipient replies with \`task-reply <your id> "result" --from <its id>\` (CLI) or \`wemind_task_inject\` with \`from_task_id\`.
+4. Never claim you dispatched or stopped a task; those tools are not available to you.
+
+Do not use this server for trivial chat, for reading WeChat messages, or for tasks that depend on the current conversation.`;

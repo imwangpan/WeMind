@@ -212,7 +212,7 @@ function readTaskRows(key: string): WmTaskRow[] | null {
   return null;
 }
 
-export function cmdTaskList(sel?: string): string {
+export function cmdTaskList(sel?: string, limit?: number): string {
   const key = pickKey(sel);
   const rows = readTaskRows(key);
   if (!rows)
@@ -222,8 +222,9 @@ export function cmdTaskList(sel?: string): string {
     ? ""
     : "\n（daemon 未运行：以下状态是它上次留下的记录；没完成的任务会在下次启动时转为「待继续」，回「#<编号> 继续」可续跑。）";
   if (!rows.length) return `账号 ${key}：当前没有任务。${stale}`;
+  const shown = limit ? rows.slice(-limit) : rows;
   const table = renderTaskTable(
-    rows.map((t) => ({
+    shown.map((t) => ({
       id: t.id,
       agent: t.agent,
       status: t.status,
@@ -232,7 +233,8 @@ export function cmdTaskList(sel?: string): string {
       ...(t.lastOutput ? { lastOutput: t.lastOutput } : {}),
     })),
   );
-  return `账号 ${key} 任务（${rows.length} 条）：\n${table}${stale}`;
+  const count = shown.length === rows.length ? `${rows.length}` : `${shown.length}/${rows.length}`;
+  return `账号 ${key} 任务（${count} 条）：\n${table}${stale}`;
 }
 
 export function cmdTaskStatus(sel?: string): string {

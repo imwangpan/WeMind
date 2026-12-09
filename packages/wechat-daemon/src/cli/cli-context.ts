@@ -72,6 +72,17 @@ export function resolveKey(arg: string): string {
  */
 export function pickKey(sel?: string): string {
   if (sel) return resolveKey(sel);
+  // worker 进程按账号注入 WECHAT_ACCOUNT；配置型调用（不带 key）也必须落到它自己的账号，
+  // 不能因为机器上另有默认账号就把消息发到别的账号。
+  const envKey = process.env.WECHAT_ACCOUNT?.trim();
+  if (envKey && listAccounts().some((a) => a.key === envKey || a.label === envKey))
+    return resolveKey(envKey);
+  // WECHAT_DATA_DIR 直接指向账号目录：目录名就是 key，可作为最后一道回退。
+  const envDir = process.env.WECHAT_DATA_DIR?.trim();
+  if (envDir) {
+    const byDir = path.basename(envDir);
+    if (listAccounts().some((a) => a.key === byDir || a.label === byDir)) return resolveKey(byDir);
+  }
   const d = getDefaultKey();
   if (!d) throw new Error("无默认账号，请指定 <key|label> 或先 login");
   return d;

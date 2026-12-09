@@ -16,6 +16,7 @@ import {
   deleteGuard,
   stopSummary,
 } from "./manage.js";
+import { parseTaskJsonArgs } from "./subcommands/cli-task-api.js";
 import { isAlive } from "../shared/process/proc-identity.js";
 
 /*
@@ -213,6 +214,26 @@ describe("parseTaskReplyArgs（task-reply 的编号与正文写法）", () => {
   });
 });
 
+describe("parseTaskJsonArgs（JSON 参数消费）", () => {
+  it("--limit / --full 被消费，不会混进账号参数", () => {
+    expect(parseTaskJsonArgs(["10", "acc", "--limit", "20"])).toMatchObject({
+      args: ["10", "acc"],
+      limit: 20,
+    });
+    expect(parseTaskJsonArgs(["3", "acc", "--full"])).toMatchObject({
+      args: ["3", "acc"],
+      full: true,
+    });
+  });
+
+  it("--limit 非正整数 → invalid_argument", () => {
+    for (const raw of ["0", "-1", "abc", "1.5"]) {
+      const parsed = parseTaskJsonArgs(["--limit", raw]);
+      expect(parsed.error?.code).toBe("invalid_argument");
+    }
+  });
+});
+
 describe("taskAckOutcome（任务答复的文案与退出码）", () => {
   it("daemon 明确失败 → 用它的文案，并标记 failed（CLI 退出码非 0）", () => {
     expect(taskAckOutcome({ ok: false, text: "❌ 已达任务上限" }, "已发送")).toEqual({
@@ -314,6 +335,40 @@ describe("pickKey（省略账号 = 默认账号）", () => {
       },
     });
     expect(pickKey()).toBe("ccc");
+  });
+
+  it("WECHAT_ACCOUNT 指向已登记账号时优先于默认账号；未登记时忽略", () => {
+    writeRegistry({
+      default: "bbb",
+      accounts: {
+        aaa: {
+          key: "aaa",
+          botId: "a",
+          userId: "u",
+          baseUrl: "https://x",
+          label: "副号",
+          addedAt: 1,
+        },
+        bbb: {
+          key: "bbb",
+          botId: "b",
+          userId: "u",
+          baseUrl: "https://x",
+          label: "main",
+          addedAt: 2,
+        },
+      },
+    });
+    const prev = process.env.WECHAT_ACCOUNT;
+    try {
+      process.env.WECHAT_ACCOUNT = "aaa";
+      expect(pickKey()).toBe("aaa");
+      process.env.WECHAT_ACCOUNT = "not-registered";
+      expect(pickKey()).toBe("bbb");
+    } finally {
+      if (prev === undefined) delete process.env.WECHAT_ACCOUNT;
+      else process.env.WECHAT_ACCOUNT = prev;
+    }
   });
 });
 

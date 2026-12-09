@@ -35,15 +35,23 @@ export type TaskApiDeps = {
   source: ControlSource;
   fromTaskId?: number;
   log: LeveledLog;
+  /** 任务停止后清理该任务的媒体路线 / 暂存，返回丢弃的附件数。 */
+  onTaskStopped?: (taskId: number | "all" | undefined) => number;
 };
 
-const seen = new Map<string, { at: number; response: TaskApiResponse<unknown> }>();
+type SeenEntry = {
+  at: number;
+  fingerprint: string;
+  response: TaskApiResponse<unknown>;
+};
+
+const seen = new Map<string, SeenEntry>();
 
 function now(): number {
   return Date.now();
 }
 
-export function taskView(t: Task): TaskView {
+export function taskView(t: Task, full = false): TaskView {
   return {
     taskId: t.id,
     owner: t.userId,
@@ -54,7 +62,7 @@ export function taskView(t: Task): TaskView {
     startedAt: t.startedAt || null,
     cwd: t.cwd ?? null,
     origin: t.origin ?? null,
-    ...(t.lastOutput ? { lastOutput: clip(t.lastOutput) } : {}),
+    ...(t.lastOutput ? { lastOutput: full ? t.lastOutput : clip(t.lastOutput) } : {}),
     queuedMessages: t.pendingInjects?.length ?? 0,
   };
 }
@@ -93,8 +101,24 @@ function success<T>(data: T, requestId?: string): TaskApiResponse<T> {
 }
 
 function int(value: unknown): number | undefined {
-  const n = Number(value);
-  return Number.isInteger(n) && n > 0 ? n : undefined;
+  if (typeof value === "number") return Number.isInteger(value) && value > 0 ? value : undefined;
+  if (typeof value === "string" && /^[1-9]\d*$/.test(value.trim())) {
+    const n = Number(value.trim());
+    return Number.isSafeInteger(n) ? n : undefined;
+  }
+  return undefined;
+}
+
+/** 稳定序列化，用于判断同一 requestId 的请求体是否真的相同。 */
+function canonical(value: unknown): string {
+  if (value === null || typeof value !== "object") return JSON.stringify(value) ?? "undefined";
+  if (Array.isArray(value)) return `[${value.map(canonical).join(",")}]`;
+  const obj = value as Record<string, unknown>;
+  return `{${Object.keys(obj)
+    .sort()
+    .filter((k) => obj[k] !== undefined)
+    .map((k) => `${JSON.stringify(k)}:${canonical(obj[k])}`)
+    .join(",")}}`;
 }
 
 function cwdProblem(cwd: string | undefined): string | null {
@@ -116,7 +140,12 @@ function idempotencyKey(deps: TaskApiDeps, requestId: string | undefined): strin
   return `${deps.owner}:${deps.source}:${deps.fromTaskId ?? "-"}:${requestId}`;
 }
 
-function replay(key: string | undefined): TaskApiResponse<unknown> | undefined {
+type ReplayResult = {
+  response?: TaskApiResponse<unknown>;
+  conflict?: boolean;
+};
+
+function replay(key: string | undefined, fingerprint: string): ReplayResult | undefined {
   if (!key) return undefined;
   const hit = seen.get(key);
   if (!hit) return undefined;
@@ -124,12 +153,17 @@ function replay(key: string | undefined): TaskApiResponse<unknown> | undefined {
     seen.delete(key);
     return undefined;
   }
-  return hit.response;
+  if (hit.fingerprint !== fingerprint) return { conflict: true };
+  return { response: hit.response };
 }
 
-function remember(key: string | undefined, response: TaskApiResponse<unknown>): void {
+function remember(
+  key: string | undefined,
+  fingerprint: string,
+  response: TaskApiResponse<unknown>,
+): void {
   if (!key) return;
-  seen.set(key, { at: now(), response });
+  seen.set(key, { at: now(), fingerprint, response });
   for (const [k, v] of seen) {
     if (now() - v.at > IDEMPOTENCY_TTL_MS) seen.delete(k);
   }
@@ -154,15 +188,13 @@ export function handleTaskApi(deps: TaskApiDeps, body: unknown): TaskApiResponse
     if (status && !["pending", "running", "waiting", "interrupted"].includes(status)) {
       return failure(deps, "invalid_argument", `不认识的任务状态：${status}`);
     }
-    const limit =
-      Number.isInteger(Number(req.limit)) && Number(req.limit) > 0
-        ? Math.min(Number(req.limit), MAX_LIST)
-        : MAX_LIST;
+    const limit = Math.min(int(req.limit) ?? MAX_LIST, MAX_LIST);
+    // 列表默认给最新的：任务多时旧任务不该把新任务挤出窗口。
     const tasks = listTasks(deps.owner)
       .filter((t) => !status || t.status === status)
       .sort((a, b) => a.id - b.id)
-      .slice(0, limit)
-      .map(taskView);
+      .slice(-limit)
+      .map((t) => taskView(t));
     return success<TaskApiListData>({ tasks });
   }
 
@@ -172,7 +204,7 @@ export function handleTaskApi(deps: TaskApiDeps, body: unknown): TaskApiResponse
     const task = findRecipientTask(deps.owner, id);
     if (!task)
       return failure(deps, "task_not_found", `没有 #${id} 号任务。`, false, { taskId: id });
-    return success<TaskApiShowData>({ task: taskView(task) });
+    return success<TaskApiShowData>({ task: taskView(task, req.full === true) });
   }
 
   if (action === "reply") {
@@ -183,11 +215,22 @@ export function handleTaskApi(deps: TaskApiDeps, body: unknown): TaskApiResponse
     if (text.length > MAX_INSTRUCTION)
       return failure(deps, "invalid_argument", `消息正文最多 ${MAX_INSTRUCTION} 字。`);
     const requestId = typeof req.requestId === "string" ? req.requestId.trim() : undefined;
-    const key = idempotencyKey(deps, requestId);
-    const hit = replay(key);
-    if (hit) return hit;
-    let fromTaskId =
+    // 先把身份定下来再算幂等 key：配置文件型 worker 的 fromTaskId 只在 body 里，不能都落到 "-"。
+    const fromTaskId =
       deps.source === "worker" ? (deps.fromTaskId ?? int(req.fromTaskId)) : int(req.fromTaskId);
+    const fingerprint = canonical(req);
+    const key = idempotencyKey({ ...deps, fromTaskId }, requestId);
+    const hit = replay(key, fingerprint);
+    if (hit?.conflict) {
+      return failure(
+        deps,
+        "request_conflict",
+        `requestId ${requestId} 已经用于另一条请求，内容不一致。`,
+        false,
+        { requestId },
+      );
+    }
+    if (hit?.response) return hit.response;
     if (deps.source === "worker") {
       if (!fromTaskId) {
         return failure(deps, "worker_identity_required", "worker 发消息缺少任务身份。");
@@ -195,6 +238,13 @@ export function handleTaskApi(deps: TaskApiDeps, body: unknown): TaskApiResponse
       if (deps.fromTaskId && int(req.fromTaskId) && int(req.fromTaskId) !== deps.fromTaskId) {
         return failure(deps, "invalid_argument", "fromTaskId 与当前 worker 身份不一致。");
       }
+    }
+    if (req.expectsReply === true && !fromTaskId) {
+      return failure(
+        deps,
+        "invalid_argument",
+        "expectsReply 需要发送方身份：worker 用 WEMIND_TASK_ID / fromTaskId，外部调用请传 fromTaskId。",
+      );
     }
     if (fromTaskId === target) {
       return failure(deps, "self_message_forbidden", "worker 不能给自己发消息。");
@@ -208,6 +258,7 @@ export function handleTaskApi(deps: TaskApiDeps, body: unknown): TaskApiResponse
     let delivery: TaskApiReplyData["delivery"] = "queued";
     let ok = false;
     let actualTarget: number | undefined;
+    let failureCode: "task_not_found" | "internal_error" = "task_not_found";
     const textOut = injectTask(deps.owner, text, target, undefined, {
       ...(fromTaskId
         ? {
@@ -231,9 +282,12 @@ export function handleTaskApi(deps: TaskApiDeps, body: unknown): TaskApiResponse
       onDelivery: (value) => {
         delivery = value;
       },
+      onFailure: (code) => {
+        failureCode = code;
+      },
     });
     if (!ok || !actualTarget) {
-      return failure(deps, "task_not_found", textOut || `没有 #${target} 号任务。`, false, {
+      return failure(deps, failureCode, textOut || `没有 #${target} 号任务。`, false, {
         taskId: target,
       });
     }
@@ -246,7 +300,7 @@ export function handleTaskApi(deps: TaskApiDeps, body: unknown): TaskApiResponse
       },
       requestId,
     );
-    remember(key, response);
+    remember(key, fingerprint, response);
     return response;
   }
 
@@ -256,9 +310,19 @@ export function handleTaskApi(deps: TaskApiDeps, body: unknown): TaskApiResponse
     if (instruction.length > MAX_INSTRUCTION)
       return failure(deps, "invalid_argument", `任务说明最多 ${MAX_INSTRUCTION} 字。`);
     const requestId = typeof req.requestId === "string" ? req.requestId.trim() : undefined;
+    const fingerprint = canonical(req);
     const key = idempotencyKey(deps, requestId);
-    const hit = replay(key);
-    if (hit) return hit;
+    const hit = replay(key, fingerprint);
+    if (hit?.conflict) {
+      return failure(
+        deps,
+        "request_conflict",
+        `requestId ${requestId} 已经用于另一条请求，内容不一致。`,
+        false,
+        { requestId },
+      );
+    }
+    if (hit?.response) return hit.response;
     const cwd = typeof req.cwd === "string" && req.cwd.trim() ? req.cwd.trim() : undefined;
     const badCwd = cwdProblem(cwd);
     if (badCwd) return failure(deps, "invalid_argument", badCwd);
@@ -270,7 +334,7 @@ export function handleTaskApi(deps: TaskApiDeps, body: unknown): TaskApiResponse
         : {}),
       ...(typeof req.agent === "string" && req.agent.trim() ? { agentKey: req.agent.trim() } : {}),
       ...(cwd ? { cwd } : {}),
-      origin: "mcp",
+      origin: deps.source === "external" ? "cli" : "mcp",
       onTaskId: (id) => {
         created = id;
       },
@@ -285,7 +349,7 @@ export function handleTaskApi(deps: TaskApiDeps, body: unknown): TaskApiResponse
       { taskId: created, status: "starting" },
       requestId,
     );
-    remember(key, response);
+    remember(key, fingerprint, response);
     return response;
   }
 
@@ -301,13 +365,18 @@ export function handleTaskApi(deps: TaskApiDeps, body: unknown): TaskApiResponse
       }
       const distinct = [...new Set(ids as number[])].sort((a, b) => a - b);
       let ok = false;
+      const stopped: number[] = [];
       const text = stopTask(deps.owner, distinct, undefined, {
         onOutcome: (value) => {
           ok = value;
         },
+        onStopped: (ids) => stopped.push(...ids),
       });
       if (!ok) return failure(deps, "invalid_argument", text, false, { taskIds: distinct });
-      return success<TaskApiStopData>({ text });
+      const dropped = stopped.reduce((sum, id) => sum + (deps.onTaskStopped?.(id) ?? 0), 0);
+      return success<TaskApiStopData>({
+        text: dropped ? `${text}\n（已清理 ${dropped} 个未送达附件）` : text,
+      });
     }
     const raw = req.taskId;
     const target = raw === "all" ? "all" : raw === undefined ? undefined : int(raw);
@@ -315,13 +384,22 @@ export function handleTaskApi(deps: TaskApiDeps, body: unknown): TaskApiResponse
       return failure(deps, "invalid_argument", "taskId 必须是正整数或 all。");
     }
     let ok = false;
+    const stopped: number[] = [];
     const text = stopTask(deps.owner, target as number | "all" | undefined, undefined, {
       onOutcome: (value) => {
         ok = value;
       },
+      onStopped: (ids) => stopped.push(...ids),
     });
     if (!ok) return failure(deps, "invalid_argument", text, false);
-    return success<TaskApiStopData>({ text });
+    // "all" 用一次清理（连收件人指针一起收）；单条/省略编号时只清实际停掉的那些。
+    const dropped =
+      raw === "all"
+        ? (deps.onTaskStopped?.("all") ?? 0)
+        : stopped.reduce((sum, id) => sum + (deps.onTaskStopped?.(id) ?? 0), 0);
+    return success<TaskApiStopData>({
+      text: dropped ? `${text}\n（已清理 ${dropped} 个未送达附件）` : text,
+    });
   }
 
   return failure(deps, "invalid_argument", "不支持的任务操作。");
