@@ -108,7 +108,7 @@ export async function pollerLoop(deps: PollerDeps): Promise<void> {
   let polls = 0;
   let recvCount = 0;
   log.info(
-    `poll start: buf=${state.updatesBuf ? `${state.updatesBuf.slice(0, 12)}…` : "空"} last=${state.lastMessageId}`,
+    `poll start: buf=${state.updatesBuf ? `${state.updatesBuf.slice(0, 12)}…` : "空"} last=${state.lastMessageId} wait=${Math.round(waitMs / 1000)}s`,
   );
   while (true) {
     if (isSessionPaused(account.botId)) {
@@ -177,6 +177,7 @@ export async function pollerLoop(deps: PollerDeps): Promise<void> {
               recv: recvCount,
               buf: state.updatesBuf,
               lastMessageId: state.lastMessageId,
+              waitMs,
             }),
           );
           lastBeat = now;

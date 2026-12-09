@@ -25,11 +25,14 @@ export type IdleBeat = {
   /** 当前游标（只取前 12 位，够定位是哪一段）。 */
   buf: string;
   lastMessageId: string;
+  /** 本轮长轮询的等待上限（ms）：确认调大后的值真的生效，不用等用户发消息再猜。 */
+  waitMs: number;
 };
 
-/** 一行心跳：`poll idle 15m: polls=36 recv=0 buf=ChEI3gEQipq… last=7536…`。 */
+/** 一行心跳：`poll idle 15m: polls=36 recv=0 wait=35s buf=ChEI3gEQipq… last=7536…`。 */
 export function formatIdleBeat(b: IdleBeat): string {
   const minutes = Math.max(1, Math.round(b.idleMs / 60_000));
   const buf = b.buf ? `${b.buf.slice(0, 12)}…` : "空";
-  return `poll idle ${minutes}m: polls=${b.polls} recv=${b.recv} buf=${buf} last=${b.lastMessageId}`;
+  const wait = Math.round(b.waitMs / 1000);
+  return `poll idle ${minutes}m: polls=${b.polls} recv=${b.recv} wait=${wait}s buf=${buf} last=${b.lastMessageId}`;
 }

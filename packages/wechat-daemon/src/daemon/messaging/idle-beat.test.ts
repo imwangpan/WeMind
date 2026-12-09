@@ -24,13 +24,21 @@ describe("formatIdleBeat", () => {
         recv: 0,
         buf: "ChEI3gEQipqKsaU0GOr4m",
         lastMessageId: "7536079785475415560",
+        waitMs: 35_000,
       }),
-    ).toBe("poll idle 15m: polls=36 recv=0 buf=ChEI3gEQipqK… last=7536079785475415560");
+    ).toBe("poll idle 15m: polls=36 recv=0 wait=35s buf=ChEI3gEQipqK… last=7536079785475415560");
   });
 
   it("游标为空、空闲不足一分钟也能读", () => {
-    expect(formatIdleBeat({ idleMs: 20_000, polls: 1, recv: 0, buf: "", lastMessageId: "0" })).toBe(
-      "poll idle 1m: polls=1 recv=0 buf=空 last=0",
-    );
+    expect(
+      formatIdleBeat({
+        idleMs: 20_000,
+        polls: 1,
+        recv: 0,
+        buf: "",
+        lastMessageId: "0",
+        waitMs: 35_000,
+      }),
+    ).toBe("poll idle 1m: polls=1 recv=0 wait=35s buf=空 last=0");
   });
 });
