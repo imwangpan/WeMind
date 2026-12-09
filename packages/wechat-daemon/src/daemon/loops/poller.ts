@@ -61,6 +61,17 @@ export type PollerDeps = {
 };
 
 /**
+ * 把 `getUpdates` 响应里**除消息正文之外**的字段整理成一行，用于核对服务端到底返回了什么
+ * （键名、值、消息条数）。消息正文（`msgs[].item_list` 里的文本）不写进日志，只记条数。
+ */
+export function describePollResp(resp: object): string {
+  const { msgs, ...rest } = resp as { msgs?: unknown[] } & Record<string, unknown>;
+  const count = Array.isArray(msgs) ? msgs.length : 0;
+  const keys = Object.keys(rest).sort().join(",");
+  return `getUpdates 响应字段（仅记录）keys=[${keys}] ${JSON.stringify(rest).slice(0, 600)} msgs=${count}`;
+}
+
+/**
  * 服务端每条响应都带 `longpolling_timeout_ms`（建议的下次长轮询超时）。现在只把它记进日志观察，
  * 仍按固定的 25s 等：先看清真实值，再决定要不要采用（采用要连同 MCP 路径一起夹取范围）。
  * 只在变化时打一行，避免每条消息刷屏。返回新值供调用方保存。
@@ -116,6 +127,8 @@ export async function pollerLoop(deps: PollerDeps): Promise<void> {
   const beatMs = idleBeatMsFromEnv();
   /** 上一次记过日志的服务端建议值。 */
   let suggestedTimeoutMs: number | undefined;
+  /** 首个响应只记一次字段清单，避免刷屏。 */
+  let loggedRespShape = false;
   let idleSince = Date.now();
   let lastBeat = idleSince;
   let polls = 0;
@@ -152,6 +165,10 @@ export async function pollerLoop(deps: PollerDeps): Promise<void> {
       continue;
     }
     suggestedTimeoutMs = noteSuggestedTimeout(suggestedTimeoutMs, resp.longpolling_timeout_ms);
+    if (!loggedRespShape) {
+      loggedRespShape = true;
+      log.info(describePollResp(resp));
+    }
     try {
       if (resp.errcode === SESSION_EXPIRED_ERRCODE) {
         log.info(

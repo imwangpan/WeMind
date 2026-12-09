@@ -9,7 +9,7 @@ vi.mock("@wemind/wechat-ilink-core", async (importOriginal) => {
 
 import { ILinkError, type ServerState } from "@wemind/wechat-ilink-core";
 
-import { noteSuggestedTimeout, recoverInvalidCursor } from "./poller.js";
+import { describePollResp, noteSuggestedTimeout, recoverInvalidCursor } from "./poller.js";
 
 const state = (buf: string): ServerState => ({
   updatesBuf: buf,
@@ -73,5 +73,23 @@ describe("服务端建议的长轮询超时", () => {
     const lines: string[] = [];
     expect(noteSuggestedTimeout(30_000, undefined, (l) => lines.push(l))).toBe(30_000);
     expect(lines).toEqual([]);
+  });
+});
+
+describe("首个响应的字段清单", () => {
+  it("列出键名与值，消息只记条数，不写正文", () => {
+    const line = describePollResp({
+      ret: 0,
+      get_updates_buf: "buf-1",
+      msgs: [{ message_id: "1", item_list: [{ text_item: { text: "私密内容" } }] }],
+    });
+    expect(line).toContain("keys=[get_updates_buf,ret]");
+    expect(line).toContain('"ret":0');
+    expect(line).toContain("msgs=1");
+    expect(line).not.toContain("私密内容");
+  });
+
+  it("没有 msgs 字段时记 0 条", () => {
+    expect(describePollResp({ ret: 0 })).toContain("msgs=0");
   });
 });
