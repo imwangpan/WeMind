@@ -10,7 +10,6 @@ import { askBrain, BRAIN_ALARM_MS, supportsImages, heartbeatMs } from "../../acp
 import { getAgent } from "../../agents/agent-slot.js";
 import { readWechatSettings, replyStyleHint } from "../../agents/config/wechat-settings.js";
 import { planImageTurn } from "../messaging/image-reply.js";
-import { LONG_REPLY_THRESHOLD } from "../messaging/md-reply.js";
 import { setTyping } from "./turn-reply.js";
 import { sendReplyMedia } from "./reply-media.js";
 import { prepareInboundMedia } from "../messaging/inbound-media.js";
@@ -491,11 +490,7 @@ export async function handleMessage(
         finalSendFailed = true;
         sends.holdUndelivered(to, finalText, e, true);
       };
-      if (finalText.length > LONG_REPLY_THRESHOLD) {
-        await sends.sendMdOrdered(to, cx(), finalText, ft, onError, turn.runId); // 长回复 → .md 文件（一条消息）
-      } else {
-        await sends.sendOrdered(to, cx(), finalText, MessageState.FINISH, ft, onError, turn.runId);
-      }
+      await sends.sendOrdered(to, cx(), finalText, MessageState.FINISH, ft, onError, turn.runId);
     }
     log.info(`replied to ${to} (msgAge=${msgAge()}): ${(answer || "").slice(0, 60)}`);
     sends.flushDeferredTaskPushes(to, latestToken ? latestToken() : cx(), finalSendFailed);

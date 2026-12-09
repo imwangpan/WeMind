@@ -71,6 +71,7 @@ function harness(overrides: Partial<SendPipelineDeps> = {}): Harness {
     },
     minGapMs: 100,
     consecLimit: 10,
+    mdThreshold: 0,
     pendingBatch: 2,
     pending: new PendingPushes(20),
     ...overrides,
@@ -93,6 +94,50 @@ function harness(overrides: Partial<SendPipelineDeps> = {}): Harness {
     },
   };
 }
+
+describe("SendPipeline：长文本自动转 .md", () => {
+  it("超过阈值、且是 FINISH：走文件，不发文本", async () => {
+    const h = harness({ mdThreshold: 10 });
+    await h.pipeline.sendOrdered("u1", "ctx", "0123456789A");
+    expect(h.files.map((f) => f.text)).toEqual(["0123456789A"]);
+    expect(h.sent).toHaveLength(0);
+  });
+
+  it("正好等于阈值：仍发文本", async () => {
+    const h = harness({ mdThreshold: 10 });
+    await h.pipeline.sendOrdered("u1", "ctx", "0123456789");
+    expect(h.sent.map((s) => s.text)).toEqual(["0123456789"]);
+    expect(h.files).toHaveLength(0);
+  });
+
+  it("进度消息（GENERATING）不转文件", async () => {
+    const h = harness({ mdThreshold: 5 });
+    await h.pipeline.sendOrdered("u1", "ctx", "正在处理中…", MessageState.GENERATING);
+    expect(h.sent).toHaveLength(1);
+    expect(h.files).toHaveLength(0);
+  });
+
+  it("阈值 0 = 关闭", async () => {
+    const h = harness({ mdThreshold: 0 });
+    await h.pipeline.sendOrdered("u1", "ctx", "x".repeat(100));
+    expect(h.sent).toHaveLength(1);
+    expect(h.files).toHaveLength(0);
+  });
+
+  it("发文件失败：回退成文本，并交给调用方的 onError 之外的通道", async () => {
+    const h = harness({ mdThreshold: 5 });
+    const errs: unknown[] = [];
+    h.setSendFile(async () => {
+      throw new Error("upload failed");
+    });
+    await h.pipeline.sendOrdered("u1", "ctx", "0123456789", MessageState.FINISH, undefined, (e) =>
+      errs.push(e),
+    );
+    expect(h.files).toHaveLength(0);
+    expect(h.sent.map((s) => s.text)).toEqual(["0123456789"]);
+    expect(errs).toHaveLength(0);
+  });
+});
 
 describe("SendPipeline：串行发送与节流", () => {
   it("按入队顺序发送，且两条之间有最小间隔", async () => {
