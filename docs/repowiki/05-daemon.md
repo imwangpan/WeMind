@@ -390,7 +390,7 @@ graph TD
 
 ## 5.8 长回复转 .md（md-reply.ts）
 
-当大脑最终回复正文超过阈值（`LONG_REPLY_THRESHOLD`，默认 1500 字，`WECHAT_REPLY_FILE_THRESHOLD` 覆盖）时，作为**单个 `.md` 文件**发送而非拆成多条文本，规避连续发送上限、阅读完整。
+任何 `FINISH` 文本（大脑最终答案、任务结果推送、指令回执、系统通知）超过阈值（`LONG_REPLY_THRESHOLD`，默认 15000 **字节**，`WECHAT_REPLY_FILE_THRESHOLD` 覆盖，`SendPipelineDeps.mdThreshold` 可单独指定）时，作为**单个 `.md` 文件**发送而非拆成多条文本，规避服务端单条 16384 字节上限、阅读完整。判断在 `SendPipeline.sendOrdered` 一处做。
 
 `generateTitle` 由内容生成文件名（取首个 Markdown 标题或首个非空行，清洗为合法文件名）；`buildMdReply` 在内存里构造 buffer（正文无标题则前置一个 H1）。发文件失败时兜底回退为文本。
 

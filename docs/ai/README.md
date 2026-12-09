@@ -92,7 +92,7 @@ core 发布时由 tsdown 内联进两个 bin 包。同一个 bot token 同时只
 | 收件人模式       | 空闲 3 分钟退出、附件并批静默 700ms（最长 3s）        | `daemon/turn/turn.ts`（`WEMIND_MEDIA_*`）                                    |
 | 入站媒体         | 保留 30 天、总量 1GB、单文件 100MB                    | `daemon/messaging/media-store.ts`、core 的 `cdn/media.ts`                    |
 | 出站文件         | 单个 25MB                                             | `daemon/messaging/attachments.ts`                                            |
-| 长回复           | 超过 1500 字符转 `.md` 文件                           | `daemon/messaging/md-reply.ts`（`WECHAT_REPLY_FILE_THRESHOLD`）              |
+| 长回复           | 超过 15000 字节（UTF-8）转 `.md` 文件                 | `daemon/messaging/md-reply.ts`（`WECHAT_REPLY_FILE_THRESHOLD`）              |
 | 敏感文件放行     | 默认 2 分钟、最长 30 分钟；被拦路径保留 30 分钟       | `daemon/messaging/sensitive-allow.ts`                                        |
 | `brain check`    | 60s                                                   | `acp/brain-check.ts`                                                         |
 

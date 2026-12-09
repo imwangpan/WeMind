@@ -1,7 +1,7 @@
 import { MessageState, type MessageItem, type MediaKind } from "@wemind/wechat-ilink-core";
 
 import type { LeveledLog } from "../../shared/io/leveled-log.js";
-import { LONG_REPLY_THRESHOLD } from "./md-reply.js";
+import { LONG_REPLY_THRESHOLD, replyBytes } from "./md-reply.js";
 import { PENDING_PUSH_MAX_TRIES, PendingPushes } from "./pending-push.js";
 
 /** 按收件人维护的连续发送预算（service 端按「距用户上一条消息」计）。 */
@@ -46,7 +46,7 @@ export type SendPipelineDeps = {
   sleep?: (ms: number) => Promise<void>;
   minGapMs?: number;
   consecLimit?: number;
-  /** 超过此字符数的文本改发 `.md` 文件（`FINISH` 才转；`0`/负数 = 关闭，全按文本发）。 */
+  /** 超过此**字节数**（UTF-8）的文本改发 `.md` 文件（`FINISH` 才转；`0`/负数 = 关闭，全按文本发）。 */
   mdThreshold?: number;
   pendingBatch?: number;
   pending?: PendingPushes;
@@ -141,11 +141,11 @@ export class SendPipeline {
         if (
           state === MessageState.FINISH &&
           this.deps.mdThreshold > 0 &&
-          text.length > this.deps.mdThreshold
+          replyBytes(text) > this.deps.mdThreshold
         ) {
           this.deps.log(
             "info",
-            `text too long, send as md: len=${text.length} threshold=${this.deps.mdThreshold}`,
+            `text too long, send as md: bytes=${replyBytes(text)} chars=${text.length} threshold=${this.deps.mdThreshold}`,
           );
           await this.deps.sendFileMd(to, ctx, text).catch(async (e) => {
             this.deps.log("warn", "send md file failed, fallback to text:", String(e));

@@ -103,6 +103,13 @@ describe("SendPipeline：长文本自动转 .md", () => {
     expect(h.sent).toHaveLength(0);
   });
 
+  it("按 UTF-8 字节算：4 个汉字 12 字节，超过 10 字节阈值就转文件", async () => {
+    const h = harness({ mdThreshold: 10 });
+    await h.pipeline.sendOrdered("u1", "ctx", "中文中文");
+    expect(h.files.map((f) => f.text)).toEqual(["中文中文"]);
+    expect(h.sent).toHaveLength(0);
+  });
+
   it("正好等于阈值：仍发文本", async () => {
     const h = harness({ mdThreshold: 10 });
     await h.pipeline.sendOrdered("u1", "ctx", "0123456789");
