@@ -32,7 +32,7 @@ afterAll(() => {
  * 进程池的**取用/回收策略**是纯函数（`planAcquire`/`planReap`），IO（真起进程）在别处。
  * 这样「什么时候复用、什么时候回收、什么时候拒绝」可以一条条钉死在测试里，不必靠起真进程碰运气。
  */
-const LIM: PoolLimits = { maxConcurrent: 3, idleMax: 2, idleMs: 300_000 };
+const LIM: PoolLimits = { maxConcurrent: 3, idleMax: 2, idleMs: 300_000 }; // 单元测试用任意上限
 const T = 1_000_000;
 const K = "kiro|/bin/kiro|acp";
 const K2 = "opencode|/bin/oc|acp";
@@ -47,7 +47,7 @@ const conn = (id: string, key: string, state: "busy" | "idle", lastUsedAt = T): 
 
 describe("poolLimits", () => {
   it("默认 3 并发 / 2 空闲 / 5 分钟回收", () => {
-    expect(poolLimits({})).toEqual({ maxConcurrent: 3, idleMax: 2, idleMs: 300_000 });
+    expect(poolLimits({})).toEqual({ maxConcurrent: 3, idleMax: 2, idleMs: 1_800_000 });
   });
 
   it("env 覆盖，非法值（0/负数/NaN）回落默认", () => {
@@ -56,7 +56,7 @@ describe("poolLimits", () => {
     ).toEqual({ maxConcurrent: 5, idleMax: 1, idleMs: 60_000 });
     expect(
       poolLimits({ WEMIND_MAX_WORKERS: "0", WEMIND_IDLE_MAX: "-1", WEMIND_WORKER_REAP_MS: "abc" }),
-    ).toEqual({ maxConcurrent: 3, idleMax: 2, idleMs: 300_000 });
+    ).toEqual({ maxConcurrent: 3, idleMax: 2, idleMs: 1_800_000 });
   });
 });
 

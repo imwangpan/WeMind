@@ -118,11 +118,11 @@ stateDiagram-v2
 
 取用顺序：**同 agent 的空闲命中** → **回收最旧空闲腾位** → spawn。三把闸：
 
-| 闸         | 变量                    | 默认           | 行为                             |
-| ---------- | ----------------------- | -------------- | -------------------------------- |
-| 并发任务数 | `WEMIND_MAX_WORKERS`    | 3              | 超出时派发被拒并提示（不是排队） |
-| 空闲进程数 | `WEMIND_IDLE_MAX`       | 2              | 保留的池中空闲进程上限           |
-| 空闲回收   | `WEMIND_WORKER_REAP_MS` | 300000（5min） | 空闲超时后杀掉该进程             |
+| 闸         | 变量                    | 默认             | 行为                             |
+| ---------- | ----------------------- | ---------------- | -------------------------------- |
+| 并发任务数 | `WEMIND_MAX_WORKERS`    | 3                | 超出时派发被拒并提示（不是排队） |
+| 空闲进程数 | `WEMIND_IDLE_MAX`       | 2                | 保留的池中空闲进程上限           |
+| 空闲回收   | `WEMIND_WORKER_REAP_MS` | 1800000（30min） | 空闲超时后杀掉该进程             |
 
 > **命名坑**：空闲**进程**回收是 `WEMIND_WORKER_REAP_MS`；`WEMIND_WORKER_IDLE_MS` 是「单轮 prompt 空闲超时」。同名两义必然踩，所以没复用。
 >
@@ -358,7 +358,8 @@ worker 指向真实目录 + 默认免审批（内置预设各用自己 agent 的
 | `WEMIND_WORKER_BRAIN`          | —                         | **默认任务大脑**（agent 名）。优先级：`WEMIND_WORKER_BRAIN` → `WEMIND_BRAIN`（env 回落）→ `brain.json` 的 `worker.agent ?? agent` → `auto` |
 | `WEMIND_MAX_WORKERS`           | 3                         | 同时运行的**任务**数上限                                                                                                                   |
 | `WEMIND_IDLE_MAX`              | 2                         | 池中保留的**空闲** worker 进程数上限                                                                                                       |
-| `WEMIND_WORKER_REAP_MS`        | 300000                    | 空闲 worker 进程回收时间（**不是**单轮空闲超时）                                                                                           |
+| `WEMIND_WORKER_REAP_MS`        | 1800000                   | 空闲 worker 进程回收时间（30 分钟；**不是**单轮空闲超时）                                                                                  |
+| `WEMIND_WORKER_LOAD_MS`        | 120000                    | 恢复会话（`session/load`）的超时；超时只说明慢，会换新进程重试一次                                                                         |
 | `WEMIND_PROMPT_GRACE_MS`       | 60000                     | 超空闲预算后先警告、再给这么多宽限才发 `session/cancel`                                                                                    |
 | `WEMIND_TOOL_IDLE_MS`          | 300000                    | 在途工具没声明 timeout 时的空闲预算                                                                                                        |
 | `WEMIND_WORKER_IDLE_MS`        | 180000                    | 单轮 prompt 空闲超时                                                                                                                       |

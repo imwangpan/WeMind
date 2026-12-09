@@ -77,7 +77,16 @@ export function effectiveWorkerCwd(cwd?: string): string {
   if (ws.problem) throw new Error(`worker 默认工作区不可用：${ws.problem}`);
   return ws.path;
 }
-const REQ_TIMEOUT = 30_000; // initialize / session/new / session/load
+const REQ_TIMEOUT = 30_000; // initialize / session/new
+/** 恢复会话（`session/load`）单独给上限：要读历史、回放事件，机器忙时能到几十秒。
+ *  实测同一会话手工 load 1.2s，历史上成功也要 10–20s；30s 会在并行跑满时误判「接不上」。
+ *  超时只说明慢，不代表 agent 不支持恢复——两者的报错文案要分开。 */
+const RESTORE_TIMEOUT = Number(process.env.WEMIND_WORKER_LOAD_MS) || 120_000;
+
+/** 恢复会话「超时」——区别于 agent 明确不支持（-32601）。超时说明慢，可以换条连接再试。 */
+export function isRestoreTimeout(error: unknown): boolean {
+  return /session\/(load|resume) timeout after /.test(String(error));
+}
 const PROMPT_IDLE_MS = Number(process.env.WEMIND_WORKER_IDLE_MS) || 180_000; // 无任何帧多久算"卡死"（比 brain 宽松：3min）
 /** 单轮报警阈值 90min（**不再杀进程**，只发推送 + 任务列表亮 ⏰）。同一个数也当空闲预算天花板。
  *  后台编码任务（改码 + 跑测试 + 合分支）实测 30 分钟很容易撞线；判卡死交给 idle（3min 无帧），跑得久只提醒。 */
@@ -265,6 +274,12 @@ export class WorkerConn {
     } catch (e) {
       // 起进程/建会话失败也要把这一条连接清掉：否则下次 ask 会继续用半死的 child。
       this.kill();
+      // 恢复会话超时：agent 可能还在慢慢处理那条 load，在同一条连接上接着等只会继续超时；
+      // 换一个干净的 pi 进程再恢复一次（只重试一次，避免把「真接不上」拖成两倍等待）。
+      if (!retried && isRestoreTimeout(e)) {
+        log.warn(`${this.id}(${this.agent.name}) 恢复会话超时，换新进程重试一次`);
+        return await this.ask(instruction, key, onProgress, opts, true);
+      }
       throw e;
     }
     beginAcpTurn(this.turn, sid, onProgress);
@@ -441,6 +456,7 @@ export class WorkerConn {
         this.agent.restore === "resume" ? ["resume"] : ["load", "resume"];
       const savedCwd = getSessionCwd(this.agent.name, saved);
       const cwd = usableSessionCwd(savedCwd, this.effectiveCwd(), saved);
+      const failures: string[] = [];
       for (const method of methods) {
         let establishMs = 0;
         try {
@@ -449,7 +465,7 @@ export class WorkerConn {
             this.host,
             `session/${method}`,
             { sessionId: saved, cwd, mcpServers },
-            REQ_TIMEOUT,
+            RESTORE_TIMEOUT,
           );
           establishMs = Date.now() - tEstablish;
           await drainAcpReplay(this.host, this.agent);
@@ -475,13 +491,19 @@ export class WorkerConn {
           for (const warning of mcpPerfWarnings(perf)) log.warn(`${this.id} ${warning}`);
           return saved;
         } catch (e) {
+          failures.push(String(e));
           log.warn(`${this.id} session/${method} failed (${String(e)})`);
         }
       }
-      if (strictResume)
+      if (strictResume) {
+        // 超时 ≠ 不支持：把真实原因写进文案，否则用户会被引到「pi 不支持恢复」这种错误方向。
+        const why = failures.some(isRestoreTimeout)
+          ? `恢复超时：${Math.round(RESTORE_TIMEOUT / 1000)} 秒内没有响应，会话还在（可调 WEMIND_WORKER_LOAD_MS 后重试）`
+          : "该 agent 不支持恢复、或这条会话已被它自己清理";
         throw new Error(
-          `接不上原会话 ${saved}（该 agent 不支持恢复、或这条会话已被它自己清理）。重试还是同一个结果——想重来请结束这条任务后重新派一条（把进展写进新任务里）。`,
+          `接不上原会话 ${saved}（${why}）。重试还是同一个结果——想重来请结束这条任务后重新派一条（把进展写进新任务里）。`,
         );
+      }
     }
     const newCwd = this.effectiveCwd();
     const tNew = Date.now();

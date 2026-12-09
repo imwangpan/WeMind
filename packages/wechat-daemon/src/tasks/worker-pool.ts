@@ -23,7 +23,7 @@ const log = createLogger("wechat-daemon/worker");
  *  - 同 agent + 同 cwd 的空闲连接优先复用（**最旧的先用**：它本来就最接近被回收，先让它干活正好续命）；cwd 不同必须换进程（子进程 cwd 不能中途改）；
  *  - 没有可复用的就 spawn；
  *  - 同时运行的**任务**数上限 `WEMIND_MAX_WORKERS`（默认 3）：超了**直接拒绝派发**（用户当场知道），不排队（排队会让任务悄悄等着）；
- *  - 空闲连接数上限 `WEMIND_IDLE_MAX`（默认 2）、空闲超 `WEMIND_WORKER_REAP_MS`（默认 5min）回收，都从最旧的开始；
+ *  - 空闲连接数上限 `WEMIND_IDLE_MAX`（默认 2）、空闲超 `WEMIND_WORKER_REAP_MS`（默认 30min）回收，都从最旧的开始；
  *  - busy 连接永不回收（正在跑任务的进程，杀了就是丢任务）。
  *
  * 与 `WEMIND_WORKER_IDLE_MS` 的区别：那个是「单轮 prompt 多久没有帧算卡死」（既有语义，见 worker-acp.ts），
@@ -49,7 +49,7 @@ export function poolLimits(env: NodeJS.ProcessEnv = process.env): PoolLimits {
   return {
     maxConcurrent: n(env.WEMIND_MAX_WORKERS, 3),
     idleMax: n(env.WEMIND_IDLE_MAX, 2),
-    idleMs: n(env.WEMIND_WORKER_REAP_MS, 300_000),
+    idleMs: n(env.WEMIND_WORKER_REAP_MS, 1_800_000),
   };
 }
 
