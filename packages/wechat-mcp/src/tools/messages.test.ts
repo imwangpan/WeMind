@@ -12,7 +12,9 @@ const m = vi.hoisted(() => ({
   classifyTransportError: vi.fn(),
   isAllowed: vi.fn(() => false),
 }));
-vi.mock("@wemind/wechat-ilink-core", () => ({
+// 常量取自真实模块（不在这里抄数字，避免与 core 漂移）
+vi.mock("@wemind/wechat-ilink-core", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@wemind/wechat-ilink-core")>()),
   ...m,
   SESSION_EXPIRED_ERRCODE: -14,
   // 枚举是纯数据，照抄真实取值（不桩成函数，避免测试与协议常量脱节）

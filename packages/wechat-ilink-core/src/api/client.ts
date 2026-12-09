@@ -17,12 +17,13 @@ import type {
   GetUploadUrlReq,
   GetUploadUrlResp,
 } from "./types.js";
+import { DEFAULT_LONGPOLL_MS } from "./longpoll.js";
 const log = createLogger("wechat-ilink-core/ilink");
 
 /** 普通 RPC 的超时（send/typing/config/upload/notify）。 */
 const DEFAULT_API_TIMEOUT_MS = 15_000;
-/** 消息长轮询（getupdates）超时。 */
-const DEFAULT_LONG_POLL_TIMEOUT_MS = 35_000;
+/** 消息长轮询（getupdates）超时：与 daemon/MCP 共用一处定义（见 api/longpoll.ts）。 */
+const DEFAULT_LONG_POLL_TIMEOUT_MS = DEFAULT_LONGPOLL_MS;
 /** 扫码状态长轮询（get_qrcode_status）超时。与消息长轮询语义不同，故分开命名。 */
 const QR_LONG_POLL_TIMEOUT_MS = 35_000;
 

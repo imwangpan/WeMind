@@ -248,7 +248,10 @@ export interface GetUpdatesResp {
   errcode?: number;
   errmsg?: string;
   msgs?: WeixinMessage[];
-  /** @deprecated 兼容字段。 */
+  /**
+   * 兼容字段。**实测（2026-12-09）每轮都返回**，但全项目没有任何代码读写它——`@deprecated`
+   * 只是沿用协议里的说法，不代表服务端已停发；哪天 `get_updates_buf` 失效，它可能是备份游标。
+   */
   sync_buf?: string;
   /** 需本地缓存、下次请求回传的完整 context buf（长轮询游标）。 */
   get_updates_buf?: string;
@@ -256,7 +259,7 @@ export interface GetUpdatesResp {
    * 协议里的「服务端建议的下次长轮询超时(ms)」。
    * **实测（2026-12-09，真实账号连续多次 getUpdates）：服务端不返回本字段**——成功响应的顶层键
    * 只有 `get_updates_buf`、`sync_buf`（有消息时加 `msgs`），连 `ret` 都省略。字段留着以防将来
-   * 服务端真的开始下发；到那时再决定是否采用（现在没有任何代码读它）。
+   * 服务端真的开始下发；一旦出现，daemon 的下一轮就改用它（越界忽略），见 `adoptSuggestedLongpoll`。
    *
    * 补充：真正决定单次等待时长的是客户端 abort 上限，与请求体无关；超时只会拿到空结果并保留游标，不丢消息。
    */

@@ -36,7 +36,7 @@ core 发布时由 tsdown 内联进两个 bin 包。同一个 bot token 同时只
 ### daemon 形态
 
 1. `cli.ts` → `cli/cli-dispatch.ts` → `daemon/boot/index.ts` 的 `runDaemon()`：单实例检查、预加载 adapter、校验大脑、启动下面几个循环和定时器。
-2. `pollerLoop()` 调 core 的 `getUpdates()` 长轮询（25 秒）。每条消息：游标与去重（`maxMessageId` / `rememberMessageId`）→ 鉴权（`daemon/access.ts`）→ `extractInbound()` 拆出文字、附件、引用 → 识别指令 → `decideInboundRoute()` 分拣到收件人暂存、`fastQueue` 或 `msgQueue`。消息逐条分拣、不合并成一次 prompt；带附件的消息不进快车道（设了收件人时除外）。一批处理完写 `state.json`。
+2. `pollerLoop()` 调 core 的 `getUpdates()` 长轮询（缺省 35 秒，服务端返回 `longpolling_timeout_ms` 时改用该值）。每条消息：游标与去重（`maxMessageId` / `rememberMessageId`）→ 鉴权（`daemon/access.ts`）→ `extractInbound()` 拆出文字、附件、引用 → 识别指令 → `decideInboundRoute()` 分拣到收件人暂存、`fastQueue` 或 `msgQueue`。消息逐条分拣、不合并成一次 prompt；带附件的消息不进快车道（设了收件人时除外）。一批处理完写 `state.json`。
 3. 快车道：`fastWorkerLoop()` → `handleFastItem()`。控制指令交给 `daemon/daemon-control.ts` 的 `handleControl()`；控制桥请求走同文件的 `handleControlRequest()`，两者共用下游命令函数。任务指令交给 `task-manager.ts` 的 `dispatchTask` / `injectTask` / `stopTask`。brain 回合内派活先经过 `daemon/task-delegation.ts` 的 10 秒 pending 窗口：最终回复发出后才启动计时，用户回「拒绝」只取消最后一条。
 4. 控制 MCP：`daemon/boot/index.ts` 在 `initTasks()` 后启动 `control-mcp/server`，把 `wemind_daemon_status` / `wemind_task_*` / `wemind_help` 暴露给 brain（ACP 自动注入，或 config 型 Agent 显式 install）；stdio 客户端由 `wemind control-mcp proxy` 转发到 daemon。
 5. 大脑队列：`workerLoop()` → 必要时拼交接前缀 → `handleMessage()`：下载入站媒体（`daemon/messaging/inbound-media.ts`）→ `askBrain()` → 进度提示与重试 → `sendReplyMedia()` 发图片和文件 → 发最终文字（长文转 `.md` 文件）。

@@ -17,12 +17,13 @@ import {
   rememberMessageId,
   ILinkError,
 } from "@wemind/wechat-ilink-core";
-import type { WeixinMessage } from "@wemind/wechat-ilink-core";
+import { DEFAULT_LONGPOLL_MS, type WeixinMessage } from "@wemind/wechat-ilink-core";
 
 import { sessionExpiredResult } from "./session-result.js";
 import { jsonResult, type ToolResult } from "./tool-result.js";
 
-const LONG_POLL_MS = 25_000;
+// wait 模式的每轮心跳：与 daemon 同一个缺省值（这里只是内部间隔，总时长由 wait 的 deadline 决定）。
+const LONG_POLL_MS = DEFAULT_LONGPOLL_MS;
 const POLL_FLOOR_MS = 1000; // wait 模式两次轮询最小间隔，防服务端快速返回空时零间隔请求风暴
 const sleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
 

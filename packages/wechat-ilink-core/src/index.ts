@@ -9,6 +9,7 @@ export * from "./stack-map.js";
 export * from "./logging.js";
 export * from "./api/types.js";
 export * from "./api/client.js";
+export * from "./api/longpoll.js";
 export * from "./api/message-id.js";
 export * from "./api/error-codes.js";
 export * from "./api/transport-errors.js";

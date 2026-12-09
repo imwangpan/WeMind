@@ -1,4 +1,5 @@
 import {
+  adoptSuggestedLongpoll,
   createLogger,
   describeError,
   saveState,
@@ -13,6 +14,7 @@ import {
   maxMessageId,
   rememberMessageId,
   MessageItemType,
+  DEFAULT_LONGPOLL_MS,
   type AccountData,
   type ServerState,
 } from "@wemind/wechat-ilink-core";
@@ -100,6 +102,8 @@ export async function pollerLoop(deps: PollerDeps): Promise<void> {
   // 空闲心跳：长时间没有消息时周期性打一行，证明轮询循环还活着（排查「消息没到」时用来区分空转与卡死）。
   const beatMs = idleBeatMsFromEnv();
   let idleSince = Date.now();
+  /** 本轮长轮询的等待上限：默认 35s；服务端哪天返回 `longpolling_timeout_ms` 就改用它。 */
+  let waitMs = DEFAULT_LONGPOLL_MS;
   let lastBeat = idleSince;
   let polls = 0;
   let recvCount = 0;
@@ -117,7 +121,7 @@ export async function pollerLoop(deps: PollerDeps): Promise<void> {
         baseUrl: account.baseUrl,
         token: account.botToken,
         updatesBuf: state.updatesBuf,
-        timeoutMs: 25_000,
+        timeoutMs: waitMs,
       });
     } catch (e) {
       // 游标无效（-1）不算网络错误：清空游标立刻重拉一次；还回 -1 就退避，
@@ -133,6 +137,11 @@ export async function pollerLoop(deps: PollerDeps): Promise<void> {
       pollErrors.error(String(e));
       await sleep(2000);
       continue;
+    }
+    const nextWait = adoptSuggestedLongpoll(waitMs, resp.longpolling_timeout_ms);
+    if (nextWait !== waitMs) {
+      log.info(`服务端建议长轮询超时 ${resp.longpolling_timeout_ms}ms → 下一轮改为 ${nextWait}ms`);
+      waitMs = nextWait;
     }
     try {
       if (resp.errcode === SESSION_EXPIRED_ERRCODE) {
