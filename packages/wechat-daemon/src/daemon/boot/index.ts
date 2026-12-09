@@ -92,9 +92,7 @@ export {
   parseBrainEscape,
   parseControl,
   parseTaskControl,
-  shouldResumeInBrainQueue,
 } from "../daemon-routing.js";
-export type { TaskFacts } from "../daemon-routing.js";
 
 // ===== 本地命令入口（文件桥）：CLI 写 task-inbox/*.json，daemon 扫描分发到 task-manager，结果写回 task-out/*.json =====
 const TASK_STATE_FILE = path.join(DATA_DIR, "task-state.json");
@@ -320,7 +318,9 @@ export async function runDaemon(): Promise<void> {
   // 任务表：读回上次的（未完成的标「已中断」，不自动恢复）；编号接着排
   const restored = initTasks(DATA_DIR);
   if (restored.interrupted.length)
-    log.info(`restored tasks: interrupted=[${restored.interrupted.join(",")}]（回「继续」可续跑）`);
+    log.info(
+      `restored tasks: interrupted=[${restored.interrupted.join(",")}]（回「#<编号> 继续」可续跑）`,
+    );
   // 控制 MCP：daemon 内托管本地 HTTP 端点，stdio bridge / HTTP 客户端据此调用任务能力。
   // 启动失败只告警：微信收发不依赖它；用户仍可用微信指令完成任务操作。
   try {

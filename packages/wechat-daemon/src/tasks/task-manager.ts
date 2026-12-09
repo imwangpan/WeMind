@@ -33,7 +33,7 @@ const log = createLogger("wechat-daemon/task");
  * 与改造前的差别（单任务单进程 → 任务表）：
  *  - 派发时决定 agent（默认任务大脑，或 `任务 <agent 名>：正文` 指定）；每条任务一个 session key `task-<编号>@<userId>`；
  *  - 任务结束（`结束任务`）把连接**还回进程池**（同 agent 的下个任务直接复用），而不是杀掉；
- *  - 任务表写入磁盘（tasks.json）：daemon 重启后未完成的标「已中断」并在「任务列表」可见，回「继续」/`#n 继续` 才拉进程续跑；
+ *  - 任务表写入磁盘（tasks.json）：daemon 重启后未完成的标「已中断」并在「任务列表」可见，回 `#n 继续` 才拉进程续跑；
  *  - 一轮失败在**模型/账号侧**（余额、密钥、计费、模型不存在，见 `providerIssue()`）也直接转「已中断」：这类错误重试不会好，而停在「等你回复」会一直抢用户的无编号消息；
  *  - 编号跨重启不归零（nextId 存在表里，只增不减）。
  *
@@ -243,7 +243,7 @@ export function initTasks(dir: string = DATA_DIR): { interrupted: number[] } {
   for (const t of store.tasks) tasks.set(t.id, { ...t });
   if (hit.length)
     log.info(
-      `重启：${hit.length} 条未完成的任务已转为「待继续」（编号 ${hit.map((t) => t.id).join("、")}；回「继续」可续跑）`,
+      `重启：${hit.length} 条未完成的任务已转为「待继续」（编号 ${hit.map((t) => t.id).join("、")}；回「#<编号> 继续」可续跑）`,
     );
   emitState();
   return { interrupted: hit.map((t) => t.id) };
@@ -271,35 +271,6 @@ export const listTasks = (userId: string): Task[] =>
 export function findRecipientTask(to: string, id: number): Task | null {
   const t = tasks.get(id);
   return t && t.userId === to ? t : null;
-}
-
-/**
- * 像不像「继续跑」这句话。
- *
- * 只在一处用到：**「已中断」的任务**（daemon 重启留下的，或一轮失败在 provider 侧——见 `providerIssue()`）在没有活跃任务时要把无前缀消息放行进任务表（`injectTask` → `resumeTask`）。
- * 关键字这层闸不能省：中断任务会一直躺在表里，若见了任何消息都放行，一句「帮我查一下 X」会把陈旧的它唤醒。
- * 单条任务时 `#n 继续` 也走这条路（显式编号那条分支在解析层就分流了）。
- */
-export function looksLikeResume(text: string | undefined): boolean {
-  return /^(?:继续|接着|接着跑|继续跑|续跑|继续吧|continue|go\s*on)[。.!！]?$/i.test(
-    (text ?? "").trim(),
-  );
-}
-
-/**
- * 无编号消息是否该交给任务续跑：只有「继续」类短句 + **确实有待继续的任务**，且没有任务正在跑。
- *
- * 「继续」是给 `interrupted`（这一轮被打断）设计的：waiting 表示上一轮已经完整结束、结果已推给用户，
- * 对它说「继续」没有意义（2026-12-08 定调）——所以这里不再把 awaiting 算进来。
- * `active` 指「有任务在 running」：跑着的时候别抢，让那条先跑完。
- * 其余消息一律走大脑；任务侧的追问用 `#<编号> 正文` / `> 正文` / `任务 …` 显式寻址。
- */
-export function shouldResumeTask(
-  text: string | undefined,
-  state: { awaiting: number; active: boolean; interrupted: number },
-): boolean {
-  if (!looksLikeResume(text)) return false;
-  return state.interrupted > 0 && !state.active;
 }
 
 /** 是否有任务在跑（waiting 不算）。 */
@@ -421,7 +392,7 @@ export function renderTaskList(userId: string): string {
   if (all.some((t) => t.alarm)) out.push(LEGEND_ALARM);
   if (intr.length)
     out.push(
-      `「待继续」= 进程不在了，发「继续」（或「#${intr[0].id} 继续」）接着运行；想全部继续就发「全部继续」，想连续发消息先发「#<编号>」设为收件人，不要的用「结束任务 <编号>」清掉。`,
+      `「待继续」= 进程不在了，发「#${intr[0].id} 继续」接着运行；想全部继续就发「全部继续」，想连续发消息先发「#<编号>」设为收件人，不要的用「结束任务 <编号>」清掉。`,
     );
   return out.join("\n\n");
 }
@@ -669,7 +640,7 @@ async function runTask(
   if (!got.ok) {
     const msg = `⚠️ 任务 #${task.id} 没起得来：${got.problem}`;
     // 续跑（`strictResume`）起不来 ≠ 新派发起不来：新任务从没跑过，删掉是对；续跑的记录必须留着——
-    // 用户是照着「修好后回「继续」」的提示来的，删掉记录等于把编号和会话键一起丢了，还得重派一条。
+    // 用户是照着「修好后回「#n 继续」」的提示来的，删掉记录等于把编号和会话键一起丢了，还得重派一条。
     if (task.strictResume === true) {
       task.strictResume = false;
       task.status = "interrupted";
@@ -786,7 +757,7 @@ async function runTask(
         break;
       }
       // 这一轮没跑完，不能落回 waiting 假装「等你回复」——那会和「已出结果」混成一回事，
-      // 重启后再回「继续」就分不清该不该重跑。标「已中断」，续跑要用户显式回「继续」。
+      // 重启后再回 `#n 继续` 就分不清该不该重跑。标「已中断」，续跑要用户显式发 `#n 继续`。
       task.status = "interrupted";
       task.lastOutput = `⚠️【${label}】中断了（${reason(e)}）。`;
       persist();
@@ -953,8 +924,6 @@ export function injectTask(
      * 调用方不能靠「返回值非空」判断失败——收件人模式要靠这个标记决定是否续期、记 WARN。
      */
     onOutcome?: (ok: boolean) => void;
-    /** 只找「待继续」的任务（无编号的「继续」走这条）：waiting 已完成，不是它的目标。 */
-    resumedOnly?: boolean;
   } = {},
 ): string {
   const done = (r: string, ok: boolean): string => {
@@ -987,14 +956,6 @@ export function injectTask(
     target = tasks.get(id);
     if (!target || target.userId !== to)
       return fail(`没有 #${id} 号任务。发「任务列表」看现有编号。`);
-  } else if (opts.resumedOnly) {
-    // 无编号的「继续」：只认待继续。waiting 是「上一轮已跑完」，跟它说「继续」没有意义。
-    if (intr.length === 1) target = intr[0];
-    else if (intr.length > 1)
-      return fail(
-        `有 ${intr.length} 条「待继续」的任务，请指明编号：${intr.map((t) => `#${t.id}`).join("、")}（写法：\`#${intr[0]?.id} 继续\`；不要了就「结束任务 ${intr[0]?.id}」）。`,
-      );
-    else return fail("没有「待继续」的任务。");
   } else {
     const awaiting = live.filter((t) => t.status === "waiting");
     // 「谁在等就喂谁」优先于「只有一条就喂它」：一条 running + 一条 waiting 时，无前缀消息显然是回给在等的那条
@@ -1082,7 +1043,7 @@ function stopOne(
     persist();
     emitState();
     const hint = intr.length
-      ? `有 ${intr.length} 条「待继续」的任务记录（回「继续」接着运行，或「结束任务 <编号>」清掉）。`
+      ? `有 ${intr.length} 条「待继续」的任务记录（回「#<编号> 继续」接着运行，或「结束任务 <编号>」清掉）。`
       : "";
     return done(`当前没有正在运行的任务。${hint}`);
   }

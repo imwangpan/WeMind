@@ -16,7 +16,7 @@ import {
   type ChatCommand,
   type TaskCommand,
 } from "../ipc/chat-commands.js";
-import { looksLikeResume, providerIssue, shouldResumeTask } from "../tasks/task-manager.js";
+import { providerIssue } from "../tasks/task-manager.js";
 
 /**
  * 三档进度（按最终答案到达时间）：
@@ -344,12 +344,6 @@ export function parseBrainEscape(text: string): string | null {
 }
 
 /**
- * 判断「继续」类短句时要用到的任务现状（由 task-manager 提供，纯函数便于单测）。
- * `active` 指**有任务在 running**（waiting 不算）：跑着的时候「继续」不抢。
- */
-export type TaskFacts = { awaiting: number; active: boolean; interrupted: number };
-
-/**
  * 「拒绝」类短句：只认整句，避免把普通聊天里的“拒绝”误当取消指令。
  * 去掉首尾引号/空白和句末标点后比较；这是 brain 派活 10 秒窗口的唯一取消词。
  */
@@ -364,20 +358,19 @@ export function isDelegationReject(text: string | undefined): boolean {
 
 /**
  * 这条消息是否走**快车道**：控制指令与任务指令不经过大脑，不该排在一条十几分钟的大脑回合后面。
- * 「继续」类短句在确实有可续跑任务时也走快车道；问大脑/大脑/brain 逃逸前缀永远走大脑。
+ * 问大脑/大脑/brain 逃逸前缀永远走大脑。
  * 带附件的消息一律走大脑：控制/任务指令目前不处理附件，放快车道会静默丢掉用户发来的文件。
  * 注意：切脑 / 会话 / 交接也在快车道，但它们要操作同一个 ACP 连接，仍会在 ACP 门口等当前回合结束——那是语义要求，不是排队阻塞。
+ *
+ * 裸「继续」不在快车道（2026-12-09 收缩）：它只用于「连发上限暂停进度」的恢复，在 `poller.ts` 里拦下；
+ * 任务续跑一律显式寻址——`#<编号> 继续`（`parseTaskControl` 已覆盖）或「全部继续」（控制指令）。
  */
-export function isFastLane(text: string, tasks: TaskFacts, attachmentCount = 0): boolean {
+export function isFastLane(text: string, attachmentCount = 0): boolean {
   if (attachmentCount > 0) return false;
   const t = (text ?? "").trim();
   if (!t || parseBrainEscape(t)) return false;
   if (parseControl(t) || parseTaskControl(t)) return true;
-  if (isDelegationReject(t)) return true;
-  if (shouldResumeTask(t, tasks)) return true;
-  // 「继续」但没有待继续的任务：也要进快车道，好当场说清「没有可续跑的」，
-  // 而不是丢给大脑让它自由发挥（已完成的任务收到「继续」只会让人误解）。
-  return looksLikeResume(t) && tasks.interrupted === 0 && tasks.awaiting > 0;
+  return isDelegationReject(t);
 }
 
 /**
@@ -386,13 +379,4 @@ export function isFastLane(text: string, tasks: TaskFacts, attachmentCount = 0):
  */
 export function passMcpToggleToBrain(cmd: ChatCommand | null, direct: boolean): boolean {
   return direct && !!cmd && (cmd.kind === "add" || cmd.kind === "remove");
-}
-
-/** 大脑队列里的无编号消息是否该交给任务：只有「继续」类短句 + 确实有可续跑任务；带任何媒体的消息永远给大脑。 */
-export function shouldResumeInBrainQueue(
-  text: string,
-  mediaCount: number,
-  tasks: TaskFacts,
-): boolean {
-  return mediaCount === 0 && shouldResumeTask(text, tasks);
 }

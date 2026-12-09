@@ -56,8 +56,6 @@ const {
   hasActiveTask,
   awaitingTasks,
   interruptedTasks,
-  looksLikeResume,
-  shouldResumeTask,
   listTasks,
   renderTaskList,
   resumeAllInterrupted,
@@ -878,8 +876,7 @@ describe("任务表写入磁盘与重启续跑", () => {
       }),
     );
     expect(initTasks(tmpDir).interrupted).toEqual([1, 2]);
-    // 路由闸放行（有可续跑任务），但 injectTask 在「活跃 0 条 + 已中断多条」时不替用户挑
-    expect(shouldResumeTask("继续", { awaiting: 0, active: false, interrupted: 2 })).toBe(true);
+    // injectTask 在「活跃 0 条 + 已中断多条」时不替用户挑（微信侧现在要求 `#N 继续`，这是兜底口径）
     expect(injectTask("u1", "继续")).toContain("有 2 条「待继续」的任务");
     expect(conns.length).toBe(0); // 没起进程
   });
@@ -909,13 +906,7 @@ describe("任务表写入磁盘与重启续跑", () => {
     expect(out.interrupted).toEqual([]);
     expect(listTasks("u1")[0].status).toBe("waiting");
 
-    // 「继续」是给待继续的：对它只回一句没有
-    expect(injectTask("u1", "继续", undefined, undefined, { resumedOnly: true })).toBe(
-      "没有「待继续」的任务。",
-    );
-    expect(conns.length).toBe(0);
-
-    // 但普通消息能正常送达：拉进程 + 严格恢复，前言是 restart 版（不吓唬它「可能重复动作」）
+    // 普通消息能正常送达：拉进程 + 严格恢复，前言是 restart 版（不吓唬它「可能重复动作」）
     acquire.mockImplementationOnce(async () => {
       const c = fakeConn("kiro");
       conns.push(c);
@@ -989,23 +980,8 @@ describe("任务表写入磁盘与重启续跑", () => {
     initTasks(tmpDir);
     expect(interruptedTasks("u1").map((t) => t.id)).toEqual([1]);
 
-    // index.ts 那层关键字闸：只有「继续」这类短句放行给任务表，别的照常走大脑
-    expect(looksLikeResume("继续")).toBe(true);
-    expect(looksLikeResume(" 接着跑！")).toBe(true);
-    expect(looksLikeResume("帮我看看这个报错")).toBe(false);
-    expect(looksLikeResume("继续写个脚本")).toBe(false);
-    expect(looksLikeResume(undefined)).toBe(false);
-
-    // 2026-11-02 路由闸：普通消息一律走大脑；「继续」只在有可续跑任务时放行
-    expect(shouldResumeTask("继续", { awaiting: 0, active: false, interrupted: 1 })).toBe(true);
-    // 只有 waiting（已完成）：没有「继续」可言
-    expect(shouldResumeTask("继续", { awaiting: 1, active: false, interrupted: 0 })).toBe(false);
-    expect(shouldResumeTask("继续", { awaiting: 2, active: false, interrupted: 0 })).toBe(false);
-    expect(shouldResumeTask("在吗", { awaiting: 1, active: true, interrupted: 0 })).toBe(false);
-    expect(shouldResumeTask("继续", { awaiting: 0, active: true, interrupted: 1 })).toBe(false); // 只有 running 在跑：不抢
-    expect(shouldResumeTask("继续", { awaiting: 0, active: false, interrupted: 0 })).toBe(false);
-
-    // 放行 → 无编号也能续跑：injectTask 内部按「0 条在跑 + 1 条已中断」选中它
+    // 微信侧 2026-12-09 起不再用裸「继续」续跑任务（要 `#N 继续` / 「全部继续」）；
+    // 这里只锁 injectTask 自身的兜底口径：0 条在跑 + 1 条已中断时按它续跑。
     const resumed = deferred();
     acquire.mockImplementationOnce(async () => {
       const c = fakeConn("kiro");

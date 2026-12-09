@@ -398,7 +398,7 @@ If you are the brain:
 ### 6.2 兼容
 
 - `tasks.json` 的 `origin` 字段可选；旧任务按 `user` 读。
-- `pending` 状态只存在于运行时；daemon 重启时，未到期的 pending 任务**直接丢弃**（它从未启动、没有 worker 会话，也没有可续的 instruction；标成 `interrupted` 只会让用户对一条不存在的工作回「继续」）。
+- `pending` 状态只存在于运行时；daemon 重启时，未到期的 pending 任务**直接丢弃**（它从未启动、没有 worker 会话，也没有可续的 instruction；标成 `interrupted` 只会让用户对一条不存在的工作回 `#n 继续`）。
 - 旧 brain 会话没有注入 `wemind_control` 时，用户发一次「新会话」；不强制重建。
 - `WEMIND_CONTROL_AUTH=0`、`WEMIND_CONTROL_MCP=0` 的行为不变。
 - 10 秒窗口用常量 `DELEGATION_REJECT_WINDOW_MS = 10_000`；测试可用假定时器，不新增用户可调环境变量。
@@ -467,7 +467,7 @@ If you are the brain:
 2. **通知用词：确定「后台任务」。** 用户可见文案不写“worker”；“后台任务”更像用户语言，也不暴露内部角色。
 3. **拒绝后的 synthetic prompt：带原 instruction 摘要。** 任务还在 `pending`，worker 没启动、没有副作用；prompt 里带前 200 字摘要，并明确“不要从头重做已经想好的部分”，避免 brain 忘记派的是哪件事。
 4. **`delegation` 的作用：** `auto` 允许 brain 自动派发；`off` 关闭 brain 自动派发，让 brain 自己执行，但外部 MCP 仍可派发。保留 `auto|off`，默认 `auto`。
-5. **pending 重启：直接丢弃。** 它从未启动、没有会话可续；保留记录会让用户对一条空任务回「继续」。编号已发出去，不回收。
+5. **pending 重启：直接丢弃。** 它从未启动、没有会话可续；保留记录会让用户对一条空任务回 `#n 继续`。编号已发出去，不回收。
 
 另外确认：
 

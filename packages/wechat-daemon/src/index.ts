@@ -7,9 +7,7 @@ export {
   parseBrainEscape,
   parseControl,
   parseTaskControl,
-  shouldResumeInBrainQueue,
 } from "./daemon/daemon-routing.js";
-export type { TaskFacts } from "./daemon/daemon-routing.js";
 export {
   parallelTaskHint,
   planProgressEmission,

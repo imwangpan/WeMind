@@ -58,7 +58,7 @@ const log = createLogger("wechat-daemon/worker");
  * - **每任务一个 session key**（`task-<编号>@<userId>`），持久化到 worker-sessions.json，重建后 session/load 续上下文；
  * - **cwd = 任务工作目录**（本地派发可指定，默认账号 workspace/worker），配置 home 由 direct（Agent 真实 home）或 managed（WORKER_HOME）决定；
  * - **更宽松超时**（漫长任务，env 可调）；去掉 brain 的「可发图」首轮提示（任务执行不是聊天发图场景）。
- * 自愈：session/prompt 超时/失败 → 只杀**这一条**连接的进程；下次 ask 重建并 session/load 恢复（→ 用户回「继续」即可续跑）。
+ * 自愈：session/prompt 超时/失败 → 只杀**这一条**连接的进程；下次 ask 重建并 session/load 恢复（→ 用户回 `#n 继续` 即可续跑）。
  */
 
 /** 实际生效的任务工作目录：显式 cwd > `WEMIND_WORKER_CWD`（一次性覆盖）> 账号的 worker 默认工作区。 */

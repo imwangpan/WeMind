@@ -23,18 +23,12 @@ import {
   isFastLane,
   parseBrainEscape,
   passMcpToggleToBrain,
-  type TaskFacts,
 } from "../daemon-routing.js";
 import { extractInbound } from "../daemon-routing.js";
 import { finishPollBatch } from "../messaging/poller-batch.js";
 import { formatIdleBeat, idleBeatMsFromEnv } from "../messaging/idle-beat.js";
 import { isAuthorizedSender } from "../access.js";
-import {
-  awaitingTasks,
-  findRecipientTask,
-  hasRunningTask,
-  interruptedTasks,
-} from "../../tasks/task-manager.js";
+import { findRecipientTask } from "../../tasks/task-manager.js";
 import { decideInboundRoute, type MediaRoute, type PendingBatch } from "../media-route.js";
 import type { QueuedMsg } from "../daemon-context.js";
 import type { WorkQueue } from "../queues.js";
@@ -259,11 +253,6 @@ export async function pollerLoop(deps: PollerDeps): Promise<void> {
           createTimeMs: msg.create_time_ms,
           contextToken: msg.context_token,
         };
-        const facts: TaskFacts = {
-          awaiting: awaitingTasks(from).length,
-          active: hasRunningTask(from),
-          interrupted: interruptedTasks(from).length,
-        };
         // 收件人模式：非文本消息进待投递队列；无前缀文字标记为交给收件人，与已攒附件一起提交。
         // 命令优先——带附件的命令仍走原路径，不悄悄吞掉指令（见 decideInboundRoute）。
         const ctrl = parseControl(text);
@@ -293,7 +282,7 @@ export async function pollerLoop(deps: PollerDeps): Promise<void> {
           attachmentCount: parts.attachments.length,
           hasText: !!text.trim(),
           hasCommand: !!(ctrl || tctrl || brainEscape),
-          fastLane: isFastLane(text, facts, parts.attachments.length),
+          fastLane: isFastLane(text, parts.attachments.length),
           mcpToBrain: passMcpToggleToBrain(ctrl, getHomeMode() === "direct"),
         });
         if (route.kind === "buffer") {

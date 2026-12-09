@@ -9,7 +9,6 @@ import {
   parseTaskControl,
   parallelTaskHint,
   planProgressEmission,
-  shouldResumeInBrainQueue,
   shouldSendToolEnd,
 } from "./index.js";
 
@@ -128,44 +127,7 @@ describe("brainFailurePlan / brainErrorMessage（大脑失败的处置）", () =
   });
 });
 
-describe("shouldResumeInBrainQueue（大脑队列里的无编号消息）", () => {
-  const noTasks = { awaiting: 0, active: false, interrupted: 0 };
-
-  it("没有可续跑任务时，「继续」仍归大脑", () => {
-    expect(shouldResumeInBrainQueue("继续", 0, noTasks)).toBe(false);
-  });
-
-  it("只有 waiting 任务时，「继续」不再交给任务（已完成的任务没有「继续」）", () => {
-    expect(
-      shouldResumeInBrainQueue("继续", 0, { awaiting: 1, active: false, interrupted: 0 }),
-    ).toBe(false);
-    expect(
-      shouldResumeInBrainQueue("接着跑", 0, { awaiting: 2, active: false, interrupted: 0 }),
-    ).toBe(false);
-  });
-
-  it("没有活跃任务、只有中断任务时，也允许「继续」续跑", () => {
-    expect(
-      shouldResumeInBrainQueue("继续", 0, { awaiting: 0, active: false, interrupted: 1 }),
-    ).toBe(true);
-  });
-
-  it("带图片的消息永远给大脑（不拿旧任务接图片）", () => {
-    expect(shouldResumeInBrainQueue("继续", 1, { awaiting: 1, active: true, interrupted: 0 })).toBe(
-      false,
-    );
-  });
-
-  it("普通消息即使有 waiting 任务也走大脑", () => {
-    expect(
-      shouldResumeInBrainQueue("帮我写周报", 0, { awaiting: 1, active: true, interrupted: 0 }),
-    ).toBe(false);
-  });
-});
-
 describe("isFastLane（控制/任务指令不排在大脑回合后面）", () => {
-  const noTasks = { awaiting: 0, active: false, interrupted: 0 };
-
   it("控制指令走快车道", () => {
     for (const t of [
       "帮助",
@@ -178,7 +140,7 @@ describe("isFastLane（控制/任务指令不排在大脑回合后面）", () =>
       "允许敏感文件",
       "允许敏感文件 5",
     ])
-      expect(isFastLane(t, noTasks), t).toBe(true);
+      expect(isFastLane(t), t).toBe(true);
   });
 
   it("任务指令走快车道（派发 / 列表 / 结束 / 按编号回话 / 明确寻址）", () => {
@@ -191,27 +153,24 @@ describe("isFastLane（控制/任务指令不排在大脑回合后面）", () =>
       "#2 继续",
       "/reply 2 继续",
     ])
-      expect(isFastLane(t, noTasks), t).toBe(true);
+      expect(isFastLane(t), t).toBe(true);
   });
 
-  it("「继续」类短句只在确实有可续跑任务时才走快车道", () => {
-    expect(isFastLane("继续", noTasks)).toBe(false);
-    expect(isFastLane("继续", { awaiting: 1, active: true, interrupted: 0 })).toBe(true);
-    expect(isFastLane("继续", { awaiting: 0, active: false, interrupted: 1 })).toBe(true);
-    // 有活跃任务时不去抢待继续的那条（与 shouldResumeTask 同一口径）
-    expect(isFastLane("继续", { awaiting: 0, active: true, interrupted: 1 })).toBe(false);
+  it("裸「继续」不再走快车道（2026-12-09 收缩：只用于恢复暂停的进度）", () => {
+    for (const t of ["继续", "接着", "接着跑", "续跑", "continue", "继续吧"])
+      expect(isFastLane(t), t).toBe(false);
   });
 
   it("普通消息与「问大脑」逃逸仍走大脑队列", () => {
     for (const t of ["你好", "帮我写个脚本", "问大脑 任务列表", "问大脑 #2 继续", "  "])
-      expect(isFastLane(t, noTasks), t).toBe(false);
+      expect(isFastLane(t), t).toBe(false);
   });
 
   it("带附件的消息一律走大脑（快车道不处理附件，避免静默丢弃）", () => {
-    expect(isFastLane("新会话", noTasks, 1)).toBe(false);
-    expect(isFastLane("任务：读一下", noTasks, 2)).toBe(false);
-    expect(isFastLane("继续", { awaiting: 1, active: true, interrupted: 0 }, 1)).toBe(false);
-    expect(isFastLane("帮助", noTasks, 0)).toBe(true);
+    expect(isFastLane("新会话", 1)).toBe(false);
+    expect(isFastLane("任务：读一下", 2)).toBe(false);
+    expect(isFastLane("继续", 1)).toBe(false);
+    expect(isFastLane("帮助", 0)).toBe(true);
   });
 });
 

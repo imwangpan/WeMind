@@ -15,20 +15,9 @@ import {
   loadHandoff,
   takeHandoffFor,
 } from "../../sessions/handoff.js";
-import {
-  awaitingTasks,
-  hasRunningTask,
-  interruptedTasks,
-  injectTask,
-} from "../../tasks/task-manager.js";
 import { handleMessage, type TurnState } from "../turn/turn.js";
 import { clearTurnMarker, writeTurnMarker } from "../turn/turn-marker.js";
-import {
-  contentlessNotice,
-  formatQuote,
-  parseBrainEscape,
-  shouldResumeInBrainQueue,
-} from "../daemon-routing.js";
+import { contentlessNotice, formatQuote, parseBrainEscape } from "../daemon-routing.js";
 import type { QueuedMsg } from "../daemon-context.js";
 import type { MediaRoute, PendingBatch } from "../media-route.js";
 import type { WorkQueue } from "../queues.js";
@@ -87,22 +76,8 @@ export async function workerLoop(deps: WorkerLoopDeps): Promise<void> {
     // 快车道消息（控制/任务指令）不会进这个队列；这里只剩大脑消息。
     // 1) 明确「问大脑」逃逸前缀 → 去前缀后强制走 brain（即使 worker 在等你）
     const brainEscape = item.text ? parseBrainEscape(item.text) : null;
-    // 2) 无前缀消息**默认给大脑**；只有「继续」类短句 + 有可续跑任务（waiting 任意；interrupted 需没有活跃任务）才交给任务（多条时 injectTask 回编号清单）。
-    //    2026-11-02 前是「只要有一条 waiting 就接管任意无编号消息」——任务出完结果还躺在 waiting，会把用户找大脑的日常消息吞掉（真机踩到两次：#26、#28）。
-    //    任务侧的追问走显式寻址：`#<编号> 正文` / `> 正文` / `任务 …`（解析层已分流，不会到这里）。
-    if (
-      !brainEscape &&
-      shouldResumeInBrainQueue(item.text, item.attachments.length, {
-        awaiting: awaitingTasks(from).length,
-        active: hasRunningTask(from),
-        interrupted: interruptedTasks(from).length,
-      })
-    ) {
-      const r = injectTask(from, item.text);
-      log.info("task: resume(unnumbered):", item.text.slice(0, 40), "->", r.replace(/\n/g, " | "));
-      if (r) await sends.sendNotice(from, token, r, latestToken());
-      continue;
-    }
+    // 2) 无前缀消息**一律给大脑**（2026-12-09 起）：裸「继续」不再自动续跑任务，
+    //    任务侧一律显式寻址——`#<编号> 正文` / `> 正文` / `任务 …`，续跑用 `#<编号> 继续` 或「全部继续」。
 
     const brainText = [formatQuote(item.quote), brainEscape ?? item.text]
       .filter(Boolean)

@@ -9,7 +9,6 @@ import {
   isFastLane,
   parseBrainEscape,
   passMcpToggleToBrain,
-  shouldResumeInBrainQueue,
   PROGRESS_ACK_DELAY_MS,
   PROGRESS_NOTICE_GAP_MS,
   PROGRESS_SECOND_NOTICE_MS,
@@ -119,24 +118,12 @@ describe("extractInbound（文本 + 附件 + 引用）", () => {
     expect(formatQuote(idOnly.quote)).toBe("[引用消息内容未缓存]");
   });
 
-  it("带任何附件都不把「继续」类短句交给旧任务", () => {
-    const tasks = { awaiting: 0, active: false, interrupted: 1 };
-    expect(shouldResumeInBrainQueue("继续", 1, tasks)).toBe(false);
-    expect(shouldResumeInBrainQueue("继续", 0, tasks)).toBe(true);
-  });
-
   it("有转写的语音不算附件：语音里的「结束任务」仍走快车道", () => {
     const parts = extractInbound(
       msg([{ type: MessageItemType.VOICE, voice_item: { text: "结束任务 2" } }]),
     );
     expect(parts.attachments).toEqual([]);
-    expect(
-      isFastLane(
-        parts.text,
-        { awaiting: 0, active: false, interrupted: 0 },
-        parts.attachments.length,
-      ),
-    ).toBe(true);
+    expect(isFastLane(parts.text, parts.attachments.length)).toBe(true);
   });
 });
 
