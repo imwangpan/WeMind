@@ -46,7 +46,7 @@ export type SendPipelineDeps = {
   sleep?: (ms: number) => Promise<void>;
   minGapMs?: number;
   consecLimit?: number;
-  /** 超过此字符数的文本改发 `.md` 文件（`FINISH` 才转；`0`/负数 = 关闭，全按文本发）。 */
+  /** 超过此**字节数**（UTF-8）的文本改发 `.md` 文件（`FINISH` 才转；`0`/负数 = 关闭，全按文本发）。 */
   mdThreshold?: number;
   pendingBatch?: number;
   pending?: PendingPushes;
@@ -141,7 +141,7 @@ export class SendPipeline {
         if (
           state === MessageState.FINISH &&
           this.deps.mdThreshold > 0 &&
-          text.length > this.deps.mdThreshold
+          replyBytes(text) > this.deps.mdThreshold
         ) {
           this.deps.log(
             "info",

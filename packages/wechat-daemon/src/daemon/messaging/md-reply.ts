@@ -4,12 +4,12 @@
  */
 
 /**
- * 超过此**字符数**的回复转 .md 文件发送。可用 `WECHAT_REPLY_FILE_THRESHOLD` 覆盖（`0`/负数 = 关闭）。
+ * 超过此**字节数**（UTF-8）的回复转 .md 文件发送。可用 `WECHAT_REPLY_FILE_THRESHOLD` 覆盖（`0`/负数 = 关闭）。
  *
- * 单位是字符而不是字节：服务端单条文本上限实测是 16384 字节（16 KiB，2026-12-09：16170 通过、16770 被拒 `-2`），
- * 2500 个中文字约 7500 字节、纯英文约 2500 字节，离上限还远；`replyBytes()` 只用于日志与排查。
+ * 单位用字节，跟服务端判定口径一致：iLink 单条文本上限实测 16384 字节（16 KiB，2026-12-09：16170 通过、16770 被拒 `-2`）。
+ * 默认 7500 = 按 2500 个字符估的字节数（中文与中文标点各 3 字节，2500 × 3），离上限留一倍余量。
  */
-export const LONG_REPLY_THRESHOLD = Number(process.env.WECHAT_REPLY_FILE_THRESHOLD) || 2500;
+export const LONG_REPLY_THRESHOLD = Number(process.env.WECHAT_REPLY_FILE_THRESHOLD) || 7500;
 
 /** 文本的 UTF-8 字节数（阈值判定统一用它，避免中文按字数算超标）。 */
 export function replyBytes(text: string): number {
