@@ -253,11 +253,12 @@ export interface GetUpdatesResp {
   /** 需本地缓存、下次请求回传的完整 context buf（长轮询游标）。 */
   get_updates_buf?: string;
   /**
-   * 服务端建议的下次 getUpdates 长轮询超时(ms)。
-   * 这是**客户端等待上限**，不随请求发送；超时只会得到空结果并保留游标，不会丢消息。
-   * daemon 目前固定 25s（`daemon/loops/poller.ts`），只把本字段的值记进日志观察
-   * （`longpolling_timeout_ms=…`，2026-12-09）；MCP 的收消息工具按调用参数决定。
-   * 采用前先看清真实值，并连同 MCP 路径一起做范围夹取。
+   * 协议里的「服务端建议的下次长轮询超时(ms)」。
+   * **实测（2026-12-09，真实账号连续多次 getUpdates）：服务端不返回本字段**——成功响应的顶层键
+   * 只有 `get_updates_buf`、`sync_buf`（有消息时加 `msgs`），连 `ret` 都省略。字段留着以防将来
+   * 服务端真的开始下发；到那时再决定是否采用（现在没有任何代码读它）。
+   *
+   * 补充：真正决定单次等待时长的是客户端 abort 上限，与请求体无关；超时只会拿到空结果并保留游标，不丢消息。
    */
   longpolling_timeout_ms?: number;
 }
