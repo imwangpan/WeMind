@@ -60,7 +60,20 @@ export type PollerDeps = {
   isAllowed: (from: string) => boolean;
   getHomeMode: () => string;
   turnState: TurnState;
+  /**
+   * 回合进行中来了新消息：先试着插进**正在跑的那个回合**（返回 true = 已插，不用再入队）。
+   * 只有 agent 自报支持插话时才会真的发；不支持/失败一律返回 false，照旧排队。
+   */
+  trySteer?: (from: string, text: string) => Promise<boolean>;
 };
+
+/**
+ * 这条消息能不能试插话：只限纯文字（带附件的走媒体路径，不半路拆成纯文字），
+ * 并且注入了 `trySteer`（没注入就当不支持，照样入队）。
+ */
+export function canSteer(queued: QueuedMsg, hasSteer: boolean): boolean {
+  return hasSteer && queued.attachments.length === 0 && queued.text.trim().length > 0;
+}
 
 /**
  * `getupdates` 返回 `ret=-1`（游标无效）时自愈：清空游标重新同步。
@@ -92,6 +105,7 @@ export async function pollerLoop(deps: PollerDeps): Promise<void> {
     isAllowed,
     getHomeMode,
     turnState,
+    trySteer,
   } = deps;
   // 网络断开时 getUpdates 每 2s 失败一次；不节流会把同一行刷满 10MB 日志，把之前的线索顶进轮转文件。
   const pollErrors = createRepeatLog((line, kind) =>
@@ -356,8 +370,22 @@ export async function pollerLoop(deps: PollerDeps): Promise<void> {
           continue;
         }
         // 带附件的消息不走快车道：控制/任务指令不处理附件，进快车道会静默丢文件。
-        if (route.kind === "fast") fastQueue.push(queued);
-        else mainQueue.push(queued);
+        if (route.kind === "fast") {
+          fastQueue.push(queued);
+        } else {
+          // 回合进行中：先试着插进正在跑的回合（agent 自报支持才发），没插进去才入队。
+          // 附件与插话不混：带附件的消息走后面的媒体/排队路径，别半路拆成纯文字。
+          const steered =
+            canSteer(queued, !!trySteer) && trySteer
+              ? await trySteer(from, queued.text).catch(() => false)
+              : false;
+          if (steered) {
+            log.info(`message steered into running turn (from=${from})`);
+            enq = true;
+            continue;
+          }
+          mainQueue.push(queued);
+        }
         enq = true;
       }
       // 新 token 已到 → 补发旧 token 期间挂起的推送。等本批所有消息的计数重置都做完再补发（否则同一批里后一条消息的 reset 会把补发的计数抹掉）；每个发件人一次，用 state 里该用户最新的 token。补发先进 replyChain，排在本批消息触发的进度/答案之前（该循环全程同步，worker 来不及插进来）。

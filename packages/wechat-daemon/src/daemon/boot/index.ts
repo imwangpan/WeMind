@@ -17,6 +17,7 @@ import {
   readReloadMarker,
 } from "../../agents/config/home-mode.js";
 import { syncFromPointerMap } from "../../sessions/session-registry.js";
+import { steerBrain } from "../../acp/acp-brain.js";
 import { clearControlDirs, markBridgeReady } from "../../ipc/control-bridge.js";
 import { pruneBridgeResponses } from "../../ipc/file-bridge.js";
 import { ControlInboxRunner } from "../control-inbox-runner.js";
@@ -387,6 +388,8 @@ export async function runDaemon(): Promise<void> {
     isAllowed: (from: string) => isAllowed(from),
     getHomeMode: () => homeModeAtBoot,
     turnState,
+    // 回合进行中收到的消息先试着插进正在跑的回合；不支持插话的 agent（如 pi-acp 0.0.34）返回 false，照旧排队。
+    trySteer: async (from, text) => (await steerBrain(from, text)) === "injected",
   }).catch(fatalLoop("poller"));
   void fastWorkerLoop({
     account,

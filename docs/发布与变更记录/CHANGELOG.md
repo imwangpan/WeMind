@@ -6,6 +6,10 @@
 
 ## [Unreleased]
 
+### Added
+
+- **回合中追加的消息可以插进正在跑的回合（2026-12-09）**：agent 在 `initialize` 里自报 `_meta.steering.supported` 时，回合进行中的纯文字消息走 `_session/steering` 直接补给 agent，不再等这一轮结束（见 `acp/acp-brain.ts` 的 `steeringCapableOf()` / `steerBrain()`、`daemon/loops/poller.ts` 的 `canSteer()` / `PollerDeps.trySteer`、`daemon/boot/index.ts` 的注入）。没自报、发送失败、回合刚好结束（`promptRequired`）都回落排队，原有行为不变；带附件的消息不插话。当前 pi-acp 0.0.34 不自报（日志 `steering=off`），实际仍排队。
+
 ### Changed
 
 - **长轮询等待统一 35s，服务端给了建议值就改用（2026-12-09）**：`getUpdates` 的单次等待上限从 25s 调到 35s，常量收进 core 一处（`packages/wechat-ilink-core/src/api/longpoll.ts` 的 `DEFAULT_LONGPOLL_MS` / `clampLongpollMs` / `adoptSuggestedLongpoll`），daemon、`getUpdates` 缺省值、MCP `wait` 模式的心跳共用它，不再各写一个数。服务端响应里若出现 `longpolling_timeout_ms`，daemon 下一轮就改用它（落在 1s–120s 才采信，越界忽略）。**实测（2026-12-09，真实账号连续多轮）：服务端不返回这个字段**，成功响应的顶层键只有 `get_updates_buf`、`sync_buf`（有消息时加 `msgs`），连 `ret` 都省略；所以实际生效的仍是 35s。MCP 的 `timeout` 参数语义不变（调用方在等，默认 10s，工具声明 1–60s）。超时只会拿到空结果、游标保留，不丢消息，因此调大等待没有正确性风险，只降低重发频率。

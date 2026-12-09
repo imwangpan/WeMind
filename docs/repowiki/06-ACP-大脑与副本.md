@@ -90,6 +90,13 @@ graph TD
 - **ACP 操作串行**：`askBrain` / `newSession` / `resumeSession` 共用一条操作队列（同一时刻只有一个在跑）。微信回合与控制桥是两条独立入口，没有这道门时 `session/new` 会插进 `session/prompt` 中间；切脑的 `drainTurn` 把排队中的操作也计入在途。
 - `restart()`：重启 ACP 进程（重建后 `load`/`resume` 恢复）。MCP 激活集变更走 `restartForMcpChange()`：返回三态 `applied | queued | failed`——**只有激活集真的变了才重启**（加载已激活的、卸载未激活的都不重启）；`applied` 立即重启；有回合在跑时 `queued`，排到当前回合结束、不打断输出，并往账号级 `runtime.json` 落盘 `pendingReload:{reason,at}`（`markReloadPending` / `readReloadMarker` / `clearReloadPending`）；`failed` 只发生在切脑进行中，不重启且提示重试。`reset()` 清内存标志与落盘标记，`brain-switch.ts` 切脑成功后 `clearQueuedReload()` 清排队；daemon 启动读到标记时新进程已按当前配置启动，清掉标记并 WARN。微信「加载/卸载 MCP」与 `wemind config reload` 都按三态**如实回执**（排队明确说「重启已排队到回合结束」）；`config.reload` 还会 `seedSlots(loadBrainConfig(DATA_DIR))` 重新 seed 槽位。切换进行中先等切换结束（有界），不会把正在预热的新大脑杀在半路。
 
+### 回合中插话（`_session/steering`）
+
+- **能力探测，不猜**：`initialize` 的响应里 `_meta.steering.supported === true` 才发插话（`steeringCapableOf()`）；没报、报了 false、非布尔值一律当不支持。`initialized` 日志里带 `steering=on|off`，升级 agent 后一眼能看出是否生效。
+- **发送路径**：回合进行中（`isTurnInFlight()` 为真、不在切脑）来了新消息，`poller.ts` 先调 `trySteer`（`boot/index.ts` 注入的 `steerBrain()`），结果是 `injected` 就不入队；`promptRequired`（回合刚好结束）/ `failed` / `unsupported` / `idle` / `no-session` 一律回落排队。`steerBrain()` 故意不走 `withBrainOp`——它要和正在跑的回合并发。
+- **只插文字**：`canSteer()` 要求 `attachments.length === 0`，带附件的消息照旧走媒体/排队路径，否则附件会被半路吞掉。
+- **现状**：pi-acp 0.0.34 不自报（日志 `steering=off`），所以默认仍排队。ACP 的插话扩展在上游还是未发布状态（PR #176，2026-12-09 核对），没有实现细节可引。见 [`已知坑`](../ai/已知坑.md)。
+
 ### 运行时换大脑（brain-switch.ts）
 
 1.2.0 起换大脑不需要重启 daemon：微信 `切换大脑 [名]` / `/ai brain` / `/brain`，CLI `wemind brain switch <agent 名|auto>`（`--worker` 则是设默认任务大脑，只改**进程内**状态、不写入磁盘）。`brain-switch.ts` 的流程：

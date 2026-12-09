@@ -9,7 +9,9 @@ vi.mock("@wemind/wechat-ilink-core", async (importOriginal) => {
 
 import { ILinkError, type ServerState } from "@wemind/wechat-ilink-core";
 
-import { recoverInvalidCursor } from "./poller.js";
+import type { QueuedMsg } from "../daemon-context.js";
+
+import { canSteer, recoverInvalidCursor } from "./poller.js";
 
 const state = (buf: string): ServerState => ({
   updatesBuf: buf,
@@ -45,5 +47,33 @@ describe("recoverInvalidCursor", () => {
     );
     expect(s.updatesBuf).toBe("buf");
     expect(m.saveState).not.toHaveBeenCalled();
+  });
+});
+
+const qmsg = (text: string, attachments: QueuedMsg["attachments"] = []): QueuedMsg => ({
+  from: "user",
+  text,
+  attachments,
+  unsupportedTypes: [],
+  messageId: "1",
+});
+
+describe("canSteer", () => {
+  it("纯文字 + 注入了 trySteer → 可以试插话", () => {
+    expect(canSteer(qmsg("顺便把 README 也改掉"), true)).toBe(true);
+  });
+
+  it("没注入 trySteer → 不插话（照旧入队）", () => {
+    expect(canSteer(qmsg("顺便改下"), false)).toBe(false);
+  });
+
+  it("带附件不插话：插话只能送文字，半路拆成纯文字会丢文件", () => {
+    const att = [{ kind: "image" }] as unknown as QueuedMsg["attachments"];
+    expect(canSteer(qmsg("看这张图", att), true)).toBe(false);
+  });
+
+  it("空正文/纯空白不插话", () => {
+    expect(canSteer(qmsg("   "), true)).toBe(false);
+    expect(canSteer(qmsg(""), true)).toBe(false);
   });
 });
