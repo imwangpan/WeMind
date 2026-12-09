@@ -9,7 +9,7 @@ vi.mock("@wemind/wechat-ilink-core", async (importOriginal) => {
 
 import { ILinkError, type ServerState } from "@wemind/wechat-ilink-core";
 
-import { recoverInvalidCursor } from "./poller.js";
+import { noteSuggestedTimeout, recoverInvalidCursor } from "./poller.js";
 
 const state = (buf: string): ServerState => ({
   updatesBuf: buf,
@@ -45,5 +45,33 @@ describe("recoverInvalidCursor", () => {
     );
     expect(s.updatesBuf).toBe("buf");
     expect(m.saveState).not.toHaveBeenCalled();
+  });
+});
+
+describe("服务端建议的长轮询超时", () => {
+  it("首次出现 → 记一行，并返回新值", () => {
+    const lines: string[] = [];
+    expect(noteSuggestedTimeout(undefined, 30_000, (l) => lines.push(l))).toBe(30_000);
+    expect(lines).toEqual([
+      "longpolling_timeout_ms=30000（服务端建议值，仅记录；目前仍按 25000ms 等）",
+    ]);
+  });
+
+  it("值没变 → 不重复记", () => {
+    const lines: string[] = [];
+    expect(noteSuggestedTimeout(30_000, 30_000, (l) => lines.push(l))).toBe(30_000);
+    expect(lines).toEqual([]);
+  });
+
+  it("值变了 → 记新值", () => {
+    const lines: string[] = [];
+    expect(noteSuggestedTimeout(30_000, 15_000, (l) => lines.push(l))).toBe(15_000);
+    expect(lines[0]).toContain("longpolling_timeout_ms=15000");
+  });
+
+  it("服务端没给（缺字段）→ 保留上次的值，不记日志", () => {
+    const lines: string[] = [];
+    expect(noteSuggestedTimeout(30_000, undefined, (l) => lines.push(l))).toBe(30_000);
+    expect(lines).toEqual([]);
   });
 });

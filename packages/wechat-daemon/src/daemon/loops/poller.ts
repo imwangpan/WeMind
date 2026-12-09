@@ -61,6 +61,21 @@ export type PollerDeps = {
 };
 
 /**
+ * 服务端每条响应都带 `longpolling_timeout_ms`（建议的下次长轮询超时）。现在只把它记进日志观察，
+ * 仍按固定的 25s 等：先看清真实值，再决定要不要采用（采用要连同 MCP 路径一起夹取范围）。
+ * 只在变化时打一行，避免每条消息刷屏。返回新值供调用方保存。
+ */
+export function noteSuggestedTimeout(
+  prev: number | undefined,
+  next: number | undefined,
+  emit: (line: string) => void = log.info,
+): number | undefined {
+  if (next === undefined || next === prev) return prev;
+  emit(`longpolling_timeout_ms=${next}（服务端建议值，仅记录；目前仍按 25000ms 等）`);
+  return next;
+}
+
+/**
  * `getupdates` 返回 `ret=-1`（游标无效）时自愈：清空游标重新同步。
  *
  * 实测：服务端不认识 `get_updates_buf` 就回 -1，而且**原样重试永远是 -1**。
@@ -99,6 +114,8 @@ export async function pollerLoop(deps: PollerDeps): Promise<void> {
   let cursorRecoveries = 0;
   // 空闲心跳：长时间没有消息时周期性打一行，证明轮询循环还活着（排查「消息没到」时用来区分空转与卡死）。
   const beatMs = idleBeatMsFromEnv();
+  /** 上一次记过日志的服务端建议值。 */
+  let suggestedTimeoutMs: number | undefined;
   let idleSince = Date.now();
   let lastBeat = idleSince;
   let polls = 0;
@@ -134,6 +151,7 @@ export async function pollerLoop(deps: PollerDeps): Promise<void> {
       await sleep(2000);
       continue;
     }
+    suggestedTimeoutMs = noteSuggestedTimeout(suggestedTimeoutMs, resp.longpolling_timeout_ms);
     try {
       if (resp.errcode === SESSION_EXPIRED_ERRCODE) {
         log.info(

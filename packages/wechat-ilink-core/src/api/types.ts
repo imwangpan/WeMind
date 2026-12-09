@@ -252,7 +252,13 @@ export interface GetUpdatesResp {
   sync_buf?: string;
   /** 需本地缓存、下次请求回传的完整 context buf（长轮询游标）。 */
   get_updates_buf?: string;
-  /** 服务端建议的下次 getUpdates 长轮询超时(ms)。[实测] 目前 WeMind 固定 25s、未采用此建议值（可作未来优化）。 */
+  /**
+   * 服务端建议的下次 getUpdates 长轮询超时(ms)。
+   * 这是**客户端等待上限**，不随请求发送；超时只会得到空结果并保留游标，不会丢消息。
+   * daemon 目前固定 25s（`daemon/loops/poller.ts`），只把本字段的值记进日志观察
+   * （`longpolling_timeout_ms=…`，2026-12-09）；MCP 的收消息工具按调用参数决定。
+   * 采用前先看清真实值，并连同 MCP 路径一起做范围夹取。
+   */
   longpolling_timeout_ms?: number;
 }
 
