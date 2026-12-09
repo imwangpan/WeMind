@@ -286,7 +286,7 @@ graph TD
     ANS --> EXIMG["extractImages 提取图片引用"]
     EXIMG --> EXATT["extractAttachments 提取 [附件]/[文件]/[视频]"]
     EXATT --> SENDIMG["逐个 sendImage / sendFile（失败附原路径或链接）"]
-    SENDIMG --> LONG{"正文 > 1500 字?"}
+    SENDIMG --> LONG{"正文 > 2500 字?"}
     LONG -->|是| MD["sendMdOrdered → .md 文件"]
     LONG -->|否| TXT["sendOrdered → 文本（FINISH）"]
 ```

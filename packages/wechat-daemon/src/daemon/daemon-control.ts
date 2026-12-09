@@ -43,7 +43,7 @@ import {
   HANDOFF_VERSION,
   saveHandoff,
 } from "../sessions/handoff.js";
-import { LONG_REPLY_THRESHOLD, replyBytes } from "./messaging/md-reply.js";
+import { LONG_REPLY_THRESHOLD } from "./messaging/md-reply.js";
 import { armSensitiveAllow } from "./messaging/sensitive-allow.js";
 import { hasActiveTask, taskPoolSummary } from "../tasks/task-manager.js";
 import { killIdle as killIdleConns } from "../tasks/worker-pool.js";
@@ -196,7 +196,7 @@ async function runHandoff(userId: string, ctx: ControlCtx, deadline?: number): P
   const head =
     `✅ 交接摘要已保存（${text.length} 字，来自「${from}」）。\n` +
     `切到别的大脑后，你发的第一条消息会自动带上它（答完即用掉，只带一次；切回「${from}」不带上）。`;
-  if (replyBytes(text) > LONG_REPLY_THRESHOLD && ctx.notifyFile) {
+  if (text.length > LONG_REPLY_THRESHOLD && ctx.notifyFile) {
     await ctx.notifyFile(text).catch((e) => log.warn("handoff md send failed:", String(e)));
     return `${head}\n（摘要较长，已另发 .md 文件。）`;
   }

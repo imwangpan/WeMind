@@ -79,22 +79,22 @@ core 发布时由 tsdown 内联进两个 bin 包。同一个 bot token 同时只
 
 ## 5. 默认参数速查
 
-| 项               | 默认值                                                | 位置                                                                         |
-| ---------------- | ----------------------------------------------------- | ---------------------------------------------------------------------------- |
-| 大脑回合超时     | 首帧 25s、空闲 120s、上限 15 分钟                     | `acp/acp-brain.ts`（`WECHAT_BRAIN_*_MS`）                                    |
-| worker 回合超时  | 首帧 30s、空闲 180s（判卡死）；满 90 分钟只提醒、不杀 | `tasks/worker-acp.ts`（`WEMIND_WORKER_*_MS`）                                |
-| ACP 普通请求超时 | 30s                                                   | `acp/acp-brain.ts`、`tasks/worker-acp.ts` 的 `REQ_TIMEOUT`                   |
-| 切换大脑         | 等在途回合 30s、启动新大脑 120s                       | `acp/brain-switch.ts`                                                        |
-| 进程池           | 同时运行 3、空闲保留 2、空闲 5 分钟回收               | `tasks/worker-pool.ts` 的 `poolLimits()`；测试 `worker-pool.test.ts`         |
-| 发送             | 最小间隔 1.5s、连发 10 条                             | `daemon/loops/worker-loop.ts`、`daemon/turn/turn.ts`                         |
-| 静默心跳         | 无帧超过 15s 时发一条进度（DSH 60s）                  | `daemon/turn/turn.ts`（`WECHAT_BRAIN_HEARTBEAT_MS`）、定义里的 `heartbeatMs` |
-| 挂起补发         | 每人最多 20 条、每条最多重试 3 次、每轮最多补 5 条    | `daemon/messaging/pending-push.ts`、`send-pipeline.ts`                       |
-| 收件人模式       | 空闲 3 分钟退出、附件并批静默 700ms（最长 3s）        | `daemon/turn/turn.ts`（`WEMIND_MEDIA_*`）                                    |
-| 入站媒体         | 保留 30 天、总量 1GB、单文件 100MB                    | `daemon/messaging/media-store.ts`、core 的 `cdn/media.ts`                    |
-| 出站文件         | 单个 25MB                                             | `daemon/messaging/attachments.ts`                                            |
-| 长回复           | 超过 15000 字节（UTF-8）转 `.md` 文件                 | `daemon/messaging/md-reply.ts`（`WECHAT_REPLY_FILE_THRESHOLD`）              |
-| 敏感文件放行     | 默认 2 分钟、最长 30 分钟；被拦路径保留 30 分钟       | `daemon/messaging/sensitive-allow.ts`                                        |
-| `brain check`    | 60s                                                   | `acp/brain-check.ts`                                                         |
+| 项               | 默认值                                                   | 位置                                                                         |
+| ---------------- | -------------------------------------------------------- | ---------------------------------------------------------------------------- |
+| 大脑回合超时     | 首帧 25s、空闲 120s、上限 15 分钟                        | `acp/acp-brain.ts`（`WECHAT_BRAIN_*_MS`）                                    |
+| worker 回合超时  | 首帧 30s、空闲 180s（判卡死）；满 90 分钟只提醒、不杀    | `tasks/worker-acp.ts`（`WEMIND_WORKER_*_MS`）                                |
+| ACP 普通请求超时 | 30s                                                      | `acp/acp-brain.ts`、`tasks/worker-acp.ts` 的 `REQ_TIMEOUT`                   |
+| 切换大脑         | 等在途回合 30s、启动新大脑 120s                          | `acp/brain-switch.ts`                                                        |
+| 进程池           | 同时运行 3、空闲保留 2、空闲 5 分钟回收                  | `tasks/worker-pool.ts` 的 `poolLimits()`；测试 `worker-pool.test.ts`         |
+| 发送             | 最小间隔 1.5s、连发 10 条                                | `daemon/loops/worker-loop.ts`、`daemon/turn/turn.ts`                         |
+| 静默心跳         | 无帧超过 15s 时发一条进度（DSH 60s）                     | `daemon/turn/turn.ts`（`WECHAT_BRAIN_HEARTBEAT_MS`）、定义里的 `heartbeatMs` |
+| 挂起补发         | 每人最多 20 条、每条最多重试 3 次、每轮最多补 5 条       | `daemon/messaging/pending-push.ts`、`send-pipeline.ts`                       |
+| 收件人模式       | 空闲 3 分钟退出、附件并批静默 700ms（最长 3s）           | `daemon/turn/turn.ts`（`WEMIND_MEDIA_*`）                                    |
+| 入站媒体         | 保留 30 天、总量 1GB、单文件 100MB                       | `daemon/messaging/media-store.ts`、core 的 `cdn/media.ts`                    |
+| 出站文件         | 单个 25MB                                                | `daemon/messaging/attachments.ts`                                            |
+| 长回复           | 超过 2500 字符转 `.md` 文件（服务端实测上限 16384 字节） | `daemon/messaging/md-reply.ts`（`WECHAT_REPLY_FILE_THRESHOLD`）              |
+| 敏感文件放行     | 默认 2 分钟、最长 30 分钟；被拦路径保留 30 分钟          | `daemon/messaging/sensitive-allow.ts`                                        |
+| `brain check`    | 60s                                                      | `acp/brain-check.ts`                                                         |
 
 全部环境变量见自动生成的表：[`docs/使用指南/速查-数据目录与环境变量.md`](../使用指南/速查-数据目录与环境变量.md)。
 
