@@ -1,6 +1,6 @@
 # worker 协作通道与任务指派设计
 
-> 最后核对：2026-12-07
+> 最后核对：2026-12-09
 >
 > 范围：控制 MCP、任务 API、`wemind task-*` CLI、worker 控制 MCP 注入。
 >
@@ -314,6 +314,7 @@ stdout 只放 JSON；错误日志走 stderr。这样 Agent 可以直接 `JSON.pa
 ## 13. 已知边界与后续
 
 - 配置文件型 worker 的任务身份依赖显式 `from_task_id`；如果 Agent 忘记传，MCP 会返回 `worker_identity_required`，CLI 会提示 `--from`。
+- 还没有做一次“真实 worker、无控制 MCP”的手工验收；需要确认它能从首轮 prompt 学会 `task-list --json`、`task-show --json`、`task-reply --from ... --json`，并完成一次互发消息。
 - `expectsReply` 只是提示，没有强制回执超时；后续如需“等待结果”应做 daemon 内事件订阅，而不是 worker 直连。
 - 任务 API 的幂等缓存只在内存，daemon 重启后失效；跨重启幂等需要持久化 `requestId`，本期不做。
 - 队列/池满错误码已预留，但 v1 没有新增独立的发送限流；现有任务队列和 worker 池限制仍生效。
@@ -321,7 +322,6 @@ stdout 只放 JSON；错误日志走 stderr。这样 Agent 可以直接 `JSON.pa
 
 ## 14. 相关文档
 
-- [待办：worker / brain 的任务指派与消息通道](../待办与后续计划/待办-worker协作通道与任务指派.md)
 - [控制 MCP：本地控制面设计与实现](控制MCP-本地控制面设计与实现.md)
 - [brain 通过控制 MCP 主动派活设计与实现](brain-控制MCP-主动派活设计与实现.md)
 - [远程任务（Worker）human-in-the-loop 设计与实现](<远程任务（Worker）human-in-the-loop 设计与实现.md>)
