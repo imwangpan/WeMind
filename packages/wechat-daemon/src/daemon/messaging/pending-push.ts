@@ -48,6 +48,16 @@ export class PendingPushes {
     return out;
   }
 
+  /** 该收件人当前挂起的全部条目（不移除，落盘用）。 */
+  peek(to: string): PendingPush[] {
+    return [...(this.queues.get(to) ?? [])];
+  }
+
+  /** 所有收件人（落盘用）。 */
+  users(): string[] {
+    return [...this.queues.keys()];
+  }
+
   /** 该收件人当前挂起多少条。 */
   size(to: string): number {
     return this.queues.get(to)?.length ?? 0;

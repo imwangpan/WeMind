@@ -23,7 +23,6 @@ import { pruneBridgeResponses } from "../../ipc/file-bridge.js";
 import { ControlInboxRunner } from "../control-inbox-runner.js";
 import { mediaInboxDir, pruneInboundMediaIfDue } from "../messaging/media-store.js";
 import { handleControlRequest } from "../daemon-control.js";
-import { shouldDeferTaskPush } from "../messaging/pending-push.js";
 import { clearTurnMarker, readTurnMarker } from "../turn/turn-marker.js";
 import {
   dispatchTask,
@@ -31,6 +30,7 @@ import {
   stopTask,
   resumeAllInterrupted,
   initTasks,
+  runningTaskCount,
   setTaskPush,
   setTaskPushFile,
   setTaskTyping,
@@ -75,6 +75,7 @@ import { mainLoop, sweepMediaRecipients } from "../loops/main-loop.js";
 import { fastLoop, recipientNote } from "../loops/fast-lane.js";
 import { pollerLoop } from "../loops/poller.js";
 import { createSendPipeline, setTyping } from "../turn/turn-reply.js";
+import { PendingPushStore } from "../messaging/pending-push-store.js";
 import { sendReplyMedia } from "../turn/reply-media.js";
 import {} from "../daemon-routing.js";
 import { log } from "./context.js";
@@ -149,10 +150,18 @@ export async function runDaemon(): Promise<void> {
   await notifyStart({ baseUrl: account.baseUrl, token: account.botToken }).catch(() => {});
 
   const state: ServerState = loadState();
+  // 挂起队列落盘：重启前没发出去的任务结果/回答，开机就重新入队，等下一条消息带来的新 token 补发（2026-12-11）。
+  const pendingPushes = new PendingPushStore(DATA_DIR);
+  const restoredPending = pendingPushes.load();
+  if (restoredPending > 0)
+    log.info(`挂起队列已从磁盘恢复 ${restoredPending} 条（等下一条消息补发）`);
   const sends = createSendPipeline(account, {
     minGapMs: Number(process.env.WECHAT_MIN_SEND_GAP_MS) || 1500,
     consecLimit: CONSEC_SEND_LIMIT,
     getRunId: () => turnState.activeTurn?.runId,
+    pending: pendingPushes,
+    // 队列变了就整份重写（队列很小）；内存里已经没了的条目自然就不在盘上，重启后不会重复补发。
+    pendingDrop: () => pendingPushes.save(),
   });
   const tokenFor = (to: string) => state.contextTokens[`${account.botId}:${to}`];
   // 上次是在回合中途断的（重启/崩溃）：标记还在，用户却在等一个永远不会到的结果。开机先补一句。
@@ -187,51 +196,25 @@ export async function runDaemon(): Promise<void> {
   // worker 任务推送：先按与 brain 相同的口子解析出站图片/文件/视频，再发正文；
   // 按用户串行（媒体要下载/读盘，若并发解析，后到的短回复可能抢先发出）。
   const taskReplyChains = new Map<string, Promise<void>>();
-  const sendTaskReply = async (
-    to: string,
-    rawText: string,
-    opts: { immediate?: boolean } = {},
-  ): Promise<void> => {
+  const sendTaskReply = async (to: string, rawText: string): Promise<void> => {
     // 每次发送时现取 token：大文件下载可能耗时几十秒，期间用户又发过消息，旧 token 可能已失效。
     const tok = (): string | undefined => state.contextTokens[`${account.botId}:${to}`];
     const { text, mediaCount } = await sendReplyMedia(to, rawText, sends, tok, CONSEC_SEND_LIMIT);
     // 只有媒体、没有正文时不必再发一条空消息；两者都没有才说明「没有内容」
     const finalText = text || (mediaCount === 0 ? "（没有内容）" : "");
     if (!finalText) return;
-    // task 推送也占用连续发送额度（与 brain 回合共用 budgetOf）：task 在后台运行，可能与 brain 回合并发，若不计数，本地 budget 会低估服务端真实连续发送数 → brain 的 sendProgress 误判「还能发」→ 撞 ret=-2 限流、结果丢失。
-    // 注：task 推送是「本轮结果」（必须送达），故只累加计数、不被 awaiting 暂停（暂停只作用于可丢弃的 brain 进度提示）。
     const b = sends.budgetOf(to);
-    // 但大脑回合已接近上限时，最后一条额度要留给最终答案：先延后，回合结束后再发（见 flushDeferredTaskPushes）。
-    if (!opts.immediate && turnState.activeTurn?.from === to) {
-      const n = sends.deferTaskPush(to, finalText);
-      log.info(`任务推送遇大脑回合进行中 → 延后到回合结束（累计 ${n} 条，${to}）`);
-      return;
-    }
-    if (
-      !opts.immediate &&
-      shouldDeferTaskPush(turnState.activeTurn?.from, to, b.count, CONSEC_SEND_LIMIT)
-    ) {
-      const n = sends.deferTaskPush(to, finalText);
-      log.info(`任务推送遇大脑回合额度将满 → 延后到回合结束（累计 ${n} 条，${to}）`);
-      return;
-    }
+    // task 推送也占用连续发送额度（与 brain 回合共用 budgetOf）：task 在后台运行，可能与 brain 回合并发，若不计数，本地 budget 会低估服务端真实连续发送数 → brain 的 sendProgress 误判「还能发」→ 撞 ret=-2 限流、结果丢失。
+    // 注：task 推送是「本轮结果」（必须送达）。2026-12-11 起**不再延后**：谁先跑完谁先发（同一条串行链），额度真用完时由 holdUndelivered 挂起、下一条消息带新 token 时补发。
     b.count += 1;
     void sends.sendOrdered(to, tok(), finalText, MessageState.FINISH, tok(), (e) =>
       sends.holdUndelivered(to, finalText, e, true),
     );
   };
   // 长结果落成 .md 文件发出：与大脑回话同一条阈值（`WECHAT_REPLY_FILE_THRESHOLD`），走同一条串行链。
-  // 额度紧张时按「先让位最终答案」的老规矩不发给文件，返回 false 让调用方退回文本。
+  // 任务结果照发；只有「总额度已经用完」才退回文本（多一条消息也无济于事，交给挂起队列）。
   setTaskPushFile(async (to, text) => {
-    if (
-      shouldDeferTaskPush(
-        turnState.activeTurn?.from,
-        to,
-        sends.budgetOf(to).count,
-        CONSEC_SEND_LIMIT,
-      )
-    )
-      return false;
+    if (sends.budgetOf(to).count >= CONSEC_SEND_LIMIT) return false;
     const tok = state.contextTokens[`${account.botId}:${to}`];
     // sendMdOrdered 内部自增额度：这里**不能**再 +1，否则一条消息算两次。
     await sends.sendMdOrdered(to, tok, text, tok, (e) => sends.holdUndelivered(to, text, e, true));
@@ -436,6 +419,9 @@ export async function runDaemon(): Promise<void> {
       consecLimit: CONSEC_SEND_LIMIT,
       toolProgressItems: TOOL_PROGRESS_ITEMS,
       heartbeatDefaultMs: HEARTBEAT_DEFAULT_MS,
+      // 每个正在跑的任务都留一条额度给它的结果（2026-12-11：任务结果不再给大脑让路）。
+      // 任务推送按 userId 记账，这里跟预算同一口径用 owner。
+      reservingTasks: () => runningTaskCount(owner),
     },
   });
 }

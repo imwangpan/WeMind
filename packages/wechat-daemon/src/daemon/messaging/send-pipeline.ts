@@ -50,6 +50,8 @@ export type SendPipelineDeps = {
   mdThreshold?: number;
   pendingBatch?: number;
   pending?: PendingPushes;
+  /** 补发出去/放弃的条目：从落盘清单里抹掉，重启后不会再重复补发。 */
+  pendingDrop?: (to: string, text: string) => void;
 };
 
 /**
@@ -58,8 +60,9 @@ export type SendPipelineDeps = {
  * 抽成类是为了让这些编排可以脱离真实微信网络做单测：测试只注入假的 sendText/sendImage/sendFileMd 与可控时钟。
  */
 export class SendPipeline {
-  private readonly deps: Required<Omit<SendPipelineDeps, "pending">> & {
+  private readonly deps: Required<Omit<SendPipelineDeps, "pending" | "pendingDrop">> & {
     pending: PendingPushes;
+    pendingDrop?: (to: string, text: string) => void;
   };
   private readonly budgets = new Map<string, SendBudget>();
   private readonly freshTokenUsers = new Set<string>();
@@ -317,6 +320,7 @@ export class SendPipeline {
     const oldToken = !this.freshTokenUsers.has(to);
     if (!oldToken && !mustDeliver) return;
     const n = this.deps.pending.push(to, text);
+    this.deps.pendingDrop?.(to, text); // 落盘
     this.deps.log(
       "warn",
       `send -2（${oldToken ? "旧 token" : "限流"}）→ 挂起，累计 ${n} 条，等该用户下一条消息补发（${to}）`,
@@ -331,9 +335,11 @@ export class SendPipeline {
         "error",
         `补发 ${n} 次仍失败 → 放弃这条挂起的推送（${to}）：${text.slice(0, 40)}（原因：${e instanceof Error ? e.message : String(e)}）`,
       );
+      this.deps.pendingDrop?.(to, text); // 放弃了：从落盘清单里也抹掉
       return;
     }
     const size = this.deps.pending.push(to, text, n);
+    this.deps.pendingDrop?.(to, text);
     this.deps.log("warn", `补发 ${n} 次仍失败 → 重新挂起，累计 ${size} 条（${to}）`);
   }
 
@@ -349,6 +355,8 @@ export class SendPipeline {
     }
     const held = this.deps.pending.take(to, Math.min(this.deps.pendingBatch, room));
     if (held.length === 0) return;
+    // 补发出去就直接从待发清单里抹掉（重启后不会再重复补）
+    for (const h of held) this.deps.pendingDrop?.(to, h.text);
     const rest = this.deps.pending.size(to);
     this.deps.log(
       "info",

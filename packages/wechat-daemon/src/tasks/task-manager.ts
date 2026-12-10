@@ -297,6 +297,10 @@ export const hasRunningTask = (to?: string): boolean =>
     ? [...tasks.values()].some((t) => t.status === "running")
     : [...tasks.values()].some((t) => t.userId === to && t.status === "running");
 
+/** 该用户正在跑的任务条数（`running`；`waiting`/`pending` 不算，它们不会产出消息）。 */
+export const runningTaskCount = (to: string): number =>
+  [...tasks.values()].filter((t) => t.userId === to && t.status === "running").length;
+
 /** 是否存在活跃任务（可选限定某用户）。 */
 export function hasActiveTask(to?: string): boolean {
   return to === undefined ? [...tasks.values()].some(isLive) : liveTasks(to).length > 0;
