@@ -15,8 +15,8 @@
 | 390–792   | `handleMessage()`：一条消息从路由、鉴权、媒体、快车道到大脑回合的完整流程        |
 | 793–944   | 两条内存队列（msg/fast）与唤醒、收件人媒体路由、任务投递、附件等待               |
 | 944–1178  | `pollerLoop()`：长轮询、批处理、token/游标、入队                                 |
-| 1179–1515 | `fastWorkerLoop()` / `handleFastItem()`：控制指令、任务指令、取消/列表/继续      |
-| 1516–1620 | `workerLoop()`：串行消费大脑队列、切脑门、交接、回合收尾                         |
+| 1179–1515 | `fastLoop()` / `handleFastItem()`：控制指令、任务指令、取消/列表/继续            |
+| 1516–1620 | `mainLoop()`：串行消费大脑队列、切脑门、交接、回合收尾                           |
 | 1620–1765 | pid 读取、出站媒体回复、敏感附件补发、收件人 TTL 清扫                            |
 | 1766–2016 | `runDaemon()`：单实例、预加载、seed、账号、MCP、轮询/快车道/任务循环、信号与退出 |
 
@@ -46,8 +46,8 @@ src/
     turn-reply.ts              typing/reply/发送错误/SendPipeline 组装
     turn.ts                    handleMessage()
     poller.ts                  pollerLoop()、批处理与入队
-    fast-lane.ts               fastWorkerLoop()、handleFastItem()
-    worker-loop.ts             workerLoop()、任务投递、收件人批次
+    fast-lane.ts               fastLoop()、handleFastItem()
+    worker-loop.ts             mainLoop()、任务投递、收件人批次
     reply-media.ts             sendReplyMedia()、敏感附件补发、TTL 清扫
     boot.ts                    runDaemon() 的启动编排
 ```
@@ -165,10 +165,10 @@ export async function handleMessage(ctx: DaemonContext, item: QueuedMsg): Promis
 export async function pollerLoop(ctx: DaemonContext, queue: WorkQueue<QueuedMsg>): Promise<void>;
 
 // fast-lane.ts
-export async function fastWorkerLoop(ctx: DaemonContext, queue: WorkQueue<QueuedMsg>): Promise<void>;
+export async function fastLoop(ctx: DaemonContext, queue: WorkQueue<QueuedMsg>): Promise<void>;
 
 // worker-loop.ts
-export async function workerLoop(ctx: DaemonContext, queue: WorkQueue<QueuedMsg>): Promise<void>;
+export async function mainLoop(ctx: DaemonContext, queue: WorkQueue<QueuedMsg>): Promise<void>;
 export function deliverPending(...): Promise<void>;
 export function purgeMediaRouteForStopped(...): number;
 
@@ -207,8 +207,8 @@ export {
 2. **context + 队列**：新增 `daemon-context.ts`、`queues.ts`；把环境变量按 §2.1 收进 `RuntimeConfig`；`msgQueue`/`fastQueue` 换成 `WorkQueue`。这一步只建立对象，不搬循环。
 3. **回复与媒体**：`setTyping`/`reply`/`handleSendError`/`createSendPipeline` → `turn-reply.ts`；`sendReplyMedia`/敏感补发/TTL 清扫 → `reply-media.ts`。
 4. **回合**：`handleMessage()` → `turn.ts`。这是最大的一步（约 400 行），只移动代码；前后用 `git diff -w` 核对。进度计划已经在第 1 步移到 `turn-policy.ts`。
-5. **worker 循环**：`workerLoop`/`deliverPending`/`armAndFlush`/`purgeMediaRouteForStopped` → `worker-loop.ts`。
-6. **fast 循环**：`fastWorkerLoop`/`handleFastItem` → `fast-lane.ts`。
+5. **worker 循环**：`mainLoop`/`deliverPending`/`armAndFlush`/`purgeMediaRouteForStopped` → `worker-loop.ts`。
+6. **fast 循环**：`fastLoop`/`handleFastItem` → `fast-lane.ts`。
 7. **poller**：`pollerLoop` + 批处理 → `poller.ts`。
 8. **启动与清理**：`runDaemon` → `boot.ts`；`index.ts` 只剩 re-export；把 `index.test.ts` 的 import 改到新模块，删掉兼容 re-export。
 

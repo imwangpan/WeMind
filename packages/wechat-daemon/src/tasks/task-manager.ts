@@ -631,7 +631,7 @@ function waitForInject(task: Task): Promise<InjectPayload | null> {
   });
 }
 
-/** 任务循环：每轮 ask → 推送本轮输出 → 等用户回话 → 续跑。绝不在 workerLoop 里 await 它。 */
+/** 任务循环：每轮 ask → 推送本轮输出 → 等用户回话 → 续跑。绝不在 mainLoop 里 await 它。 */
 async function runTask(
   task: Task,
   firstInstruction: string,

@@ -27,7 +27,7 @@ import type { TaskDelegation } from "../task-delegation.js";
 const log = createLogger("wechat-daemon");
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
-export type WorkerLoopLimits = {
+export type MainLoopLimits = {
   consecLimit: number;
   toolProgressItems: boolean;
   heartbeatDefaultMs: number;
@@ -51,17 +51,23 @@ export type SweepDeps = {
   deliverPending: (params: PendingDeliverParams) => Promise<string>;
 };
 
-export type WorkerLoopDeps = {
+export type MainLoopDeps = {
   queue: WorkQueue<QueuedMsg>;
   account: AccountData;
   sends: SendPipeline;
   state: ServerState;
   turnState: TurnState;
-  limits: WorkerLoopLimits;
+  limits: MainLoopLimits;
   delegation: TaskDelegation;
 };
 
-export async function workerLoop(deps: WorkerLoopDeps): Promise<void> {
+/**
+ * `mainQueue` 的唯一消费者：串行取消息，交付媒体待投递批次、必要时插进正在跑的回合、驱动大脑回合。
+ *
+ * 命名说明：它叫 mainLoop 而不是 workerLoop —— 这里的「队列消费者」与 `tasks/worker-*.ts` 的
+ * 「任务 Worker」（独立的受控 ACP 工作机进程池，一条任务一条 ACP 连接）是两回事，同名会让人以为是同一个东西。
+ */
+export async function mainLoop(deps: MainLoopDeps): Promise<void> {
   const { queue, account, sends, state, turnState, limits, delegation } = deps;
   while (true) {
     if (isSessionPaused(account.botId)) {

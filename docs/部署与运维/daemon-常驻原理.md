@@ -183,7 +183,7 @@ if (-not $createdNew) { 记日志「已有实例在跑」; exit 0 }   # 抢不�
 - **fastWorker**：从快车道队列取控制/任务指令，和大脑子回合并发处理；
 - **worker**：从消息队列串行取内容喂大脑。
 
-`pollerLoop` 与 `fastWorkerLoop` 以 `void` 启动，`workerLoop` 由 `await` 常驻；三者并发运行，所以**正常情况下 node 进程永不自然结束**。它只会因为：
+`pollerLoop` 与 `fastLoop` 以 `void` 启动，`mainLoop` 由 `await` 常驻；三者并发运行，所以**正常情况下 node 进程永不自然结束**。它只会因为：
 
 1. **未捕获异常**（曾导致静默 `code=1`，已加全局 `unhandledRejection`/`uncaughtException` 处理器记录而不退出）；
 2. **被 `taskkill`**（管理命令停止、或部署时手动重启）；

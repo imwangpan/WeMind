@@ -201,7 +201,7 @@ export async function pollerLoop(deps: PollerDeps): Promise<void> {
         recvCount += news.length;
       }
       const seenBefore = new Set(state.seenMessageIds ?? []);
-      // 先登记本批所有最新 token（worker 发送时取最新）
+      // 先登记本批所有最新 token（发送时取最新的那个）
       for (const m of news) {
         const f = m.from_user_id ?? "";
         if (isAuthorizedSender(f, owner, isAllowed))
@@ -239,7 +239,7 @@ export async function pollerLoop(deps: PollerDeps): Promise<void> {
           log.info(
             `recv voice: text=${voiceItem.text ? `"${voiceItem.text.slice(0, 30)}"` : "(空,无微信转写)"} playtime=${voiceItem.playtime ?? "?"}`,
           );
-        // 只引用、不输入正文的消息也要入队（由 workerLoop 明确提示），不能静默丢。
+        // 只引用、不输入正文的消息也要入队（由 mainLoop 明确提示），不能静默丢。
         if (
           !text &&
           parts.attachments.length === 0 &&
@@ -388,7 +388,8 @@ export async function pollerLoop(deps: PollerDeps): Promise<void> {
         }
         enq = true;
       }
-      // 新 token 已到 → 补发旧 token 期间挂起的推送。等本批所有消息的计数重置都做完再补发（否则同一批里后一条消息的 reset 会把补发的计数抹掉）；每个发件人一次，用 state 里该用户最新的 token。补发先进 replyChain，排在本批消息触发的进度/答案之前（该循环全程同步，worker 来不及插进来）。
+      // 新 token 已到 → 补发旧 token 期间挂起的推送。等本批所有消息的计数重置都做完再补发（否则同一批里后一条消息的 reset 会把补发的计数抹掉）；每个发件人一次，用 state 里该用户最新的 token。
+      // 顺序：分拣本身不 await，所以本批入队 + 补发登记在同一个同步段内完成，mainLoop/fastLoop 来不及在本批中途插进来。**唯一例外**是上面 brain 分支的 `await trySteer`：它让出控制权期间，本批已进 fastQueue 的指令可能先跑完并回执，补发就会排在那条回执之后。改这里要先把这个例外想清楚。
       const flushTo = new Set<string>();
       for (const msg of news) {
         const from = msg.from_user_id ?? "";

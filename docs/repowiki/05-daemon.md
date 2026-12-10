@@ -149,8 +149,8 @@ graph TD
     K2 --> L["syncFromPointerMap：按当前会话表回填会话登记表<br/>（老账号首次迁移，幂等）"]
     L --> M["sweepWorkerPool 定时器(30s，unref)"]
     M --> N["pollerLoop（后台）"]
-    M --> O["fastWorkerLoop（后台，控制/任务）"]
-    M --> P["workerLoop（前台 await，只喂大脑）"]
+    M --> O["fastLoop（后台，控制/任务）"]
+    M --> P["mainLoop（前台 await，只喂大脑）"]
 ```
 
 两个关键防御：
@@ -185,7 +185,7 @@ poller 对每条消息**先鉴权再处理**，并把所有最新 token 实时�
 
 一批消息的收尾走 `poller-batch.ts` 的 `finishPollBatch()`：**先唤醒两个处理器，再 `saveState`**。顺序刻意如此。磁盘满/权限错误让持久化抛错时，只记一行 `save state failed`，已经入队的消息照常处理；反过来的话处理器会一直睡到用户下一条消息。
 
-### fastWorkerLoop —— 控制/任务快车道
+### fastLoop —— 控制/任务快车道
 
 ```
 while true:
@@ -198,7 +198,7 @@ while true:
 
 切脑 / 会话 / 交接虽然也在快车道，但它们要操作同一个 ACP 连接，仍会在 ACP 门口等当前回合结束。那是语义要求，不是排队阻塞。
 
-### workerLoop —— 串行喂大脑
+### mainLoop —— 串行喂大脑
 
 ```
 while true:
@@ -216,8 +216,8 @@ worker 串行处理，尊重 ACP 单 session 串行约束。`token` 用消息自
 ```mermaid
 graph TD
     M["poller 每条消息"] --> L{"isFastLane?<br/>控制/任务指令<br/>（裸「继续」不算）"}
-    L -->|是| FQ["fastQueue → fastWorkerLoop"]
-    L -->|否| BQ["msgQueue → workerLoop"]
+    L -->|是| FQ["fastQueue → fastLoop"]
+    L -->|否| BQ["msgQueue → mainLoop"]
     FQ --> C0{"是不是「仅登录者」命令<br/>且发送者不是登录者?"}
     C0 -->|是| H0["短提示拒绝<br/>（**不转发给大脑**）"]
     C0 -->|否| C1{"parseControl?<br/>MCP / 新会话 / 会话列表 / 恢复 / 重命名 / 删除 / 切脑 / 交接 / 工作区 / 微信配置 / 帮助"}
