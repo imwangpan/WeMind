@@ -329,10 +329,12 @@ export const COMMAND_SPECS: CommandSpec<ChatCommand>[] = [
       "/ai brain <agent 名>",
     ],
     match: (t) => {
-      const m = t.match(/^(?:切换大脑|ai\s*大脑|\/brain|\/ai\s+brain)(?:\s+([\s\S]+))?$/i);
-      if (!m) return null;
-      const target = m[1]?.trim();
-      return target ? { kind: "brain", target } : { kind: "brain" };
+      const m = t.match(/^(?:切换大脑|ai\s*大脑|\/brain)(?:[\s:：]+(\S*))?$/i);
+      if (m) return { kind: "brain", ...(m[1] ? { target: m[1] } : {}) };
+      // `/ai brain` 留在这里只为了让帮助表里的写法能解析；`ai\s*大脑` 不会吃 `/ai brain`。
+      const b = t.match(/^\/ai\s+brain(?:[\s:：]+(\S*))?$/i);
+      if (b) return { kind: "brain", ...(b[1] ? { target: b[1] } : {}) };
+      return null;
     },
   },
   {
@@ -352,12 +354,11 @@ export const COMMAND_SPECS: CommandSpec<ChatCommand>[] = [
       "/ai task <agent 名>",
     ],
     match: (t) => {
-      const m = t.match(
-        /^(?:切换任务大脑|任务大脑|ai\s*任务|\/worker|\/ai\s+task)(?:\s+([\s\S]+))?$/i,
-      );
-      if (!m) return null;
-      const target = m[1]?.trim();
-      return target ? { kind: "workerBrain", target } : { kind: "workerBrain" };
+      const m = t.match(/^(?:切换任务大脑|任务大脑|ai\s*任务|\/worker)(?:[\s:：]+(\S*))?$/i);
+      if (m) return { kind: "workerBrain", ...(m[1] ? { target: m[1] } : {}) };
+      const w = t.match(/^\/ai\s+task(?:[\s:：]+(\S*))?$/i);
+      if (w) return { kind: "workerBrain", ...(w[1] ? { target: w[1] } : {}) };
+      return null;
     },
   },
   {

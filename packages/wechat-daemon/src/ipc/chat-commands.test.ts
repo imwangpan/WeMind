@@ -82,6 +82,13 @@ describe("大脑指令", () => {
     expect(parseChatCommand("AI 列表")).toEqual({ kind: "ai" });
     expect(parseChatCommand("切换大脑")).toEqual({ kind: "brain" });
     expect(parseChatCommand("切换大脑 opencode")).toEqual({ kind: "brain", target: "opencode" });
+    // 手机上带冒号（全角/半角、有无空格）都当参数，不是随便聊
+    expect(parseChatCommand("切换大脑：pi")).toEqual({ kind: "brain", target: "pi" });
+    expect(parseChatCommand("切换大脑: pi")).toEqual({ kind: "brain", target: "pi" });
+    expect(parseChatCommand("切换大脑:pi")).toEqual({ kind: "brain", target: "pi" });
+    expect(parseChatCommand("切换大脑：pi ）")).toBeNull(); // 句子里带别的字符不接
+    expect(parseChatCommand("切换大脑：")).toEqual({ kind: "brain" });
+    expect(parseChatCommand("切换大脑的想法")).toBeNull(); // 句子不是指令
     expect(parseChatCommand("/brain deepseek")).toEqual({ kind: "brain", target: "deepseek" });
     expect(parseChatCommand("/ai brain auto")).toEqual({ kind: "brain", target: "auto" });
     expect(parseChatCommand("AI 大脑 opencode")).toEqual({ kind: "brain", target: "opencode" });
@@ -93,6 +100,11 @@ describe("大脑指令", () => {
       kind: "workerBrain",
       target: "opencode",
     });
+    expect(parseChatCommand("切换任务大脑：kiro")).toEqual({
+      kind: "workerBrain",
+      target: "kiro",
+    });
+    expect(parseChatCommand("任务大脑：kiro")).toEqual({ kind: "workerBrain", target: "kiro" });
     expect(parseChatCommand("/worker kiro")).toEqual({ kind: "workerBrain", target: "kiro" });
     expect(parseChatCommand("/ai task kiro")).toEqual({ kind: "workerBrain", target: "kiro" });
   });
