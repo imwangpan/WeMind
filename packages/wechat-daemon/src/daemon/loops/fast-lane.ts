@@ -254,6 +254,18 @@ export async function handleFastItem(deps: FastLaneDeps, item: QueuedMsg): Promi
     return;
   }
 
+  /**
+   * 把长答复落成 .md 文件发（与大脑回话同一阈值/串行链）。额度将满且本用户回合在跑时不敢再占额度，
+   * 退化成文本并参与「让位」判定——否则会把留给最终答案的最后一条挤掉。控制指令与任务指令共用。
+   */
+  const notifyFile = (text: string) => {
+    if (turnState.activeTurn?.from === from && sends.budgetOf(from).count >= consecLimit - 2)
+      return notice(text, latestToken() ?? token, latestToken());
+    sends.budgetOf(from).count += 1; // .md 也是一条消息，占同一份额度
+    return sends.sendMdOrdered(from, latestToken() ?? token, text, latestToken(), (e) =>
+      sends.holdUndelivered(from, text, e, true),
+    );
+  };
   // 控制指令：单独处理
   const ctrl = item.text ? parseControl(item.text) : null;
   // direct 下「加载/卸载 MCP」不在 daemon 侧处理：原样交给 Agent，由它决定怎么改自己的配置。
@@ -282,15 +294,6 @@ export async function handleFastItem(deps: FastLaneDeps, item: QueuedMsg): Promi
     }
     // 补发用**最新**token（切换可能几十秒，期间用户又发过消息；旧 token 可能已失效）
     const notify = (text: string) => notice(text, latestToken() ?? token, latestToken());
-    const notifyFile = (text: string) => {
-      // 接近上限且本用户回合在跑：不再发文件占额度，退化为文本答复并参与「让位」判定（回合结束再发）。
-      if (turnState.activeTurn?.from === from && sends.budgetOf(from).count >= consecLimit - 2)
-        return notice(text);
-      sends.budgetOf(from).count += 1; // .md 也是一条消息，占同一份额度
-      return sends.sendMdOrdered(from, latestToken() ?? token, text, latestToken(), (e) =>
-        sends.holdUndelivered(from, text, e, true),
-      );
-    };
     let r: string;
     try {
       r = await handleControl(ctrl, from, {
@@ -385,17 +388,8 @@ export async function handleFastItem(deps: FastLaneDeps, item: QueuedMsg): Promi
         const r = renderTaskResult(from, tcmd.id);
         log.info(`task: result(#${tcmd.id}) ${r.length} chars`);
         if (replyBytes(r) <= LONG_REPLY_THRESHOLD) await notice(r);
-        else if (
-          turnState.activeTurn?.from === from &&
-          sends.budgetOf(from).count >= consecLimit - 2
-        )
-          await notice(r); // 额度将满：宁可先发文本，也不把长文本挤掉最终答案
-        else {
-          sends.budgetOf(from).count += 1; // .md 也是一条消息，占同一份额度
-          await sends.sendMdOrdered(from, latestToken() ?? token, r, latestToken(), (e) =>
-            sends.holdUndelivered(from, r, e, true),
-          );
-        }
+        // 与 notifyFile 同一套规则：额度将满就退化文本（并参与让位判定），否则落 .md
+        else await notifyFile(r);
         return;
       }
       case "resumeAll": {
