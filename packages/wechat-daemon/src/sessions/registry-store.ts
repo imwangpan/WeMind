@@ -4,6 +4,7 @@ import path from "node:path";
 import { createLogger, DATA_DIR } from "@wemind/wechat-ilink-core";
 
 import { writeJsonAtomic } from "../shared/io/atomic-json.js";
+import { type Usage, usageOf } from "../shared/usage.js";
 import { brainSessionMapPath, readSessionMap, sessionKey } from "./session-map.js";
 const log = createLogger("wechat-daemon");
 
@@ -29,6 +30,11 @@ export type SessionEntry = {
   lastUsedAt: number;
   /** 来自当前会话表回填（功能上线前就存在的会话，没有真实时间/轮次）。 */
   backfilled?: boolean;
+  /**
+   * 最近一次成功回合结束时 agent 自报的上下文用量（`usage_update`）。
+   * 会话级：`session/new` 之后、恢复会话回放时推的帧也算；没有就是「尚未统计」。
+   */
+  usage?: Usage;
 };
 
 export type SessionRegistry = { version: number; entries: SessionEntry[] };
@@ -62,6 +68,8 @@ function normEntry(e: any, now: number): SessionEntry | null {
   if (typeof e.name === "string" && e.name.trim()) out.name = e.name.trim();
   if (typeof e.title === "string" && e.title.trim()) out.title = e.title.trim();
   if (e.backfilled === true) out.backfilled = true;
+  const u = usageOf(e.usage?.used, e.usage?.size, num(e.usage?.at, now));
+  if (u) out.usage = u;
   return out;
 }
 
@@ -207,7 +215,15 @@ export function touchEntry(
   agent: string,
   userId: string,
   sessionId: string,
-  opts: { title?: string; turns?: number; keep?: string[]; dir?: string; now?: number } = {},
+  opts: {
+    title?: string;
+    turns?: number;
+    keep?: string[];
+    dir?: string;
+    now?: number;
+    /** 本回合 agent 自报的用量（没有就不动旧值）。 */
+    usage?: Usage;
+  } = {},
 ): void {
   const a = agent.trim().toLowerCase();
   const now = opts.now ?? Date.now();
@@ -225,6 +241,7 @@ export function touchEntry(
       lastUsedAt: now,
     };
     if (opts.title) entry.title = opts.title;
+    if (opts.usage) entry.usage = opts.usage;
     const next: SessionRegistry = {
       version: REGISTRY_VERSION,
       entries: upsertEntry(reg.entries, entry, { keep: opts.keep }),
@@ -235,6 +252,7 @@ export function touchEntry(
   hit.lastUsedAt = now;
   hit.turns = opts.turns ?? hit.turns + 1;
   if (opts.title && !hit.title) hit.title = opts.title;
+  if (opts.usage) hit.usage = opts.usage;
   hit.backfilled = undefined;
   const next: SessionRegistry = {
     version: REGISTRY_VERSION,

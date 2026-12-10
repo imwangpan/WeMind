@@ -28,6 +28,10 @@ function fakeConn(name = "kiro") {
     cwd: undefined as string | undefined,
     alive: true,
     ask: vi.fn(),
+    usage: undefined as { used: number; size: number; at: number } | undefined,
+    usageOf(_key: string) {
+      return this.usage;
+    },
     setCwd(c: string | undefined) {
       this.cwd = c;
     },
@@ -163,6 +167,42 @@ describe("推送末尾的「无前缀消息归谁」", () => {
     await vi.waitFor(() => expect(has(pushed, "结果")).toBe(true));
     expect(has(pushed, "不带前缀的消息现在交给 #7")).toBe(true);
     expect(has(pushed, "不带前缀的消息默认交给大脑")).toBe(false);
+  });
+});
+
+describe("任务用量（agent 自报的 usage_update）", () => {
+  it("成功回合把连接上报的用量记到任务上，并随 tasks.json 落盘", async () => {
+    const r = deferred();
+    const usage = { used: 45000, size: 200000, at: 1700000000000 };
+    acquire.mockImplementationOnce(async () => {
+      const c = fakeConn();
+      c.usage = usage;
+      c.ask.mockReturnValueOnce(r.promise);
+      conns.push(c);
+      return { ok: true, conn: c };
+    });
+    dispatchTask("u1", "做Y");
+    await vi.waitFor(() => expect(conns.length).toBe(1));
+    r.resolve("结果");
+    await vi.waitFor(() => expect(has(pushed, "结果")).toBe(true));
+    expect(listTasks("u1")[0]?.usage).toEqual(usage);
+    const saved = JSON.parse(fs.readFileSync(path.join(tmpDir, "tasks.json"), "utf-8"));
+    expect(saved.tasks[0].usage).toEqual(usage);
+  });
+
+  it("agent 不报时保留上一次的值（不掷回空）", async () => {
+    const r = deferred();
+    acquire.mockImplementationOnce(async () => {
+      const c = fakeConn();
+      c.ask.mockReturnValueOnce(r.promise);
+      conns.push(c);
+      return { ok: true, conn: c };
+    });
+    dispatchTask("u1", "做Z");
+    await vi.waitFor(() => expect(conns.length).toBe(1));
+    r.resolve("结果");
+    await vi.waitFor(() => expect(has(pushed, "结果")).toBe(true));
+    expect(listTasks("u1")[0]?.usage).toBeUndefined();
   });
 });
 
@@ -694,7 +734,7 @@ describe("多任务与编号", () => {
     const list = renderTaskList("u1");
     expect(list).toContain("#1");
     expect(list).toContain("| #1 | 💬 等你回复 |");
-    expect(list).toContain("我先问你一件事 | qoder | 1 |");
+    expect(list).toContain("我先问你一件事 | — | qoder | 1 |");
     expect(list).toContain("等你回复");
     expect(list).toContain("| 1 |");
     expect(list).toContain("我先问你一件事");
@@ -990,7 +1030,7 @@ describe("任务表写入磁盘与重启续跑", () => {
     expect(conns[0].ask.mock.calls[0][3]).toEqual({ strictResume: true });
   });
 
-  it("任务列表：一条任务一行，列序为编号 / 状态 / 最近结果 / agent / 轮次 / 时长", () => {
+  it("任务列表：一条任务一行，列序为编号 / 状态 / 最近结果 / 用量 / agent / 轮次 / 时长", () => {
     fs.writeFileSync(
       path.join(tmpDir, "tasks.json"),
       JSON.stringify({
@@ -1006,6 +1046,7 @@ describe("任务表写入磁盘与重启续跑", () => {
             turns: 5,
             startedAt: Date.now() - 3_600_000,
             lastOutput: "第一行\n第二行",
+            usage: { used: 45000, size: 200000, at: Date.now() },
           },
         ],
       }),
@@ -1014,7 +1055,7 @@ describe("任务表写入磁盘与重启续跑", () => {
     const list = renderTaskList("u1");
     // 标题带待继续计数；每条任务一行，全部字段都在表格里（手机端可左右滑动）
     expect(list.startsWith("📋 任务（1 条 · 1 个待继续）")).toBe(true);
-    expect(list).toContain("| #1 | ⏸️ 待继续 | 第一行 第二行 | kiro | 5 |");
+    expect(list).toContain("| #1 | ⏸️ 待继续 | 第一行 第二行 | 45k/200k | kiro | 5 |");
     expect(list).toContain("「待继续」= 进程不在了");
     expect(list).toContain("全部继续");
     // 裸「#N」是设收件人，不是「看它最近在做什么」——近况就在表格里，别引导用户发错
@@ -1024,7 +1065,9 @@ describe("任务表写入磁盘与重启续跑", () => {
     t.status = "running";
     t.lastOutput = "运行中的输出也该出现在列表里";
     const live = renderTaskList("u1");
-    expect(live).toContain("| #1 | ▶️ 运行中 | 运行中的输出也该出现在列表里 | kiro | 5 |");
+    expect(live).toContain(
+      "| #1 | ▶️ 运行中 | 运行中的输出也该出现在列表里 | 45k/200k | kiro | 5 |",
+    );
     expect(live).not.toContain("待继续」= 进程不在了");
   });
   it("无编号「继续」也能续跑（微信侧走的就是这条路）；日常提问不会被陈旧的中断任务吞掉", async () => {

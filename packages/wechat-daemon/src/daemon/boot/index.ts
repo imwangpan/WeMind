@@ -70,8 +70,8 @@ import {
   armAndFlush,
 } from "./context.js";
 
-import { workerLoop, sweepMediaRecipients } from "../loops/worker-loop.js";
-import { fastWorkerLoop, recipientNote } from "../loops/fast-lane.js";
+import { mainLoop, sweepMediaRecipients } from "../loops/main-loop.js";
+import { fastLoop, recipientNote } from "../loops/fast-lane.js";
 import { pollerLoop } from "../loops/poller.js";
 import { createSendPipeline, setTyping } from "../turn/turn-reply.js";
 import { sendReplyMedia } from "../turn/reply-media.js";
@@ -255,7 +255,7 @@ export async function runDaemon(): Promise<void> {
     },
     resumeBrain: (to, prompt) => {
       // 不能直接调 handleMessage：会覆盖 activeTurn，并与正在跑的回合抢 token/runId。
-      // 放回同一条队列，由 workerLoop 串行处理。
+      // 放回同一条队列，由 mainLoop 串行处理。
       msgQueue.push({
         from: to,
         text: prompt,
@@ -391,7 +391,7 @@ export async function runDaemon(): Promise<void> {
     // 回合进行中收到的消息先试着插进正在跑的回合；不支持插话的 agent（如 pi-acp 0.0.34）返回 false，照旧排队。
     trySteer: async (from, text) => (await steerBrain(from, text)) === "injected",
   }).catch(fatalLoop("poller"));
-  void fastWorkerLoop({
+  void fastLoop({
     account,
     sends,
     state,
@@ -406,8 +406,8 @@ export async function runDaemon(): Promise<void> {
     armAndFlush,
     deliverPending,
     purgeMediaRouteForStopped,
-  }).catch(fatalLoop("fast worker"));
-  await workerLoop({
+  }).catch(fatalLoop("fast lane"));
+  await mainLoop({
     queue: msgQueue,
     account,
     sends,

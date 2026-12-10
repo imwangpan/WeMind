@@ -7,6 +7,7 @@ import {
   applyAcpSessionMode,
   availableAcpModes,
   acpTurnFirstFrameMs,
+  acpUsageOf,
   beginAcpTurn,
   clearAcpTurn,
   declaredToolTimeoutMs,
@@ -955,5 +956,87 @@ describe("writeRequestFrame（brain / worker 共用的写失败处理）", () =>
     );
     expect(onUnhandledError).toHaveBeenCalledWith(expect.objectContaining({ message: "closed" }));
     expect(pending.size).toBe(0);
+  });
+});
+
+describe("上下文用量（usage_update）", () => {
+  const frame = (sessionId: string, update: unknown) => ({
+    method: "session/update",
+    params: { sessionId, update },
+  });
+
+  it("只认字段完整、上限大于 0 的用量", () => {
+    expect(acpUsageOf({ used: 45_000, size: 200_000 })).toMatchObject({
+      used: 45_000,
+      size: 200_000,
+    });
+    expect(acpUsageOf({ used: 0, size: 200_000 })).toMatchObject({ used: 0 });
+    for (const bad of [
+      undefined,
+      null,
+      {},
+      { used: 1 },
+      { size: 1 },
+      { used: -1, size: 10 },
+      { used: 1, size: 0 },
+      { used: "1", size: 10 },
+      { used: 1, size: Number.NaN },
+    ]) {
+      expect(acpUsageOf(bad)).toBeNull();
+    }
+  });
+
+  it("回合中：写入 lastUsage，并按 sessionId 交给 onUsage", () => {
+    const seen: Array<[string, unknown]> = [];
+    const { host, turn } = fakeHost({ onUsage: (sid, usage) => seen.push([sid, usage]) });
+    beginAcpTurn(turn, "sid-1");
+    handleAcpFrame(
+      frame("sid-1", { sessionUpdate: "usage_update", used: 12_000, size: 200_000 }),
+      host,
+    );
+    expect(turn.lastUsage).toMatchObject({ used: 12_000, size: 200_000 });
+    expect(seen).toHaveLength(1);
+    expect(seen[0][0]).toBe("sid-1");
+  });
+
+  it("回合外（warmup 建会话）：onUsage 照样收，不写回合", () => {
+    const seen: Array<[string, unknown]> = [];
+    const { host, turn } = fakeHost({ onUsage: (sid, usage) => seen.push([sid, usage]) });
+    handleAcpFrame(
+      frame("fresh", { sessionUpdate: "usage_update", used: 3_000, size: 8_000 }),
+      host,
+    );
+    expect(seen).toEqual([["fresh", expect.objectContaining({ used: 3_000, size: 8_000 })]]);
+    expect(turn.lastUsage).toBeNull();
+  });
+
+  it("另一个会话的帧不污染当前回合，但会话级照样记", () => {
+    const seen: Array<[string, unknown]> = [];
+    const { host, turn } = fakeHost({ onUsage: (sid) => seen.push([sid, null]) });
+    beginAcpTurn(turn, "sid-1");
+    handleAcpFrame(frame("sid-2", { sessionUpdate: "usage_update", used: 9, size: 10 }), host);
+    expect(turn.lastUsage).toBeNull();
+    expect(seen.map(([sid]) => sid)).toEqual(["sid-2"]);
+  });
+
+  it("畸形 payload 不抛，只记一条 warn", () => {
+    const seen: unknown[] = [];
+    const { host, logs } = fakeHost({ onUsage: (_sid, usage) => seen.push(usage) });
+    expect(() =>
+      handleAcpFrame(frame("sid-1", { sessionUpdate: "usage_update", used: "lots" }), host),
+    ).not.toThrow();
+    expect(seen).toHaveLength(0);
+    expect(logs.some((line) => line.includes("usage_update"))).toBe(true);
+  });
+
+  it("onUsage 抛异常不影响后续帧", () => {
+    const { host } = fakeHost({
+      onUsage: () => {
+        throw new Error("boom");
+      },
+    });
+    expect(() =>
+      handleAcpFrame(frame("sid-1", { sessionUpdate: "usage_update", used: 1, size: 2 }), host),
+    ).not.toThrow();
   });
 });

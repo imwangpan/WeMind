@@ -1,5 +1,6 @@
 import { DATA_DIR } from "@wemind/wechat-ilink-core";
 
+import { formatUsage } from "../shared/usage.js";
 import {
   currentSessionIdOf,
   loadRegistry,
@@ -139,13 +140,16 @@ export function renderSessionList(
     const idx = (page - 1) * pageSize + i + 1;
     const cur = e.sessionId === opts.currentSessionId ? " ← 当前" : "";
     const id = opts.verbose ? ` · id=${e.sessionId}` : "";
+    const usage = e.usage ? ` · ${formatUsage(e.usage)}` : "";
     lines.push(
-      ` ${idx}. ${labelOf(e)} · ${formatWhen(e.lastUsedAt, opts.now)} · ${e.turns} 轮${cur}${id}`,
+      ` ${idx}. ${labelOf(e)} · ${formatWhen(e.lastUsedAt, opts.now)} · ${e.turns} 轮${usage}${cur}${id}`,
     );
   });
   if (pages > 1) lines.push(`（下一页：「会话列表 ${page + 1}」）`);
   lines.push(`回复「恢复会话 <序号|名字>」切过去；「重命名会话 3 新名字」「删除会话 3」亦可。`);
   if (opts.others) lines.push(`另有 ${opts.others} 条属于其它大脑的会话（切回该大脑后可恢复）。`);
+  if (slice.some((e) => e.usage))
+    lines.push("（会话后的数字是 agent 自报的上下文占用，上一轮结束时的值，不是实时用量。）");
   return lines.join("\n");
 }
 

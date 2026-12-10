@@ -7,6 +7,8 @@
  * 微信发的裸「任务」（`renderTaskOverview()`）只要一个数字和几条常用指令，不贴每行输出。
  */
 
+import { formatUsage, type Usage } from "../shared/usage.js";
+
 export type TaskRow = {
   id: number;
   agent: string;
@@ -14,6 +16,7 @@ export type TaskRow = {
   turns: number;
   startedAt?: number;
   lastOutput?: string;
+  usage?: Usage;
 };
 
 /** 任务列表里的状态图标：手机上一眼能分出「在跑 / 等你 / 停住」。 */
@@ -141,6 +144,7 @@ export function renderTaskTable(
     id: `#${r.id}`,
     status: statusLabel(r.status),
     recent: r.lastOutput ? truncateToWidth(clean(r.lastOutput), recentWidth) : "—",
+    usage: formatUsage(r.usage),
     agent: clean(r.agent),
     turns: String(r.turns),
     age: r.startedAt ? since(now - r.startedAt) : "—",
@@ -149,16 +153,19 @@ export function renderTaskTable(
     id: "任务",
     status: "状态",
     recent: "最近结果",
+    usage: "用量",
     agent: "Agent",
     turns: "轮次",
     age: "时长",
   };
-  const cols = ["id", "status", "recent", "agent", "turns", "age"] as const;
+  const cols = ["id", "status", "recent", "usage", "agent", "turns", "age"] as const;
   const widths = Object.fromEntries(
     cols.map((c) => [c, Math.max(displayWidth(head[c]), ...body.map((b) => displayWidth(b[c])))]),
   ) as Record<(typeof cols)[number], number>;
   const line = (row: Record<string, string>): string =>
-    ` ${cols.map((c) => pad(row[c]!, widths[c], c === "turns" ? "right" : "left")).join(" │ ")}`;
+    ` ${cols
+      .map((c) => pad(row[c]!, widths[c], c === "turns" || c === "usage" ? "right" : "left"))
+      .join(" │ ")}`;
   const rule = `─${cols.map((c) => "─".repeat(widths[c])).join("─┼─")}`;
   // 表头也走同一行渲染，宽度全列后一定对得齐。
   return [line(head), rule, ...body.map((b) => line(b))].map((l) => l.trimEnd()).join("\n");

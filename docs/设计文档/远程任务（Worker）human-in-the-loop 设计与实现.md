@@ -65,7 +65,7 @@ ACP 天生就是为「外部程序控制 agent」设计的：`session/prompt` �
 ```mermaid
 graph TD
     subgraph daemon
-        WL["fastWorkerLoop（瞬时路由）"]
+        WL["fastLoop（瞬时路由）"]
         TM["task-manager.ts<br/>任务表 + 每任务后台循环"]
         POOL["worker-pool.ts<br/>进程池（复用 / 回收 / 上限）"]
         WA["worker-acp.ts<br/>class WorkerConn（一条连接 = 一个进程）"]
@@ -92,7 +92,7 @@ graph TD
 
 | 模块                           | 职责                                                                                                          |
 | ------------------------------ | ------------------------------------------------------------------------------------------------------------- |
-| `fastWorkerLoop`（`index.ts`） | 微信侧**瞬时路由**：识别控制 / 任务指令并调 task-manager，**绝不 await 长执行**                               |
+| `fastLoop`（`index.ts`）       | 微信侧**瞬时路由**：识别控制 / 任务指令并调 task-manager，**绝不 await 长执行**                               |
 | `tasks/task-manager.ts`        | 任务表（多任务）、编号、每任务的**后台异步循环**、续跑与 push 的依赖注入点                                    |
 | `tasks/worker-pool.ts`         | 进程池：按 agent 复用、空闲回收、并发上限；`planAcquire` / `planReap` / `planSweep` 是纯函数（IO 与判定分离） |
 | `tasks/worker-acp.ts`          | `class WorkerConn`：一条连接一个 ACP 进程；协议细节与 brain 共用 `acp/protocol/acp-connection.ts`             |
@@ -119,7 +119,7 @@ graph TD
 
 ## 4. 消息路由
 
-微信侧的路由在 `fastWorkerLoop`（入队时由 `isFastLane()` 判一次），按优先级：
+微信侧的路由在 `fastLoop`（入队时由 `isFastLane()` 判一次），按优先级：
 
 | 优先级 | 条件                                                                                                                                                                         | 动作                                                                                                                                      |
 | ------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------- |

@@ -316,4 +316,64 @@ describe("回填与渲染", () => {
     );
     expect(renderSessionList([], { agent: "kiro" })).toContain("还没有历史会话");
   });
+
+  it("renderSessionList：有用量就挂在行尾，并配一行说明它不是实时值", () => {
+    const list: SessionEntry[] = [
+      entry({
+        sessionId: "s1",
+        title: "带用量的会话",
+        lastUsedAt: 100,
+        turns: 4,
+        usage: { used: 45000, size: 200000, at: 90 },
+      }),
+      entry({ sessionId: "s2", title: "没报过量", lastUsedAt: 99, turns: 1 }),
+    ];
+    const out = renderSessionList(list, { agent: "pi", now: 100 });
+    expect(out).toContain("45k/200k");
+    expect(out).toContain("不是实时用量");
+    // 没记录的那条不显示 0：只有一条带数字，另一条行尾不该多出 `· `
+    const without = renderSessionList([list[1]!], { agent: "pi", now: 100 });
+    expect(without).not.toContain("k/");
+    expect(without).not.toContain("不是实时用量");
+  });
+});
+
+describe("会话用量", () => {
+  it("touchEntry 写入最近一次用量，重新读盘还在", () => {
+    touchEntry("pi", "u1", "s1", { dir, usage: { used: 45_000, size: 200_000, at: 123 } });
+    const hit = loadRegistry(dir).entries.find((e) => e.sessionId === "s1");
+    expect(hit?.usage).toEqual({ used: 45_000, size: 200_000, at: 123 });
+  });
+
+  it("不传用量时不动旧值（重启后没跑到一轮也不会变回「尚未统计」）", () => {
+    touchEntry("pi", "u1", "s1", { dir, usage: { used: 1, size: 2, at: 9 } });
+    touchEntry("pi", "u1", "s1", { dir });
+    const hit = loadRegistry(dir).entries.find((e) => e.sessionId === "s1");
+    expect(hit?.usage).toEqual({ used: 1, size: 2, at: 9 });
+    expect(hit?.turns).toBe(2);
+  });
+
+  it("坏用量被丢掉，但条目本身保留", () => {
+    fs.writeFileSync(
+      path.join(dir, "session-registry.json"),
+      JSON.stringify({
+        version: 1,
+        entries: [
+          {
+            agent: "pi",
+            userId: "u1",
+            sessionId: "s1",
+            turns: 1,
+            createdAt: 1,
+            lastUsedAt: 1,
+            usage: { used: "lots", size: 0 },
+          },
+        ],
+      }),
+      "utf-8",
+    );
+    const hit = loadRegistry(dir).entries[0];
+    expect(hit.sessionId).toBe("s1");
+    expect(hit.usage).toBeUndefined();
+  });
 });

@@ -228,7 +228,7 @@ switch (route.kind) {
 - `ChatCommand { kind:"toBrain" }`：§8.2 的清退流程 → 回执。
 - 只有显式 `#N` / `发给任务 N` 的收件人分支调用 `armAndFlush()`（同一函数里顺带把换收件人前的旧附件交回原任务）；`任务 / reply / 继续` 分支只派发/追加/续跑，不设收件人。
 
-`workerLoop()` 的 `parseBrainEscape` / `shouldResumeInBrainQueue` 保持原样（逃逸前缀自动获得新写法，因为仍是同一个函数）。
+`mainLoop()` 的 `parseBrainEscape` / `shouldResumeInBrainQueue` 保持原样（逃逸前缀自动获得新写法，因为仍是同一个函数）。
 
 ---
 
@@ -393,7 +393,7 @@ const BRAIN_ESCAPE =
 
 逃逸 = **一次性**：本条去前缀后给 brain，**不退出收件人**（下一条仍默认给任务）；这也兑现了进入回执里写的「只想问大脑一句发『问大脑：…』」。
 
-> 该函数同时被 `isFastLane()` 与 `workerLoop` 使用，改一处两处生效。既有的「问大脑」用例（`index.test.ts`）保持通过。
+> 该函数同时被 `isFastLane()` 与 `mainLoop` 使用，改一处两处生效。既有的「问大脑」用例（`index.test.ts`）保持通过。
 
 ---
 

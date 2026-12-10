@@ -190,6 +190,7 @@ type WmTaskRow = {
   startedAt: number;
   lastOutput?: string;
   cwd?: string;
+  usage?: { used: number; size: number; at: number };
 };
 
 /**
@@ -231,6 +232,7 @@ export function cmdTaskList(sel?: string, limit?: number): string {
       turns: t.turns,
       ...(t.startedAt ? { startedAt: t.startedAt } : {}),
       ...(t.lastOutput ? { lastOutput: t.lastOutput } : {}),
+      ...(t.usage ? { usage: t.usage } : {}),
     })),
   );
   const count = shown.length === rows.length ? `${rows.length}` : `${shown.length}/${rows.length}`;

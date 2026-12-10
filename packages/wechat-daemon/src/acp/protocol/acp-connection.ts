@@ -3,6 +3,7 @@ import { waitForFrameQuiet } from "./acp-quiet.js";
 import type { ResolvedAgent } from "../../agents/brain-agents.js";
 import type { AcpProcess } from "./acp-process.js";
 import { LineDecoder } from "../../shared/io/line-decoder.js";
+import { usageOf, type Usage } from "../../shared/usage.js";
 
 /**
  * ACP 连接的公共层（brain / worker 共用）：JSON-RPC 帧处理、请求超时、回合超时、模型与模式设置、回放静默。
@@ -71,6 +72,13 @@ export type AcpPending = {
 /** 一条连接的帧流状态：最近收帧时间 + 累计收帧序号（首帧/回放判定用）。 */
 export type AcpTransportState = { lastFrameAt: number; frameSeq: number };
 
+/**
+ * agent 自报的上下文用量（`session/update` 里的 `usage_update`）：`used` 已用 token、`size` 上限。
+ * 只有 agent 主动推才有；协议没有「查询当前用量」的接口，所以这是「最后一条帧」的值，不是实时值。
+ * 形状定义在 `shared/usage.ts`（登记表、任务表共用同一份）。
+ */
+export type AcpUsage = Usage;
+
 /** 当前回合的拼接缓冲与进度状态。 */
 export type AcpTurnState = {
   assembling: Map<string, string[]>;
@@ -88,6 +96,8 @@ export type AcpTurnState = {
   firstFrameAt: number;
   /** 本回合绑定的 sessionId；只统计这个会话的帧，避免并发会话互相污染。 */
   sessionId: string | null;
+  /** 本回合收到的最后一条 `usage_update`（回合末读；会话级的值另由 host.onUsage 记）。 */
+  lastUsage: AcpUsage | null;
 };
 
 /** 一条在途工具：开始时间 + 它自己声明的预期时长（没声明就是 undefined）。 */
@@ -128,6 +138,11 @@ export type AcpHost = {
    * 它随 `session/new` 一起回来，随后被当作 `agent_message_chunk` 发一遍；这里记下来用于丢弃。
    */
   startupNotes?: Map<string, string>;
+  /**
+   * 会话级用量回调：`usage_update` 可能落在回合之外（`session/new` 之后、恢复会话回放时），
+   * 所以按 sessionId 交出去，由调用方存「每个会话最近一条」，而不是只写当前回合。
+   */
+  onUsage?: (sessionId: string, usage: AcpUsage) => void;
 };
 
 /**
@@ -172,6 +187,7 @@ export function newTurnState(): AcpTurnState {
     startedAt: 0,
     firstFrameAt: 0,
     sessionId: null,
+    lastUsage: null,
   };
 }
 
@@ -185,6 +201,7 @@ export function clearAcpTurn(turn: AcpTurnState, host?: AcpHost): void {
   turn.startedAt = 0;
   turn.firstFrameAt = 0;
   turn.sessionId = null;
+  turn.lastUsage = null;
 }
 
 export function beginAcpTurn(
@@ -203,6 +220,17 @@ export function beginAcpTurn(
   turn.startedAt = Date.now();
   turn.firstFrameAt = 0;
   turn.sessionId = sessionId;
+  turn.lastUsage = null;
+}
+
+/**
+ * 读 `usage_update` 里的上下文用量（ACP v1 `UsageUpdate`：`used` 已用 token、`size` 上限）。
+ * 字段缺失/非有限数/上限为 0 一律返回 null：宁可显示「尚未统计」，也不显示 0 这种假数据。
+ * `cost` 不采集（有的 agent 给、有的不给，口径也不统一），字段留着以后再说。
+ */
+export function acpUsageOf(u: unknown): AcpUsage | null {
+  const rec = u as { used?: unknown; size?: unknown } | null | undefined;
+  return usageOf(rec?.used, rec?.size);
 }
 
 /** 首帧耗时（毫秒）；还没收到任何帧时返回 -1。 */
@@ -383,6 +411,22 @@ export function handleAcpFrame(f: Record<string, any>, host: AcpHost): void {
         turn.endedTools.add(tid);
         turn.inflightTools.delete(tid);
         emit({ type: "tool", phase: "end", toolCallId: tid, status, title: u.title });
+      }
+    } else if (u?.sessionUpdate === "usage_update") {
+      // 用量是**会话级**事实，不是回合级：`session/new` 之后、恢复会话回放时都会推，那时回合对象还没开始。
+      const usage = acpUsageOf(u);
+      const sid = String(f.params?.sessionId ?? "");
+      if (!usage) {
+        host.log(`usage_update 字段不可用：${JSON.stringify(u).slice(0, 200)}`, "warn");
+      } else {
+        if (turn.sessionId === sid) turn.lastUsage = usage; // 回合外（warmup/建会话）只记会话级，不写回合
+        if (sid) {
+          try {
+            host.onUsage?.(sid, usage);
+          } catch {
+            /* 记用量失败不能影响回合 */
+          }
+        }
       }
     }
   }

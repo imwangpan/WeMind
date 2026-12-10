@@ -446,7 +446,11 @@ export async function handleFastItem(deps: FastLaneDeps, item: QueuedMsg): Promi
   // 由 poller 在入队前拦下；任务续跑一律显式寻址——`#<编号> 继续` 或「全部继续」。
   deps.mainQueue.push(item);
 }
-export async function fastWorkerLoop(deps: FastLaneDeps): Promise<void> {
+/**
+ * `fastQueue` 的唯一消费者：控制指令与任务指令走这里，和大脑回合并行，绝不 await 长执行。
+ * 命名同 `mainLoop`——「队列消费者」不叫 worker，免得和任务 Worker（`tasks/worker-pool.ts`）混淆。
+ */
+export async function fastLoop(deps: FastLaneDeps): Promise<void> {
   const { account, sends, state } = deps;
   while (true) {
     if (isSessionPaused(account.botId)) {

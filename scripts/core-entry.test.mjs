@@ -80,7 +80,7 @@ describe("core 是 JIT 源码包（source-first）", () => {
   });
 
   it("daemon 业务循环与 MCP 全局兜底也用 describeError（日志行号可读）", () => {
-    const turn = readText("packages/wechat-daemon/src/daemon/loops/worker-loop.ts");
+    const turn = readText("packages/wechat-daemon/src/daemon/loops/main-loop.ts");
     const fast = readText("packages/wechat-daemon/src/daemon/loops/fast-lane.ts");
     const poller = readText("packages/wechat-daemon/src/daemon/loops/poller.ts");
     const mcp = readText("packages/wechat-mcp/src/index.ts");

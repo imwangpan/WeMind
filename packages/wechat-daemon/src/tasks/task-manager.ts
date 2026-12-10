@@ -5,8 +5,10 @@ import { getAgent } from "../agents/agent-slot.js";
 import { agentConfigFor, loadBrainConfig } from "../agents/brain-config.js";
 import { resolvePresetByName, type ResolvedAgent } from "../agents/brain-agents.js";
 import type { PromptImage } from "../acp/prompt-media.js";
+import type { Usage } from "../shared/usage.js";
 import { acquire, drop, release, poolSummary } from "./worker-pool.js";
 import { STATUS_ICON, STATUS_LABEL, since } from "./task-table.js";
+import { formatUsage } from "../shared/usage.js";
 import {
   dropSessionRecord,
   PROMPT_ALARM_MS,
@@ -87,6 +89,8 @@ export type Task = {
   injectResolver?: (payload: InjectPayload | null) => void;
   /** 来源：brain 主动派发 / 用户指令 / 外部 MCP；旧数据缺省按 user。 */
   origin?: TaskOrigin;
+  /** 最近一次成功回合结束时 agent 自报的上下文用量（任务列表的「用量」列；不是实时值）。 */
+  usage?: Usage;
   /** pending 窗口的截止时间；只有 `status === "pending"` 时有意义。 */
   rejectUntil?: number;
   /** pending 窗口结束后真正启动（TaskDelegation 负责设置/触发）。 */
@@ -191,6 +195,7 @@ function persist(): void {
     if (t.lastOutput !== undefined) s.lastOutput = t.lastOutput;
     if (t.cwd) s.cwd = t.cwd;
     if (t.origin) s.origin = t.origin;
+    if (t.usage) s.usage = t.usage;
     return s;
   });
   saveTaskStore(store, storeDir);
@@ -371,16 +376,17 @@ export function renderTaskList(userId: string): string {
     const recent = t.lastOutput ? cell(t.lastOutput.replace(/\s+/g, " ").trim()).slice(0, 80) : "—";
     // ⏰ 直接进状态列（不换行：markdown 表格里的换行会被 cell() 压成空格、微信端也不认 <br>），表下配一行图例。
     const bell = t.status === "running" && t.alarm ? (t.alarm === 2 ? " ⏰⏰" : " ⏰") : "";
-    return `| #${t.id} | ${STATUS_ICON[t.status]} ${STATUS_LABEL[t.status]}${bell} | ${recent} | ${cell(t.agent)} | ${t.turns} | ${age} |`;
+    return `| #${t.id} | ${STATUS_ICON[t.status]} ${STATUS_LABEL[t.status]}${bell} | ${recent} | ${formatUsage(t.usage)} | ${cell(t.agent)} | ${t.turns} | ${age} |`;
   });
   const title = intr.length
     ? `📋 任务（${all.length} 条 · ${intr.length} 个待继续）`
     : `📋 任务（${all.length} 条）`;
-  // 列序按「用户最想先看到什么」排：编号 → 状态 → 最近结果，后面才是 agent / 轮次 / 时长（手机端可左右滑动）。
+  // 列序按「用户最想先看到什么」排：编号 → 状态 → 最近结果 → 用量，后面才是 agent / 轮次 / 时长（手机端可左右滑动）。
+  // 「用量」是 agent 自报的上下文占用（上一轮结束时），不是实时值；没报就显示「—」。
   // 图标不再单独占一列（2026-11-18 实测后调整），挪进状态列里保留。
   const table = [
-    "| 任务 | 状态 | 最近结果 | Agent | 轮次 | 时长 |",
-    "| --- | --- | --- | --- | --- | --- |",
+    "| 任务 | 状态 | 最近结果 | 用量 | Agent | 轮次 | 时长 |",
+    "| --- | --- | --- | --- | --- | --- | --- |",
     ...rows,
   ].join("\n");
   const out = [title, table];
@@ -631,7 +637,7 @@ function waitForInject(task: Task): Promise<InjectPayload | null> {
   });
 }
 
-/** 任务循环：每轮 ask → 推送本轮输出 → 等用户回话 → 续跑。绝不在 workerLoop 里 await 它。 */
+/** 任务循环：每轮 ask → 推送本轮输出 → 等用户回话 → 续跑。绝不在 mainLoop 里 await 它。 */
 async function runTask(
   task: Task,
   firstInstruction: string,
@@ -733,6 +739,8 @@ async function runTask(
       const label = `任务 #${task.id}`;
       const body = stripWorkerContextEcho(out || "（本轮无输出）");
       task.turns += 1;
+      const usage = conn.usageOf(task.key);
+      if (usage) task.usage = usage; // 只在 agent 自报时更新；没报就留着上一次的值（不是错误，只是旧）
       task.lastOutput = `🤖【${label}】\n${body}`;
       push(task.userId, task.lastOutput + replyFooter(task, "result"));
     } catch (e) {

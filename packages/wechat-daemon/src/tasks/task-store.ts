@@ -3,6 +3,8 @@ import path from "node:path";
 
 import { DATA_DIR } from "@wemind/wechat-ilink-core";
 
+import { type Usage, usageOf } from "../shared/usage.js";
+
 /**
  * 任务表写入磁盘（`tasks.json`）：只为「daemon 重启后能续跑」这一件事，不做历史归档
  * （微信聊天记录本身就是每条任务输出的归档，另存历史收益低、维护面大）。
@@ -35,6 +37,8 @@ export type StoredTask = {
   cwd?: string;
   /** 任务来源；旧数据缺省按 user。 */
   origin?: TaskOrigin;
+  /** 最近一次成功回合结束时 agent 自报的上下文用量（`usage_update`）；旧数据/agent 不报就没有。 */
+  usage?: Usage;
 };
 
 export type TaskStore = {
@@ -85,6 +89,10 @@ export function loadTaskStore(dir: string = DATA_DIR): TaskStore {
       if (typeof e.cwd === "string" && e.cwd) t.cwd = e.cwd;
       if (e.origin === "brain" || e.origin === "user" || e.origin === "mcp" || e.origin === "cli")
         t.origin = e.origin;
+      // 用量是可选派生字段：形状不对就当没存（列表显示「—」），不能让整张任务表因此丢行。
+      const ue = e.usage as { used?: unknown; size?: unknown; at?: unknown } | null | undefined;
+      const usage = usageOf(ue?.used, ue?.size, Number(ue?.at) || 0);
+      if (usage) t.usage = usage;
       tasks.push(t);
     }
   }

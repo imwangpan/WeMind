@@ -15,6 +15,7 @@ const m = vi.hoisted(() => ({
   newSession: vi.fn(),
   resumeSession: vi.fn(),
   askBrainTurn: vi.fn(),
+  brainUsageOf: vi.fn((): { used: number; size: number; at: number } | undefined => undefined),
   restartForMcpChange: vi.fn(),
   loadBrainConfig: vi.fn(() => ({})),
   agentConfigFor: vi.fn(() => ({})),
@@ -54,6 +55,7 @@ vi.mock("@wemind/wechat-ilink-core", async (importOriginal) => {
 });
 vi.mock("../acp/acp-brain.js", () => ({
   askBrainTurn: m.askBrainTurn,
+  brainUsageOf: m.brainUsageOf,
   newSession: m.newSession,
   restartForMcpChange: m.restartForMcpChange,
   resumeSession: m.resumeSession,
@@ -207,7 +209,7 @@ describe("handleControl（微信控制指令分派）", () => {
   it("大脑：只回当前 / 任务大脑，不列全部 agent", async () => {
     m.getAgent.mockImplementation((role: string) => m.agent(role === "worker" ? "pi" : "gemini"));
     const t = await handleControl({ kind: "brainOverview" }, "u1", ctx("u1"));
-    expect(t).toContain("对话大脑：gemini（来源：brain.json）");
+    expect(t).toContain("对话大脑：gemini（来源：brain.json） · 上下文 尚未统计");
     expect(t).toContain("默认任务大脑：pi（来源：brain.json）");
     expect(t).toContain("常用指令");
     expect(t).toContain("切换大脑");
@@ -217,6 +219,27 @@ describe("handleControl（微信控制指令分派）", () => {
     expect(await handleControl({ kind: "brainOverview" }, "u1", ctx("u1"))).toContain(
       "默认任务大脑：gemini（来源：brain.json）（随对话大脑）",
     );
+  });
+
+  it("上下文：有 agent 自报就给用量和时间，没有就说尚未统计（不显示 0）", async () => {
+    m.getAgent.mockReturnValue(m.agent("pi"));
+    m.brainUsageOf.mockReturnValue({
+      used: 45000,
+      size: 200000,
+      at: new Date(2026, 0, 2, 12, 30).getTime(),
+    });
+    const withUsage = await handleControl({ kind: "contextUsage" }, "u1", ctx("u1"));
+    expect(withUsage).toContain("用量：45k/200k（12:30 统计）");
+    expect(withUsage).toContain("不是实时值");
+    // 大脑总览里也带同一份数
+    expect(await handleControl({ kind: "brainOverview" }, "u1", ctx("u1"))).toContain(
+      "对话大脑：pi（来源：brain.json） · 上下文 45k/200k",
+    );
+
+    m.brainUsageOf.mockReturnValue(undefined);
+    const empty = await handleControl({ kind: "contextUsage" }, "u1", ctx("u1"));
+    expect(empty).toContain("尚未统计");
+    expect(empty).not.toContain("0/");
   });
 
   it("AI 总览与 MCP 列表直接走查询实现", async () => {
@@ -247,7 +270,7 @@ describe("handleControl（微信控制指令分派）", () => {
     m.preflightSwitch.mockReturnValue({ ok: true, already: true, agent: m.agent("gemini") });
     m.switchBrain.mockResolvedValue({ ok: true, notice: "✅ 已经是它" });
     expect(await handleControl({ kind: "brain", target: "gemini" }, "u1", ctx("u1"))).toBe(
-      "✅ 已经是它",
+      "✅ 已经是它\n上下文：尚未统计（这个会话还没有 agent 上报）",
     );
 
     const c = ctx("u1");
@@ -257,7 +280,11 @@ describe("handleControl（微信控制指令分派）", () => {
     expect(await handleControl({ kind: "brain", target: "pi" }, "u1", c)).toContain("⏳");
     expect(c.notify).not.toHaveBeenCalled(); // 还没到补发时刻
     resolveSwitch({ ok: true, notice: "✅ 切到 pi" });
-    await vi.waitFor(() => expect(c.notify).toHaveBeenCalledWith("✅ 切到 pi"));
+    await vi.waitFor(() =>
+      expect(c.notify).toHaveBeenCalledWith(
+        "✅ 切到 pi\n上下文：尚未统计（这个会话还没有 agent 上报）",
+      ),
+    );
   });
 
   it("切换任务大脑：无参只展示；有参按 name/bin/args/model 判是否真切换", async () => {

@@ -47,6 +47,7 @@ import {
   type AcpHost,
   type AcpPending,
   type AcpProgressEvent,
+  type AcpUsage,
 } from "../acp/protocol/acp-connection.js";
 import { AcpProcess } from "../acp/protocol/acp-process.js";
 const log = createLogger("wechat-daemon/worker");
@@ -169,6 +170,8 @@ export class WorkerConn {
   private idCounter = 0;
   private pending = new Map<number, AcpPending>();
   private sessions = new Map<string, string>(); // sessionKey -> sessionId
+  /** 每个 sessionId 最近一次 agent 自报的用量（`usage_update`）；回合外（warmup/建会话）推的帧也算。 */
+  private sessionUsage = new Map<string, AcpUsage>();
   private sessionPerf = new Map<string, { mcpCount: number; sessionNewMs: number }>();
   private turn = newTurnState(); // 当前回合的拼接缓冲与进度状态
   private rpcState = { lastFrameAt: 0, frameSeq: 0 }; // 最近收帧时间 + 累计序号
@@ -196,6 +199,7 @@ export class WorkerConn {
         else if (level === "warn") log.warn(line);
         else log.info(line);
       },
+      onUsage: (sessionId, usage) => this.sessionUsage.set(sessionId, usage),
     };
   }
 
@@ -237,6 +241,7 @@ export class WorkerConn {
     this.pending.clear();
     this.sessions.clear();
     this.sessionPerf.clear();
+    this.sessionUsage.clear();
     clearAcpTurn(this.turn, this.host);
     log.info(`${this.id}(${this.agent.name}) killed`);
   }
@@ -244,8 +249,16 @@ export class WorkerConn {
   /** 丢弃某个会话（内存 + 磁盘上的当前会话记录）：任务结束用，下个任务全新开始。
    * 磁盘写入失败只记日志、绝不抛：调用方要无条件把连接还给进程池。 */
   dropSession(key: string): void {
+    const sid = this.sessions.get(key);
+    if (sid) this.sessionUsage.delete(sid);
     this.sessions.delete(key);
     dropSessionRecord(this.agent, key);
+  }
+
+  /** 某任务会话最近一次 agent 自报的用量（包括 `session/new` 之后、恢复会话回放时推来的帧）；没有 → undefined。 */
+  usageOf(key: string): AcpUsage | undefined {
+    const sid = this.sessions.get(key);
+    return sid ? this.sessionUsage.get(sid) : undefined;
   }
 
   /** 提前起进程：只做「起进程 + initialize」，不建会话（任务拿到连接时用；失败由调用方处理）。 */

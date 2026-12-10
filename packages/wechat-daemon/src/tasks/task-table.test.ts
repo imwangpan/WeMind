@@ -76,7 +76,7 @@ describe("renderTaskTable（CLI 的对齐表格）", () => {
   it("每一行的分隔符都在同一列（终端里才对得齐）", () => {
     const lines = renderTaskTable(rows, { now }).split("\n");
     const expected = separators(lines[0]!);
-    expect(expected.length).toBe(5);
+    expect(expected.length).toBe(6);
     for (const line of lines.slice(1)) expect(separators(line)).toEqual(expected);
   });
 
@@ -87,6 +87,28 @@ describe("renderTaskTable（CLI 的对齐表格）", () => {
     expect(out).toContain("#17");
     expect(out).toContain("待继续");
     expect(out).toContain("2h0m");
+  });
+
+  it("用量列：有值显示已用/上限，没值显示破折号", () => {
+    const out = renderTaskTable(
+      [
+        {
+          id: 1,
+          agent: "pi",
+          status: "waiting",
+          turns: 2,
+          usage: { used: 45000, size: 200000, at: 0 },
+        },
+        { id: 2, agent: "pi", status: "waiting", turns: 1 },
+      ],
+      { now },
+    );
+    expect(out).toContain("用量");
+    expect(out).toContain("45k/200k");
+    const lines = out.split("\n");
+    expect(lines[3]).toContain("—");
+    const expected = separators(lines[0]!);
+    for (const line of lines.slice(1)) expect(separators(line)).toEqual(expected);
   });
 
   it("没有任务时给一句明确的话，不是空表格", () => {

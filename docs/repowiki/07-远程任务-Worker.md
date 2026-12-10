@@ -46,7 +46,7 @@
 ```mermaid
 graph TD
     subgraph daemon
-        WL["fastWorkerLoop（瞬时路由）"]
+        WL["fastLoop（瞬时路由）"]
         TM["task-manager.ts<br/>任务表 + runTask 后台循环"]
         POOL["worker-pool.ts<br/>进程池（复用/回收/上限）"]
         WA["worker-acp.ts<br/>class WorkerConn（每实例一条连接）"]
@@ -76,8 +76,11 @@ Task = {
   conn: WorkerConn | null; // 进程池里那条连接
   sessionKey: string;      // `<agent>:task-<编号>@<userId>`
   turns: number; startedAt: number; lastOutput: string; cwd?: string;
+  usage?: { used: number; size: number; at: number }; // 最近一轮 agent 自报的上下文用量
 }
 ```
+
+`usage` 来自 ACP 的 `usage_update`（按会话记在 `WorkerConn`，回合结束由 task-manager 写回）：只有 agent 自报才有值，且是「上一轮结束时」的数；不报就是没有，列表显示「—」。微信「任务列表」与 CLI `task-list` 在「最近结果」后展示这一列（`45k/200k`，≥1M 用 M）。
 
 ```mermaid
 stateDiagram-v2
@@ -164,7 +167,7 @@ spawn 失败（cwd 不存在/权限不足）时，`WorkerConn` 把 `error` 事�
 
 ## 7.4 微信入口：消息路由
 
-worker 的微信侧路由在 `fastWorkerLoop` 的任务分支（详见 [5. daemon](05-daemon.md#消息路由)）。指令集：
+worker 的微信侧路由在 `fastLoop` 的任务分支（详见 [5. daemon](05-daemon.md#消息路由)）。指令集：
 
 | 你发的消息                                                                                     | 去向                                                                                                                                                                                             |
 | ---------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
