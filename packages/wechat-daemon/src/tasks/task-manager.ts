@@ -8,6 +8,7 @@ import type { PromptImage } from "../acp/prompt-media.js";
 import type { Usage } from "../shared/usage.js";
 import { acquire, drop, release, poolSummary } from "./worker-pool.js";
 import { STATUS_ICON, STATUS_LABEL, since } from "./task-table.js";
+import { formatUsage } from "../shared/usage.js";
 import {
   dropSessionRecord,
   PROMPT_ALARM_MS,
@@ -375,16 +376,17 @@ export function renderTaskList(userId: string): string {
     const recent = t.lastOutput ? cell(t.lastOutput.replace(/\s+/g, " ").trim()).slice(0, 80) : "—";
     // ⏰ 直接进状态列（不换行：markdown 表格里的换行会被 cell() 压成空格、微信端也不认 <br>），表下配一行图例。
     const bell = t.status === "running" && t.alarm ? (t.alarm === 2 ? " ⏰⏰" : " ⏰") : "";
-    return `| #${t.id} | ${STATUS_ICON[t.status]} ${STATUS_LABEL[t.status]}${bell} | ${recent} | ${cell(t.agent)} | ${t.turns} | ${age} |`;
+    return `| #${t.id} | ${STATUS_ICON[t.status]} ${STATUS_LABEL[t.status]}${bell} | ${recent} | ${formatUsage(t.usage)} | ${cell(t.agent)} | ${t.turns} | ${age} |`;
   });
   const title = intr.length
     ? `📋 任务（${all.length} 条 · ${intr.length} 个待继续）`
     : `📋 任务（${all.length} 条）`;
-  // 列序按「用户最想先看到什么」排：编号 → 状态 → 最近结果，后面才是 agent / 轮次 / 时长（手机端可左右滑动）。
+  // 列序按「用户最想先看到什么」排：编号 → 状态 → 最近结果 → 用量，后面才是 agent / 轮次 / 时长（手机端可左右滑动）。
+  // 「用量」是 agent 自报的上下文占用（上一轮结束时），不是实时值；没报就显示「—」。
   // 图标不再单独占一列（2026-11-18 实测后调整），挪进状态列里保留。
   const table = [
-    "| 任务 | 状态 | 最近结果 | Agent | 轮次 | 时长 |",
-    "| --- | --- | --- | --- | --- | --- |",
+    "| 任务 | 状态 | 最近结果 | 用量 | Agent | 轮次 | 时长 |",
+    "| --- | --- | --- | --- | --- | --- | --- |",
     ...rows,
   ].join("\n");
   const out = [title, table];

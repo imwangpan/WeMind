@@ -80,7 +80,7 @@ Task = {
 }
 ```
 
-`usage` 来自 ACP 的 `usage_update`（按会话记在 `WorkerConn`，回合结束由 task-manager 写回）：只有 agent 自报才有值，且是「上一轮结束时」的数；不报就是没有，列表显示「—」。
+`usage` 来自 ACP 的 `usage_update`（按会话记在 `WorkerConn`，回合结束由 task-manager 写回）：只有 agent 自报才有值，且是「上一轮结束时」的数；不报就是没有，列表显示「—」。微信「任务列表」与 CLI `task-list` 在「最近结果」后展示这一列（`45k/200k`，≥1M 用 M）。
 
 ```mermaid
 stateDiagram-v2
