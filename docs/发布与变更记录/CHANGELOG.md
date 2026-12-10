@@ -8,7 +8,7 @@
 
 ### Added
 
-- **微信里可以看某条任务的完整最近结果（2026-12-11）**：新增指令 `任务结果 3` / `结果 #3` / `任务详情 3` / `/task 3`（`chat-command-specs.ts` 的 `task.result`），回显那条任务的完整 `lastOutput`，不再像任务列表那样压成 80 字单行摘要。超过 `WECHAT_REPLY_FILE_THRESHOLD`（默认 7500 字节）就落成 .md 文件发（`task-manager.ts` 的 `setTaskPushFile()` / `pushTaskText()`，`daemon/boot/index.ts` 注册）；连发额度将满时宁可按文本发、让位给最终答案。`/task 5` 这类纯数字不再被当成「派一条叫 5 的任务」。
+- **微信里可以看某条任务的完整最近结果（2026-12-11）**：新增指令 `最近结果 3` / `结果 #3` / `任务结果 3` / `/latest 3`（`chat-command-specs.ts` 的 `task.result`），回显那条任务的完整 `lastOutput`，不再像任务列表那样压成 80 字单行摘要。超过 `WECHAT_REPLY_FILE_THRESHOLD`（默认 7500 字节）就落成 .md 文件发（`task-manager.ts` 的 `setTaskPushFile()` / `pushTaskText()`，`daemon/boot/index.ts` 注册）；连发额度将满时宁可按文本发、让位给最终答案。`/task 5` 这类纯数字不再被当成「派一条叫 5 的任务」。
 
 - **回合中追加的消息可以插进正在跑的回合（2026-12-09）**：agent 在 `initialize` 里自报 `_meta.steering.supported` 时，回合进行中的纯文字消息走 `_session/steering` 直接补给 agent，不再等这一轮结束（见 `acp/acp-brain.ts` 的 `steeringCapableOf()` / `steerBrain()`、`daemon/loops/poller.ts` 的 `canSteer()` / `PollerDeps.trySteer`、`daemon/boot/index.ts` 的注入）。没自报、发送失败、回合刚好结束（`promptRequired`）都回落排队，原有行为不变；带附件的消息不插话。当前 pi-acp 0.0.34 不自报（日志 `steering=off`），实际仍排队。
 
