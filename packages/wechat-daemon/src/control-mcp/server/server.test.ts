@@ -363,9 +363,17 @@ describe("控制 MCP HTTP 端点", () => {
 
     const daemon = await client.callTool({ name: "wemind_daemon_status", arguments: {} });
     expect(daemon.isError).not.toBe(true);
-    const status = JSON.parse(textOf(daemon)) as { owner: string; version: string };
+    const status = JSON.parse(textOf(daemon)) as {
+      owner: string;
+      version: string;
+      brain: { agent: string; usage: unknown; usage_label: string | null };
+    };
     expect(status.owner).toBe("owner-1");
     expect(status.version).toBe("0.0.0-test");
+    // 没有回合跑过时用量为空（不编个 0 出来），agent 名仍然可读
+    expect(status.brain.usage).toBeNull();
+    expect(status.brain.usage_label).toBeNull();
+    expect(typeof status.brain.agent).toBe("string");
 
     const list = await client.callTool({ name: "wemind_task_list", arguments: {} });
     expect(list.isError).not.toBe(true);

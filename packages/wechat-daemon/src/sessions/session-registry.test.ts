@@ -316,6 +316,26 @@ describe("回填与渲染", () => {
     );
     expect(renderSessionList([], { agent: "kiro" })).toContain("还没有历史会话");
   });
+
+  it("renderSessionList：有用量就挂在行尾，并配一行说明它不是实时值", () => {
+    const list: SessionEntry[] = [
+      entry({
+        sessionId: "s1",
+        title: "带用量的会话",
+        lastUsedAt: 100,
+        turns: 4,
+        usage: { used: 45000, size: 200000, at: 90 },
+      }),
+      entry({ sessionId: "s2", title: "没报过量", lastUsedAt: 99, turns: 1 }),
+    ];
+    const out = renderSessionList(list, { agent: "pi", now: 100 });
+    expect(out).toContain("45k/200k");
+    expect(out).toContain("不是实时用量");
+    // 没记录的那条不显示 0：只有一条带数字，另一条行尾不该多出 `· `
+    const without = renderSessionList([list[1]!], { agent: "pi", now: 100 });
+    expect(without).not.toContain("k/");
+    expect(without).not.toContain("不是实时用量");
+  });
 });
 
 describe("会话用量", () => {

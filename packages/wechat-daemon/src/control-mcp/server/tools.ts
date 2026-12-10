@@ -14,6 +14,9 @@ import {
   type Task,
 } from "../../tasks/task-manager.js";
 import { statusLabel } from "../../tasks/task-table.js";
+import { brainUsageOf } from "../../acp/acp-brain.js";
+import { getAgent } from "../../agents/agent-slot.js";
+import { formatUsage } from "../../shared/usage.js";
 import type { LeveledLog } from "../../shared/io/leveled-log.js";
 import type { TaskDelegation } from "../../daemon/task-delegation.js";
 import { CONTROL_MCP_GUIDE, WORKER_CONTROL_MCP_GUIDE } from "../shared/instructions.js";
@@ -85,6 +88,8 @@ function taskView(t: Task) {
     origin: t.origin ?? null,
     last_output: clip(t.lastOutput),
     queued_messages: t.pendingInjects?.length ?? 0,
+    usage: t.usage ?? null,
+    usage_label: t.usage ? formatUsage(t.usage) : null,
   };
 }
 
@@ -129,6 +134,7 @@ export function registerControlTools(server: McpServer, deps: ControlToolDeps): 
     },
     async () => {
       const tasks = listTasks(owner);
+      const brainUsage = brainUsageOf(owner);
       const counts = {
         pending: tasks.filter((t) => t.status === "pending").length,
         running: tasks.filter((t) => t.status === "running").length,
@@ -142,6 +148,11 @@ export function registerControlTools(server: McpServer, deps: ControlToolDeps): 
         pid: process.pid,
         owner,
         data_dir: deps.dataDir,
+        brain: {
+          agent: getAgent("brain").name,
+          usage: brainUsage ?? null,
+          usage_label: brainUsage ? formatUsage(brainUsage) : null,
+        },
         tasks: counts,
       };
       return structuredResult(jsonText(status), status);

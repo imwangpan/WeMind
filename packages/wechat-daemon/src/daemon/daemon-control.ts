@@ -1,7 +1,14 @@
 import path from "node:path";
 
 import { createLogger, DATA_DIR, clearSessionPause, loadAccount } from "@wemind/wechat-ilink-core";
-import { askBrainTurn, newSession, restartForMcpChange, resumeSession } from "../acp/acp-brain.js";
+import {
+  askBrainTurn,
+  brainUsageOf,
+  newSession,
+  restartForMcpChange,
+  resumeSession,
+} from "../acp/acp-brain.js";
+import { formatUsage, type Usage } from "../shared/usage.js";
 import { agentConfigFor, loadBrainConfig } from "../agents/brain-config.js";
 import {
   presetAvailable,
@@ -60,13 +67,50 @@ function agentLine(ag: ResolvedAgent): string {
   return `${ag.name}（来源：${SOURCE_LABEL[ag.source]}）`;
 }
 
+/** 时钟：`12:30`（用量统计时间用它，不自造日期）。 */
+function clockOf(at: number): string {
+  return new Date(at).toLocaleTimeString("zh-CN", {
+    hour: "2-digit",
+    minute: "2-digit",
+    hour12: false,
+  });
+}
+
+/** 拼在「对话大脑」后面：`· 上下文 45k/200k`；没记录就写「尚未统计」（不显示 0）。 */
+function usageTail(usage: Usage | undefined): string {
+  return usage ? ` · 上下文 ${formatUsage(usage)}` : " · 上下文 尚未统计";
+}
+
+/** 切换/查看大脑时附一行：有记录带统计时间，没记录说清为什么没有。 */
+function contextLine(userId: string): string {
+  const u = brainUsageOf(userId);
+  return u
+    ? `上下文：${formatUsage(u)}（${clockOf(u.at)} 统计）`
+    : "上下文：尚未统计（这个会话还没有 agent 上报）";
+}
+
+/** `上下文` / `用量`：对话的上下文占用是 agent 自报的，说清楚它是什么、不是什么。 */
+function contextUsageText(userId: string): string {
+  const ag = getAgent("brain");
+  const u = brainUsageOf(userId);
+  const lines = ["🧮 对话上下文", `大脑：${agentLine(ag)}`];
+  if (u) {
+    lines.push(`用量：${formatUsage(u)}（${clockOf(u.at)} 统计）`);
+    lines.push("这是 agent 自报的上一次数，不是实时值；回合进行中请稍后再看。");
+  } else {
+    lines.push("用量：尚未统计（这个 agent 还没上报）");
+    lines.push("协议没有查询接口，只能等 agent 主动推；发一条消息后再看。");
+  }
+  return lines.join("\n");
+}
+
 /** 「大脑」：只回当前大脑 Agent 和常用指令（想看全部 agent / 进程池用 `AI`）。 */
-function brainOverview(): string {
+function brainOverview(userId: string): string {
   const brain = getAgent("brain");
   const worker = getAgent("worker");
   return [
     "🧠 当前大脑",
-    `对话大脑：${agentLine(brain)}`,
+    `对话大脑：${agentLine(brain)}${usageTail(brainUsageOf(userId))}`,
     `默认任务大脑：${agentLine(worker)}${worker.name === brain.name ? "（随对话大脑）" : ""}`,
     "",
     "常用指令：",
@@ -112,10 +156,10 @@ async function switchBrainAck(target: string, userId: string, ctx: ControlCtx): 
   if (pre.already) {
     // 已经是它（只是把选择落到 brain.json）：亚毫秒级，直接等它，不用 ack/补发两段
     const out = await switchBrain(target, { userId, dir: DATA_DIR });
-    return out.ok ? out.notice : `❌ ${out.problem}`;
+    return out.ok ? `${out.notice}\n${contextLine(userId)}` : `❌ ${out.problem}`;
   }
   void switchBrain(target, { userId, dir: DATA_DIR })
-    .then((out) => (out.ok ? out.notice : `❌ ${out.problem}`))
+    .then((out) => (out.ok ? `${out.notice}\n${contextLine(userId)}` : `❌ ${out.problem}`))
     .catch((e) => `❌ 切换出错：${String(e)}`)
     .then(async (r) => {
       (r.startsWith("❌") ? log.warn : log.info)("brain switch:", r.replace(/\n/g, " | "));
@@ -227,7 +271,8 @@ export async function handleControl(
       return `${r.text}\n（当前回合正在生成，重启已排队到回合结束，不打断输出。）`;
     return r.text;
   }
-  if (c.kind === "brainOverview") return brainOverview();
+  if (c.kind === "brainOverview") return brainOverview(userId);
+  if (c.kind === "contextUsage") return contextUsageText(userId);
   if (c.kind === "ai") return agentOverview();
   if (c.kind === "brain")
     return c.target

@@ -62,6 +62,8 @@ export type ChatCommand =
   | { kind: "delete"; ref: string }
   /** 「大脑」：当前大脑 Agent + 常用指令（比 `ai` 短：不列全部 agent 与进程池）。 */
   | { kind: "brainOverview" }
+  /** 「上下文」/「用量」：当前对话的上下文占用（agent 自报，不是实时值）。 */
+  | { kind: "contextUsage" }
   /** AI 总览：可选 agent + 当前对话大脑 / 默认任务大脑 / 池中进程。 */
   | { kind: "ai" }
   /** 切换对话大脑（无参 = 显示当前）。 */
@@ -289,6 +291,15 @@ export const COMMAND_SPECS: CommandSpec<ChatCommand>[] = [
     brief: "看当前大脑 Agent（对话/任务）和常用指令",
     variants: ["大脑", "当前大脑"],
     match: (t) => (/^(?:大脑|当前大脑)$/i.test(t) ? { kind: "brainOverview" } : null),
+  },
+  {
+    id: "brain.usage",
+    section: "brain",
+    zh: "上下文",
+    slash: "/usage",
+    brief: "看当前对话的上下文占用（agent 自报，不是实时值）",
+    variants: ["上下文", "用量", "/usage"],
+    match: (t) => (/^(?:上下文|用量|\/usage)$/i.test(t) ? { kind: "contextUsage" } : null),
   },
   {
     id: "agent.overview",
