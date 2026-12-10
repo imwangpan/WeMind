@@ -32,6 +32,7 @@ import {
   resumeAllInterrupted,
   initTasks,
   setTaskPush,
+  setTaskPushFile,
   setTaskTyping,
   setTaskDestination,
   setTaskStateSink,
@@ -219,6 +220,23 @@ export async function runDaemon(): Promise<void> {
       sends.holdUndelivered(to, finalText, e, true),
     );
   };
+  // 长结果落成 .md 文件发出：与大脑回话同一条阈值（`WECHAT_REPLY_FILE_THRESHOLD`），走同一条串行链。
+  // 额度紧张时按「先让位最终答案」的老规矩不发给文件，返回 false 让调用方退回文本。
+  setTaskPushFile(async (to, text) => {
+    if (
+      shouldDeferTaskPush(
+        turnState.activeTurn?.from,
+        to,
+        sends.budgetOf(to).count,
+        CONSEC_SEND_LIMIT,
+      )
+    )
+      return false;
+    const tok = state.contextTokens[`${account.botId}:${to}`];
+    // sendMdOrdered 内部自增额度：这里**不能**再 +1，否则一条消息算两次。
+    await sends.sendMdOrdered(to, tok, text, tok, (e) => sends.holdUndelivered(to, text, e, true));
+    return true;
+  });
   setTaskPush((to, text) => {
     const prev = taskReplyChains.get(to) ?? Promise.resolve();
     const next = prev.then(

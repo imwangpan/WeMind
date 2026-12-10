@@ -95,6 +95,8 @@ export type TaskCommand =
   | { kind: "defaultRecipient"; id?: number; off?: boolean }
   /** 任务列表。 */
   | { kind: "tasks" }
+  /** 某条任务的完整最近结果（列表里只有 80 字摘要）。 */
+  | { kind: "taskResult"; id: number }
   /** 「任务」：任务条数 + 常用指令。 */
   | { kind: "overview" }
   /** 把「待继续」的任务全部恢复运行。 */
@@ -506,11 +508,12 @@ export const TASK_COMMAND_SPECS: CommandSpec<TaskCommand>[] = [
         return { kind: "toWorker", text: t.replace(/^(?:任务|task)\s+/i, "").trim() };
       }
       // ③ `/task <agent 名> 正文`（斜杠形式用空格分隔，agent 名同样必须命中）
+      //    纯数字的 `/task 5` 是「看 5 号任务的结果」，不算派活正文（否则会白派一条叫 5 的任务）
       m = t.match(/^\/task\s+(\S+)\s+([\s\S]+)$/i);
       if (m && agentTokenOk(m[1]))
         return { kind: "toWorker", text: m[2].trim(), agentToken: m[1].toLowerCase() };
       m = t.match(/^\/task\s+([\s\S]+)$/i);
-      if (m) return { kind: "toWorker", text: m[1].trim() };
+      if (m && !/^#?\s*\d+$/.test(m[1].trim())) return { kind: "toWorker", text: m[1].trim() };
       // ④ `> 正文` 快捷别名（沿用旧写法）
       m = t.match(/^>\s*([\s\S]+)$/);
       if (m) return { kind: "toWorker", text: m[1].trim() };
@@ -587,6 +590,21 @@ export const TASK_COMMAND_SPECS: CommandSpec<TaskCommand>[] = [
     brief: "列出所有任务：编号、状态、最近结果、agent、轮次、时长",
     variants: ["任务列表", "任务清单", "列出任务", "/tasks", "/task"],
     match: (t) => (/^(?:任务列表|任务清单|列出任务|\/tasks?)$/i.test(t) ? { kind: "tasks" } : null),
+  },
+  {
+    id: "task.result",
+    section: "task",
+    zh: "任务结果 <编号>",
+    slash: "/task <编号>",
+    cli: "wemind task-show <编号> [<key|label>] [--full]",
+    brief: "看某条任务的完整最近结果（任务列表里被压成 80 字摘要的那段）",
+    variants: ["任务结果 3", "结果 #3", "任务详情 3", "/task 3"],
+    match: (t) => {
+      const m = foldWidth(t)
+        .trim()
+        .match(/^(?:任务结果|任务详情|结果|\/task)\s*#?\s*(\d+)$/i);
+      return m ? { kind: "taskResult", id: Number(m[1]) } : null;
+    },
   },
   {
     id: "task.resumeAll",

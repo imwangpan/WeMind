@@ -62,6 +62,7 @@ const {
   interruptedTasks,
   listTasks,
   renderTaskList,
+  renderTaskResult,
   resumeAllInterrupted,
   recapForResume,
   collabHint,
@@ -738,6 +739,46 @@ describe("多任务与编号", () => {
     expect(list).toContain("等你回复");
     expect(list).toContain("| 1 |");
     expect(list).toContain("我先问你一件事");
+  });
+
+  it("任务结果全文：列表只显示 80 字摘要，指定任务回显不截断；找不到时列出已有编号", async () => {
+    const long =
+      "先看了下整体结构。\n" +
+      "这条是第 2 行的译文，用来把总长度顶过 80 字，确保列表里的摘要会被截住而全文不会。\n".repeat(
+        3,
+      ) +
+      "最后一行：结论。";
+    const a1 = deferred();
+    acquire.mockImplementationOnce(async () => {
+      const c = fakeConn("qoder");
+      conns.push(c);
+      c.ask.mockReturnValueOnce(a1.promise);
+      return { ok: true, conn: c };
+    });
+    dispatchTask("u1", "做X", { agentKey: "qoder" });
+    await vi.waitFor(() => expect(conns[0]?.ask).toHaveBeenCalled());
+    a1.resolve(long);
+    await vi.waitFor(() => expect(awaitingTasks("u1").length).toBe(1));
+
+    // 列表：换行压成空格、只到 80 字
+    const row =
+      renderTaskList("u1")
+        .split("\n")
+        .find((l) => l.startsWith("| #1 |")) ?? "";
+    expect(row).toContain("先看了下整体结构。 这条是第 2 行");
+    expect(row).not.toContain("最后一行：结论。");
+
+    // 全文：不截断，也不压掉换行
+    const full = renderTaskResult("u1", 1);
+    expect(full).toContain("任务 #1 的最近结果");
+    expect(full).toContain("（等你回复 · 1 轮）");
+    expect(full).toContain(long);
+    expect(full).toContain("最后一行：结论。");
+
+    // 不存在的编号：如实说没有，并把已有编号给出来
+    const missing = renderTaskResult("u1", 9);
+    expect(missing).toContain("没有 #9");
+    expect(missing).toContain("#1");
   });
 
   it("任务总览：按状态分条数 + 常用指令（无任务时也说清楚）", async () => {

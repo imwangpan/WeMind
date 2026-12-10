@@ -13,10 +13,12 @@ import {
   liveTasks,
   listTasks,
   renderTaskList,
+  renderTaskResult,
   resumeAllInterrupted,
   stopTask,
 } from "../../tasks/task-manager.js";
 import { renderTaskOverview } from "../../tasks/task-table.js";
+import { LONG_REPLY_THRESHOLD, replyBytes } from "../messaging/md-reply.js";
 import { isOwnerOnly } from "../../ipc/chat-command-specs.js";
 import { handleControl } from "../daemon-control.js";
 import {
@@ -376,6 +378,24 @@ export async function handleFastItem(deps: FastLaneDeps, item: QueuedMsg): Promi
         const list = renderTaskList(from);
         log.info(`task: list(${from}):`, list.split("\n")[0]);
         await notice(list);
+        return;
+      }
+      case "taskResult": {
+        // 全文回显：长结果转 .md 文件（与大脑回话同一阈值），不在微信里截断——列表那格只是 80 字摘要。
+        const r = renderTaskResult(from, tcmd.id);
+        log.info(`task: result(#${tcmd.id}) ${r.length} chars`);
+        if (replyBytes(r) <= LONG_REPLY_THRESHOLD) await notice(r);
+        else if (
+          turnState.activeTurn?.from === from &&
+          sends.budgetOf(from).count >= consecLimit - 2
+        )
+          await notice(r); // 额度将满：宁可先发文本，也不把长文本挤掉最终答案
+        else {
+          sends.budgetOf(from).count += 1; // .md 也是一条消息，占同一份额度
+          await sends.sendMdOrdered(from, latestToken() ?? token, r, latestToken(), (e) =>
+            sends.holdUndelivered(from, r, e, true),
+          );
+        }
         return;
       }
       case "resumeAll": {

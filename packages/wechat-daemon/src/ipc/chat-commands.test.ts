@@ -182,6 +182,18 @@ describe("MCP 指令（原样保留）", () => {
 });
 
 describe("任务指令", () => {
+  it("任务结果：认编号，不认无编号的裸词（避免把聊天里的「结果」吞掉）", () => {
+    expect(parseTaskCommand("任务结果 3")).toEqual({ kind: "taskResult", id: 3 });
+    expect(parseTaskCommand("任务结果#3")).toEqual({ kind: "taskResult", id: 3 });
+    expect(parseTaskCommand("结果 #12")).toEqual({ kind: "taskResult", id: 12 });
+    expect(parseTaskCommand("/task 5")).toEqual({ kind: "taskResult", id: 5 });
+    // 全角数字同样生效
+    expect(parseTaskCommand("任务结果 ３")).toEqual({ kind: "taskResult", id: 3 });
+    // 无编号 / 带正文 → 普通消息（不抢「结果怎么样」这类聊天）
+    expect(parseTaskCommand("任务结果")).toBeNull();
+    expect(parseTaskCommand("结果 3 改成什么了")).toBeNull();
+  });
+
   it("任务指令", () => {
     expect(parseTaskCommand("任务")).toEqual({ kind: "overview" });
     expect(parseTaskCommand("当前任务")).toEqual({ kind: "overview" });
@@ -370,6 +382,7 @@ describe("任务指令", () => {
       "task.recipient",
       "task.defaultRecipient",
       "task.list",
+      "task.result",
       "task.resumeAll",
       "task.stop",
     ]);
