@@ -317,3 +317,43 @@ describe("回填与渲染", () => {
     expect(renderSessionList([], { agent: "kiro" })).toContain("还没有历史会话");
   });
 });
+
+describe("会话用量", () => {
+  it("touchEntry 写入最近一次用量，重新读盘还在", () => {
+    touchEntry("pi", "u1", "s1", { dir, usage: { used: 45_000, size: 200_000, at: 123 } });
+    const hit = loadRegistry(dir).entries.find((e) => e.sessionId === "s1");
+    expect(hit?.usage).toEqual({ used: 45_000, size: 200_000, at: 123 });
+  });
+
+  it("不传用量时不动旧值（重启后没跑到一轮也不会变回「尚未统计」）", () => {
+    touchEntry("pi", "u1", "s1", { dir, usage: { used: 1, size: 2, at: 9 } });
+    touchEntry("pi", "u1", "s1", { dir });
+    const hit = loadRegistry(dir).entries.find((e) => e.sessionId === "s1");
+    expect(hit?.usage).toEqual({ used: 1, size: 2, at: 9 });
+    expect(hit?.turns).toBe(2);
+  });
+
+  it("坏用量被丢掉，但条目本身保留", () => {
+    fs.writeFileSync(
+      path.join(dir, "session-registry.json"),
+      JSON.stringify({
+        version: 1,
+        entries: [
+          {
+            agent: "pi",
+            userId: "u1",
+            sessionId: "s1",
+            turns: 1,
+            createdAt: 1,
+            lastUsedAt: 1,
+            usage: { used: "lots", size: 0 },
+          },
+        ],
+      }),
+      "utf-8",
+    );
+    const hit = loadRegistry(dir).entries[0];
+    expect(hit.sessionId).toBe("s1");
+    expect(hit.usage).toBeUndefined();
+  });
+});

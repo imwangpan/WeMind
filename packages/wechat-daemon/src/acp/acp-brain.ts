@@ -48,6 +48,7 @@ import {
   type AcpHost,
   type AcpPending,
   type AcpProgressEvent,
+  type AcpUsage,
 } from "./protocol/acp-connection.js";
 import { AcpProcess } from "./protocol/acp-process.js";
 const log = createLogger("wechat-daemon/acp");
@@ -110,6 +111,8 @@ let configFp = "";
 let idCounter = 0;
 const pending = new Map<number, AcpPending>();
 const userSessions = new Map<string, string>(); // 本进程已建立的 session
+// 每个 sessionId 最近一次 agent 自报的用量（`usage_update`）：`session/new` 之后推的帧也算，所以按会话记。
+const sessionUsage = new Map<string, AcpUsage>();
 // 会话建立耗时按 sessionId 记，供 prompt 日志带出 mcpCount；进程重建后清空（下次建立会重新记）。
 const sessionPerf = new Map<string, { mcpCount: number; sessionNewMs: number }>();
 const turn = newTurnState(); // 当前回合的拼接缓冲与进度状态
@@ -137,6 +140,7 @@ const host: AcpHost = {
       : level === "warn"
         ? log.warn(message)
         : log.info(message),
+  onUsage: (sessionId, usage) => sessionUsage.set(sessionId, usage),
 };
 
 // ---- 并发门（切脑用）----
@@ -150,6 +154,12 @@ const SWITCH_WAIT_MS = Number(process.env.WEMIND_SWITCH_TIMEOUT_MS) || 120_000; 
 
 export function isTurnInFlight(): boolean {
   return turnDepth > 0;
+}
+
+/** 某用户**当前**大脑会话最近一次自报的用量（会话级：`session/new` 之后推的帧也算）；没有 → undefined。 */
+export function brainUsageOf(userId: string): AcpUsage | undefined {
+  const sid = userSessions.get(userId);
+  return sid ? sessionUsage.get(sid) : undefined;
 }
 
 /**
@@ -245,6 +255,7 @@ function reset(reason = "acp process reset"): void {
   }
   pending.clear();
   userSessions.clear();
+  sessionUsage.clear();
   sessionPerf.clear();
   clearAcpTurn(turn, host);
 }
@@ -557,7 +568,10 @@ async function runTurn(
     const txt = acpTurnText(turn, sid);
     // 成功回合才登记：轮次 +1、刷新最近使用、首次写入标题（用户消息前 30 字；纯图片消息没有文字 → 留给下一次）
     // 标题取**剥掉交接前缀**后的正文：不然列表里全是「【交接摘要 · 来自 …】」，用户认不出哪条是哪条。
-    touchEntry(ag.name, userId, sid, { title: titleOf(stripHandoffPrefix(message)) });
+    touchEntry(ag.name, userId, sid, {
+      title: titleOf(stripHandoffPrefix(message)),
+      usage: turn.lastUsage ?? sessionUsage.get(sid),
+    });
     const turnPerf = {
       mcpCount: sessionPerf.get(sid)?.mcpCount ?? 0,
       firstFrameMs: acpTurnFirstFrameMs(turn),

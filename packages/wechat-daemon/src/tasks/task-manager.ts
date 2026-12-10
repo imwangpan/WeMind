@@ -5,6 +5,7 @@ import { getAgent } from "../agents/agent-slot.js";
 import { agentConfigFor, loadBrainConfig } from "../agents/brain-config.js";
 import { resolvePresetByName, type ResolvedAgent } from "../agents/brain-agents.js";
 import type { PromptImage } from "../acp/prompt-media.js";
+import type { Usage } from "../shared/usage.js";
 import { acquire, drop, release, poolSummary } from "./worker-pool.js";
 import { STATUS_ICON, STATUS_LABEL, since } from "./task-table.js";
 import {
@@ -87,6 +88,8 @@ export type Task = {
   injectResolver?: (payload: InjectPayload | null) => void;
   /** 来源：brain 主动派发 / 用户指令 / 外部 MCP；旧数据缺省按 user。 */
   origin?: TaskOrigin;
+  /** 最近一次成功回合结束时 agent 自报的上下文用量（任务列表的「用量」列；不是实时值）。 */
+  usage?: Usage;
   /** pending 窗口的截止时间；只有 `status === "pending"` 时有意义。 */
   rejectUntil?: number;
   /** pending 窗口结束后真正启动（TaskDelegation 负责设置/触发）。 */
@@ -191,6 +194,7 @@ function persist(): void {
     if (t.lastOutput !== undefined) s.lastOutput = t.lastOutput;
     if (t.cwd) s.cwd = t.cwd;
     if (t.origin) s.origin = t.origin;
+    if (t.usage) s.usage = t.usage;
     return s;
   });
   saveTaskStore(store, storeDir);
@@ -733,6 +737,8 @@ async function runTask(
       const label = `任务 #${task.id}`;
       const body = stripWorkerContextEcho(out || "（本轮无输出）");
       task.turns += 1;
+      const usage = conn.usageOf(task.key);
+      if (usage) task.usage = usage; // 只在 agent 自报时更新；没报就留着上一次的值（不是错误，只是旧）
       task.lastOutput = `🤖【${label}】\n${body}`;
       push(task.userId, task.lastOutput + replyFooter(task, "result"));
     } catch (e) {

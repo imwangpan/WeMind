@@ -132,3 +132,47 @@ describe("重启语义", () => {
     ]);
   });
 });
+
+describe("任务用量", () => {
+  it("写盘再读回不丢", () => {
+    const s = emptyTaskStore();
+    upsertTask(s, task({ id: 1, usage: { used: 12_300, size: 200_000, at: 99 } }));
+    saveTaskStore(s, dir);
+    expect(loadTaskStore(dir).tasks[0].usage).toEqual({ used: 12_300, size: 200_000, at: 99 });
+  });
+
+  it("坏 usage 只当没存，不影响同一张表的其他任务", () => {
+    fs.writeFileSync(
+      taskStorePath(dir),
+      JSON.stringify({
+        version: 1,
+        tasks: [
+          {
+            id: 1,
+            userId: "u1",
+            agent: "pi",
+            key: "k1",
+            status: "waiting",
+            turns: 1,
+            startedAt: 1,
+            usage: { used: "x" },
+          },
+          {
+            id: 2,
+            userId: "u1",
+            agent: "pi",
+            key: "k2",
+            status: "waiting",
+            turns: 1,
+            startedAt: 2,
+          },
+        ],
+        nextId: { u1: 3 },
+      }),
+      "utf-8",
+    );
+    const loaded = loadTaskStore(dir);
+    expect(loaded.tasks.map((t) => t.id)).toEqual([1, 2]);
+    expect(loaded.tasks[0].usage).toBeUndefined();
+  });
+});
