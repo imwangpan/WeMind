@@ -52,7 +52,13 @@ export async function handleMessage(
   messageId: string,
   createTimeMs?: number,
   latestToken?: () => string | undefined,
-  limits: { consecLimit: number; toolProgressItems: boolean; heartbeatDefaultMs: number } = {
+  limits: {
+    consecLimit: number;
+    toolProgressItems: boolean;
+    heartbeatDefaultMs: number;
+    /** 该用户此刻正在跑的任务数：每个都要留一条额度给它迟早会来的结果（默认 0）。 */
+    reservingTasks?: () => number;
+  } = {
     consecLimit: 10,
     toolProgressItems: false,
     heartbeatDefaultMs: 15_000,
@@ -117,7 +123,12 @@ export async function handleMessage(
       if (visible) cancelAck(); // 可见进度顶替待发的即时确认；不可见 item 不能取消它
       lastProgressAt = Date.now(); // 任意帧（含不渲染的 item）都刷新心跳基线
       const b = sends.budgetOf(to);
-      const plan = planProgressEmission(b, limits.consecLimit, opts);
+      const plan = planProgressEmission(
+        b,
+        limits.consecLimit,
+        opts,
+        limits.reservingTasks?.() ?? 0,
+      );
       if (plan.kind === "skip") return false; // 等待「继续」期间、或 item 额度吃紧：不发任何进度
       if (visible) {
         visibleProgressSent = true;

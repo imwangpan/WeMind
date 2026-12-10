@@ -19,6 +19,7 @@ import {
 import { createLogger } from "@wemind/wechat-ilink-core";
 import { buildMdReply } from "../messaging/md-reply.js";
 import { SendPipeline } from "../messaging/send-pipeline.js";
+import type { PendingPushes } from "../messaging/pending-push.js";
 import { bindLogger } from "../../shared/io/leveled-log.js";
 
 const log = createLogger("wechat-daemon");
@@ -126,6 +127,10 @@ export type TurnReplyConfig = {
   minGapMs: number;
   consecLimit: number;
   getRunId: () => string | undefined;
+  /** 挂起队列（daemon 传落盘版；不传就是纯内存，测试用）。 */
+  pending?: PendingPushes;
+  /** 补发成功后把该条从落盘清单里抹掉。 */
+  pendingDrop?: (to: string, text: string) => void;
 };
 
 /**
@@ -183,5 +188,7 @@ export function createSendPipeline(account: AccountData, config: TurnReplyConfig
     log: leveledLog,
     minGapMs: config.minGapMs,
     consecLimit: config.consecLimit,
+    pending: config.pending,
+    pendingDrop: config.pendingDrop,
   });
 }
