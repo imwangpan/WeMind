@@ -70,4 +70,5 @@ export const CLI_EXAMPLES = {
   "task-show <编号> [<key|label>] [--json] [--full]": "wemind task-show 51 --json --full",
   "task-resume-all [<key|label>]": "wemind task-resume-all",
   "task-stop <编号|all> [<key|label>] [--json]": "wemind task-stop 3 --json",
+  "task-end <编号|all> [<key|label>] [--json]": "wemind task-end 3 --json",
 };

@@ -28,6 +28,7 @@ import {
   cmdTaskReply,
   cmdTaskResumeAll,
   cmdTaskStatus,
+  cmdTaskEnd,
   cmdTaskStop,
   parseTaskReplyArgs,
 } from "./subcommands/cli-task.js";
@@ -318,36 +319,23 @@ export async function runManage(argv: string[]): Promise<void> {
       print(cmdTaskStatus(rest[0]));
       break;
     case "task-stop": {
-      const parsed = parseTaskJsonArgs(rest);
-      const argError = taskJsonParseError(parsed);
-      if (argError) {
-        print(argError);
+      const t = parseTaskTargetArgs(rest);
+      if (t.argError) {
+        print(t.argError);
         break;
       }
-      const a = parsed.args[0];
-      let id: number | "all" | number[] | undefined;
-      let sel = parsed.args[1];
-      if (a === "all" || a === "全部") id = "all";
-      else if (a && /^[#\d\s,、-]+$/.test(foldWidth(a))) {
-        // `3` / `1,3` / `1 3` / `2-5`：与微信同一条解析。看着像编号却认不出时报错，
-        // 不能默默当成「结束唯一那条」。
-        const ids = parseTaskIdList(a);
-        if (!ids) {
-          const message = `认不出任务编号 ${a}（写成 1,3 或 2-5；编号必须是正整数）`;
-          if (parsed.json) {
-            print(taskUsageError(message));
-            break;
-          }
-          throw new Error(message);
-        }
-        id = ids.length === 1 ? ids[0] : ids;
-      } else if (a) {
-        // 只给了账号 key/label（`wemind task-stop wp`）：结束该账号下唯一那条。
-        sel = a;
+      if (t.json) print(await cmdTaskStopJson(t.sel, t.id, "stop"));
+      else print(await cmdTaskStop(t.sel, t.id));
+      break;
+    }
+    case "task-end": {
+      const t = parseTaskTargetArgs(rest);
+      if (t.argError) {
+        print(t.argError);
+        break;
       }
-      if (parsed.json) {
-        print(await cmdTaskStopJson(sel, id));
-      } else print(await cmdTaskStop(sel, id));
+      if (t.json) print(await cmdTaskStopJson(t.sel, t.id, "end"));
+      else print(await cmdTaskEnd(t.sel, t.id));
       break;
     }
     case "label": {
@@ -464,6 +452,39 @@ export function accountSelection(rest: string[]): { all: boolean; keys: string[]
   if (["--all", "all", "全部"].includes((rest[0] ?? "").toLowerCase()))
     return { all: true, keys: [] };
   return { all: false, keys: rest };
+}
+
+/**
+ * `task-stop` / `task-end` 共用的位置参数解析：编号列表、all、或只给账号 key。
+ * 看着像编号却认不出时报错，不能默默当成「唯一那条」。
+ */
+function parseTaskTargetArgs(rest: string[]): {
+  argError?: string;
+  json: boolean;
+  id?: number | "all" | number[];
+  sel?: string;
+} {
+  const parsed = parseTaskJsonArgs(rest);
+  const argError = taskJsonParseError(parsed);
+  if (argError) return { argError, json: parsed.json };
+  const a = parsed.args[0];
+  let id: number | "all" | number[] | undefined;
+  let sel = parsed.args[1];
+  if (a === "all" || a === "全部") id = "all";
+  else if (a && /^[#\d\s,、-]+$/.test(foldWidth(a))) {
+    // `3` / `1,3` / `1 3` / `2-5`：与微信同一条解析（parseTaskIdList）。
+    const ids = parseTaskIdList(a);
+    if (!ids) {
+      const message = `认不出任务编号 ${a}（写成 1,3 或 2-5；编号必须是正整数）`;
+      if (parsed.json) return { argError: taskUsageError(message), json: true };
+      throw new Error(message);
+    }
+    id = ids.length === 1 ? ids[0] : ids;
+  } else if (a) {
+    // 只给了账号 key/label（`wemind task-stop wp`）：对该账号下唯一那条执行。
+    sel = a;
+  }
+  return { json: parsed.json, id, sel };
 }
 
 export function helpText(): string {

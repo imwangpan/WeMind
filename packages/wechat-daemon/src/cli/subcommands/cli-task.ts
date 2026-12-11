@@ -155,26 +155,43 @@ export async function cmdTaskReply(text: string, sel?: string, id?: number): Pro
   return await taskOutcome(key, ackId, `已发送给任务${id ? ` #${id}` : ""}：${text.slice(0, 40)}`);
 }
 
-export async function cmdTaskStop(sel?: string, id?: number | "all" | number[]): Promise<string> {
+/**
+ * 停止/结束共用的实现：`mode` 决定发哪条指令——"stop" 只叫停这一轮（不杀不删），"end" 杀进程 + 删记录。
+ * 两条 CLI 各走一个名字，别再把两者混在 `task-stop` 上。
+ */
+async function cmdTaskStopOrEnd(
+  mode: "stop" | "end",
+  sel?: string,
+  id?: number | "all" | number[],
+): Promise<string> {
   const key = pickKey(sel);
   requireDaemonAlive(key);
   const ackId = writeTaskCmd(key, {
-    // 命令行 `wemind task-stop` 仍是老的「结束」语义（杀进程 + 删记录）；
-    // 聊天里的「停止任务」走 fast-lane，不经 task-inbox。
-    kind: "end",
+    kind: mode,
     ...(Array.isArray(id) ? { ids: id } : id ? { id } : {}),
   });
+  const verb = mode === "stop" ? "停止任务" : "结束任务";
   const fallback = Array.isArray(id)
-    ? `已发送「结束任务 ${id.join("、")}」指令。`
+    ? `已发送「${verb} ${id.join("、")}」指令。`
     : id === "all"
-      ? "已发送「结束全部任务」指令。"
-      : `已发送「结束任务${id ? ` ${id}` : ""}」指令。`;
+      ? `已发送「全部${mode === "stop" ? "停止" : "结束"}」指令。`
+      : `已发送「${verb}${id ? ` ${id}` : ""}」指令。`;
   return await taskOutcome(key, ackId, fallback);
+}
+
+/** `task-stop`：只叫停这一轮（发 session/cancel），不杀进程、不清会话、不删记录。 */
+export async function cmdTaskStop(sel?: string, id?: number | "all" | number[]): Promise<string> {
+  return await cmdTaskStopOrEnd("stop", sel, id);
+}
+
+/** `task-end`：结束任务（杀进程 + 删记录，连「待继续」的一起清）。 */
+export async function cmdTaskEnd(sel?: string, id?: number | "all" | number[]): Promise<string> {
+  return await cmdTaskStopOrEnd("end", sel, id);
 }
 
 /**
  * `task-resume-all`：与微信「全部继续」同一实现（`resumeAllInterrupted()`）——把停在半路的任务全部拉起来并行跑。
- * 与 `task-reply`/`task-stop` 一样经 `task-inbox/` 交给 daemon：状态在 daemon 进程里，CLI 不能自己改。
+ * 与 `task-reply`/`task-stop`/`task-end` 一样经 `task-inbox/` 交给 daemon：状态在 daemon 进程里，CLI 不能自己改。
  */
 export async function cmdTaskResumeAll(sel?: string): Promise<string> {
   const key = pickKey(sel);

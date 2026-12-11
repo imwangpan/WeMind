@@ -204,7 +204,11 @@ const CLI_NOTES = {
   },
   "task-stop": {
     usage: "task-stop <编号|all> [<key|label>] [--json]",
-    desc: "结束一条任务，或全部",
+    desc: "只叫停这一轮（不杀进程、不删记录，会话保留）",
+  },
+  "task-end": {
+    usage: "task-end <编号|all> [<key|label>] [--json]",
+    desc: "结束任务（杀进程 + 删记录，连「待继续」的一起清）",
   },
 };
 
@@ -448,6 +452,7 @@ const CLI_GROUPS = [
       "task-resume-all",
       "task-show",
       "task-stop",
+      "task-end",
     ],
   ],
 ];

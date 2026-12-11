@@ -465,6 +465,7 @@ describe("renderHelp：按角色裁剪", () => {
       'wemind task-reply <编号> "正文" [<key|label>]',
       "wemind task-list [<key|label>]",
       "wemind task-stop [编号…|全部] [<key|label>]",
+      "wemind task-end [编号…|全部] [<key|label>]",
     ])
       expect(cli).toContain(s);
   });

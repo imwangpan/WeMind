@@ -248,17 +248,22 @@ export async function cmdTaskDispatchJson(
 export async function cmdTaskStopJson(
   keySel: string | undefined,
   rawId: string | number | number[] | undefined,
+  mode: "stop" | "end" = "end",
 ): Promise<string> {
   return runJson(() => {
     const client = clientFor(keySel);
+    const modeField = mode === "stop" ? ({ mode: "stop" } as const) : {};
     if (Array.isArray(rawId)) {
-      if (!rawId.length) throw new TaskApiClientError("invalid_argument", "没有可结束的编号", 2);
-      return callTaskApi({ action: "stop", taskIds: rawId }, client);
+      if (!rawId.length) throw new TaskApiClientError("invalid_argument", "没有可停止的编号", 2);
+      return callTaskApi({ action: "stop", taskIds: rawId, ...modeField }, client);
     }
     const raw = rawId === undefined ? undefined : String(rawId);
     const taskId =
       raw === undefined ? undefined : raw === "all" || raw === "全部" ? "all" : parseId(raw);
-    return callTaskApi({ action: "stop", ...(taskId !== undefined ? { taskId } : {}) }, client);
+    return callTaskApi(
+      { action: "stop", ...(taskId !== undefined ? { taskId } : {}), ...modeField },
+      client,
+    );
   });
 }
 

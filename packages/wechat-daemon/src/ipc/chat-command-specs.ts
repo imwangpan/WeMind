@@ -626,6 +626,7 @@ export const TASK_COMMAND_SPECS: CommandSpec<TaskCommand>[] = [
     section: "task",
     zh: "停止任务 [编号…]、全部停止",
     slash: "/stop [编号…|全部]",
+    cli: "wemind task-stop [编号…|全部] [<key|label>] [--json]",
     brief:
       "停止任务：发 `session/cancel` 停下这一轮（不杀进程、不删记录、会话保留），停下后直接发消息就能接着干",
     variants: [
@@ -659,7 +660,7 @@ export const TASK_COMMAND_SPECS: CommandSpec<TaskCommand>[] = [
     section: "task",
     zh: "结束任务 [编号…]、全部结束",
     slash: "/task-end [编号…|全部]",
-    cli: "wemind task-stop [编号…|全部] [<key|label>] [--json]",
+    cli: "wemind task-end [编号…|全部] [<key|label>] [--json]",
     brief:
       "结束任务：跑着的杀掉并删掉记录（连「待继续」的一起清）；只想停这一轮、留着记录接着用，发「停止任务」",
     variants: [

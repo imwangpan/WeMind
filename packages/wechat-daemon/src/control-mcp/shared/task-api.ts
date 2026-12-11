@@ -85,7 +85,7 @@ export type TaskApiRequest =
       cwd?: string;
       requestId?: string;
     }
-  | { action: "stop"; taskId?: number | "all"; taskIds?: number[] };
+  | { action: "stop"; taskId?: number | "all"; taskIds?: number[]; mode?: "stop" | "end" };
 
 export type TaskApiReplyData = {
   taskId: number;
