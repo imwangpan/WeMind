@@ -492,6 +492,8 @@ export type PromptTimeouts = {
   graceMs?: number;
   /** 发 `session/cancel` 后等多久还没结束才掐进程。默认 5000ms。 */
   cancelMs?: number;
+  /** 用户主动中断：abort 后立刻发 `session/cancel`，回来的回合按 `TurnStoppedError` 抛（不重建、不重试）。 */
+  signal?: AbortSignal;
 };
 
 /** 在途工具的展示标签：`<id> 已跑/声明`，日志里一眼看出是哪个工具在拖。 */
@@ -540,10 +542,13 @@ export function promptAcp(host: AcpHost, params: unknown, timeouts: PromptTimeou
     const graceMs = timeouts.graceMs ?? 0;
     const cancelMs = timeouts.cancelMs ?? 5000;
     const sessionId = (params as { sessionId?: unknown } | undefined)?.sessionId;
+    const signal = timeouts.signal;
+    let onAbort: (() => void) | null = null;
     let warnedAt = 0;
     let cancelSentAt = 0;
-    /** 发 session/cancel 时判定的超时类型：取消回包要沿用它，别一律当 idle（cap 不能重试）。 */
-    let lastTimeoutWhy: "no-first-frame" | "idle" | null = null;
+    /** 发 session/cancel 时判定的超时类型：取消回包要沿用它，别一律当 idle（cap 不能重试）。
+     *  `user` 是用户主动中断：同样发 session/cancel，但回来按「正常结束」处理（不重建、不重试）。 */
+    let lastTimeoutWhy: "no-first-frame" | "idle" | "user" | null = null;
     let cancelTimer: ReturnType<typeof setTimeout> | null = null;
     let settled = false;
     host.log(
@@ -561,20 +566,27 @@ export function promptAcp(host: AcpHost, params: unknown, timeouts: PromptTimeou
       if (overIdle) return "idle";
       return null;
     };
-    const fail = (why: string) => {
+    /** `hard`：用户中断后 agent 在 cancelMs 内没回包，连接已不可信，上层需要重建进程。 */
+    const fail = (why: string, hard = false) => {
       if (settled) return;
       settled = true;
       host.pending.delete(id);
       clearInterval(iv);
       if (cancelTimer) clearTimeout(cancelTimer);
+      if (signal && onAbort) signal.removeEventListener("abort", onAbort);
       const idle = Date.now() - host.state.lastFrameAt;
       const total = Date.now() - startedAt;
       const budgetMs = idleBudgetMs(host.turn, timeouts);
       const inflight = inflightLabels(host.turn);
+      const detail = `(idle=${idle}ms total=${total}ms budget=${budgetMs}ms inflight=[${inflight.join(", ")}] cancelled=${cancelSentAt > 0})`;
       reject(
-        new Error(
-          `session/prompt ${why} timeout (idle=${idle}ms total=${total}ms budget=${budgetMs}ms inflight=[${inflight.join(", ")}] cancelled=${cancelSentAt > 0})`,
-        ),
+        why === "user"
+          ? new TurnStoppedError(
+              hard,
+              detail,
+              typeof sessionId === "string" ? acpTurnText(host.turn, sessionId) : "",
+            )
+          : new Error(`session/prompt ${why} timeout ${detail}`),
       );
     };
     const iv = setInterval(() => {
@@ -615,9 +627,26 @@ export function promptAcp(host: AcpHost, params: unknown, timeouts: PromptTimeou
         cancelTimer = setTimeout(() => fail(lastTimeoutWhy ?? why), cancelMs);
       }
     }, 5000);
+    // 用户主动中断：立刻发 session/cancel（agent 实测 11–28ms 回 cancelled），不重建进程。
+    // 回包前先把 abort 挂上，保证「按下停止」到发出 cancel 之间没有空档。
+    if (signal) {
+      onAbort = () => {
+        if (settled || cancelSentAt > 0) return;
+        cancelSentAt = Date.now();
+        lastTimeoutWhy = "user";
+        host.log(`session/prompt#${id} 用户中断，发 session/cancel（等 ${cancelMs}ms）`, "warn");
+        if (sessionId !== undefined) {
+          host.write({ jsonrpc: "2.0", method: "session/cancel", params: { sessionId } });
+        }
+        // agent 不响应就判连接不可信：上层据此重置进程，下次消息重建。
+        cancelTimer = setTimeout(() => fail("user", true), cancelMs);
+      };
+      if (signal.aborted) onAbort();
+      else signal.addEventListener("abort", onAbort, { once: true });
+    }
     host.pending.set(id, {
       // agent 被取消后回的是正常响应（stopReason=cancelled）：当作「停滞」抛出，让上层重建并重试一次，
-      // 而不是把半截回答当成功交差。
+      // 而不是把半截回答当成功交差。用户主动中断（`user`）例外：按正常结束抛出，不重建、不重试。
       resolve: (v: unknown) => {
         if (cancelSentAt === 0) {
           resolve(v);
@@ -635,6 +664,7 @@ export function promptAcp(host: AcpHost, params: unknown, timeouts: PromptTimeou
       clear: () => {
         clearInterval(iv);
         if (cancelTimer) clearTimeout(cancelTimer);
+        if (signal && onAbort) signal.removeEventListener("abort", onAbort);
       },
       method: "session/prompt",
     });
@@ -650,6 +680,28 @@ export function isPromptTimeout(e: unknown): boolean {
 /** 值得「重建 + 恢复会话 + 重试一次」的停滞：idle / 首帧没来。 */
 export function isPromptStall(e: unknown): boolean {
   return e instanceof Error && /^session\/prompt (idle|no-first-frame) timeout/.test(e.message);
+}
+
+/**
+ * 用户主动中断（不是超时）：回合按正常结束处理——不重建进程、不重试，队列继续跑下一条。
+ * `hard` 表示 agent 在 `cancelMs` 内没回 `cancelled`，连接已不可信，上层需要重置进程。
+ */
+export class TurnStoppedError extends Error {
+  constructor(
+    readonly hard: boolean,
+    detail: string,
+    /** 中断前已流出来的正文（可能为空）：交给上层决定发不发。 */
+    readonly partial: string = "",
+  ) {
+    super(
+      `session/prompt 用户中断${hard ? "（agent 未在取消窗口内响应，连接已重置）" : ""} ${detail}`,
+    );
+    this.name = "TurnStoppedError";
+  }
+}
+
+export function isUserStop(e: unknown): e is TurnStoppedError {
+  return e instanceof TurnStoppedError;
 }
 
 /** agent 明确回过带数字 `code` 的 JSON-RPC error 帧（如 -32602 旧 model id 失效）才算「模型值被拒」。

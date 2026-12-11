@@ -16,6 +16,7 @@ const m = vi.hoisted(() => ({
   resumeSession: vi.fn(),
   askBrainTurn: vi.fn(),
   brainUsageOf: vi.fn((): { used: number; size: number; at: number } | undefined => undefined),
+  stopActiveTurn: vi.fn((): "stopped" | "idle" | "other" => "idle"),
   restartForMcpChange: vi.fn(),
   loadBrainConfig: vi.fn(() => ({})),
   agentConfigFor: vi.fn(() => ({})),
@@ -59,6 +60,7 @@ vi.mock("../acp/acp-brain.js", () => ({
   newSession: m.newSession,
   restartForMcpChange: m.restartForMcpChange,
   resumeSession: m.resumeSession,
+  stopActiveTurn: m.stopActiveTurn,
 }));
 vi.mock("../agents/brain-config.js", () => ({
   loadBrainConfig: m.loadBrainConfig,
@@ -219,6 +221,18 @@ describe("handleControl（微信控制指令分派）", () => {
     expect(await handleControl({ kind: "brainOverview" }, "u1", ctx("u1"))).toContain(
       "默认任务大脑：gemini（来源：brain.json）（随对话大脑）",
     );
+  });
+
+  it("停止：停自己的回合 / 别人的回合不停 / 没回合在跑", async () => {
+    m.stopActiveTurn.mockReturnValueOnce("stopped");
+    expect(await handleControl({ kind: "stopTurn" }, "u1", ctx("u1"))).toContain("已停止这一轮");
+    m.stopActiveTurn.mockReturnValueOnce("other");
+    expect(await handleControl({ kind: "stopTurn" }, "u1", ctx("u1"))).toContain("别人的回合");
+    m.stopActiveTurn.mockReturnValueOnce("idle");
+    expect(await handleControl({ kind: "stopTurn" }, "u1", ctx("u1"))).toContain(
+      "没有正在跑的回合",
+    );
+    expect(m.stopActiveTurn).toHaveBeenLastCalledWith("u1");
   });
 
   it("上下文：有 agent 自报就给用量和时间，没有就说尚未统计（不显示 0）", async () => {
