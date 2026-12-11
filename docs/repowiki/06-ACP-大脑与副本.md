@@ -97,6 +97,14 @@ graph TD
 - **只插文字**：`canSteer()` 要求 `attachments.length === 0`，带附件的消息照旧走媒体/排队路径，否则附件会被半路吞掉。
 - **现状**：pi-acp 0.0.34 不自报（日志 `steering=off`），所以默认仍排队。ACP 的插话扩展在上游还是未发布状态（PR #176，2026-12-09 核对），没有实现细节可引。见 [`已知坑`](../ai/已知坑.md)。
 
+### 用户主动中断（`停止`）
+
+- **入口**：微信 `停止` / `停下` / `中断`（快车道 → `daemon-control.ts` 的 `stopTurn` → `stopActiveTurn(userId)`）。只停**自己**的回合，别人的回「不能停」；**不占 `/stop`**（那是「结束任务」）。
+- **链路**：`runTurn` 每回合建一个 `AbortController`，把 `signal` 传给 `promptAcp`；abort 时立刻发 `session/cancel`，agent 回的 `stopReason: cancelled` 按 `TurnStoppedError` 抛出。
+- **与超时的区别**：idle / 首帧超时走「重建 + 重试一次」；用户中断**不重建、不重试**，`withBrainOp` 立刻放行下一条消息。只有 agent 在 `cancelMs`（默认 5s）内没回包才 `hard=true` 重置进程。
+- **半截正文**：`TurnStoppedError.partial` 带上中断前已流出的正文，`main-loop.ts` 加一句「以下是中断前已生成的内容」发出。
+- **不撤销副作用**：已写的文件、已跑的命令不回滚，需要自己检查。
+
 ### 运行时换大脑（brain-switch.ts）
 
 1.2.0 起换大脑不需要重启 daemon：微信 `切换大脑 [名]` / `/ai brain` / `/brain`，CLI `wemind brain switch <agent 名|auto>`（`--worker` 则是设默认任务大脑，只改**进程内**状态、不写入磁盘）。`brain-switch.ts` 的流程：

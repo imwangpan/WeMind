@@ -41,6 +41,7 @@ import {
   handleAcpFrame,
   isExplicitAcpError,
   isPromptStall,
+  isUserStop,
   newTurnState,
   promptAcp,
   requestAcp,
@@ -147,6 +148,8 @@ const host: AcpHost = {
 // 一回合是一段长异步（可能几分钟）：热切换必须先**等在跑的回合结束**，绝不在整回合上持锁。
 // 反过来，切换期间新回合要在门口等（有界），否则会与启动新大脑时**双起进程**（后台守护进程/重试也走这条路）。
 let turnDepth = 0; // 已入队/正在跑的 ACP 操作数（提问 / 新建会话 / 恢复会话）
+let stopCtl: AbortController | null = null; // 用户中断信号：只覆盖正在跑的那一回合（排队中的还没开始，不需要）
+let activeTurnUser: string | null = null; // 正在跑回合的用户：中断只能停自己的，不能误伤别人
 let opChain: Promise<void> = Promise.resolve(); // ACP 操作串行链：同一时刻只有一个操作在碰进程
 let switching = false; // 正在切换大脑
 let pendingReload = false; // 配置变更要求重启，但当前有回合在跑 → 排到最后一个回合结束（并落盘 runtime.json）
@@ -154,6 +157,22 @@ const SWITCH_WAIT_MS = Number(process.env.WEMIND_SWITCH_TIMEOUT_MS) || 120_000; 
 
 export function isTurnInFlight(): boolean {
   return turnDepth > 0;
+}
+
+/** 中断结果：停掉了 / 现在没回合在跑 / 跑的是别人的回合（不停）。 */
+export type StopOutcome = "stopped" | "idle" | "other";
+
+/**
+ * 用户主动中断正在跑的这一轮：发 `session/cancel`（见 `promptAcp` 的 `signal`），
+ * 回合按 `TurnStoppedError` 抛出——不重建进程、不重试，队列接着跑下一条。
+ * 与「取消整个会话」无关：会话、上下文都保留。
+ */
+export function stopActiveTurn(userId: string): StopOutcome {
+  if (switching || !stopCtl) return "idle";
+  if (activeTurnUser !== userId) return "other";
+  log.warn(`用户中断：停止 ${userId} 的当前回合`);
+  stopCtl.abort();
+  return "stopped";
 }
 
 /** 某用户**当前**大脑会话最近一次自报的用量（会话级：`session/new` 之后推的帧也算）；没有 → undefined。 */
@@ -257,6 +276,9 @@ function reset(reason = "acp process reset"): void {
   userSessions.clear();
   sessionUsage.clear();
   sessionPerf.clear();
+  // 进程没了，中断信号也就没意义了：不清理会让下一回合的「停止」误 abort 一个旧控制器。
+  stopCtl = null;
+  activeTurnUser = null;
   clearAcpTurn(turn, host);
 }
 
@@ -553,6 +575,9 @@ async function runTurn(
     });
   }
   prompt.push({ type: "text", text: message || "（用户发来一张图片，请查看并回应）" });
+  const stop = new AbortController();
+  stopCtl = stop; // 「停止」指令通过它掐掉本回合（同一时刻只有一个回合在跑）
+  activeTurnUser = userId;
   try {
     await promptAcp(
       host,
@@ -563,6 +588,7 @@ async function runTurn(
         firstFrameMs: firstFrameMs(ag),
         toolIdleMs: PROMPT_TOOL_IDLE_MS,
         graceMs: PROMPT_GRACE_MS,
+        signal: stop.signal,
       },
     );
     const txt = acpTurnText(turn, sid);
@@ -582,6 +608,15 @@ async function runTurn(
     for (const warning of mcpPerfWarnings(turnPerf)) log.warn(warning);
     return txt;
   } catch (e) {
+    // 用户主动中断：不重建、不重试（这就是它和超时的区别）。
+    // `hard` = agent 没在取消窗口内回包，连接不可信 → 只在这种情况下重置。
+    if (isUserStop(e)) {
+      log.info(
+        `prompt 用户中断 ${Date.now() - t0}ms chunks=${acpTurnChunks(turn, sid)}${e.hard ? "（agent 未响应取消，重置进程）" : ""}`,
+      );
+      if (e.hard) reset();
+      throw e;
+    }
     const chunks = acpTurnChunks(turn, sid);
     const sinceFrame = rpcState.lastFrameAt ? Date.now() - rpcState.lastFrameAt : -1;
     log.warn(
@@ -596,6 +631,10 @@ async function runTurn(
     }
     throw e;
   } finally {
+    if (stopCtl === stop) {
+      stopCtl = null;
+      activeTurnUser = null;
+    }
     endAcpTurn(turn, sid);
   }
 }

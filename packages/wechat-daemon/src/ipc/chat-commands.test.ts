@@ -94,6 +94,14 @@ describe("大脑指令", () => {
     expect(parseChatCommand("AI 大脑 opencode")).toEqual({ kind: "brain", target: "opencode" });
   });
 
+  it("停止：中断本轮，不是结束会话", () => {
+    for (const t of ["停止", "停下", "中断"])
+      expect(parseChatCommand(t)).toEqual({ kind: "stopTurn" });
+    expect(parseChatCommand("/stop")).toBeNull(); // `/stop` 是「结束任务」，不能被停止抢走
+    expect(parseChatCommand("停止一下")).toBeNull(); // 句子不是指令
+    expect(parseChatCommand("停止任务")).toBeNull(); // 后台任务用「结束任务」
+  });
+
   it("任务大脑：不与「切换大脑」互串", () => {
     expect(parseChatCommand("切换任务大脑")).toEqual({ kind: "workerBrain" });
     expect(parseChatCommand("切换任务大脑 opencode")).toEqual({
@@ -145,6 +153,7 @@ describe("大脑指令", () => {
           "删除会话 1",
           "大脑",
           "上下文",
+          "停止",
           "AI",
           "切换大脑",
           "切换任务大脑",

@@ -8,6 +8,7 @@ import {
   type ServerState,
 } from "@wemind/wechat-ilink-core";
 import { switchInFlightTarget } from "../../acp/brain-switch.js";
+import { isUserStop } from "../../acp/protocol/acp-connection.js";
 import { getAgent } from "../../agents/agent-slot.js";
 import {
   clearHandoff,
@@ -141,6 +142,17 @@ export async function mainLoop(deps: MainLoopDeps): Promise<void> {
       if (htext && answered && answeredBy !== pending?.fromAgent && clearHandoff(DATA_DIR))
         log.info(`handoff consumed by ${answeredBy}`);
     } catch (e) {
+      if (isUserStop(e)) {
+        // 用户主动停止不是错误：不报「出错了」，也不重建（重建在 acp-brain 里只对 hard 做）。
+        // 已流出来的半截正文照发（标清「中断前」）：比全丢掉有用，也避免用户以为白跑了。
+        log.info("handleMessage 已被用户停止:", String(e));
+        const partial = e.partial.trim();
+        const msg = partial
+          ? `⏹️ 已停止这一轮（以下是中断前已生成的内容）\n\n${partial}`
+          : "⏹️ 已停止这一轮（会话还在，直接说下一件事就行）。";
+        await sends.sendNotice(from, token, msg, latestToken());
+        return;
+      }
       log.error("handleMessage error:", describeError(e, import.meta.url));
       await sends.sendNotice(from, token, "处理这条消息时出错了，请再发一次试试。", latestToken());
     } finally {

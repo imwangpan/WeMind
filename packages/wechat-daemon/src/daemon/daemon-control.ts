@@ -7,6 +7,7 @@ import {
   newSession,
   restartForMcpChange,
   resumeSession,
+  stopActiveTurn,
 } from "../acp/acp-brain.js";
 import { formatUsage, type Usage } from "../shared/usage.js";
 import { agentConfigFor, loadBrainConfig } from "../agents/brain-config.js";
@@ -118,6 +119,7 @@ function brainOverview(userId: string): string {
     "`切换大脑 <agent 名>` 换对话大脑（`auto` = 自动探测）",
     "`切换任务大脑 <agent 名>` 换派活用的 agent",
     "`新会话 [名字]`｜`会话列表`｜`恢复会话 <序号>`",
+    "`停止` 中断正在跑的这一轮（会话和上下文都保留）",
     "`交接` 让当前大脑写一份切换用摘要",
   ].join("\n");
 }
@@ -272,6 +274,13 @@ export async function handleControl(
     return r.text;
   }
   if (c.kind === "brainOverview") return brainOverview(userId);
+  if (c.kind === "stopTurn") {
+    // 只停自己的回合：多人共用一台 daemon 时，别人发「停止」不能把正在跑的回合杀掉。
+    const r = stopActiveTurn(userId);
+    if (r === "stopped") return "⏹️ 已停止这一轮。会话和上下文都还在，直接说下一件事就行。";
+    if (r === "other") return "现在跑的是别人的回合，不能停。";
+    return "现在没有正在跑的回合（排队中的消息会自动开始，想停的话把那条消息撤回来）。";
+  }
   if (c.kind === "contextUsage") return contextUsageText(userId);
   if (c.kind === "ai") return agentOverview();
   if (c.kind === "brain")
