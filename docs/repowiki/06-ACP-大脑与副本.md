@@ -99,7 +99,7 @@ graph TD
 
 ### 用户主动中断（`停止`）
 
-- **入口**：微信 `停止` / `停下` / `中断`（快车道 → `daemon-control.ts` 的 `stopTurn` → `stopActiveTurn(userId)`）。只停**自己**的回合，别人的回「不能停」；带编号的 `停止 53` / `停止 #53` / `/stop 53` 是后台任务，不是这里。
+- **入口**：微信 `停止` / `停下` / `中断`（快车道 → `daemon-control.ts` 的 `stopTurn` → `stopActiveTurn(userId)`）。只停**自己**的回合，别人的回「不能停」；带编号的 `停止53` / `停止 53` / `停止 #53` / `/stop 53` 是后台任务，不是这里。不带编号的 `/stop` 看收件人：设了收件人就停那条任务，没设才是这里。
 - **链路**：`runTurn` 每回合建一个 `AbortController`，把 `signal` 传给 `promptAcp`；abort 当刻写一帧 `session/cancel` **并同时**把这一轮抛成 `TurnStoppedError`。后台任务（`tasks/worker-acp.ts` 的 `ask()`）走同一条链路，`cancelTurn()` 只是 `abort()`。
 - **不等回包**：opencode 亚秒级就回 `cancelled`，pi-acp 实测 21–26 秒才真正停——所以停止不等回包。`cancelMs` 只用于**超时**路径的硬杀，用户停止不再有「5 秒没回就重建」的兜底；agent 后到的 `stopReason: cancelled` 直接忽略。
 - **与超时的区别**：idle / 首帧超时走「重建 + 重试一次」；用户中断**不重建进程、不重试**，`withBrainOp` 立刻放行下一条消息。连接仍然是好的，下一句直接接得上。
