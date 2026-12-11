@@ -14,6 +14,8 @@
 
 ### Changed
 
+- **大脑进度提示减负（2026-12-11）**：静默心跳默认 15 秒 → 90 秒（`HEARTBEAT_DEFAULT_MS`，仍可被 `WECHAT_BRAIN_HEARTBEAT_MS` / Agent 的 `heartbeatMs` 覆盖）；工具进度只报关键节点——`execute`/`edit`/`write`/`delete`/`move`（`daemon/turn/turn-policy.ts:isKeyToolKind`），读文件、搜索、抓网页一律静默。额度算法不变（`limit - 在跑任务数 - 2`）。
+
 - **「停止任务」与「结束任务」拆成两件事（2026-12-11）**：新增 `停止任务 [编号…]` / `全部停止` / `/stop [编号…|全部]`（`chat-command-specs.ts` 的 `task.stop`），只对在跑的回合发 ACP `session/cancel`（`worker-acp.ts` 的 `cancelTurn()`），**不杀进程、不清会话、不删记录**；回合以 `stopReason=cancelled` 收尾后回到「等你回复」，之后直接发消息就能接着干（`task-manager.ts` 的 `stopOne(..., "stop")`、`task.stopping`）。原来的「结束任务」语义不变，新增 `/task-end` 别名，仍是杀进程 + 删记录（`task.end`）；`/stop all` 也变成「全部停止」。**停止不是即时的**：实测 cancel 到收尾 21–26 秒，期间状态仍为「运行中」；不设最长等待、不因超时判失败。命令行同步拆分：`wemind task-stop` 只叫停，新增 `wemind task-end` 结束（`cli/manage.ts`、`cli-task.ts`、控制 API 的 `mode` 字段）。
 
 - **任务结果跑完就发，不再给大脑让位；额度按「进行中任务」预留，挂起队列落盘（2026-12-11）**：三条一起改。①`sendTaskReply` 删掉「回合进行中先延后」和 `shouldDeferTaskPush` 的「给最终答案让一条」，任务一结束就推，**大脑与任务谁先到先发**；②每个进行中的任务先占一条额度（`task-manager.ts` 的 `runningTaskCount()`，接进 `turn-policy.ts` 的 `planProgressEmission(..., reserved)`），大脑上限变成「10 - 进行中任务数」，进度提示的「接近上限」暂停线同步提前，`Math.max(2, …)` 保底；③`ret=-2` 挂起队列不再只活在内存里——新增 `daemon/messaging/pending-push-store.ts` 的 `PendingPushStore`，每次入队/补发/放弃都写 `pending-pushes.json`（先 .tmp 再 rename），daemon 启动时读回。起因：任务 #54 跑完后被延后，大脑把 10 条额度用完，任务结果转挂起，5 秒后 daemon 重启，队列随内存丢失，用户看到的「等你回复」始终等不到结果。

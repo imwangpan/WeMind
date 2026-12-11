@@ -165,7 +165,7 @@ graph TD
 
 `onProgress` 把 `session/update` 帧翻译成进度事件（`tool`/`answer`/`thinking`/`activity`）给 daemon 上报。工具调用分两个阶段上报（`tool` 携带 `phase: "start" | "end"`）：`tool_call` 首帧报 start。该 `toolCallId` 的终态（`status` 为 `completed`/`failed`/`cancelled`，且不是首帧自身）报 end，同一终态只报一次；缺少 `toolCallId` 时退回用 `title` 作为去重键；没有 `toolCallId` 也没有 `title` 的帧直接忽略。人类可读描述优先取 `rawInput.__tool_use_purpose`。daemon 用这两类事件发进度：**默认发文本「步骤 N」**；`WECHAT_TOOL_PROGRESS_ITEMS=1` 才发结构化 item（`TOOL_CALL_START=11` / `TOOL_CALL_RESULT=12`，微信客户端目前不渲染，见 [5. daemon](05-daemon.md#收发富媒体与消息类型)）。
 
-> **心跳注意**：`index.ts` 每 `HEARTBEAT_DEFAULT_MS`（15s）检查 `lastProgressAt`，只有 `session/update` 帧会刷新它。纯推理/committed-only 的 agent 长时间无帧时，会连续发「还在思考」，占微信约 10 条连发额度。`handleAcpFrame()` 把 `session/prompt` 的**响应帧**也算首帧（这类 agent 只在回合结束回一帧，不误报 -1），`clearAcpTurn()` 同时归零 `startedAt` / `firstFrameAt` / `sessionId`，回合计时不串到下一轮；接入 committed-only agent 仍要单独看心跳。
+> **心跳注意**：`turn.ts` 每 `HEARTBEAT_DEFAULT_MS`（90s）检查 `lastProgressAt`，只有 `session/update` 帧会刷新它。纯推理/committed-only 的 agent 长时间无帧时，会连续发「还在思考」，占微信约 10 条连发额度。`handleAcpFrame()` 把 `session/prompt` 的**响应帧**也算首帧（这类 agent 只在回合结束回一帧，不误报 -1），`clearAcpTurn()` 同时归零 `startedAt` / `firstFrameAt` / `sessionId`，回合计时不串到下一轮；接入 committed-only agent 仍要单独看心跳。
 
 **上下文用量（`usage_update`）**：帧里的 `used`（已用 token）/`size`（上限）在 `handleAcpFrame()` 里校验后按 `sessionId` 交给 `host.onUsage`——用量是**会话级**事实，`session/new` 之后、恢复会话回放时都可能推帧，所以不只写当前回合（`turn.lastUsage` 只在会话对得上时更新）。brain 与 worker 各存「每会话最近一条」，回合结束写进会话登记表 / `tasks.json` 的 `usage` 字段；形状与 `45k/200k` 的格式化在 `shared/usage.ts`，三处共用一份。注意两点：协议**没有查询接口**，所以这是「最后一条帧」的值而非实时值（回合正在跑时显示的是上一轮结束时的数）；`cost` 不采集（各 agent 口径不一）。agent 不推就是「尚未统计」，不显示 0。
 
