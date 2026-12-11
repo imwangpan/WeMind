@@ -86,6 +86,8 @@ export type TaskCommand =
   /** 派发任务 / 给任务回话（可选指定 agent）。 */
   | { kind: "toWorker"; text: string; agentToken?: string }
   /** 结束任务（无 id = 唯一那条；`all` = 全部；`ids` = 多条）。 */
+  | { kind: "end"; id?: number | "all"; ids?: number[] }
+  /** 停止任务（只发 `session/cancel`，不杀进程、不删记录）。 */
   | { kind: "stop"; id?: number | "all"; ids?: number[] }
   /** 向指定编号的任务回话。 */
   | { kind: "reply"; id: number; text: string }
@@ -622,11 +624,44 @@ export const TASK_COMMAND_SPECS: CommandSpec<TaskCommand>[] = [
   {
     id: "task.stop",
     section: "task",
-    zh: "结束任务 [编号…]、全部结束",
+    zh: "停止任务 [编号…]、全部停止",
     slash: "/stop [编号…|全部]",
+    brief:
+      "停止任务：发 `session/cancel` 停下这一轮（不杀进程、不删记录、会话保留），停下后直接发消息就能接着干",
+    variants: [
+      "停止任务",
+      "停止任务 <编号>",
+      "停止任务 1,3",
+      "停止任务 1 3",
+      "停止任务 2-5",
+      "停止任务 1,3-5",
+      "/stop",
+      "/stop <编号>",
+      "/stop 1,3",
+      "停止全部任务",
+      "全部停止",
+      "/stop all",
+      "/stop 全部",
+    ],
+    match: (t) => {
+      const s = foldWidth(t).trim();
+      if (/^(?:停止全部任务|全部停止|\/stop\s+(?:all|全部))$/i.test(s))
+        return { kind: "stop", id: "all" };
+      const one = s.match(/^(?:停止任务|\/stop)(?:\s*#?\s*(\d+))?$/i);
+      if (one) return one[1] ? { kind: "stop", id: Number(one[1]) } : { kind: "stop" };
+      const rest = s.match(/^(?:停止任务|\/stop)\s+(.+)$/i);
+      const ids = rest ? parseTaskIdList(rest[1]) : null;
+      return ids ? { kind: "stop", ids } : null;
+    },
+  },
+  {
+    id: "task.end",
+    section: "task",
+    zh: "结束任务 [编号…]、全部结束",
+    slash: "/task-end [编号…|全部]",
     cli: "wemind task-stop [编号…|全部] [<key|label>] [--json]",
     brief:
-      "结束任务：可写多个编号/区间（1,3-5，全角数字与符号同样生效），跑着的杀掉，等回复的留着进程复用",
+      "结束任务：跑着的杀掉并删掉记录（连「待继续」的一起清）；只想停这一轮、留着记录接着用，发「停止任务」",
     variants: [
       "结束任务",
       "结束任务 <编号>",
@@ -634,26 +669,24 @@ export const TASK_COMMAND_SPECS: CommandSpec<TaskCommand>[] = [
       "结束任务 1 3",
       "结束任务 2-5",
       "结束任务 1,3-5",
-      "停止任务 <编号>",
-      "/stop",
-      "/stop <编号>",
-      "/stop 1,3",
+      "/task-end",
+      "/task-end <编号>",
+      "/task-end 1,3",
       "结束全部任务",
-      "停止全部任务",
       "全部结束",
       "结束所有任务",
-      "/stop all",
-      "/stop 全部",
+      "/task-end all",
+      "/task-end 全部",
     ],
     match: (t) => {
       const s = foldWidth(t).trim();
-      if (/^(?:结束全部任务|停止全部任务|全部结束|结束所有任务|\/stop\s+(?:all|全部))$/i.test(s))
-        return { kind: "stop", id: "all" };
-      const one = s.match(/^(?:结束任务|停止任务|\/stop)(?:\s*#?\s*(\d+))?$/i);
-      if (one) return one[1] ? { kind: "stop", id: Number(one[1]) } : { kind: "stop" };
-      const rest = s.match(/^(?:结束任务|停止任务|\/stop)\s+(.+)$/i);
+      if (/^(?:结束全部任务|全部结束|结束所有任务|\/task-end\s+(?:all|全部))$/i.test(s))
+        return { kind: "end", id: "all" };
+      const one = s.match(/^(?:结束任务|\/task-end)(?:\s*#?\s*(\d+))?$/i);
+      if (one) return one[1] ? { kind: "end", id: Number(one[1]) } : { kind: "end" };
+      const rest = s.match(/^(?:结束任务|\/task-end)\s+(.+)$/i);
       const ids = rest ? parseTaskIdList(rest[1]) : null;
-      return ids ? { kind: "stop", ids } : null;
+      return ids ? { kind: "end", ids } : null;
     },
   },
 ];
