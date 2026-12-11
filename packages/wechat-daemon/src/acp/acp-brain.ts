@@ -609,12 +609,11 @@ async function runTurn(
     return txt;
   } catch (e) {
     // 用户主动中断：不重建、不重试（这就是它和超时的区别）。
-    // `hard` = agent 没在取消窗口内回包，连接不可信 → 只在这种情况下重置。
+    // 停止只是「叫停这一轮」：连接和进程都当好的留着，下一句直接接得上。
     if (isUserStop(e)) {
       log.info(
-        `prompt 用户中断 ${Date.now() - t0}ms chunks=${acpTurnChunks(turn, sid)}${e.hard ? "（agent 未响应取消，重置进程）" : ""}`,
+        `prompt 用户中断 ${Date.now() - t0}ms chunks=${acpTurnChunks(turn, sid)} ${e.detail}`,
       );
-      if (e.hard) reset();
       throw e;
     }
     const chunks = acpTurnChunks(turn, sid);

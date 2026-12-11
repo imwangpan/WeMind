@@ -97,9 +97,9 @@ describe("大脑指令", () => {
   it("停止：中断本轮，不是结束会话", () => {
     for (const t of ["停止", "停下", "中断"])
       expect(parseChatCommand(t)).toEqual({ kind: "stopTurn" });
-    expect(parseChatCommand("/stop")).toBeNull(); // `/stop` 是「结束任务」，不能被停止抢走
+    expect(parseChatCommand("/stop")).toBeNull(); // `/stop` 是「停止任务」，不能被裸停止抢走
     expect(parseChatCommand("停止一下")).toBeNull(); // 句子不是指令
-    expect(parseChatCommand("停止任务")).toBeNull(); // 后台任务用「结束任务」
+    expect(parseChatCommand("停止任务")).toBeNull(); // 带「任务」两个字的是后台任务停那一轮
   });
 
   it("任务大脑：不与「切换大脑」互串", () => {
@@ -334,6 +334,10 @@ describe("任务指令", () => {
     expect(parseTaskCommand("停止任务")).toEqual({ kind: "stop" });
     expect(parseTaskCommand("停止任务 2")).toEqual({ kind: "stop", id: 2 });
     expect(parseTaskCommand("停止任务 #2")).toEqual({ kind: "stop", id: 2 });
+    // 裸「停止」归大脑那一轮；带编号才是停后台任务（否则 `停止 #53` 只能交给大脑解释）
+    expect(parseTaskCommand("停止 2")).toEqual({ kind: "stop", id: 2 });
+    expect(parseTaskCommand("停止 #53")).toEqual({ kind: "stop", id: 53 });
+    expect(parseTaskCommand("停止")).toBeNull();
     expect(parseTaskCommand("/stop")).toEqual({ kind: "stop" });
     expect(parseTaskCommand("/stop 3")).toEqual({ kind: "stop", id: 3 });
     expect(parseTaskCommand("/stop #3")).toEqual({ kind: "stop", id: 3 });

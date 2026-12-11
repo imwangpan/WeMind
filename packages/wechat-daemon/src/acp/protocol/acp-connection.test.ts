@@ -1045,19 +1045,18 @@ describe("上下文用量（usage_update）", () => {
 describe("promptAcp（用户主动中断：signal）", () => {
   const t = { idleMs: 20_000, idleCeilingMs: 100_000, firstFrameMs: 10_000, cancelMs: 5_000 };
 
-  it("abort 立刻发 session/cancel，回 cancelled 按 TurnStoppedError 抛出（不是超时）", async () => {
-    const { host, pending, written } = fakeHost();
+  it("abort 立刻发 session/cancel 并立刻判停（不等 agent 回包）", async () => {
+    const { host, written } = fakeHost();
     const ac = new AbortController();
     const p = promptAcp(host, { sessionId: "s", prompt: [] }, { ...t, signal: ac.signal });
-    const assertion = expect(p).rejects.toMatchObject({ name: "TurnStoppedError", hard: false });
+    const assertion = expect(p).rejects.toMatchObject({ name: "TurnStoppedError" });
     ac.abort();
     expect(written.some((w) => w.method === "session/cancel")).toBe(true);
-    pending.get(1)?.resolve({ stopReason: "cancelled" });
-    await assertion;
+    await assertion; // 没有 resolve 也得到结果：停止不等回包
   });
 
   it("中断前已流出的正文随错误带出（交给上层决定发不发）", async () => {
-    const { host, pending } = fakeHost();
+    const { host } = fakeHost();
     const ac = new AbortController();
     beginAcpTurn(host.turn, "s"); // assembling 由 beginAcpTurn 初始化；没它时 chunk 无处可存
     const p = promptAcp(host, { sessionId: "s", prompt: [] }, { ...t, signal: ac.signal });
@@ -1073,19 +1072,17 @@ describe("promptAcp（用户主动中断：signal）", () => {
     );
     const assertion = expect(p).rejects.toMatchObject({ partial: "半截" });
     ac.abort();
-    pending.get(1)?.resolve({ stopReason: "cancelled" });
     await assertion;
   });
 
-  it("agent 不回包 → 等 cancelMs 后 hard=true（上层据此重置进程）", async () => {
+  it("agent 一直不回包也不会等 cancelMs：abort 当刻就判停，且不重置进程", async () => {
     vi.useFakeTimers();
     const { host } = fakeHost();
     const ac = new AbortController();
     const p = promptAcp(host, { sessionId: "s", prompt: [] }, { ...t, signal: ac.signal });
-    const assertion = expect(p).rejects.toMatchObject({ name: "TurnStoppedError", hard: true });
+    const assertion = expect(p).rejects.toMatchObject({ name: "TurnStoppedError" });
     ac.abort();
-    await vi.advanceTimersByTimeAsync(5_100);
-    await assertion;
+    await assertion; // 一毫秒都不用等
   });
 
   it("没 abort 就正常回包，不受中断逻辑影响", async () => {

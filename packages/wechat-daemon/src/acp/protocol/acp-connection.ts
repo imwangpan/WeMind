@@ -490,9 +490,9 @@ export type PromptTimeouts = {
   toolIdleMs?: number;
   /** 超预算先警告、再给这么多宽限才判死。默认 0（只警告，立刻取消）。 */
   graceMs?: number;
-  /** 发 `session/cancel` 后等多久还没结束才掐进程。默认 5000ms。 */
+  /** 发 `session/prompt` 后等多久还没结束才掐进程（**只用于超时**；用户停止不等回包，见 `signal`）。默认 5000ms。 */
   cancelMs?: number;
-  /** 用户主动中断：abort 后立刻发 `session/cancel`，回来的回合按 `TurnStoppedError` 抛（不重建、不重试）。 */
+  /** 用户主动中断：abort 后立刻发 `session/cancel`，回来的回合按 `TurnStoppedError` 抛（不重建、不重试、**不等**）。 */
   signal?: AbortSignal;
 };
 
@@ -528,6 +528,7 @@ export function idleBudgetMs(turn: AcpTurnState, timeouts: PromptTimeouts): numb
  * 判死分三步：超预算先 warn → 宽限期过了发 `session/cancel`（先礼）→ 再等 `cancelMs` 没结果才掐进程。
  * `session/cancel` 是 ACP 通知，走 SDK 适配器的 agent 都支持（pi-acp / opencode 实测 11–28ms 返回 cancelled）；
  * 不支持的 agent 会当未知通知忽略，那就只能等到 `cancelMs` 后硬杀。
+ * **用户主动停止不走这条计时链**（2026-12-11 改）：abort 就立刻发 cancel 并判停本回，不等回包、不重置进程。
  */
 export function promptAcp(host: AcpHost, params: unknown, timeouts: PromptTimeouts): Promise<any> {
   return new Promise((resolve, reject) => {
@@ -546,9 +547,10 @@ export function promptAcp(host: AcpHost, params: unknown, timeouts: PromptTimeou
     let onAbort: (() => void) | null = null;
     let warnedAt = 0;
     let cancelSentAt = 0;
-    /** 发 session/cancel 时判定的超时类型：取消回包要沿用它，别一律当 idle（cap 不能重试）。
-     *  `user` 是用户主动中断：同样发 session/cancel，但回来按「正常结束」处理（不重建、不重试）。 */
-    let lastTimeoutWhy: "no-first-frame" | "idle" | "user" | null = null;
+    /** 超时路径发过 cancel 后记下判定的类型：回包要沿用它，别一律当 idle（cap 不能重试）。 */
+    let lastTimeoutWhy: "no-first-frame" | "idle" | null = null;
+    /** 用户中断标记：只决定「回包算不算正常结束」，不参与计时——停止不等回包、也不拿连接去赌。 */
+    let userStopped = false;
     let cancelTimer: ReturnType<typeof setTimeout> | null = null;
     let settled = false;
     host.log(
@@ -566,8 +568,8 @@ export function promptAcp(host: AcpHost, params: unknown, timeouts: PromptTimeou
       if (overIdle) return "idle";
       return null;
     };
-    /** `hard`：用户中断后 agent 在 cancelMs 内没回包，连接已不可信，上层需要重建进程。 */
-    const fail = (why: string, hard = false) => {
+    /** 只收字段没有第二个参数：用户中断也走这里，但**不重置进程**（停止=只叫停，不等于连接坏了）。 */
+    const fail = (why: string) => {
       if (settled) return;
       settled = true;
       host.pending.delete(id);
@@ -582,9 +584,8 @@ export function promptAcp(host: AcpHost, params: unknown, timeouts: PromptTimeou
       reject(
         why === "user"
           ? new TurnStoppedError(
-              hard,
-              detail,
               typeof sessionId === "string" ? acpTurnText(host.turn, sessionId) : "",
+              detail,
             )
           : new Error(`session/prompt ${why} timeout ${detail}`),
       );
@@ -627,34 +628,34 @@ export function promptAcp(host: AcpHost, params: unknown, timeouts: PromptTimeou
         cancelTimer = setTimeout(() => fail(lastTimeoutWhy ?? why), cancelMs);
       }
     }, 5000);
-    // 用户主动中断：立刻发 session/cancel（agent 实测 11–28ms 回 cancelled），不重建进程。
-    // 回包前先把 abort 挂上，保证「按下停止」到发出 cancel 之间没有空档。
+    // 用户主动中断：立刻发 session/cancel，然后把这一回合就地判停（不重建进程、不重试、不等回包）。
+    // 停止要马上给反馈：pi-acp 实测 21–26 秒才回 cancelled，等它等不出来，反而会让人以为没停成。
+    // 后台任务也用同一套（`tasks/task-manager.ts` 的 cancelTurn → abort），不再另发 cancel、也不自己掐点。
     if (signal) {
       onAbort = () => {
-        if (settled || cancelSentAt > 0) return;
+        if (settled) return;
+        userStopped = true;
+        host.log(`session/prompt#${id} 用户中断，发 session/cancel（不等回包）`, "warn");
         cancelSentAt = Date.now();
-        lastTimeoutWhy = "user";
-        host.log(`session/prompt#${id} 用户中断，发 session/cancel（等 ${cancelMs}ms）`, "warn");
         if (sessionId !== undefined) {
           host.write({ jsonrpc: "2.0", method: "session/cancel", params: { sessionId } });
         }
-        // agent 不响应就判连接不可信：上层据此重置进程，下次消息重建。
-        cancelTimer = setTimeout(() => fail("user", true), cancelMs);
+        fail("user");
       };
       if (signal.aborted) onAbort();
       else signal.addEventListener("abort", onAbort, { once: true });
     }
     host.pending.set(id, {
-      // agent 被取消后回的是正常响应（stopReason=cancelled）：当作「停滞」抛出，让上层重建并重试一次，
-      // 而不是把半截回答当成功交差。用户主动中断（`user`）例外：按正常结束抛出，不重建、不重试。
+      // **超时**路径：agent 被取消后回的是正常响应（stopReason=cancelled），当作「停滞」抛出，让上层重建并重试一次，
+      // 而不是把半截回答当成功交差。用户主动中断例外：那一回合已经判停过了，agent 后到的响应直接忽略。
       resolve: (v: unknown) => {
-        if (cancelSentAt === 0) {
+        if (cancelSentAt === 0 || userStopped) {
           resolve(v);
           return;
         }
         const stop = (v as { stopReason?: unknown } | undefined)?.stopReason;
         if (stop === undefined || stop === "cancelled") {
-          // 用发取消时记下的类型：cap 的回包也要报 cap，否则上层会当成 idle 重试。
+          // 超时后的回包：用发 cancel 时记下的类型报，别一律当 idle（cap 不能重试）。
           fail(lastTimeoutWhy ?? "idle");
           return;
         }
@@ -683,19 +684,16 @@ export function isPromptStall(e: unknown): boolean {
 }
 
 /**
- * 用户主动中断（不是超时）：回合按正常结束处理——不重建进程、不重试，队列继续跑下一条。
- * `hard` 表示 agent 在 `cancelMs` 内没回 `cancelled`，连接已不可信，上层需要重置进程。
+ * 用户主动中断（不是超时）：回合按正常结束处理——不重建进程、不重试、不等 agent 回包，队列继续跑下一条。
  */
 export class TurnStoppedError extends Error {
   constructor(
-    readonly hard: boolean,
-    detail: string,
     /** 中断前已流出来的正文（可能为空）：交给上层决定发不发。 */
     readonly partial: string = "",
+    /** 日志用的现场（idle/total/inflight），不进 message——它不是错误原因，只是排查线索。 */
+    readonly detail: string = "",
   ) {
-    super(
-      `session/prompt 用户中断${hard ? "（agent 未在取消窗口内响应，连接已重置）" : ""} ${detail}`,
-    );
+    super("session/prompt 用户中断（停止不算失败：不重建进程、不重试）");
     this.name = "TurnStoppedError";
   }
 }
