@@ -22,6 +22,8 @@ export { parallelTaskHint, planProgressEmission, shouldSendToolEnd } from "../tu
 export type { ProgressEmissionPlan } from "../turn/turn-policy.js";
 
 // 静默期心跳默认 90s（2026-12-11 由 15s 放宽：15s 一条会把微信连发额度全花在「还在处理中」上，
+// 5 分钟的回合光心跳就 20 条，真正的进度反而被掐断）；2026-12-12 再加一层按回合封顶（MAX_PROGRESS_PER_TURN，默认 3 条），
+// 两者同时管：心跳管「静默多久提醒一次」，封顶管「一回合最多发几条」——长回合不再刷屏，也不再发「接近上限」那条。
 // 5 分钟的回合光心跳就 20 条，真正的进度反而被掐断）；间隔在每回合开头算，见 turn.ts 的 heartbeatMsValue。
 export const HEARTBEAT_DEFAULT_MS = 90_000;
 

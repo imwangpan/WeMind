@@ -20,6 +20,7 @@ import type { SendPipeline } from "../messaging/send-pipeline.js";
 import {
   brainErrorMessage,
   brainFailurePlan,
+  MAX_PROGRESS_PER_TURN,
   PROGRESS_ACK_DELAY_MS,
   PROGRESS_SECOND_NOTICE_MS,
   secondNoticeText,
@@ -103,6 +104,8 @@ export async function handleMessage(
     let finalStarted = false;
     let answerStarted = false;
     let secondNoticeSent = false;
+    let progressSentThisTurn = 0; // 本回合已发了几条进度（含 5s 确认/15s 第二条/工具/心跳），上限 MAX_PROGRESS_PER_TURN
+    let turnBudgetExhausted = false; // 本回合进度额度用尽：后续进度静默，最终答案前补一句说明
     // 三档进度：<5s 只发最终答案；5–15s 第 5s 发确认；≥15s 第 15s 再发第二条。
     // 固定提示让位于已有进度（工具/心跳/图片/重试），避免叠加；「正在输入」由 keepAlive 每 5s 续发。
     // 心跳间隔**每回合**取一次：热切换大脑后新 agent 的心跳覆盖要立刻生效（改造前是 import 期定死的常量，
@@ -122,6 +125,12 @@ export async function handleMessage(
       const visible = opts?.visible !== false;
       if (visible) cancelAck(); // 可见进度顶替待发的即时确认；不可见 item 不能取消它
       lastProgressAt = Date.now(); // 任意帧（含不渲染的 item）都刷新心跳基线
+      // 本回合封顶：前 MAX_PROGRESS_PER_TURN 条进度照发，超了就静默（不计数、不顶替确认、不刷新心跳以外的状态）。
+      // 进度额度跨回合累计时，用户一句话就能把一回合的长任务刷出七八条提示；改成按回合封顶后才真的少。
+      if (progressSentThisTurn >= MAX_PROGRESS_PER_TURN) {
+        turnBudgetExhausted = true;
+        return false;
+      }
       const b = sends.budgetOf(to);
       const plan = planProgressEmission(
         b,
@@ -132,6 +141,7 @@ export async function handleMessage(
       if (plan.kind === "skip") return false; // 等待「继续」期间、或 item 额度吃紧：不发任何进度
       if (visible) {
         visibleProgressSent = true;
+        progressSentThisTurn += 1;
         if (!opts?.ackOnly) lastNonAckProgressAt = Date.now(); // 5s 确认不能挡住 15s 的第二条
       }
       // 发出一条进度会把客户端刚显示的「正在输入」顶掉 → 消息送达后立刻补发一次 typing，否则接下来的等待窗口看不到指示。
@@ -143,6 +153,8 @@ export async function handleMessage(
       if (plan.kind === "pause") {
         b.count += 1;
         b.awaiting = true;
+        progressSentThisTurn += 1;
+        turnBudgetExhausted = true;
         sendWithTyping(() =>
           sends.sendOrdered(
             to,
@@ -491,6 +503,10 @@ export async function handleMessage(
       ? `（有 ${incomingFailures.length} 个入站附件没能下载：${incomingFailures.join("、")}）`
       : "";
     if (inboundNote) finalText = [finalText, inboundNote].filter(Boolean).join("\n\n");
+    // 进度额度用尽时不再发「接近上限」那条（2026-12-12）：改成在最终答案前一句白，不占额外消息。
+    if (turnBudgetExhausted && finalText) {
+      finalText = `（这轮进度提示已用完，后面的过程没再逐条报）\n${finalText}`;
+    }
     if (!finalText && mediaCount === 0) finalText = "（没有内容）";
     let finalSendFailed = false;
     if (finalText) {
