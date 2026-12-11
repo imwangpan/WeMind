@@ -50,6 +50,20 @@
 
 ### Fixed
 
+- **周评审 12 条修复（2026-12-12，2.4.1）**：按优先级从「会丢消息」往下修，全部带回归用例。
+  - **游标 `-1` 自愈会丢重放的历史**（`daemon/loops/poller.ts`）：自愈时只清了游标、没清 `lastMessageId` 高水位，服务端重放的一批消息会被 `message_id > 高水位` 整批筛掉；现在两者一起清，去重交给 `seenMessageIds`。
+  - **`.md` 发送失败回退发原文必被拒**（`daemon/messaging/send-pipeline.ts`）：能走到文件路径的正文按定义已超单条 16384 字节上限，回退必吃 `-2`，两头都发不出去；`sendOrdered` 与 `sendMdOrdered` 两条路径统一改成交给 `onError` → `holdUndelivered` 挂起补发。
+  - **让位后的任务答复没落盘**：走 `pending.push` 而不写 `pending-pushes.json`，重启就丢；改为 `push` + `pendingDrop`。
+  - **任务推送阈值有第二份常量**（`tasks/task-manager.ts`）：改用 `md-reply.ts` 的 `LONG_REPLY_THRESHOLD`，下次调阈值不再只改一处。
+  - **额度预留按错的人算**（`daemon/boot/index.ts` 的 `reservingTasks`）：原来固定用 `owner`，租户派的任务挤占的是 owner 的进度额度；改为按当前发送者算，与 `budgetOf(to)` 同口径。
+  - **`runTask` 的 rejection 没人接**（`task-manager.ts`）：派发/续跑/redrive 全是同步入口，`void runTask(...)` 会变成 unhandledRejection；新增 `startTask()` 统一接住并记 error。
+  - **「用户叫停」按布尔标记判会误报**：`stopping` 只能回答「有人按过停止」，用户在本轮返回的窗口里按停止，已成功的一轮会被标成「⏸ 已按你的要求停下」并推送出去；改比时间戳 `turnStartedAt` / `stoppedAt`。
+  - **加 H1 后体积二次膨胀**（`md-reply.ts`）：阈值判的是正文，发出去的是加标题后的文件；阈值配高时会被推出上限，`buildMdReply` 现在对最终 `data` 兜底截断（不切开多字节字符）。
+  - **挂起队列写盘会被旧进程踩**（`pending-push-store.ts`）：临时文件名带 pid，`restart --detach` 的 30 秒窗口里新旧进程同时 save 不再互相覆盖中间文件；写盘失败不再完全无声。
+  - **`/stop` 不认 `requestId`**（`control-mcp/server/task-api.ts`）：客户端重试或用户连点会把「已经停掉」当失败报；现在与 reply/dispatch 一样幂等。
+  - **结束任务会顺手清掉无关收件人档**（`daemon/media-route.ts` 的 `purgeForStopped`）：`!isAlive` 让「指向别的失效编号」的指针也被删；收件人档改为只按编号命中，批次归属仍保留 `isAlive` 兜底。
+  - **`schtasks /delete` 失败被算成整体失败**（`cli/scheduled-restart.ts`）：重启其实已经排上了，只提示残留的一次性任务。
+
 - **重启不再闷声打断回合（2026-12-07）**：以前停机只发一个信号，用户手里最后一条是「继续在后台处理」，结果永远等不到；回过「继续」还会被当「续跑任务」处理。现在做三件事：回合进行中落盘 `turn-in-flight.json`，正常结束就删；SIGTERM/SIGINT 退出前先发一句「要重启，这一轮会中断」（最多等 4s，不为发消息卡住停止）；启动时读到残留标记就补一句「上一条被重启打断了，结果没跑完」。暂停提示本身也补了「只对这一轮有效」。
 
 ## [2.3.0] — 2026-12-01
