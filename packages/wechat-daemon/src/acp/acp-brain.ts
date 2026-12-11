@@ -52,6 +52,7 @@ import {
   type AcpUsage,
 } from "./protocol/acp-connection.js";
 import { AcpProcess } from "./protocol/acp-process.js";
+import { StderrTailer } from "./protocol/stderr-tail.js";
 const log = createLogger("wechat-daemon/acp");
 
 /**
@@ -320,24 +321,27 @@ async function ensureProcess(ag: ResolvedAgent): Promise<void> {
   if (kept.length) log.info(`env defaults kept from parent: ${kept.join(",")}`); // 部署方显式设置的审批类开关
   prepareAgent(ag); // 启动前落盘 agent 需要的派生配置（DSH 的 session-root patch）
   const fp = configFingerprint(ag, rt);
+  const stderrTail = new StderrTailer(); // 异常退出时才有输出：见下方 onExit
   const proc = new AcpProcess({
     agent: ag,
     cwd: rt.cwd,
     env,
     onFrame: (frame) => handleAcpFrame(frame, host),
-    onStderr: () => {
-      /* ignore */
-    },
+    onStderr: stderrTail.push,
     onStdinError: (error) => {
       const message = `stdin 写入失败：${error.message}`;
       log.error(`${message} -> rebuild`);
       if (brainProcess === proc) reset(message); // 同时 reject 所有 pending，避免请求等到超时
     },
     // 只在"退出的就是当前进程"时才重置，避免旧进程迟到的 exit 误杀新进程
-    onExit: ({ code }) => {
+    onExit: ({ code, signal }) => {
       // A：握手前就退出时，把「args 可能漏了 ACP 模式参数」直接写进日志（比只报一行 exited 好查）
       const hint = brainProcess === proc && !initialized ? acpArgsHint(ag) : "";
-      (code === 0 ? log.info : log.warn)(`acp exited code=${code}${hint}`);
+      (code === 0 ? log.info : log.warn)(`acp exited code=${code} signal=${signal ?? "-"}${hint}`);
+      // 非 0 退出才算异常：真正的原因在 stderr 尾部（异常栈原文）。不等：reset() 必须立刻跑。
+      if (code !== 0) {
+        void stderrTail.onExit(proc.child).then((tail) => log.warn(`acp stderr 尾部:\n${tail}`));
+      }
       if (brainProcess === proc) reset();
     },
     onError: (e) => {

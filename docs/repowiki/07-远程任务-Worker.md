@@ -402,3 +402,5 @@ worker 指向真实目录 + 默认免审批（内置预设各用自己 agent 的
 接下来：[8. 数据存储与多账号](08-数据存储与多账号.md) 梳理所有写入磁盘文件与多账号机制。
 
 > **日志格式（2026-11-11 起）**：运行日志统一由 `core/logging.ts` 的 `createLogger(scope)` 输出，格式为 `[wemind/<scope>][INFO|WARN|ERROR|DEBUG] …`，全部写 stderr（MCP 的 stdout 仍是 JSON-RPC 通道）；CLI 用户输出走 stdout 的 `print()`，不加前缀、不加级别。本文正文中的日志样例可能省略了级别标记，实际每行都有。`wemind log --errors` 精确认 `[ERROR]/[WARN]` 标记，升级前写入的旧日志仍按关键词兼容。`WEMIND_LOG_LEVEL=debug` 才输出 DEBUG（目前没有 debug 调用点，属预留级别）。
+
+> **异常退出的 stderr 尾部（2026-12-12 起）**：agent 进程非 0 退出（`exited code=1` 之类）时，日志会紧跟着补一段 `stderr 尾部:` 和最后 20 行原始输出。以前 `onStderr` 是空实现，`code=1` 到底为什么退出在日志里查不到——`process.exit(1)`、未捕获异常、ACP 连接关闭后框架退出都是 1，光看退出码无法区分。正常退出（`code=0`）不打印，所以平时不多一行。worker 与 brain 两侧同一套（`acp/protocol/stderr-tail.ts` 的 `StderrTailer`：跨 `data` 块拼接残行、退出时同步排空管道、600ms 补偿窗口）。

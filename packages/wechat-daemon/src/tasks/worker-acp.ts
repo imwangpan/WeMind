@@ -51,6 +51,7 @@ import {
   type AcpUsage,
 } from "../acp/protocol/acp-connection.js";
 import { AcpProcess } from "../acp/protocol/acp-process.js";
+import { StderrTailer } from "../acp/protocol/stderr-tail.js";
 const log = createLogger("wechat-daemon/worker");
 
 /**
@@ -429,25 +430,31 @@ export class WorkerConn {
     if (kept.length) log.info(`${this.id} env defaults kept from parent: ${kept.join(",")}`);
     prepareAgent(this.agent); // 启动前落盘 agent 需要的派生配置（DSH 的 session-root patch）
     const cwd = rt.cwd;
+    const stderrTail = new StderrTailer(); // 异常退出时才有输出：见下方 onExit
     const proc = new AcpProcess({
       agent: this.agent,
       cwd, // 任务工作目录（本地派发可指定，否则默认 WORKER_CWD），区别于副本
       env,
       onFrame: (frame) => handleAcpFrame(frame, this.host),
-      onStderr: () => {
-        /* ignore */
-      },
+      onStderr: stderrTail.push,
       onStdinError: (error) => {
         const message = `stdin 写入失败：${error.message}`;
         log.error(`${this.id}(${this.agent.name}) ${message} -> rebuild`);
         if (this.proc === proc) this.kill(message); // 同时 reject 所有 pending，避免请求等到超时
       },
-      onExit: ({ code }) => {
+      onExit: ({ code, signal }) => {
         // A：握手前就退出时附上 args 诊断（与 brain 侧同一提示，见 brain-agents.ts 的 acpArgsHint）
         const hint = this.proc === proc && !this.initialized ? acpArgsHint(this.agent) : "";
         (code === 0 ? log.info : log.warn)(
-          `${this.id}(${this.agent.name}) exited code=${code}${hint}`,
+          `${this.id}(${this.agent.name}) exited code=${code} signal=${signal ?? "-"}${hint}`,
         );
+        // 非 0 退出才算异常：`exited code=1` 本身不含信息，真正的原因在 stderr 尾部（异常栈原文）。
+        // 不能 await：onExit 是同步回调，`kill()` 必须立刻跑（reject 所有 pending），尾部稍后补记。
+        if (code !== 0) {
+          void stderrTail
+            .onExit(proc.child)
+            .then((tail) => log.warn(`${this.id}(${this.agent.name}) stderr 尾部:\n${tail}`));
+        }
         if (this.proc === proc) this.kill();
       },
       onError: (e) => {

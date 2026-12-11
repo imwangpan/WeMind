@@ -239,7 +239,7 @@ MCP **文件格式**知识集中在 `agents/managed/mcp-adapters.ts` 的 `McpAda
 
 - **看候选与激活集**：微信发 `mcp`，或本机 `wemind mcp list`。managed 下 `加载 <名>` / `卸载 <名>` 改激活集，回执是三态：已重启（当场生效）、已排队到回合结束、切换进行中没有重启。direct 下这两条指令原样转给 agent 处理，`wemind mcp` 只提示去改 agent 自己的配置。
 - **验证生效**：加载后发一条需要该工具的消息，看 agent 是否真的调用；`wechat` 或任何会运行 `wemind-mcp` 的条目一律被拒。
-- **看重启日志（managed）**：只有激活集真的变了才重启。重启时 `daemon.log` 依次出现 `acp exited code=…` → `spawn …` → `initialized` → `session/load|resume ok … mcp=[…]`；`mcp=[…]` 里列的是这次经 ACP 传给会话的 MCP，只有 `mcpDelivery: "acp"` 的 agent 会有内容，文件式 agent 的 MCP 写在副本配置文件里，这里为空是正常的。
+- **看重启日志（managed）**：只有激活集真的变了才重启。重启时 `daemon.log` 依次出现 `acp exited code=…` → `spawn …` → `initialized` → `session/load|resume ok … mcp=[…]`；`mcp=[…]` 里列的是这次经 ACP 传给会话的 MCP，只有 `mcpDelivery: "acp"` 的 agent 会有内容，文件式 agent 的 MCP 写在副本配置文件里，这里为空是正常的。**`acp exited code` 只要不是 0，紧跟一行就是 `acp stderr 尾部:` + 最后 20 行原文**（2026-12-12 起；正常退出不打印）。`code=1` 本身分辨不出是主动 `exit(1)` 还是未捕获异常，根因只在那段尾部里（`acp/protocol/stderr-tail.ts`）。
 - **加载了但工具没出现（managed）**：ACP 投递的 agent 先看上面那行 `mcp=[…]` 有没有它；有，说明这个 agent 恢复旧会话时不重新加载 MCP，发「新会话」再试。文件式 agent 看副本里的 MCP 配置文件有没有写进去。
 - **managed 下 worker 用哪些 MCP**：catalog 全量，去掉 `wechat`（强制）、`WEMIND_WORKER_MCP_EXCLUDE` 列出的（默认只有 `wechat`）、定义里 `disabled: true` 的、overlay `mcp.disable` 的，再去掉定义里跑 `wemind-mcp` 的条目（`agents/managed/mcp-worker.ts`）。
 - **常见问题**：catalog 里找不到 → 看 `mcpCatalogPath()` 读的是哪个文件（`WEMIND_MCP_CATALOG` 可覆盖）；经 ACP 投递时条目缺 `command` 或 `url` 会在加载前被拒（DSH 的 `session/new` 遇到起不来的 MCP 会让整个会话失败）；SSE 传输不经 ACP 投递。
