@@ -1,6 +1,6 @@
 import { describe, it, expect } from "vitest";
 
-import { steerBrain, steerOutcomeOf, steeringCapableOf } from "./acp-brain.js";
+import { steerBrain, steerOutcomeOf, steeringCapableOf, stopActiveTurn } from "./acp-brain.js";
 
 describe("steeringCapableOf", () => {
   it("agent 在 initialize 里自报 supported=true 才算支持", () => {
@@ -29,5 +29,11 @@ describe("steerOutcomeOf", () => {
 describe("steerBrain", () => {
   it("还没握手（能力未知）→ unsupported，调用方照旧入队", async () => {
     await expect(steerBrain("user-1", "顺便把 README 也改掉")).resolves.toBe("unsupported");
+  });
+});
+
+describe("stopActiveTurn", () => {
+  it("没有回合在跑 → idle（不报错、不误 abort）", () => {
+    expect(stopActiveTurn("user-1")).toBe("idle");
   });
 });

@@ -64,6 +64,8 @@ export type ChatCommand =
   | { kind: "brainOverview" }
   /** 「上下文」/「用量」：当前对话的上下文占用（agent 自报，不是实时值）。 */
   | { kind: "contextUsage" }
+  /** 「停止」：中断正在跑的这一轮（不结束会话，不重建进程）。 */
+  | { kind: "stopTurn" }
   /** AI 总览：可选 agent + 当前对话大脑 / 默认任务大脑 / 池中进程。 */
   | { kind: "ai" }
   /** 切换对话大脑（无参 = 显示当前）。 */
@@ -304,6 +306,15 @@ export const COMMAND_SPECS: CommandSpec<ChatCommand>[] = [
     brief: "看当前对话的上下文占用（agent 自报，不是实时值）",
     variants: ["上下文", "用量", "/usage"],
     match: (t) => (/^(?:上下文|用量|\/usage)$/i.test(t) ? { kind: "contextUsage" } : null),
+  },
+  {
+    id: "brain.stopTurn",
+    section: "brain",
+    zh: "停止",
+    brief: "中断正在跑的这一轮；会话和上下文都保留，可以直接接着说下一件事",
+    // 不占 `/stop`：那个是「结束任务」的斜杠写法（控制指令先解析，占了会把结束任务吃掉）。
+    variants: ["停止", "停下", "中断"],
+    match: (t) => (/^(?:停止|停下|中断)$/i.test(t) ? { kind: "stopTurn" } : null),
   },
   {
     id: "agent.overview",
