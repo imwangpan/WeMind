@@ -159,7 +159,9 @@ export async function cmdTaskStop(sel?: string, id?: number | "all" | number[]):
   const key = pickKey(sel);
   requireDaemonAlive(key);
   const ackId = writeTaskCmd(key, {
-    kind: "stop",
+    // 命令行 `wemind task-stop` 仍是老的「结束」语义（杀进程 + 删记录）；
+    // 聊天里的「停止任务」走 fast-lane，不经 task-inbox。
+    kind: "end",
     ...(Array.isArray(id) ? { ids: id } : id ? { id } : {}),
   });
   const fallback = Array.isArray(id)

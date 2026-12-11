@@ -85,6 +85,8 @@ export type Task = {
   ackId?: string;
   /** 下一轮是「从中断处续跑」：会话恢复失败要诚实报错，不能静默换空会话。 */
   strictResume?: boolean;
+  /** 用户刚发了「停止任务」：这一轮以 `stopReason=cancelled` 收尾时说明是主动停的，不落成「中断」。 */
+  stopping?: boolean;
   pendingInjects?: InjectPayload[];
   injectResolver?: (payload: InjectPayload | null) => void;
   /** 来源：brain 主动派发 / 用户指令 / 外部 MCP；旧数据缺省按 user。 */
@@ -786,7 +788,11 @@ async function runTask(
       });
       if (tasks.get(task.id) !== task) break; // 期间被 stop
       const label = `任务 #${task.id}`;
-      const body = stripWorkerContextEcho(out || "（本轮无输出）");
+      const stoppedByUser = task.stopping === true;
+      task.stopping = false;
+      const raw = stripWorkerContextEcho(out || "（本轮无输出）");
+      // 用户主动「停止任务」：这一轮是 cancelled 收尾，不是失败也不是完整结果，说清楚。
+      const body = stoppedByUser ? `⏸ 已按你的要求停下。\n\n${raw}` : raw;
       task.turns += 1;
       const usage = conn.usageOf(task.key);
       if (usage) task.usage = usage; // 只在 agent 自报时更新；没报就留着上一次的值（不是错误，只是旧）
@@ -794,6 +800,7 @@ async function runTask(
       pushTaskText(task, task.lastOutput, "result");
     } catch (e) {
       if (tasks.get(task.id) !== task) break; // 被 stop 导致的 reject，不算中断
+      task.stopping = false; // 这一轮没跑成，标记不能留给下一轮
       const why = String(e instanceof Error ? e.message : e);
       if (wasResume && why.includes("接不上")) {
         // 续跑失败（原会话接不上）：回到「已中断」并把话说清楚，而不是静默换一个空会话假装续上了。
@@ -1113,7 +1120,11 @@ function stopOne(
     /** 实际停掉的任务编号（含顺带取消的 pending），供调用方清理媒体/暂存。 */
     onStopped?: (ids: number[]) => void;
   } = {},
+  mode: "stop" | "end" = "end",
 ): string {
+  // stop：只发 `session/cancel` 停下这一轮（不杀进程、不删记录、会话保留，之后直接发消息就能接着干）。
+  // end：老行为——杀掉进程并删掉记录（「待继续」的一起清）。
+  const stopping = mode === "stop";
   const stopped: number[] = [];
   const done = (r: string, ok = false): string => {
     opts.onOutcome?.(ok);
@@ -1136,13 +1147,15 @@ function stopOne(
   if (id === undefined && live.length > 1) {
     const rows = live.map((t) => `#${t.id} [${t.agent}] ${STATUS_LABEL[t.status]}`).join("  ");
     return done(
-      `有 ${live.length} 条任务正在运行，请指明编号（「结束任务 <编号>」），或「结束全部任务」。\n${rows}`,
+      stopping
+        ? `有 ${live.length} 条任务正在运行，请指明编号（「停止任务 <编号>」），或「全部停止」。\n${rows}`
+        : `有 ${live.length} 条任务正在运行，请指明编号（「结束任务 <编号>」），或「结束全部任务」。\n${rows}`,
     );
   }
   if (id === undefined && live.length === 0 && pending.length > 1) {
     const rows = pending.map((t) => `#${t.id} [${t.agent}] 待开始`).join("  ");
     return done(
-      `有 ${pending.length} 条任务还没开始，请指明编号（「结束任务 <编号>」）。\n${rows}`,
+      `有 ${pending.length} 条任务还没开始，请指明编号（「${stopping ? "停止任务" : "结束任务"} <编号>」）。\n${rows}`,
     );
   }
 
@@ -1157,6 +1170,16 @@ function stopOne(
     stopped.push(t.id);
   }
   if (!targets.length && !pendingTargets.length) {
+    if (stopping) {
+      // 停止只对「正在跑的那一轮」有意义：等回复的、待继续的本来就没有回合在跑。
+      if (id === undefined || id === "all") return done("当前没有正在运行的任务。");
+      const t = tasks.get(id);
+      if (t && t.userId === to && t.status === "interrupted")
+        return done(
+          `#${id} 是「待继续」（上次没跑完），现在没有在跑的回合——直接发消息就能接着干。`,
+        );
+      return done(`没有 #${id} 号正在运行的任务。发「任务列表」看现有编号。`);
+    }
     if (id === undefined) return done("当前没有正在运行的任务。");
     if (id === "all") {
       // 「结束全部任务」要连「待继续」的记录一起清：否则用户以为收完了，列表里还挂着一串
@@ -1182,7 +1205,19 @@ function stopOne(
     return done(`没有 #${id} 号正在运行的任务。发「任务列表」看现有编号。`);
   }
 
+  const skipped: number[] = [];
   for (const t of targets) {
+    if (stopping) {
+      // 只发 `session/cancel`：不杀进程、不删记录，会话保留，之后直接发消息就能接着干。
+      // 取消不是瞬时的（pi-acp 实测 21–26 秒才真正停下），所以回执只说「已让」，不说「已停」。
+      if (t.status === "running" && t.conn?.cancelTurn(t.key)) {
+        t.stopping = true;
+        stopped.push(t.id);
+        persist();
+        emitState();
+      } else skipped.push(t.id);
+      continue;
+    }
     const wasWaiting = t.status === "waiting";
     tasks.delete(t.id); // 先删：循环里的 `tasks.get(id) !== task` 据此感知被停
     stopped.push(t.id);
@@ -1230,6 +1265,21 @@ function stopOne(
       true,
     );
   }
+  if (stopping) {
+    const okPart = stopped.length
+      ? `🛑 已让 ${stopped.length === 1 ? `#${stopped[0]}` : `${stopped.length} 条任务（${listIds(stopped)}）`} 停下（这一轮收尾后回到「等你回复」，直接发消息就能接着干）。`
+      : "";
+    const skipPart = skipped.length
+      ? `${skipped.map((n) => `#${n}`).join("、")} 没有在跑的回合（正等你回复），不用停止——直接发消息就能接着干。`
+      : "";
+    const pendPart = pendingTargets.length
+      ? `🧹 已取消 ${pendingTargets.length} 条还没开始的任务。`
+      : "";
+    return done(
+      [okPart, skipPart, pendPart].filter(Boolean).join("\n") || "当前没有正在运行的任务。",
+      stopped.length > 0,
+    );
+  }
   if (id === "all") {
     const purged = purgeInterrupted(intr);
     stopped.push(...purged);
@@ -1255,8 +1305,9 @@ export function stopTask(
     onOutcome?: (ok: boolean) => void;
     onStopped?: (ids: number[]) => void;
   } = {},
+  mode: "stop" | "end" = "end",
 ): string {
-  if (!Array.isArray(id)) return stopOne(to, id, ackId, opts);
+  if (!Array.isArray(id)) return stopOne(to, id, ackId, opts, mode);
   const ids = [...new Set(id)].filter((n) => Number.isInteger(n) && n > 0).sort((a, b) => a - b);
   // 调用方已经决定「这是一批编号」：过滤后为空不能再回落成「结束唯一那条」。
   if (!ids.length) {
@@ -1270,17 +1321,24 @@ export function stopTask(
   const notes: string[] = [];
   for (const one of ids) {
     let ok = false;
-    const r = stopOne(to, one, undefined, {
-      onOutcome: (v) => {
-        ok = v;
+    const r = stopOne(
+      to,
+      one,
+      undefined,
+      {
+        onOutcome: (v) => {
+          ok = v;
+        },
+        onStopped: (ids) => stoppedIds.push(...ids),
       },
-      onStopped: (ids) => stoppedIds.push(...ids),
-    });
+      mode,
+    );
     if (ok) okIds.push(one);
     else if (!notes.includes(r)) notes.push(r);
   }
+  const verb = mode === "stop" ? "已让" : "已结束";
   const text =
-    [okIds.length ? `🛑 已结束 ${okIds.length} 条任务（${listIds(okIds)}）。` : "", ...notes]
+    [okIds.length ? `🛑 ${verb} ${okIds.length} 条任务（${listIds(okIds)}）。` : "", ...notes]
       .filter(Boolean)
       .join("\n") || "当前没有正在运行的任务。";
   opts.onOutcome?.(okIds.length > 0);

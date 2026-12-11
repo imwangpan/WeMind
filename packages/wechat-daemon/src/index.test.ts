@@ -42,10 +42,11 @@ describe("parseControl（daemon 直接处理的控制指令）", () => {
 });
 
 describe("parseTaskControl（明确发给 worker 的指令）", () => {
-  it("停止任务", () => {
-    expect(parseTaskControl("结束任务")).toEqual({ kind: "stop" });
+  it("停止任务 / 结束任务", () => {
+    expect(parseTaskControl("结束任务")).toEqual({ kind: "end" });
     expect(parseTaskControl("停止任务")).toEqual({ kind: "stop" });
     expect(parseTaskControl("/stop")).toEqual({ kind: "stop" });
+    expect(parseTaskControl("/task-end")).toEqual({ kind: "end" });
   });
 
   it("任务：xxx → toWorker", () => {

@@ -224,6 +224,19 @@ export class WorkerConn {
     return this.sessions.has(key);
   }
 
+  /**
+   * 发 `session/cancel`：停下这一轮（不杀进程、会话保留，之后可直接继续）。
+   * 这是 ACP 协议原生的取消通知；agent 停下时会以 `stopReason=cancelled` 正常结束当前 prompt。
+   * 注意取消不是瞬时的（pi-acp 实测 21–26 秒才真正停），所以调用方别等它同步停。
+   * 没建过会话 / 进程不在 → false（没东西可停）。
+   */
+  cancelTurn(key: string): boolean {
+    const sessionId = this.sessions.get(key);
+    if (!sessionId || !this.proc?.alive) return false;
+    this.write({ jsonrpc: "2.0", method: "session/cancel", params: { sessionId } });
+    return true;
+  }
+
   /** 杀掉本连接的进程（按 PID 进程树）并清空内存态；不清磁盘 session 映射（留给重建后 load）。 */
   kill(reason?: string): void {
     const proc = this.proc;

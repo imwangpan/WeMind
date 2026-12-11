@@ -39,6 +39,11 @@ function fakeConn(name = "kiro") {
     dropSession(k: string) {
       this.sessions.push(k);
     },
+    cancelled: [] as string[],
+    cancelTurn(k: string) {
+      this.cancelled.push(k);
+      return true;
+    },
     isAlive: () => true,
     pid: () => 1234,
   };
@@ -271,6 +276,66 @@ describe("task-manager 状态机（单任务：行为与改造前一致）", () 
     expect(awaitingTasks("u1").length).toBe(0);
     await vi.waitFor(() => expect(release).toHaveBeenCalled()); // 连接留着复用（不是杀掉）
     expect(drop).not.toHaveBeenCalled();
+  });
+
+  it("停止任务：只发 session/cancel，不杀进程、不删记录", async () => {
+    const r1 = deferred();
+    acquire.mockImplementationOnce(async () => {
+      const c = fakeConn();
+      conns.push(c);
+      c.ask.mockReturnValueOnce(r1.promise);
+      return { ok: true, conn: c };
+    });
+    dispatchTask("u1", "长任务");
+    await vi.waitFor(() => expect(conns[0]?.ask).toHaveBeenCalled());
+    const conn = conns[0];
+
+    const r = stopTask("u1", 1, undefined, {}, "stop");
+    expect(r).toContain("已让 #1 停下");
+    expect(conn.cancelled.length).toBe(1); // 发了 session/cancel
+    expect(drop).not.toHaveBeenCalled(); // 没杀进程
+    expect(conn.sessions).toEqual([]); // 没清会话记录（下次还能接上）
+    expect(hasActiveTask("u1")).toBe(true); // 记录还在
+
+    // 这一轮以 cancelled 收尾 → 回到「等你回复」，直接发消息就能接着干
+    r1.resolve("（半截）");
+    await vi.waitFor(() => expect(awaitingTasks("u1").length).toBe(1));
+    expect(has(pushed, "已按你的要求停下")).toBe(true);
+  });
+
+  it("停止任务：正等你回复时没有在跑的回合，只说明不动记录", async () => {
+    const r1 = deferred();
+    acquire.mockImplementationOnce(async () => {
+      const c = fakeConn();
+      conns.push(c);
+      c.ask.mockReturnValueOnce(r1.promise);
+      return { ok: true, conn: c };
+    });
+    dispatchTask("u1", "做Y");
+    await vi.waitFor(() => expect(conns[0]?.ask).toHaveBeenCalled());
+    r1.resolve("结果");
+    await vi.waitFor(() => expect(awaitingTasks("u1").length).toBe(1));
+
+    const r = stopTask("u1", 1, undefined, {}, "stop");
+    expect(r).toContain("没有在跑的回合");
+    expect(awaitingTasks("u1").length).toBe(1); // 记录留着
+  });
+
+  it("结束任务：杀掉进程并删掉记录（老行为不变）", async () => {
+    const r1 = deferred();
+    acquire.mockImplementationOnce(async () => {
+      const c = fakeConn();
+      conns.push(c);
+      c.ask.mockReturnValueOnce(r1.promise);
+      return { ok: true, conn: c };
+    });
+    dispatchTask("u1", "做Z");
+    await vi.waitFor(() => expect(conns[0]?.ask).toHaveBeenCalled());
+
+    const r = stopTask("u1", 1, undefined, {}, "end");
+    expect(r).toContain("已结束");
+    expect(hasActiveTask("u1")).toBe(false);
+    expect(drop).toHaveBeenCalled();
   });
 
   it("中断 → 推送中断提示（含「继续」字样）", async () => {
