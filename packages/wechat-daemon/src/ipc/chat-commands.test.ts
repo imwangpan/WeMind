@@ -331,19 +331,28 @@ describe("任务指令", () => {
   });
 
   it("停止任务：只停这一轮（/stop 家族，支持 #编号）", () => {
-    expect(parseTaskCommand("停止任务")).toEqual({ kind: "stop" });
+    // 不带编号的 `停止任务` / `/stop` = 停当前收件人（没收件人就停大脑），见快车道分流
+    expect(parseTaskCommand("停止任务")).toEqual({ kind: "stop", bare: true });
     expect(parseTaskCommand("停止任务 2")).toEqual({ kind: "stop", id: 2 });
     expect(parseTaskCommand("停止任务 #2")).toEqual({ kind: "stop", id: 2 });
     // 裸「停止」归大脑那一轮；带编号才是停后台任务（否则 `停止 #53` 只能交给大脑解释）
     expect(parseTaskCommand("停止 2")).toEqual({ kind: "stop", id: 2 });
     expect(parseTaskCommand("停止 #53")).toEqual({ kind: "stop", id: 53 });
+    expect(parseTaskCommand("停止53")).toEqual({ kind: "stop", id: 53 });
     expect(parseTaskCommand("停止")).toBeNull();
-    expect(parseTaskCommand("/stop")).toEqual({ kind: "stop" });
+    expect(parseTaskCommand("/stop")).toEqual({ kind: "stop", bare: true });
     expect(parseTaskCommand("/stop 3")).toEqual({ kind: "stop", id: 3 });
     expect(parseTaskCommand("/stop #3")).toEqual({ kind: "stop", id: 3 });
     expect(parseTaskCommand("停止全部任务")).toEqual({ kind: "stop", id: "all" });
     expect(parseTaskCommand("全部停止")).toEqual({ kind: "stop", id: "all" });
     expect(parseTaskCommand("/stop all")).toEqual({ kind: "stop", id: "all" });
+  });
+
+  it("停止任务时，`停止`（不带编号）与 `/stop` 都归任务层，裸「停止」归大脑", () => {
+    // 容易混的三条：裸「停止」= 停大脑那一轮；`停止 53` = 停后台任务 #53；`/stop` = 停当前收件人。
+    expect(parseTaskCommand("停止")).toBeNull();
+    expect(parseTaskCommand("停止 53")).toEqual({ kind: "stop", id: 53 });
+    expect(parseTaskCommand("/stop")).toEqual({ kind: "stop", bare: true });
   });
 
   it("结束多个任务：逗号/空格/区间，全角半角都认", () => {

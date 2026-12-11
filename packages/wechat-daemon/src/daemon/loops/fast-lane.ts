@@ -17,7 +17,7 @@ import {
   resumeAllInterrupted,
   stopTask,
 } from "../../tasks/task-manager.js";
-import { renderTaskOverview } from "../../tasks/task-table.js";
+import { renderTaskOverview, STATUS_LABEL } from "../../tasks/task-table.js";
 import { LONG_REPLY_THRESHOLD, replyBytes } from "../messaging/md-reply.js";
 import { isOwnerOnly } from "../../ipc/chat-command-specs.js";
 import { handleControl } from "../daemon-control.js";
@@ -318,9 +318,35 @@ export async function handleFastItem(deps: FastLaneDeps, item: QueuedMsg): Promi
     // 用 switch + `never` 兜底：新增任务指令 kind 却忘了在这里处理，typecheck 会当场失败。
     switch (tcmd.kind) {
       case "stop": {
-        // 只停这一轮：发 session/cancel，不杀进程、不删记录、会话保留；收件人/暂存附件都不动。
-        const r = stopTask(from, tcmd.ids ?? tcmd.id, undefined, {}, "stop");
-        log.info("task: stop ->", r.replace(/\n/g, " | "));
+        if (tcmd.id !== undefined || tcmd.ids) {
+          // 带了编号：只停这一轮 —— 发 session/cancel，不杀进程、不删记录、会话保留；收件人/暂存附件都不动。
+          const r = stopTask(from, tcmd.ids ?? tcmd.id, undefined, {}, "stop");
+          log.info("task: stop ->", r.replace(/\n/g, " | "));
+          await notice(r);
+          return;
+        }
+        // 没带编号（`/stop`、`停止任务`）：停当前收件人 —— 收件人是第 1 条任务就停它，
+        // 没收件人（或收件人已不在）就是大脑那一轮，和裸「停止」同一条路。
+        const to = mediaRoute.recipient(from)?.taskId;
+        const live = to === undefined ? [] : liveTasks(from);
+        const target = live.find((t) => t.id === to);
+        if (!target) {
+          // `handleControl` 的 `notify` 是控制层的两段式补发，这里是快车道：直接走 `notice` 即可。
+          const notify = (text: string) => notice(text);
+          const r = await handleControl({ kind: "stopTurn" }, from, { owner, notify, notifyFile });
+          log.info("task: stop(bare) -> brain:", r.replace(/\n/g, " | "));
+          await notice(r);
+          return;
+        }
+        if (target.status !== "running") {
+          const role = mediaRoute.tempRecipient(from)?.taskId === to ? "收件人" : "常驻收件人";
+          const r = `#${target.id} 没有在跑的回合（${STATUS_LABEL[target.status]}），不用停止——直接发消息就能接着干。\n（当前${role}是 #${target.id}；想让后面的文字交给大脑就发「回到大脑」。）`;
+          log.info("task: stop(bare) -> idle:", r.replace(/\n/g, " | "));
+          await notice(r);
+          return;
+        }
+        const r = stopTask(from, target.id, undefined, {}, "stop");
+        log.info("task: stop(bare) ->", r.replace(/\n/g, " | "));
         await notice(r);
         return;
       }
