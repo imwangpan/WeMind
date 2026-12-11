@@ -1,6 +1,6 @@
 import { describe, it, expect } from "vitest";
 
-import { generateTitle, buildMdReply } from "./md-reply.js";
+import { generateTitle, buildMdReply, MAX_TEXT_BYTES } from "./md-reply.js";
 
 describe("generateTitle", () => {
   it("取首个非空行", () => {
@@ -47,5 +47,18 @@ describe("buildMdReply", () => {
     const { fileName, data } = buildMdReply("# 已有标题\n正文");
     expect(fileName).toBe("已有标题.md");
     expect(data.toString("utf-8")).toBe("# 已有标题\n正文");
+  });
+
+  it("加了 H1 之后超单条上限的正文会被截断（阈值可配到很高时才会碰到）", () => {
+    const { data } = buildMdReply("a".repeat(MAX_TEXT_BYTES));
+    expect(data.byteLength).toBeLessThanOrEqual(MAX_TEXT_BYTES);
+    expect(data.toString("utf-8")).toContain("已截断");
+  });
+
+  it("截断不会切开多字节字符", () => {
+    const text = "汉".repeat(MAX_TEXT_BYTES); // 每字 3 字节，截在非字符边界也很正常
+    const { data } = buildMdReply(text);
+    expect(data.byteLength).toBeLessThanOrEqual(MAX_TEXT_BYTES);
+    expect(data.toString("utf-8")).not.toContain("\uFFFD");
   });
 });

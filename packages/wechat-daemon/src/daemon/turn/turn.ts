@@ -56,8 +56,8 @@ export async function handleMessage(
     consecLimit: number;
     toolProgressItems: boolean;
     heartbeatDefaultMs: number;
-    /** 该用户此刻正在跑的任务数：每个都要留一条额度给它迟早会来的结果（默认 0）。 */
-    reservingTasks?: () => number;
+    /** 某个用户此刻正在跑的任务数：每个都要留一条额度给它迟早会来的结果（默认 0）。 */
+    reservingTasks?: (to: string) => number;
   } = {
     consecLimit: 10,
     toolProgressItems: false,
@@ -127,7 +127,7 @@ export async function handleMessage(
         b,
         limits.consecLimit,
         opts,
-        limits.reservingTasks?.() ?? 0,
+        limits.reservingTasks?.(to) ?? 0,
       );
       if (plan.kind === "skip") return false; // 等待「继续」期间、或 item 额度吃紧：不发任何进度
       if (visible) {

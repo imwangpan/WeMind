@@ -56,13 +56,16 @@ export class PendingPushStore extends PendingPushes {
       if (list.length) users[to] = list;
     }
     const body: PendingPushFile = { version: 1, users };
-    const tmp = `${this.file}.tmp`;
+    // 临时文件名带 pid：`restart --detach` 的 30 秒窗口里旧进程可能还没死，两边同时 save 不会互相覆盖中间文件
+    // （`packages/wechat-ilink-core/src/store/account.ts` 已经是这个写法）。
+    const tmp = `${this.file}.${process.pid}.tmp`;
     try {
       mkdirSync(this.dir, { recursive: true });
       writeFileSync(tmp, JSON.stringify(body), "utf8");
       renameSync(tmp, this.file);
-    } catch {
-      // 落盘失败不影响发送（内存队列照旧有效）
+    } catch (e) {
+      // 落盘失败不影响发送（内存队列照旧有效），但不能完全无声：调用方以为已落盘过。
+      console.warn(`pending-pushes save failed (${this.file}): ${String(e)}`);
     }
   }
 

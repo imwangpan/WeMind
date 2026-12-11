@@ -132,7 +132,14 @@ export function scheduleRestart(
       }
       // 起跑后就删：一次性任务的 /st 只是占位，留着会在那个时刻（默认 23:59）再触发一次重启。
       // 删任务不会打断已经开始的那次运行（实测：删后 6 秒仍写完了标记文件），所以顺序是 run → delete。
-      run("schtasks", ["/delete", "/tn", name, "/f"]);
+      //
+      // 删除失败**不算失败**：有些系统上 /delete 会对「正在运行的任务」回错，而那一刻重启已经排上了，
+      // 把它算成失败会让用户以为没安排成、又手动重启一次。残留代价只是任务表里多一条一次性任务（23:59 再跑一次重启）。
+      const deleted = run("schtasks", ["/delete", "/tn", name, "/f"]);
+      if (!deleted.ok)
+        console.warn(
+          `计划任务 ${name} 已触发，但删除失败（${deleted.out || "schtasks 无输出"}）：重启仍会按时发生；若任务表里残留这条一次性任务，可手动 \`schtasks /delete /tn ${name} /f\`。`,
+        );
       ok.push(key);
     } else if (platform === "linux") {
       // 瞬时单元由 systemd 自己拉起，父进程不在 daemon 的进程树里，与计划任务同理。

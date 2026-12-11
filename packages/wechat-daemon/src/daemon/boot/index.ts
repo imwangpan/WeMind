@@ -428,8 +428,9 @@ export async function runDaemon(): Promise<void> {
       toolProgressItems: TOOL_PROGRESS_ITEMS,
       heartbeatDefaultMs: HEARTBEAT_DEFAULT_MS,
       // 每个正在跑的任务都留一条额度给它的结果（2026-12-11：任务结果不再给大脑让路）。
-      // 任务推送按 userId 记账，这里跟预算同一口径用 owner。
-      reservingTasks: () => runningTaskCount(owner),
+      // 任务推送按 `task.userId` 记账，这里按**当前发送者**算，与 `budgetOf(to)` 同一口径：
+      // 用 owner 算的话，owner 拉来的人派的任务会挤占 owner 大脑的进度额度，而他自己的进度提示又不受保护。
+      reservingTasks: (to) => runningTaskCount(to),
     },
   });
 }

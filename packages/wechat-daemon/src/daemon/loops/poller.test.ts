@@ -25,10 +25,13 @@ beforeEach(() => {
 });
 
 describe("recoverInvalidCursor", () => {
-  it("游标无效(-1) → 清空游标并落盘（原样重试只会一直 -1）", () => {
+  it("游标无效(-1) → 清空游标与高水位并落盘（原样重试只会一直 -1）", () => {
     const s = state("ChEIkgEQ/+CktqQ0GOrNnvGdNBI6");
+    s.lastMessageId = "1000012345678901234";
     expect(recoverInvalidCursor(s, new ILinkError("getUpdates", -1))).toBe(true);
     expect(s.updatesBuf).toBe("");
+    // 高水位必须一起清：否则服务端从空游标重放的历史会被 `message_id > lastMessageId` 整批筛掉。
+    expect(s.lastMessageId).toBe("");
     expect(m.saveState).toHaveBeenCalledTimes(1);
     expect(m.saveState).toHaveBeenCalledWith(s);
   });

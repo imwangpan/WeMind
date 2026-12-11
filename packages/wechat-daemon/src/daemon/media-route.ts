@@ -189,7 +189,9 @@ export class MediaRoute {
   /**
    * 任务结束时清掉与它相关的状态（微信「结束任务」与本地 `wemind task-stop` 共用）。
    * 指针可能已过期（15s 清扫还没轮到），所以「是不是它」同时看指针与批次归属：
-   * `isAlive` 用于兜住「任务已被别处停掉、指针还指着它」的情形。
+   * `isAlive` 只用在**批次归属**上（这批附件本来就是给那条已失效的任务的，留着也送不出去）；
+   * 收件人指针则严格按编号命中——拿 `!isAlive` 也会把「指向无关失效编号」的档一起删掉，
+   * 用户只是结束了 #3，#5 留下的失效指针不该被这次操作顺手清掉（那是 15s 清扫的活）。
    * 返回被丢弃的暂存附件数（调用方据此在回执里交代，绝不静默丢文件）。
    */
   purgeForStopped(
@@ -197,11 +199,12 @@ export class MediaRoute {
     id: number | "all" | undefined,
     isAlive: (taskId: number) => boolean,
   ): number {
-    const hit = (taskId: number | undefined): boolean =>
-      taskId !== undefined && (id === "all" || id === taskId || !isAlive(taskId));
-    if (hit(this.recipients.get(userId)?.taskId)) this.recipients.delete(userId);
-    if (hit(this.defaults.get(userId)?.taskId)) this.defaults.delete(userId);
-    if (!hit(this.pending.get(userId)?.taskId)) return 0;
+    const named = (taskId: number | undefined): boolean =>
+      taskId !== undefined && (id === "all" || id === taskId);
+    if (named(this.recipients.get(userId)?.taskId)) this.recipients.delete(userId);
+    if (named(this.defaults.get(userId)?.taskId)) this.defaults.delete(userId);
+    const batchTaskId = this.pending.get(userId)?.taskId;
+    if (!(named(batchTaskId) || (batchTaskId !== undefined && !isAlive(batchTaskId)))) return 0;
     const dropped = this.pendingCount(userId);
     this.clearPending(userId);
     return dropped;

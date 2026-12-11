@@ -16,6 +16,7 @@ import {
   type WorkerProgressEvent,
 } from "./worker-acp.js";
 import { isUserStop } from "../acp/protocol/acp-connection.js";
+import { LONG_REPLY_THRESHOLD } from "../daemon/messaging/md-reply.js";
 import {
   emptyTaskStore,
   loadTaskStore,
@@ -88,6 +89,13 @@ export type Task = {
   strictResume?: boolean;
   /** 用户刚发了「停止任务」：这一轮以 `stopReason=cancelled` 收尾时说明是主动停的，不落成「中断」。 */
   stopping?: boolean;
+  /**
+   * 「停止任务」到达的时刻；`runTask` 拿它与本轮发起时刻比，判断这个停止信号属不属于本轮。
+   * 比布尔 `stopping` 准：布尔只能回答「有人按过停止」，回答不了「按的是不是这一轮」。
+   */
+  stoppedAt?: number;
+  /** 本轮 `conn.ask` 发起时刻（每次进回合时更新）。 */
+  turnStartedAt?: number;
   pendingInjects?: InjectPayload[];
   injectResolver?: (payload: InjectPayload | null) => void;
   /** 来源：brain 主动派发 / 用户指令 / 外部 MCP；旧数据缺省按 user。 */
@@ -121,8 +129,11 @@ export function setTaskPushFile(fn: PushFileFn): void {
 /**
  * 超过这个字节数的任务推送改发 .md 文件（与大脑回话同一条阈值 `WECHAT_REPLY_FILE_THRESHOLD`，默认 7500 字节）。
  * 单位用字节，跟服务端单条 16 KiB 的上限同一口径。
+ *
+ * 具体数值只认 `md-reply.ts` 导出的那一份：这周这个阈值改过三次（15000 字节 → 2500 字符 → 7500 字节），
+ * 同源两份常量就是下次漂移的入口。
  */
-const TASK_MD_THRESHOLD = Number(process.env.WECHAT_REPLY_FILE_THRESHOLD) || 7500;
+const TASK_MD_THRESHOLD = LONG_REPLY_THRESHOLD;
 
 /** 依赖注入：发「正在输入中」（typing 不占连续发送上限），让用户知道任务在干活。 */
 let typing: (to: string) => void = () => {};
@@ -383,6 +394,22 @@ function replyFooter(task: Task, kind: "result" | "interrupted"): string {
 }
 
 /** 推送任务文本（结果 / 中断说明）。超过阈值改发 .md 文件，发了文件就不跟「怎么回它」那行提示。 */
+/**
+ * 起一轮任务执行（fire-and-forget，不阻塞调用方）。
+ *
+ * 调用方全是同步入口（派发、续跑、redrive），不能 `await`；但 `runTask` 内部有 await 之前的同步段
+ * （开连接、取 agent 配置等），那里抛出的错不会进 `runTask` 自身的 try/catch，会变成 unhandledRejection。
+ * 统一在这里接住：记一条 error，附带任务编号，便于事后查「这条任务怎么没动静了」。
+ */
+function startTask(task: Task, prompt: string, images?: PromptImage[]): void {
+  runTask(task, prompt, images).catch((e) =>
+    log.error(
+      `task ${task.id} runTask 未捕获异常:`,
+      e instanceof Error ? (e.stack ?? e.message) : String(e),
+    ),
+  );
+}
+
 function pushTaskText(task: Task, text: string, kind: "result" | "interrupted" = "result"): void {
   if (pushFile && Buffer.byteLength(text, "utf8") > TASK_MD_THRESHOLD) {
     void pushFile(task.userId, text)
@@ -651,7 +678,7 @@ export function dispatchTask(
   const prompt = composeTaskPrompt(text, opts.context, id, to);
   if (grace > 0) {
     task.rejectUntil = Date.now() + grace;
-    task.heldStart = () => void runTask(task, prompt, opts.images);
+    task.heldStart = () => startTask(task, prompt, opts.images);
   }
   tasks.set(id, task);
   opts.onTaskId?.(id);
@@ -661,7 +688,7 @@ export function dispatchTask(
     opts.onOutcome?.(true);
     return pendingAck(task);
   }
-  void runTask(task, prompt, opts.images);
+  startTask(task, prompt, opts.images);
   opts.onOutcome?.(true);
   return ackFor(task);
 }
@@ -783,14 +810,20 @@ async function runTask(
         : undefined;
       wasResume = task.strictResume === true;
       task.strictResume = false;
+      /** 本轮发起时刻：用来确认「停止」是在这一轮发起的（拿它与 `stoppedAt` 比）。 */
+      const turnStartedAt = Date.now();
+      task.turnStartedAt = turnStartedAt;
       const out = await conn.ask(instruction, task.key, onProgress, {
         strictResume: wasResume,
         images,
       });
       if (tasks.get(task.id) !== task) break; // 期间被 stop
       const label = `任务 #${task.id}`;
-      const stoppedByUser = task.stopping === true;
+      // 只认「本轮开始之后」的停止信号：`stopping` 是布尔字段，如果用户恰好在本轮返回的那个窗口里按了停止，
+      // 直接读它会把一个已成功的回合误报成「已按你的要求停下」。用时间戳比对本轮起点就没有这个窗口。
+      const stoppedByUser = task.stoppedAt !== undefined && task.stoppedAt >= turnStartedAt;
       task.stopping = false;
+      task.stoppedAt = undefined;
       const raw = stripWorkerContextEcho(out || "（本轮无输出）");
       // 用户主动「停止任务」：这一轮是 cancelled 收尾，不是失败也不是完整结果，说清楚。
       const body = stoppedByUser ? `⏸ 已按你的要求停下。\n\n${raw}` : raw;
@@ -807,6 +840,7 @@ async function runTask(
         const label = labelOf(task);
         const raw = stripWorkerContextEcho(e.partial || "");
         task.stopping = false;
+        task.stoppedAt = undefined;
         task.lastOutput = `⏸【${label}】已按你的要求停下。${raw ? `\n\n${raw}` : ""}`;
         persist();
         emitState();
@@ -815,6 +849,7 @@ async function runTask(
         break;
       }
       task.stopping = false; // 这一轮没跑成，标记不能留给下一轮
+      task.stoppedAt = undefined;
       const why = String(e instanceof Error ? e.message : e);
       if (wasResume && why.includes("接不上")) {
         // 续跑失败（原会话接不上）：回到「已中断」并把话说清楚，而不是静默换一个空会话假装续上了。
@@ -973,7 +1008,7 @@ function resumeTask(
   task.strictResume = true; // 续跑要求「上下文真的接上」：恢复失败要报错，不能静默换空会话
   if (mode === "restart") {
     // 上一轮完整结束、只是进程被重启带走：会话恢复就够了，不提「可能重复动作」。
-    void runTask(
+    startTask(
       task,
       `（daemon 重启过，会话已从磁盘接回；接着处理下面这条消息。）\n${instruction}`,
       images,
@@ -982,7 +1017,7 @@ function resumeTask(
   }
   // 会话恢复只带回历史，不一定带「最后那轮到底说了什么」；把最近结果一并给过去，省得它从头猜。
   const recap = recapForResume(task.lastOutput);
-  void runTask(
+  startTask(
     task,
     `（这条任务上一轮没跑完就中断了，现在续跑；上下文按会话恢复。动手前先核对上一步是否已经产生副作用，避免重复。）${recap}\n${instruction}`,
     images,
@@ -1226,6 +1261,7 @@ function stopOne(
       // 中止当刻就判定停下（`TurnStoppedError`），不用等 agent 回包——所以回执可以直说「已停」。
       if (t.status === "running" && t.conn?.cancelTurn(t.key)) {
         t.stopping = true;
+        t.stoppedAt = Date.now();
         stopped.push(t.id);
         persist();
         emitState();
