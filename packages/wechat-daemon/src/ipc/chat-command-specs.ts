@@ -95,8 +95,6 @@ export type TaskCommand =
   | { kind: "reply"; id: number; text: string }
   /** 只把某条任务设为「收件人」（不产生文本回合）：之后的文字、图片、文件都交给它。 */
   | { kind: "recipient"; id: number }
-  /** 只停这一轮； `bare` = 没带编号（停当前收件人，没收件人就是大脑）。 */
-  | { kind: "stop"; id?: number | "all"; ids?: number[]; bare?: true }
   /** 设/查常驻收件人：`id` = 设为 #N，`off` = 回到大脑，都不给 = 查询当前交给谁。 */
   | { kind: "defaultRecipient"; id?: number; off?: boolean }
   /** 任务列表。 */
@@ -314,7 +312,7 @@ export const COMMAND_SPECS: CommandSpec<ChatCommand>[] = [
     section: "brain",
     zh: "停止",
     brief: "中断正在跑的这一轮；会话和上下文都保留，可以直接接着说下一件事",
-    // 不占 `/stop`：`/stop` 是停任务/停收件人（控制指令先解析，占了会把它吃掉）。
+    // 不占 `/stop`：那个是「结束任务」的斜杠写法（控制指令先解析，占了会把结束任务吃掉）。
     variants: ["停止", "停下", "中断"],
     match: (t) => (/^(?:停止|停下|中断)$/i.test(t) ? { kind: "stopTurn" } : null),
   },
@@ -641,7 +639,7 @@ export const TASK_COMMAND_SPECS: CommandSpec<TaskCommand>[] = [
     slash: "/stop [编号…|全部]",
     cli: "wemind task-stop [编号…|全部] [<key|label>] [--json]",
     brief:
-      "停止任务：叫停这一轮（中止本轮信号 → 发 `session/cancel`；不重建进程、不删记录、会话保留，当刻就判停），停下后直接发消息就能接着干。不带编号=停当前收件人（没收件人就是大脑）",
+      "停止任务：叫停这一轮（中止本轮信号 → 发 `session/cancel`；不重建进程、不删记录、会话保留，当刻就判停），停下后直接发消息就能接着干",
     variants: [
       "停止任务",
       "停止任务 <编号>",
@@ -651,7 +649,6 @@ export const TASK_COMMAND_SPECS: CommandSpec<TaskCommand>[] = [
       "停止任务 1,3-5",
       "停止 <编号>",
       "停止 #<编号>",
-      "停止<编号>",
       "/stop",
       "/stop <编号>",
       "/stop 1,3",
@@ -665,16 +662,14 @@ export const TASK_COMMAND_SPECS: CommandSpec<TaskCommand>[] = [
       if (/^(?:停止全部任务|全部停止|\/stop\s+(?:all|全部))$/i.test(s))
         return { kind: "stop", id: "all" };
       const one = s.match(/^(?:停止任务|\/stop)(?:\s*#?\s*(\d+))?$/i);
-      // 不带编号：`/stop`、`停止任务` = 「停当前收件人，没收件人就是大脑」（见 fast-lane）；
-      // 裸 `停止/停下/中断` 不在这里，它归大脑那一轮（brain.stopTurn）。
-      if (one) return one[1] ? { kind: "stop", id: Number(one[1]) } : { kind: "stop", bare: true };
+      if (one) return one[1] ? { kind: "stop", id: Number(one[1]) } : { kind: "stop" };
       const byTag = s.match(/^(?:停止任务|\/stop)\s+(.+)$/i);
       if (byTag) {
         const ids = parseTaskIdList(byTag[1]);
         if (ids) return { kind: "stop", ids };
         return null;
       }
-      // 裸「停止/停下/中断」归大脑那一轮（brain.stopTurn）；带编号的 `停止 3` / `停止 #3` / `停止3` 才是停后台任务。
+      // 裸「停止/停下/中断」归大脑那一轮（brain.stopTurn）；带编号的 `停止 3` / `停止 #3` 才是停后台任务。
       const bare = s.match(/^(?:停止|停下|中断)\s*#?\s*(\d+)$/);
       return bare ? { kind: "stop", id: Number(bare[1]) } : null;
     },
