@@ -87,7 +87,7 @@ core 发布时由 tsdown 内联进两个 bin 包。同一个 bot token 同时只
 | 切换大脑         | 等在途回合 30s、启动新大脑 120s                                          | `acp/brain-switch.ts`                                                        |
 | 进程池           | 同时运行 3、空闲保留 2、空闲 5 分钟回收                                  | `tasks/worker-pool.ts` 的 `poolLimits()`；测试 `worker-pool.test.ts`         |
 | 发送             | 最小间隔 1.5s、连发 10 条                                                | `daemon/loops/main-loop.ts`、`daemon/turn/turn.ts`                           |
-| 静默心跳         | 无帧超过 90s 时发一条进度（DSH 60s）                                     | `daemon/turn/turn.ts`（`WECHAT_BRAIN_HEARTBEAT_MS`）、定义里的 `heartbeatMs` |
+| 静默心跳         | 无帧超过 15s 时发一条进度（DSH 60s）                                     | `daemon/turn/turn.ts`（`WECHAT_BRAIN_HEARTBEAT_MS`）、定义里的 `heartbeatMs` |
 | 挂起补发         | 每人最多 20 条、每条最多重试 3 次、每轮最多补 5 条                       | `daemon/messaging/pending-push.ts`、`send-pipeline.ts`                       |
 | 收件人模式       | 空闲 3 分钟退出、附件并批静默 700ms（最长 3s）                           | `daemon/turn/turn.ts`（`WEMIND_MEDIA_*`）                                    |
 | 入站媒体         | 保留 30 天、总量 1GB、单文件 100MB                                       | `daemon/messaging/media-store.ts`、core 的 `cdn/media.ts`                    |
