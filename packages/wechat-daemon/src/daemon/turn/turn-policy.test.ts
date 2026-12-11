@@ -1,21 +1,6 @@
 import { describe, it, expect } from "vitest";
 
-import { isKeyToolKind, planProgressEmission } from "./turn-policy.js";
-
-/** 关键节点白名单：只有动到外部世界的工具才推进度，读/搜/抓一律静默（2026-12-11）。 */
-describe("isKeyToolKind", () => {
-  it("跑命令、改文件、删除、移动算关键节点", () => {
-    for (const kind of ["execute", "edit", "write", "delete", "move"]) {
-      expect(isKeyToolKind(kind)).toBe(true);
-    }
-  });
-
-  it("读文件、搜索、抓网页、思考、未知/缺失都静默", () => {
-    for (const kind of ["read", "search", "fetch", "think", "other", "", undefined]) {
-      expect(isKeyToolKind(kind)).toBe(false);
-    }
-  });
-});
+import { planProgressEmission } from "./turn-policy.js";
 
 /** 这四个断言钉的是「额度怎么分」：大脑 与 任务 共用同一条连发上限，每个进行中的任务先占一条。 */
 describe("planProgressEmission 与任务预留", () => {

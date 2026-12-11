@@ -6,30 +6,6 @@ export function shouldSendToolEnd(startedAt: number, endedAt: number): boolean {
   return endedAt - startedAt >= TOOL_END_NOTICE_MIN_MS;
 }
 
-/**
- * 哪些工具算「关键节点」、值得推一条进度（2026-12-11 起）。
- *
- * 判据是 ACP `tool_call` 事件自带的 `kind`，不猜工具名：跑命令（execute）、改/删文件（edit/write/delete/move）
- * 会影响外部世界，用户需要知道；读文件、搜索、抓网页、思考（read/search/fetch/think/other）只是过程，一律静默。
- * 这样一次 5 分钟回合从 16–25 条降到 4–5 条，不会再在第 8 条撞上微信连发上限。
- *
- * 刻意不给 WeMind 自己的工具（派任务、发消息）开白名单：它们本来就有自己的回执消息，多推一条只是重复。
- * 认出 `kind` 缺失/未知时按非关键处理（宁可少发，不可刷屏）。
- * 详见 docs/ai/已知坑.md「大脑进度提示」一节。
- */
-export function isKeyToolKind(kind?: string): boolean {
-  switch (kind) {
-    case "execute":
-    case "edit":
-    case "write":
-    case "delete":
-    case "move":
-      return true;
-    default:
-      return false;
-  }
-}
-
 /** 进度发送的额度/可见性决策（纯函数，导出仅供单测）；副作用留给 emitProgress 执行。 */
 export type ProgressEmissionPlan =
   | { kind: "send"; countsBudget: boolean }
