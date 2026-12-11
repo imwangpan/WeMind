@@ -13,7 +13,7 @@ import { planImageTurn } from "../messaging/image-reply.js";
 import { setTyping } from "./turn-reply.js";
 import { sendReplyMedia } from "./reply-media.js";
 import { prepareInboundMedia } from "../messaging/inbound-media.js";
-import { planProgressEmission, shouldSendToolEnd } from "./turn-policy.js";
+import { planProgressEmission, isKeyToolKind, shouldSendToolEnd } from "./turn-policy.js";
 import { taskDigest } from "../../tasks/task-manager.js";
 import type { TaskDelegation } from "../task-delegation.js";
 import type { SendPipeline } from "../messaging/send-pipeline.js";
@@ -357,6 +357,8 @@ export async function handleMessage(
               return;
             }
             // start 每 15s 最多一条防刷屏；end 不参与这个间隔（它与自己的 start 成对）。
+            // 关键节点只认 execute/edit/write/delete/move：读文件、搜索这类过程不发（2026-12-11）。
+            if (!isKeyToolKind(ev.kind)) return;
             if (Date.now() - lastToolStartAt < 15000) return;
             const toolStartedAt = Date.now();
             const nextStep = step + 1;

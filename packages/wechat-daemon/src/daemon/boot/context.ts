@@ -21,8 +21,9 @@ export const TOOL_PROGRESS_ITEMS = process.env.WECHAT_TOOL_PROGRESS_ITEMS === "1
 export { parallelTaskHint, planProgressEmission, shouldSendToolEnd } from "../turn/turn-policy.js";
 export type { ProgressEmissionPlan } from "../turn/turn-policy.js";
 
-// 静默期心跳默认 15s（配置可放宽，如 DSH 的 60s）；间隔在每回合开头算，见 handleMessage 的 heartbeatMsValue。
-export const HEARTBEAT_DEFAULT_MS = 15_000;
+// 静默期心跳默认 90s（2026-12-11 由 15s 放宽：15s 一条会把微信连发额度全花在「还在处理中」上，
+// 5 分钟的回合光心跳就 20 条，真正的进度反而被掐断）；间隔在每回合开头算，见 turn.ts 的 heartbeatMsValue。
+export const HEARTBEAT_DEFAULT_MS = 90_000;
 
 // 当前进行中回合（worker 串行，只有一个）：记录发往用户与所用 token（token 可被「继续」更新）。
 export const turnState: TurnState = { activeTurn: null };
