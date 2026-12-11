@@ -186,7 +186,7 @@ export class TaskDelegation {
       const cancelled = cancelPendingTask(p.taskId);
       const text = cancelled
         ? `好，已取消后台任务 #${p.taskId}，我接着做。`
-        : `#${p.taskId} 已经开始跑了；要停的话回「结束任务 #${p.taskId}」。`;
+        : `#${p.taskId} 已经开始跑了；要停的话回「停止 #${p.taskId}」。`;
       try {
         await this.opts.notify(owner, text);
       } catch (e) {
@@ -204,7 +204,7 @@ export class TaskDelegation {
     if (r && this.now() - r.at <= this.recentMs) {
       const t = findRecipientTask(owner, r.taskId);
       if (t && (t.status === "running" || t.status === "waiting")) {
-        const text = `#${r.taskId} 已经开始跑了；要停的话回「结束任务 #${r.taskId}」。`;
+        const text = `#${r.taskId} 已经开始跑了；要停的话回「停止 #${r.taskId}」。`;
         try {
           await this.opts.notify(owner, text);
         } catch {

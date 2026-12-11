@@ -15,6 +15,7 @@ import {
   type WorkerConn,
   type WorkerProgressEvent,
 } from "./worker-acp.js";
+import { isUserStop } from "../acp/protocol/acp-connection.js";
 import {
   emptyTaskStore,
   loadTaskStore,
@@ -460,7 +461,7 @@ function alarmText(task: Task, level: 1 | 2, alarmMs: number): string {
   const span = mins >= 60 ? `${(mins / 60).toFixed(mins % 60 === 0 ? 0 : 1)} 小时` : `${mins} 分钟`;
   return (
     `⏰ #${task.id} 这一轮已经跑了 ${span}，最终结果还没出来` +
-    `（一直在跑，不是卡住）；任务列表里该任务会带 ⏰，要停发「结束任务 ${task.id}」。`
+    `（一直在跑，不是卡住）；任务列表里该任务会带 ⏰，要停发「停止 ${task.id}」。`
   );
 }
 
@@ -800,6 +801,19 @@ async function runTask(
       pushTaskText(task, task.lastOutput, "result");
     } catch (e) {
       if (tasks.get(task.id) !== task) break; // 被 stop 导致的 reject，不算中断
+      // 用户叫停：`cancelTurn` 的中止信号让 `ask` 抛 `TurnStoppedError`——这不是失败，不重建、不当出错报。
+      // 停下时已流出来的正文照发，然后回到「等你回复」（本轮已结束，用户要接着说就直接说）。
+      if (isUserStop(e)) {
+        const label = labelOf(task);
+        const raw = stripWorkerContextEcho(e.partial || "");
+        task.stopping = false;
+        task.lastOutput = `⏸【${label}】已按你的要求停下。${raw ? `\n\n${raw}` : ""}`;
+        persist();
+        emitState();
+        pushTaskText(task, task.lastOutput, "interrupted");
+        log.info(`task ${task.id} 用户叫停（不重建进程）`);
+        break;
+      }
       task.stopping = false; // 这一轮没跑成，标记不能留给下一轮
       const why = String(e instanceof Error ? e.message : e);
       if (wasResume && why.includes("接不上")) {
@@ -1122,7 +1136,7 @@ function stopOne(
   } = {},
   mode: "stop" | "end" = "end",
 ): string {
-  // stop：只发 `session/cancel` 停下这一轮（不杀进程、不删记录、会话保留，之后直接发消息就能接着干）。
+  // stop：只叫停这一轮（中止本轮信号 → 发 `session/cancel`，不杀进程、不重建、不删记录，会话保留，之后直接发消息就能接着干）。
   // end：老行为——杀掉进程并删掉记录（「待继续」的一起清）。
   const stopping = mode === "stop";
   const stopped: number[] = [];
@@ -1208,8 +1222,8 @@ function stopOne(
   const skipped: number[] = [];
   for (const t of targets) {
     if (stopping) {
-      // 只发 `session/cancel`：不杀进程、不删记录，会话保留，之后直接发消息就能接着干。
-      // 取消不是瞬时的（pi-acp 实测 21–26 秒才真正停下），所以回执只说「已让」，不说「已停」。
+      // 中止本轮的停止信号（`worker-acp.ts` 的 `cancelTurn`）：不杀进程、不删记录、不重建，会话保留。
+      // 中止当刻就判定停下（`TurnStoppedError`），不用等 agent 回包——所以回执可以直说「已停」。
       if (t.status === "running" && t.conn?.cancelTurn(t.key)) {
         t.stopping = true;
         stopped.push(t.id);
@@ -1267,7 +1281,7 @@ function stopOne(
   }
   if (stopping) {
     const okPart = stopped.length
-      ? `🛑 已让 ${stopped.length === 1 ? `#${stopped[0]}` : `${stopped.length} 条任务（${listIds(stopped)}）`} 停下（这一轮收尾后回到「等你回复」，直接发消息就能接着干）。`
+      ? `🛑 已停 ${stopped.length === 1 ? `#${stopped[0]}` : `${stopped.length} 条任务（${listIds(stopped)}）`}（回到「等你回复」，直接发消息就能接着干）。`
       : "";
     const skipPart = skipped.length
       ? `${skipped.map((n) => `#${n}`).join("、")} 没有在跑的回合（正等你回复），不用停止——直接发消息就能接着干。`
@@ -1336,7 +1350,7 @@ export function stopTask(
     if (ok) okIds.push(one);
     else if (!notes.includes(r)) notes.push(r);
   }
-  const verb = mode === "stop" ? "已让" : "已结束";
+  const verb = mode === "stop" ? "已停" : "已结束";
   const text =
     [okIds.length ? `🛑 ${verb} ${okIds.length} 条任务（${listIds(okIds)}）。` : "", ...notes]
       .filter(Boolean)

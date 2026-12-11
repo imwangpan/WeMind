@@ -639,7 +639,7 @@ export const TASK_COMMAND_SPECS: CommandSpec<TaskCommand>[] = [
     slash: "/stop [编号…|全部]",
     cli: "wemind task-stop [编号…|全部] [<key|label>] [--json]",
     brief:
-      "停止任务：发 `session/cancel` 停下这一轮（不杀进程、不删记录、会话保留），停下后直接发消息就能接着干",
+      "停止任务：叫停这一轮（中止本轮信号 → 发 `session/cancel`；不重建进程、不删记录、会话保留，当刻就判停），停下后直接发消息就能接着干",
     variants: [
       "停止任务",
       "停止任务 <编号>",
@@ -647,6 +647,8 @@ export const TASK_COMMAND_SPECS: CommandSpec<TaskCommand>[] = [
       "停止任务 1 3",
       "停止任务 2-5",
       "停止任务 1,3-5",
+      "停止 <编号>",
+      "停止 #<编号>",
       "/stop",
       "/stop <编号>",
       "/stop 1,3",
@@ -661,9 +663,15 @@ export const TASK_COMMAND_SPECS: CommandSpec<TaskCommand>[] = [
         return { kind: "stop", id: "all" };
       const one = s.match(/^(?:停止任务|\/stop)(?:\s*#?\s*(\d+))?$/i);
       if (one) return one[1] ? { kind: "stop", id: Number(one[1]) } : { kind: "stop" };
-      const rest = s.match(/^(?:停止任务|\/stop)\s+(.+)$/i);
-      const ids = rest ? parseTaskIdList(rest[1]) : null;
-      return ids ? { kind: "stop", ids } : null;
+      const byTag = s.match(/^(?:停止任务|\/stop)\s+(.+)$/i);
+      if (byTag) {
+        const ids = parseTaskIdList(byTag[1]);
+        if (ids) return { kind: "stop", ids };
+        return null;
+      }
+      // 裸「停止/停下/中断」归大脑那一轮（brain.stopTurn）；带编号的 `停止 3` / `停止 #3` 才是停后台任务。
+      const bare = s.match(/^(?:停止|停下|中断)\s*#?\s*(\d+)$/);
+      return bare ? { kind: "stop", id: Number(bare[1]) } : null;
     },
   },
   {

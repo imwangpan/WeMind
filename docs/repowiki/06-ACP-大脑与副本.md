@@ -99,10 +99,10 @@ graph TD
 
 ### 用户主动中断（`停止`）
 
-- **入口**：微信 `停止` / `停下` / `中断`（快车道 → `daemon-control.ts` 的 `stopTurn` → `stopActiveTurn(userId)`）。只停**自己**的回合，别人的回「不能停」；**不占 `/stop`**（那是「结束任务」）。
-- **链路**：`runTurn` 每回合建一个 `AbortController`，把 `signal` 传给 `promptAcp`；abort 时立刻发 `session/cancel`，agent 回的 `stopReason: cancelled` 按 `TurnStoppedError` 抛出。
-- **回包快慢不一**：opencode 亚秒级就回 `cancelled`，pi-acp 实测 21–26 秒才真正停；超过 `cancelMs`（默认 5s）没回包就走 `hard=true` 兜底，直接重建进程（等于立刻停手）。
-- **与超时的区别**：idle / 首帧超时走「重建 + 重试一次」；用户中断**不重建、不重试**，`withBrainOp` 立刻放行下一条消息。只有 agent 在 `cancelMs`（默认 5s）内没回包才 `hard=true` 重置进程。
+- **入口**：微信 `停止` / `停下` / `中断`（快车道 → `daemon-control.ts` 的 `stopTurn` → `stopActiveTurn(userId)`）。只停**自己**的回合，别人的回「不能停」；带编号的 `停止 53` / `停止 #53` / `/stop 53` 是后台任务，不是这里。
+- **链路**：`runTurn` 每回合建一个 `AbortController`，把 `signal` 传给 `promptAcp`；abort 当刻写一帧 `session/cancel` **并同时**把这一轮抛成 `TurnStoppedError`。后台任务（`tasks/worker-acp.ts` 的 `ask()`）走同一条链路，`cancelTurn()` 只是 `abort()`。
+- **不等回包**：opencode 亚秒级就回 `cancelled`，pi-acp 实测 21–26 秒才真正停——所以停止不等回包。`cancelMs` 只用于**超时**路径的硬杀，用户停止不再有「5 秒没回就重建」的兜底；agent 后到的 `stopReason: cancelled` 直接忽略。
+- **与超时的区别**：idle / 首帧超时走「重建 + 重试一次」；用户中断**不重建进程、不重试**，`withBrainOp` 立刻放行下一条消息。连接仍然是好的，下一句直接接得上。
 - **半截正文**：`TurnStoppedError.partial` 带上中断前已流出的正文，`main-loop.ts` 加一句「以下是中断前已生成的内容」发出。
 - **不撤销副作用**：已写的文件、已跑的命令不回滚，需要自己检查。
 

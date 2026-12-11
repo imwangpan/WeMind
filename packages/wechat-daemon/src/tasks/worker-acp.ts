@@ -39,6 +39,7 @@ import {
   endAcpTurn,
   handleAcpFrame,
   isPromptStall,
+  isUserStop,
   newTurnState,
   noteAcpStartupInfo,
   promptAcp,
@@ -170,6 +171,8 @@ export class WorkerConn {
   private idCounter = 0;
   private pending = new Map<number, AcpPending>();
   private sessions = new Map<string, string>(); // sessionKey -> sessionId
+  /** sessionId -> 本轮的停止信号：「停止任务」abort 它，与大脑回合同一套链路。 */
+  private turnStops = new Map<string, AbortController>();
   /** 每个 sessionId 最近一次 agent 自报的用量（`usage_update`）；回合外（warmup/建会话）推的帧也算。 */
   private sessionUsage = new Map<string, AcpUsage>();
   private sessionPerf = new Map<string, { mcpCount: number; sessionNewMs: number }>();
@@ -225,15 +228,15 @@ export class WorkerConn {
   }
 
   /**
-   * 发 `session/cancel`：停下这一轮（不杀进程、会话保留，之后可直接继续）。
-   * 这是 ACP 协议原生的取消通知；agent 停下时会以 `stopReason=cancelled` 正常结束当前 prompt。
-   * 注意取消不是瞬时的（pi-acp 实测 21–26 秒才真正停），所以调用方别等它同步停。
-   * 没建过会话 / 进程不在 → false（没东西可停）。
+   * 让这一轮停下：中止 `ask` 里的信号，`promptAcp` 会立刻发 `session/cancel` 并把回合判停（不等回包、不重建进程）。
+   * 与大脑回合是同一套（`acp/protocol/acp-connection.ts` 的 `signal` 分支），这里不再另发通知、也不自己掐点。
+   * 没建过会话 / 进程不在 / 当前没在跑 → false（没东西可停）。
    */
   cancelTurn(key: string): boolean {
-    const sessionId = this.sessions.get(key);
-    if (!sessionId || !this.proc?.alive) return false;
-    this.write({ jsonrpc: "2.0", method: "session/cancel", params: { sessionId } });
+    const sid = this.sessions.get(key);
+    const ctl = sid ? this.turnStops.get(sid) : undefined;
+    if (!sid || !ctl || !this.proc?.alive) return false;
+    ctl.abort();
     return true;
   }
 
@@ -336,6 +339,8 @@ export class WorkerConn {
       });
     }
     prompt.push({ type: "text", text: instruction || "（继续）" });
+    const stop = new AbortController();
+    this.turnStops.set(sid, stop); // 「停止任务」通过它叫停本轮（同一时刻一个连接跑一个回合）
     try {
       await promptAcp(
         this.host,
@@ -346,6 +351,7 @@ export class WorkerConn {
           firstFrameMs: firstFrameMs(this.agent),
           toolIdleMs: PROMPT_TOOL_IDLE_MS,
           graceMs: PROMPT_GRACE_MS,
+          signal: stop.signal,
         },
       );
       const txt = acpTurnText(this.turn, sid);
@@ -360,6 +366,13 @@ export class WorkerConn {
       return txt;
     } catch (e) {
       const chunks = acpTurnChunks(this.turn, sid);
+      // 用户叫停：不是失败，不杀进程、不重试——这一轮的半截输出由上层（task-manager）按「已停下」发出去。
+      if (isUserStop(e)) {
+        log.info(
+          `${this.id}(${this.agent.name}) prompt 用户中断 ${Date.now() - t0}ms chunks=${chunks} ${e.detail}`,
+        );
+        throw e;
+      }
       const sinceFrame = this.rpcState.lastFrameAt ? Date.now() - this.rpcState.lastFrameAt : -1;
       log.warn(
         `${this.id}(${this.agent.name}) prompt FAIL ${Date.now() - t0}ms chunks=${chunks} lastFrameAgo=${sinceFrame}ms err=${String(e)} -> rebuild`,
@@ -371,6 +384,7 @@ export class WorkerConn {
       }
       throw e;
     } finally {
+      if (this.turnStops.get(sid) === stop) this.turnStops.delete(sid);
       endAcpTurn(this.turn, sid);
     }
   }

@@ -14,6 +14,8 @@
 
 ### Changed
 
+- **停止改成「当刻停、不重建进程」（2026-12-11）**：用户的停止（裸「停止/停下/中断」停大脑这一轮，`停止 <编号>` / `停止任务 <编号>` / `/stop <编号>` 停后台任务那一轮）不再等 agent 回 `stopReason=cancelled`：abort 当刻写一帧 `session/cancel`，同时把这一轮就地判停（`acp/protocol/acp-connection.ts` 的 `signal` 分支），后到的响应直接忽略；不再有「`cancelMs` 内没回包就重置进程」的兜底（`TurnStoppedError.hard` 已删），也不重建进程、不重试。后台任务与大脑回合改走同一条链路：`tasks/worker-acp.ts` 的 `ask()` 持有本轮的 `AbortController`（`turnStops`），`cancelTurn()` 只负责 `abort()`，`task-manager.ts` 收到 `TurnStoppedError` 后发 `⏸【任务 #N】已按你的要求停下。`+ 已出的正文。指令层：`停止 <编号>` / `停止 #<编号>` 归后台任务（`chat-command-specs.ts` 的 `task.stop`），裸 `停止` 仍是大脑；`/stop` 的说明从「结束任务」改正为「停止任务」。
+
 - **大脑进度提示减负（2026-12-11）**：静默心跳默认 15 秒 → 90 秒（`HEARTBEAT_DEFAULT_MS`，仍可被 `WECHAT_BRAIN_HEARTBEAT_MS` / Agent 的 `heartbeatMs` 覆盖）；工具进度只报关键节点——`execute`/`edit`/`write`/`delete`/`move`（`daemon/turn/turn-policy.ts:isKeyToolKind`），读文件、搜索、抓网页一律静默。额度算法不变（`limit - 在跑任务数 - 2`）。
 
 - **「停止任务」与「结束任务」拆成两件事（2026-12-11）**：新增 `停止任务 [编号…]` / `全部停止` / `/stop [编号…|全部]`（`chat-command-specs.ts` 的 `task.stop`），只对在跑的回合发 ACP `session/cancel`（`worker-acp.ts` 的 `cancelTurn()`），**不杀进程、不清会话、不删记录**；回合以 `stopReason=cancelled` 收尾后回到「等你回复」，之后直接发消息就能接着干（`task-manager.ts` 的 `stopOne(..., "stop")`、`task.stopping`）。原来的「结束任务」语义不变，新增 `/task-end` 别名，仍是杀进程 + 删记录（`task.end`）；`/stop all` 也变成「全部停止」。**停止不是即时的**：实测 cancel 到收尾 21–26 秒，期间状态仍为「运行中」；不设最长等待、不因超时判失败。命令行同步拆分：`wemind task-stop` 只叫停，新增 `wemind task-end` 结束（`cli/manage.ts`、`cli-task.ts`、控制 API 的 `mode` 字段）。

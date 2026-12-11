@@ -81,6 +81,7 @@ const {
   stripWorkerContextEcho,
 } = await import("./task-manager.js");
 import type { TaskStateSnapshot } from "./task-manager.js";
+import { TurnStoppedError } from "../acp/protocol/acp-connection.js";
 import { renderTaskOverview } from "./task-table.js";
 
 const AG = (name: string) => ({ name, bin: "node", args: ["acp"], shell: false }) as never;
@@ -278,7 +279,7 @@ describe("task-manager 状态机（单任务：行为与改造前一致）", () 
     expect(drop).not.toHaveBeenCalled();
   });
 
-  it("停止任务：只发 session/cancel，不杀进程、不删记录", async () => {
+  it("停止任务：只中止本轮，不杀进程、不删记录", async () => {
     const r1 = deferred();
     acquire.mockImplementationOnce(async () => {
       const c = fakeConn();
@@ -291,16 +292,15 @@ describe("task-manager 状态机（单任务：行为与改造前一致）", () 
     const conn = conns[0];
 
     const r = stopTask("u1", 1, undefined, {}, "stop");
-    expect(r).toContain("已让 #1 停下");
+    expect(r).toContain("已停 #1");
     expect(conn.cancelled.length).toBe(1); // 发了 session/cancel
     expect(drop).not.toHaveBeenCalled(); // 没杀进程
     expect(conn.sessions).toEqual([]); // 没清会话记录（下次还能接上）
     expect(hasActiveTask("u1")).toBe(true); // 记录还在
 
-    // 这一轮以 cancelled 收尾 → 回到「等你回复」，直接发消息就能接着干
-    r1.resolve("（半截）");
-    await vi.waitFor(() => expect(awaitingTasks("u1").length).toBe(1));
-    expect(has(pushed, "已按你的要求停下")).toBe(true);
+    // 这一轮以 TurnStoppedError 收尾（中止信号当刻就判停）→ 本轮结束、进程与记录都留着，直接发消息就能接着干
+    r1.reject(new TurnStoppedError("（半截）"));
+    await vi.waitFor(() => expect(has(pushed, "已按你的要求停下")).toBe(true));
   });
 
   it("停止任务：正等你回复时没有在跑的回合，只说明不动记录", async () => {
@@ -373,7 +373,7 @@ describe("task-manager 状态机（单任务：行为与改造前一致）", () 
     await vi.waitFor(() => expect(has(pushed, "⏰ #1")).toBe(true), { timeout: 12_000 });
     // 文案必须说清「一直在跑，不是卡住」——两种状态用户最容易混。
     expect(has(pushed, "不是卡住")).toBe(true);
-    expect(has(pushed, "结束任务 1")).toBe(true);
+    expect(has(pushed, "停止 1")).toBe(true);
     expect(listTasks("u1")[0]?.status).toBe("running"); // 没有被杀、没有转中断
     expect(renderTaskList("u1")).toContain("⏰");
     r.resolve("做完了");
