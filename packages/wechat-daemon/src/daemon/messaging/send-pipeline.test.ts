@@ -131,7 +131,9 @@ describe("SendPipeline：长文本自动转 .md", () => {
     expect(h.files).toHaveLength(0);
   });
 
-  it("发文件失败：回退成文本，并交给调用方的 onError 之外的通道", async () => {
+  // .md 发失败**不再回退发原文**：能走到文件路径的正文按定义就超过单条上限（16384 字节），
+  // 回退必被 -2 拒，用户两头都拿不到。现在把错误交给调用方（→ holdUndelivered 挂起补发）。
+  it("发文件失败：不回退原文，把错误交给调用方的 onError", async () => {
     const h = harness({ mdThreshold: 5 });
     const errs: unknown[] = [];
     h.setSendFile(async () => {
@@ -141,8 +143,9 @@ describe("SendPipeline：长文本自动转 .md", () => {
       errs.push(e),
     );
     expect(h.files).toHaveLength(0);
-    expect(h.sent.map((s) => s.text)).toEqual(["0123456789"]);
-    expect(errs).toHaveLength(0);
+    expect(h.sent).toHaveLength(0); // 没有回退的巨型文本
+    expect(errs).toHaveLength(1);
+    expect(h.errors).toHaveLength(1);
   });
 });
 
@@ -290,7 +293,7 @@ describe("SendPipeline：任务推送让位", () => {
 
     h.pipeline.deferTaskPush("u2", "c");
     h.pipeline.flushDeferredTaskPushes("u2", "tok", true);
-    expect(h.pipeline.pendingCount("u2")).toBe(1);
+    expect(h.pipeline.pendingCount("u2")).toBe(1); // 进挂起队列（并落盘），等用户下一条消息补发
     expect(h.pipeline.pendingCount("u2") + h.pipeline.pendingCount("u1")).toBe(2);
   });
 });
@@ -423,13 +426,15 @@ describe("SendPipeline：图片与 .md", () => {
     expect(h.errors).toHaveLength(1);
   });
 
-  it(".md 发送失败回退为文本", async () => {
+  it(".md 发送失败不回退原文，只报错（回退必被 -2 拒）", async () => {
     const h = harness();
     h.setSendFile(async () => {
       throw new Error("file failed");
     });
-    await h.pipeline.sendMdOrdered("u1", "ctx", "长回复");
-    expect(h.sent.map((s) => s.text)).toEqual(["长回复"]);
-    expect(h.logs.some((l) => l.includes("fallback to text"))).toBe(true);
+    const errs: unknown[] = [];
+    await h.pipeline.sendMdOrdered("u1", "ctx", "长回复", undefined, (e) => errs.push(e));
+    expect(h.sent).toHaveLength(0);
+    expect(errs).toHaveLength(1);
+    expect(h.logs.some((l) => l.includes("不回退原文"))).toBe(true);
   });
 });

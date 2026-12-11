@@ -151,11 +151,14 @@ export class SendPipeline {
             `text too long, send as md: chars=${text.length} bytes=${replyBytes(text)} threshold=${this.deps.mdThreshold}`,
           );
           await this.deps.sendFileMd(to, ctx, text).catch(async (e) => {
-            this.deps.log("warn", "send md file failed, fallback to text:", String(e));
-            await this.deps.sendText(to, ctx, text, state, fallbackToken, runId).catch((er) => {
-              this.deps.onSendError(er);
-              onError?.(er);
-            });
+            // 不再回退发原文：能走到这里的 text 按定义就超过单条上限（16384 字节），回退必被 -2 拒，
+            // 用户既拿不到文件也拿不到文本。改成直接报错 → 调用方 `holdUndelivered` 挂起，等 token 恢复后补发。
+            this.deps.log(
+              "warn",
+              `send md file failed (bytes=${replyBytes(text)}): ${String(e)} → 交给调用方挂起，不回退原文`,
+            );
+            this.deps.onSendError(e);
+            onError?.(e);
           });
         } else {
           await this.deps.sendText(to, ctx, text, state, fallbackToken, runId).catch((e) => {
@@ -277,14 +280,13 @@ export class SendPipeline {
     );
   }
 
-  /** 把长回复作为 .md 文件发送（走同一串行链+节流）；发文件失败则兜底回退为文本。 */
+  /** 把长回复作为 .md 文件发送（走同一串行链+节流）；发文件失败交给调用方的 `onError`（挂起补发）。 */
   sendMdOrdered(
     to: string,
     ctx: string | undefined,
     finalText: string,
     fallbackToken?: string,
     onError?: (e: unknown) => void,
-    runId?: string,
   ): Promise<void> {
     this.trackInflight(to, 1);
     this.replyChain = this.replyChain
@@ -293,13 +295,13 @@ export class SendPipeline {
         try {
           await this.deps.sendFileMd(to, ctx, finalText);
         } catch (e) {
-          this.deps.log("warn", "send md file failed, fallback to text:", String(e));
-          await this.deps
-            .sendText(to, ctx, finalText, MessageState.FINISH, fallbackToken, runId)
-            .catch((er) => {
-              this.deps.onSendError(er);
-              onError?.(er);
-            });
+          // 同 `sendOrdered`：原文一定超单条上限，回退必被 -2 拒，直接交给调用方挂起补发。
+          this.deps.log(
+            "warn",
+            `send md file failed (bytes=${replyBytes(finalText)}): ${String(e)} → 交给调用方挂起，不回退原文`,
+          );
+          this.deps.onSendError(e);
+          onError?.(e);
         }
         this.lastSendAt = this.deps.now();
       })
@@ -397,7 +399,12 @@ export class SendPipeline {
           this.holdUndelivered(to, text, e, true),
         );
       } else {
+        // 让位后又没额度：也走挂起队列，并且**落盘**——原来这里只 `pending.push`，
+        // 重启后这条答复就没了（7055f70 修过的正是这个坑）。
+        // 直接 push 而不用 holdUndelivered：后者的形状是给「发送被 -2 拒」用的，它拿 `pendingDrop` 当「落盘」调用，
+        // 而 boot 里 `pendingDrop` 直接绑到 `PendingPushStore.save()`——先 push 再 save 才写得进磁盘。
         const n = this.deps.pending.push(to, text);
+        this.deps.pendingDrop?.(to, text);
         this.deps.log(
           "info",
           `任务推送让位后仍无额度 → 挂起，等该用户下一条消息补发（累计 ${n} 条，${to}）`,

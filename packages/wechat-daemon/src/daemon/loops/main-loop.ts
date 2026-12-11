@@ -32,8 +32,8 @@ export type MainLoopLimits = {
   consecLimit: number;
   toolProgressItems: boolean;
   heartbeatDefaultMs: number;
-  /** 该用户此刻正在跑的任务数：每个都要留一条额度给它迟早会来的结果（默认 0）。 */
-  reservingTasks?: () => number;
+  /** 某个用户此刻正在跑的任务数：每个都要留一条额度给它迟早会来的结果（默认 0）。 */
+  reservingTasks?: (to: string) => number;
 };
 
 export type PendingDeliverParams = {

@@ -356,7 +356,24 @@ export function handleTaskApi(deps: TaskApiDeps, body: unknown): TaskApiResponse
   if (action === "stop") {
     // mode 默认 end（老客户端只说 stop 时还是「杀进程 + 删记录」）；
     // 新 CLI 的 task-stop 传 "stop"，只发 session/cancel。
+    //
+    // 幂等：stop 与 reply/dispatch 一样认 `requestId`。客户端超时重试、用户连点两下都会重复发同一个请求，
+    // 而一次 end 会杀进程、删记录、收件人指针，第二次重跑拿到的就是「没有这个任务」并把它当失败报给调用方。
     const mode: "stop" | "end" = req.mode === "stop" ? "stop" : "end";
+    const requestId = typeof req.requestId === "string" ? req.requestId.trim() : undefined;
+    const fingerprint = canonical(req);
+    const key = idempotencyKey(deps, requestId);
+    const hit = replay(key, fingerprint);
+    if (hit?.conflict) {
+      return failure(
+        deps,
+        "request_conflict",
+        `requestId ${requestId} 已经用于另一条请求，内容不一致。`,
+        false,
+        { requestId },
+      );
+    }
+    if (hit?.response) return hit.response;
     const rawIds = req.taskIds;
     if (rawIds !== undefined) {
       if (!Array.isArray(rawIds) || rawIds.length === 0) {
@@ -383,9 +400,11 @@ export function handleTaskApi(deps: TaskApiDeps, body: unknown): TaskApiResponse
       );
       if (!ok) return failure(deps, "invalid_argument", text, false, { taskIds: distinct });
       const dropped = stopped.reduce((sum, id) => sum + (deps.onTaskStopped?.(id) ?? 0), 0);
-      return success<TaskApiStopData>({
+      const response = success<TaskApiStopData>({
         text: dropped ? `${text}\n（已清理 ${dropped} 个未送达附件）` : text,
       });
+      remember(key, fingerprint, response);
+      return response;
     }
     const raw = req.taskId;
     const target = raw === "all" ? "all" : raw === undefined ? undefined : int(raw);
@@ -415,9 +434,11 @@ export function handleTaskApi(deps: TaskApiDeps, body: unknown): TaskApiResponse
         : raw === "all"
           ? (deps.onTaskStopped?.("all") ?? 0)
           : stopped.reduce((sum, id) => sum + (deps.onTaskStopped?.(id) ?? 0), 0);
-    return success<TaskApiStopData>({
+    const response = success<TaskApiStopData>({
       text: dropped ? `${text}\n（已清理 ${dropped} 个未送达附件）` : text,
     });
+    remember(key, fingerprint, response);
+    return response;
   }
 
   return failure(deps, "invalid_argument", "不支持的任务操作。");

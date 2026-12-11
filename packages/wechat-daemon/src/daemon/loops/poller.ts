@@ -81,13 +81,20 @@ export function canSteer(queued: QueuedMsg, hasSteer: boolean): boolean {
  * 实测：服务端不认识 `get_updates_buf` 就回 -1，而且**原样重试永远是 -1**。
  * 当成普通网络错误处理的话，每 2 秒拿同一个坏游标重试——state.json 一旦被改坏，
  * 这个账号就再也收不到消息，只能重新登录。清空游标是服务端给的出路（空游标 = 首次拉取）。
+ *
+ * **`lastMessageId` 必须一起清**：清空游标后服务端会从这个账号的起点重放历史，
+ * 而下面 `news` 的过滤是 `message_id > lastMessageId`——留着旧高水位，重放出来的那批会被整体筛掉，
+ * 用户看到的是「日志一行 warn，消息全没了」。去重改由 `seenMessageIds` 兜（它是防重放的主防线），
+ * 已处理过的 ID 照样跳过，没处理过的才进队列。
  */
 export function recoverInvalidCursor(state: ServerState, e: unknown): boolean {
   if (!(e instanceof ILinkError) || e.kind !== "invalid_cursor") return false;
   log.warn(
-    `getUpdates 游标无效(-1) → 清空游标重新同步（原游标：${state.updatesBuf.slice(0, 12) || "空"}…）`,
+    `getUpdates 游标无效(-1) → 清空游标与高水位重新同步（原游标：${state.updatesBuf.slice(0, 12) || "空"}…，原高水位：${state.lastMessageId || "空"}）`,
   );
   state.updatesBuf = "";
+  // 高水位归零：否则重放的历史会被 `compareMessageIds(...) > state.lastMessageId` 整批过滤掉。
+  state.lastMessageId = "";
   saveState(state);
   return true;
 }
@@ -171,7 +178,6 @@ export async function pollerLoop(deps: PollerDeps): Promise<void> {
         continue;
       }
       pollErrors.success();
-      cursorRecoveries = 0;
       if (resp.get_updates_buf) state.updatesBuf = resp.get_updates_buf;
 
       const news = (resp.msgs ?? []).filter(
@@ -199,6 +205,9 @@ export async function pollerLoop(deps: PollerDeps): Promise<void> {
       } else {
         idleSince = lastBeat = Date.now();
         recvCount += news.length;
+        // 真收到新消息才算「游标恢复健康」：长轮询超时被 getUpdates 伪装成空结果（`ret: 0, msgs: []`），
+        // 那种「成功轮」也归零的话，连续的 -1 永远进不了上面的 10s 退避，变成「请求 + 写盘」热循环。
+        cursorRecoveries = 0;
       }
       const seenBefore = new Set(state.seenMessageIds ?? []);
       // 先登记本批所有最新 token（发送时取最新的那个）

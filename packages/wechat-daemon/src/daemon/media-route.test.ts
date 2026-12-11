@@ -235,6 +235,14 @@ describe("MediaRoute（收件人 + 待投递队列）", () => {
     expect(route.pendingOwner("u")).toBe(1);
   });
 
+  it("purgeForStopped：收件人指针只按编号命中——不因「指向别的失效编号」被顺手清掉", () => {
+    const route = new MediaRoute(60_000, () => 0);
+    // #5 已经不在了（isAlive 为 false），指针还没轮到 15s 清扫；这次操作只结束 #3。
+    route.armSticky("u", 5, "k5");
+    expect(route.purgeForStopped("u", 3, () => false)).toBe(0);
+    expect(route.recipient("u")!.taskId).toBe(5); // #5 的指针留着（清扫会处理它），不该被结束 #3 带走
+  });
+
   it("purgeForStopped：指针已过期也能清掉属于该任务的暂存附件", () => {
     let now = 0;
     const route = new MediaRoute(60_000, () => now);
