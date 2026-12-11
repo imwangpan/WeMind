@@ -337,6 +337,7 @@ graph TD
 
 要点：
 
+- **回合内还有一道封顶**（2026-12-12）：`daemon-routing.ts` 的 `MAX_PROGRESS_PER_TURN = 3`，`turn.ts` 的 `emitProgress()` 用 `progressSentThisTurn` 计数，超过就静默并置 `turnBudgetExhausted`，最终答案前补一句「（这轮进度提示已用完…）」；连发额度真到线时不再发下面那句「接近上限」，只在多任务并行、别的任务先占额度时才可能看到它。踩过的坑：只把心跳调到 90s 没有用——额度是跨回合累计的，一条 1790 秒的回合仍然发了 10 条。
 - **计数按用户、跨回合维护**（`budgetOf(to)`），只在该用户发来任何消息时重置 —— 照抄服务端「距上一条用户消息计数」的规则。重置**不是清零**，而是 `count = inflightCount(from)`：上一回合还没上线路的发送（`replyChain` 里排着的、正在补发的）仍会落在这条消息之后、占新窗口额度（`daemon/loops/poller.ts` 的 `b.count = sends.inflightCount(from)`）。这修正了「新任务从 0 计数撞上限」的 bug，也防「误以为额度还满、最终答案被限流丢掉」。
 - 进度/中间消息用 `GENERATING`，仅最终答案用 `FINISH`（见 [3. 协议内核](03-iLink-协议内核.md#关键枚举)）。
 - 最终答案占等待段预留的最后一条额度。
