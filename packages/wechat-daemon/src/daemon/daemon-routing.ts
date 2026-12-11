@@ -29,16 +29,6 @@ export const PROGRESS_ACK_DELAY_MS = 5_000;
 export const PROGRESS_SECOND_NOTICE_MS = 15_000;
 export const PROGRESS_NOTICE_GAP_MS = 5_000;
 
-/**
- * 一回合最多发几条「进度」（默认 3）。
- *
- * 原来靠「发到上限-2 就发一条暂停提示并等继续」螺防，但这个额度跨回合累计（用户回一句才清零），
- * 任务是十几分钟、用户没说话的回合很容易在 **一条长回合里** 连发七八条（实测 1790s 的回合发了 10 条），
- * 看着就是「提示一点没少」。改成按回合封顶：前 3 条照常，超了静默，**不再发「接近上限」那条**；
- * 额度用完时直接在最终答案前面一句「（这轮进度提示已用完）」说明（见 turn.ts 的 budgetNote）。
- */
-export const MAX_PROGRESS_PER_TURN = 3;
-
 /** 第 5s 的即时确认：只在还没有任何可见进度时发（有进度就顶替它）。 */
 export function shouldShowAck(progressSent: boolean): boolean {
   return !progressSent;
