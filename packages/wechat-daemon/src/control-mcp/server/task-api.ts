@@ -354,6 +354,9 @@ export function handleTaskApi(deps: TaskApiDeps, body: unknown): TaskApiResponse
   }
 
   if (action === "stop") {
+    // mode 默认 end（老客户端只说 stop 时还是「杀进程 + 删记录」）；
+    // 新 CLI 的 task-stop 传 "stop"，只发 session/cancel。
+    const mode: "stop" | "end" = req.mode === "stop" ? "stop" : "end";
     const rawIds = req.taskIds;
     if (rawIds !== undefined) {
       if (!Array.isArray(rawIds) || rawIds.length === 0) {
@@ -366,12 +369,18 @@ export function handleTaskApi(deps: TaskApiDeps, body: unknown): TaskApiResponse
       const distinct = [...new Set(ids as number[])].sort((a, b) => a - b);
       let ok = false;
       const stopped: number[] = [];
-      const text = stopTask(deps.owner, distinct, undefined, {
-        onOutcome: (value) => {
-          ok = value;
+      const text = stopTask(
+        deps.owner,
+        distinct,
+        undefined,
+        {
+          onOutcome: (value) => {
+            ok = value;
+          },
+          onStopped: (ids) => stopped.push(...ids),
         },
-        onStopped: (ids) => stopped.push(...ids),
-      });
+        mode,
+      );
       if (!ok) return failure(deps, "invalid_argument", text, false, { taskIds: distinct });
       const dropped = stopped.reduce((sum, id) => sum + (deps.onTaskStopped?.(id) ?? 0), 0);
       return success<TaskApiStopData>({
@@ -385,18 +394,27 @@ export function handleTaskApi(deps: TaskApiDeps, body: unknown): TaskApiResponse
     }
     let ok = false;
     const stopped: number[] = [];
-    const text = stopTask(deps.owner, target as number | "all" | undefined, undefined, {
-      onOutcome: (value) => {
-        ok = value;
+    const text = stopTask(
+      deps.owner,
+      target as number | "all" | undefined,
+      undefined,
+      {
+        onOutcome: (value) => {
+          ok = value;
+        },
+        onStopped: (ids) => stopped.push(...ids),
       },
-      onStopped: (ids) => stopped.push(...ids),
-    });
+      mode,
+    );
     if (!ok) return failure(deps, "invalid_argument", text, false);
     // "all" 用一次清理（连收件人指针一起收）；单条/省略编号时只清实际停掉的那些。
+    // 停止（mode=stop）不删记录、不杀进程，也不动收件人/暂存附件。
     const dropped =
-      raw === "all"
-        ? (deps.onTaskStopped?.("all") ?? 0)
-        : stopped.reduce((sum, id) => sum + (deps.onTaskStopped?.(id) ?? 0), 0);
+      mode === "stop"
+        ? 0
+        : raw === "all"
+          ? (deps.onTaskStopped?.("all") ?? 0)
+          : stopped.reduce((sum, id) => sum + (deps.onTaskStopped?.(id) ?? 0), 0);
     return success<TaskApiStopData>({
       text: dropped ? `${text}\n（已清理 ${dropped} 个未送达附件）` : text,
     });

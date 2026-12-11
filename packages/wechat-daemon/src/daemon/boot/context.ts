@@ -53,7 +53,7 @@ export const MEDIA_FLUSH_DEBOUNCE_MS = (() => {
 export const MEDIA_FLUSH_DEBOUNCE_MAX_MS = 3_000;
 
 /**
- * 任务被结束时清掉与它相关的收件人状态（微信 `结束任务` 与本地 `wemind task-stop` 共用）。
+ * 任务被结束时清掉与它相关的收件人状态（微信 `结束任务` 与本地 `wemind task-end` 共用）。
  * 指针可能已过期（15s 清扫还没轮到），所以「是不是它」同时看指针与批次归属；只清自己，不误伤后来设置的收件人。
  * 返回被丢弃的暂存附件数（调用方据此在回执里交代清楚）。
  */

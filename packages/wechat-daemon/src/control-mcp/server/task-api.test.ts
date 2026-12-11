@@ -229,6 +229,18 @@ describe("任务 API", () => {
     expect(seen).toEqual([2]);
   });
 
+  it("mode=stop 只叫停，不走「结束」的清理", () => {
+    const seen: Array<number | "all" | undefined> = [];
+    const res = call("external", undefined, { action: "stop", taskId: 1, mode: "stop" }, (id) => {
+      seen.push(id);
+      return 1;
+    });
+    expect(seen).toEqual([]); // 停止不动收件人指针 / 暂存附件
+    expect(res.ok).toBe(false); // 这条没有可取消的回合
+    if (res.ok) return;
+    expect(res.error.message).toContain("没有在跑的回合");
+  });
+
   it("stop 省略编号时也清理唯一那条活任务", () => {
     const first = findRecipientTask("owner-1", 1)!;
     first.status = "interrupted";
