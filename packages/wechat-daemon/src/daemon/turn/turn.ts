@@ -61,7 +61,7 @@ export async function handleMessage(
   } = {
     consecLimit: 10,
     toolProgressItems: false,
-    heartbeatDefaultMs: 15_000,
+    heartbeatDefaultMs: 90_000, // 与 boot/context.ts 的 HEARTBEAT_DEFAULT_MS 保持一致（这里只是直接调用时的兵底默认值）
   },
   delegation?: TaskDelegation,
 ): Promise<boolean> {
