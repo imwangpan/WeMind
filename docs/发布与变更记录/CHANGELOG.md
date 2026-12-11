@@ -14,8 +14,6 @@
 
 ### Changed
 
-- **`停止53` 与不带编号的 `/stop`（2026-12-12）**：`停止<编号>`、`停止 #<编号>`（含全角、中间不带空格）都归后台任务，`停止 53号任务` 里的 `停止 53` 也认；裸「停止/停下/中断」仍停大脑。不带编号的 `/stop`、`停止任务` 改成停**当前收件人**：设了收件人就停那条任务，没设收件人就停大脑这一轮（`daemon/loops/fast-lane.ts` 的 `task.stop` 分流），收件人没在跑时回「#N 没有在跑的回合」并说清当前收件人是谁；`/stop 3` 停 3 号任务，`/stop all` 停全部（`chat-command-specs.ts` 的 `task.stop` 新增 `bare`）。
-
 - **停止改成「当刻停、不重建进程」（2026-12-11）**：用户的停止（裸「停止/停下/中断」停大脑这一轮，`停止 <编号>` / `停止任务 <编号>` / `/stop <编号>` 停后台任务那一轮）不再等 agent 回 `stopReason=cancelled`：abort 当刻写一帧 `session/cancel`，同时把这一轮就地判停（`acp/protocol/acp-connection.ts` 的 `signal` 分支），后到的响应直接忽略；不再有「`cancelMs` 内没回包就重置进程」的兜底（`TurnStoppedError.hard` 已删），也不重建进程、不重试。后台任务与大脑回合改走同一条链路：`tasks/worker-acp.ts` 的 `ask()` 持有本轮的 `AbortController`（`turnStops`），`cancelTurn()` 只负责 `abort()`，`task-manager.ts` 收到 `TurnStoppedError` 后发 `⏸【任务 #N】已按你的要求停下。`+ 已出的正文。指令层：`停止 <编号>` / `停止 #<编号>` 归后台任务（`chat-command-specs.ts` 的 `task.stop`），裸 `停止` 仍是大脑；`/stop` 的说明从「结束任务」改正为「停止任务」。
 
 - **大脑进度提示减负（2026-12-11）**：静默心跳默认 15 秒 → 90 秒（`HEARTBEAT_DEFAULT_MS`，仍可被 `WECHAT_BRAIN_HEARTBEAT_MS` / Agent 的 `heartbeatMs` 覆盖）；工具进度只报关键节点——`execute`/`edit`/`write`/`delete`/`move`（`daemon/turn/turn-policy.ts:isKeyToolKind`），读文件、搜索、抓网页一律静默。额度算法不变（`limit - 在跑任务数 - 2`）。
