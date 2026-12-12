@@ -541,7 +541,7 @@ export const TASK_COMMAND_SPECS: CommandSpec<TaskCommand>[] = [
     zh: "#<编号> 正文",
     slash: "/reply <编号> 正文",
     cli: 'wemind task-reply <编号> "正文" [<key|label>] [--from <编号>] [--expects-reply] [--request-id <id>] [--json]',
-    brief: "给指定编号的任务回话（回任务都用它；无前缀消息走大脑）",
+    brief: "给指定编号的任务回话；无前缀消息看当前收件人（没设才走大脑）",
     variants: ["#<编号> <正文>", "＃<编号>：<正文>", "/reply <编号> <正文>"],
     match: (t) => {
       const m = t.match(/^(?:[#＃](\d+)[\s：]+|\/reply\s+(\d+)\s+)([\s\S]+)$/i);
