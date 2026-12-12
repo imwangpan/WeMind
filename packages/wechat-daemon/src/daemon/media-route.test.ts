@@ -437,18 +437,50 @@ describe("MediaRoute.lastBufferedAt（防抖依据）", () => {
 });
 
 describe("推送末尾的「无前缀消息归谁」（recipientNote）", () => {
+  const BRAIN = "想临时给大脑发一句就发「问大脑：…」，想一直给大脑发就发「回到大脑」。";
+
   it("没有收件人时说交给大脑", () => {
-    expect(recipientNote(new MediaRoute(180_000), "u")).toBe("不带前缀的消息默认交给大脑。");
+    expect(recipientNote(new MediaRoute(180_000), "u")).toBe("不带前缀的消息发给大脑。");
   });
 
-  it("设了收件人就照实说，并给出收回的写法", () => {
+  it("临时档：照实说现在发给谁、多久不活跃会超时，并给两条去大脑的路", () => {
     const route = new MediaRoute(180_000, () => 1_000);
     route.arm("u", 7, "task-7@u");
-    expect(recipientNote(route, "u")).toContain("现在交给 #7");
-    expect(recipientNote(route, "u")).not.toContain("默认交给大脑");
+    const note = recipientNote(route, "u");
+    expect(note).toContain("不带前缀的消息现在发给 #7（临时，闲置 180 秒会超时）");
+    expect(note).toContain(BRAIN);
+    expect(note).not.toContain("默认收件人");
+  });
 
+  it("默认档：照实说现在发给谁，并给两条去大脑的路", () => {
+    const route = new MediaRoute(180_000, () => 1_000);
     route.armSticky("u", 7, "task-7@u");
-    expect(recipientNote(route, "u")).toContain("默认收件人");
-    expect(recipientNote(route, "u")).toContain("默认收件人 大脑");
+    const note = recipientNote(route, "u");
+    expect(note).toContain("不带前缀的消息现在发给 #7（默认收件人）");
+    expect(note).toContain(BRAIN);
+  });
+
+  it("本任务就是生效收件人：只说去大脑，不重复归属", () => {
+    const route = new MediaRoute(180_000, () => 1_000);
+    route.arm("u", 7, "task-7@u");
+    expect(recipientNote(route, "u", 7)).toBe(BRAIN);
+    route.armSticky("u", 7, "task-7@u");
+    expect(recipientNote(route, "u", 7)).toBe(BRAIN);
+  });
+
+  it("临时档是别的任务、默认档是本任务：仍照实说临时档和回落", () => {
+    const route = new MediaRoute(180_000, () => 1_000);
+    route.armSticky("u", 8, "task-8@u");
+    route.arm("u", 7, "task-7@u");
+    const note = recipientNote(route, "u", 8);
+    expect(note).toContain("不带前缀的消息现在发给 #7（临时，闲置 180 秒会超时）");
+    expect(note).toContain("回落到 #8（默认收件人）");
+    expect(note).toContain(BRAIN);
+  });
+
+  it("临时档超时秒数按配置读", () => {
+    const route = new MediaRoute(90_000, () => 1_000);
+    route.arm("u", 7, "task-7@u");
+    expect(recipientNote(route, "u")).toContain("闲置 90 秒会超时");
   });
 });

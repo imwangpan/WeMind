@@ -68,6 +68,7 @@ const {
   listTasks,
   renderTaskList,
   renderTaskResult,
+  taskHints,
   resumeAllInterrupted,
   recapForResume,
   collabHint,
@@ -81,7 +82,7 @@ const {
   setTaskRecipient,
   stripWorkerContextEcho,
 } = await import("./task-manager.js");
-import type { TaskStateSnapshot } from "./task-manager.js";
+import type { TaskRecipient, TaskStateSnapshot } from "./task-manager.js";
 import { TurnStoppedError } from "../acp/protocol/acp-connection.js";
 import { renderTaskOverview } from "./task-table.js";
 
@@ -154,7 +155,7 @@ afterEach(() => {
   setTaskStateSink(() => {});
   setTaskPush(() => {});
   setTaskAckSink(() => {});
-  setTaskDestination(() => "不带前缀的消息默认交给大脑。");
+  setTaskDestination(() => "不带前缀的消息发给大脑。");
   setTaskRecipient(() => ({}));
   delete process.env.WEMIND_WORKER_CAP_MS; // 报警阈值测试会改它，别漏到下一条用例
   fs.rmSync(tmpDir, { recursive: true, force: true });
@@ -162,7 +163,11 @@ afterEach(() => {
 
 describe("推送末尾的「无前缀消息归谁」", () => {
   it("默认说给大脑；设了收件人就照实说，不再写死", async () => {
-    setTaskDestination(() => "不带前缀的消息现在交给 #7（默认收件人）。");
+    const seen: Array<[string, number]> = [];
+    setTaskDestination((to, id) => {
+      seen.push([to, id]);
+      return "不带前缀的消息现在发给 #7（默认收件人）。";
+    });
     const r = deferred();
     acquire.mockImplementationOnce(async () => {
       const c = fakeConn();
@@ -174,44 +179,60 @@ describe("推送末尾的「无前缀消息归谁」", () => {
     await vi.waitFor(() => expect(conns.length).toBe(1));
     r.resolve("结果");
     await vi.waitFor(() => expect(has(pushed, "结果")).toBe(true));
-    expect(has(pushed, "不带前缀的消息现在交给 #7")).toBe(true);
+    expect(has(pushed, "不带前缀的消息现在发给 #7")).toBe(true);
     expect(has(pushed, "不带前缀的消息默认交给大脑")).toBe(false);
+    // 提示要拿到这条推送的任务编号，才知道「本任务是不是收件人」
+    expect(seen).toContainEqual(["u1", 1]);
   });
 });
 
 describe("推送末尾的「怎么回它」按收件人改写", () => {
-  /** 跑一轮任务，返回这一轮结果推送（派发回执也带同样的提示，两处一起收在 pushed 里）。 */
-  const round = async (route: { temp?: number; sticky?: number }) => {
+  const task = { id: 1, userId: "u1" } as never;
+  const hints = (route: TaskRecipient, kind: "result" | "interrupted" = "result"): string => {
     setTaskRecipient(() => route);
-    const r = deferred();
-    acquire.mockImplementationOnce(async () => {
-      const c = fakeConn();
-      c.ask.mockReturnValueOnce(r.promise);
-      conns.push(c);
-      return { ok: true, conn: c };
-    });
-    dispatchTask("u1", "做Y");
-    await vi.waitFor(() => expect(conns.length).toBe(1));
-    r.resolve("结果");
-    await vi.waitFor(() => expect(has(pushed, "结果")).toBe(true));
+    return taskHints(task, kind);
   };
 
-  it("本任务是默认收件人：直接发正文就行，不再让人写编号", async () => {
-    await round({ sticky: 1 });
-    expect(has(pushed, "回这条任务直接发正文就行（#1 已是收件人）")).toBe(true);
-    expect(has(pushed, "想连续发消息先发「#1」")).toBe(false);
+  it("没有收件人：保持编号写法", () => {
+    expect(hints({})).toBe(
+      "回这条任务发「#1 正文」，想连续发消息先发「#1」设为收件人，结束发「结束任务 1」。",
+    );
   });
 
-  it("临时收件人是别的任务：临时档优先，仍要写编号", async () => {
-    await round({ temp: 7, sticky: 1 });
-    expect(has(pushed, "回这条任务发「#1 正文」")).toBe(true);
-    expect(has(pushed, "直接发正文就行")).toBe(false);
+  it("本任务是默认收件人：直接发正文，不再写档位", () => {
+    expect(hints({ sticky: 1 })).toBe("回这条任务直接发正文就行，结束发「结束任务 1」。");
   });
 
-  it("没有收件人：保持原来的编号写法", async () => {
-    await round({});
-    expect(has(pushed, "回这条任务发「#1 正文」")).toBe(true);
-    expect(has(pushed, "直接发正文就行")).toBe(false);
+  it("本任务是临时收件人、没有默认档：写清超时", () => {
+    expect(hints({ temp: 1 })).toBe(
+      "回这条任务直接发正文就行（#1 现在是收件人，闲置 180 秒会超时），结束发「结束任务 1」。",
+    );
+  });
+
+  it("本任务是临时收件人、默认档是别的任务：写清超时和回落", () => {
+    expect(hints({ temp: 1, sticky: 7 })).toBe(
+      "回这条任务直接发正文就行（#1 现在是收件人，闲置 180 秒会超时，到期后回落到 #7（默认收件人）），结束发「结束任务 1」。",
+    );
+  });
+
+  it("临时档和默认档都是本任务：到期仍是它，不再写档位", () => {
+    expect(hints({ temp: 1, sticky: 1 })).toBe("回这条任务直接发正文就行，结束发「结束任务 1」。");
+  });
+
+  it("临时档是别的任务：即使默认档是本任务，也不能让人直接发正文", () => {
+    expect(hints({ temp: 7, sticky: 1 })).toBe(
+      "回这条任务发「#1 正文」，想连续发消息先发「#1」设为收件人，结束发「结束任务 1」。",
+    );
+  });
+
+  it("中断提示按同一状态改写", () => {
+    expect(hints({ temp: 1 }, "interrupted")).toBe(
+      "续跑发「#1 继续」，补充直接发正文就行（#1 现在是收件人，闲置 180 秒会超时），结束发「结束任务 1」。",
+    );
+  });
+
+  it("超时秒数按配置读", () => {
+    expect(hints({ temp: 1, ttlMs: 90_000 })).toContain("闲置 90 秒会超时");
   });
 });
 
@@ -300,7 +321,7 @@ describe("task-manager 状态机（单任务：行为与改造前一致）", () 
     expect(has(pushed, "🤖【任务 #1】")).toBe(true); // 来源标记
     // 每条结果都带「怎么回这条任务」的提示（无前缀的消息已改为走大脑）
     expect(has(pushed, "#1 正文")).toBe(true);
-    expect(has(pushed, "不带前缀的消息默认交给大脑")).toBe(true);
+    expect(has(pushed, "不带前缀的消息发给大脑")).toBe(true);
     await vi.waitFor(() => expect(awaitingTasks("u1").length).toBe(1)); // 推送后进入 waiting
 
     injectTask("u1", "选 A"); // waiting 态回话 → 第二轮

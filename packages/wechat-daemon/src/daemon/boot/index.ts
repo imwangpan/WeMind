@@ -238,11 +238,12 @@ export async function runDaemon(): Promise<void> {
     void setTyping(account, to, state.contextTokens[`${account.botId}:${to}`], 1);
   });
   // 任务推送末尾的「无前缀消息归谁」按当前收件人现状说：设了收件人就不再说「默认给大脑」
-  setTaskDestination((to) => recipientNote(mediaRoute, to));
+  setTaskDestination((to, id) => recipientNote(mediaRoute, to, id));
   // 「回这条任务发「#N 正文」」也要看收件人：#N 已经是收件人就直接发正文，不用再写编号
   setTaskRecipient((to) => ({
     temp: mediaRoute.tempRecipient(to)?.taskId,
     sticky: mediaRoute.stickyRecipient(to)?.taskId,
+    ttlMs: mediaRoute.temporaryTtlMs,
   }));
   // 任务状态写入磁盘：worker 状态记录原子写 task-state.json，供本地 `manage.js task-status` 读
   setTaskStateSink((snap: TaskStateSnapshot) => {

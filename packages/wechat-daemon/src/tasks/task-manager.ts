@@ -147,7 +147,7 @@ export function setTaskTyping(fn: (to: string) => void): void {
  * 任务推送末尾那句话以前写死成「不带前缀的消息默认交给大脑」，但设了「默认收件人 #N」或
  * 临时收件人后无前缀的消息其实归任务——写死就是假消息。由 boot 用 `mediaRoute` 的真实现状回答。
  */
-type DestinationFn = (userId: string) => string;
+type DestinationFn = (userId: string, taskId: number) => string;
 let describeDestination: DestinationFn = () => NO_RECIPIENT_NOTE;
 export function setTaskDestination(fn: DestinationFn): void {
   describeDestination = fn;
@@ -159,7 +159,15 @@ export function setTaskDestination(fn: DestinationFn): void {
  * 「回这条任务发「#N 正文」」在 #N 已经是收件人时是多余的——直接发正文就归它；
  * 反向地说，收件人若是别的任务，不加编号就会发错地方。提示得按当前指向写，不能固定。
  */
-export type TaskRecipient = { temp?: number; sticky?: number };
+/** 临时档未配置 TTL 时的兜底，与 `MEDIA_RECIPIENT_TTL_MS` 的默认值一致。 */
+const DEFAULT_TEMP_TTL_MS = 180_000;
+
+export type TaskRecipient = {
+  temp?: number;
+  sticky?: number;
+  /** 临时档配置的 TTL（毫秒），用来写「闲置 N 秒会超时」；缺省按 180 秒。 */
+  ttlMs?: number;
+};
 let currentRecipient: (userId: string) => TaskRecipient = () => ({});
 export function setTaskRecipient(fn: (userId: string) => TaskRecipient): void {
   currentRecipient = fn;
@@ -381,33 +389,50 @@ export function stripWorkerContextEcho(text: string): string {
 /**
  * 任务推送末尾的「怎么回它」提示。
  *
- * 不带前缀的消息默认交给大脑；只有用户显式发 `#N` 或 `默认收件人 #N` 设了收件人，后续无前缀消息才归任务。
- * 所以这条提示得看当前收件人：#N 已经是收件人就直说「直接发正文」，否则才教用户加编号；
- * 否则收件人设成它时，推送还在让人写一遍编号，读起来像没生效。
+ * 无前缀消息归当前收件人（临时档优先），没设才归大脑。所以这条提示得看当前收件人：
+ * 本任务是生效收件人就直说「直接发正文」；只是临时档时还要写清多久不活跃会超时、到期回落到哪；
+ * 收件人是别的任务时才教用户加编号，并说明无前缀消息现在归谁。
  * 这行是用户学习寻址语法的主要入口，只拼在发送文本上，不写进 `lastOutput`。
  */
+function tempIdleText(ttlMs: number | undefined): string {
+  const secs = Math.max(1, Math.round((ttlMs ?? DEFAULT_TEMP_TTL_MS) / 1000));
+  return `闲置 ${secs} 秒会超时`;
+}
+
 export function taskHints(task: Task, kind: "result" | "interrupted" = "result"): string {
   const id = `#${task.id}`;
   const route = currentRecipient(task.userId);
-  // 生效的是临时档（`#N`）优先于常驻档（`默认收件人 #N`），与 mediaRoute.resolve 一致。
-  const direct = (route.temp ?? route.sticky) === task.id;
-  if (kind === "interrupted")
-    return direct
-      ? `续跑发「${id} 继续」，补充直接发正文就行（${id} 已是收件人），结束发「结束任务 ${task.id}」。`
-      : `续跑发「${id} 继续」，补充发「${id} 正文」，想连续发消息先发「${id}」设为收件人，结束发「结束任务 ${task.id}」。`;
-  return direct
-    ? `回这条任务直接发正文就行（${id} 已是收件人），结束发「结束任务 ${task.id}」。`
-    : `回这条任务发「${id} 正文」，想连续发消息先发「${id}」设为收件人，结束发「结束任务 ${task.id}」。`;
+  const tempHere = route.temp === task.id;
+  const stickyHere = route.sticky === task.id;
+  // 生效的临时档优先于常驻档，与 `mediaRoute.recipient()` 一致：临时档指向别的任务时，
+  // 即使常驻档是这条，无前缀消息也不归它，不能提示「直接发正文」。
+  const effectiveHere = tempHere || (!route.temp && stickyHere);
+  if (!effectiveHere)
+    return kind === "interrupted"
+      ? `续跑发「${id} 继续」，补充发「${id} 正文」，想连续发消息先发「${id}」设为收件人，结束发「结束任务 ${task.id}」。`
+      : `回这条任务发「${id} 正文」，想连续发消息先发「${id}」设为收件人，结束发「结束任务 ${task.id}」。`;
+  // 只有临时档在生效、且常驻档不是同一条任务时，行为才和「永久收件人」不同：要交代多久超时、
+  // 到期回落到哪。常驻档就是这条（或常驻档单独生效）时行为不变，不再写档位和超时。
+  let expiry = "";
+  if (tempHere && !stickyHere) {
+    expiry =
+      `（${id} 现在是收件人，${tempIdleText(route.ttlMs)}` +
+      (route.sticky !== undefined ? `，到期后回落到 #${route.sticky}（默认收件人）` : "") +
+      "）";
+  }
+  return kind === "interrupted"
+    ? `续跑发「${id} 继续」，补充直接发正文就行${expiry}，结束发「结束任务 ${task.id}」。`
+    : `回这条任务直接发正文就行${expiry}，结束发「结束任务 ${task.id}」。`;
 }
 
-const NO_RECIPIENT_NOTE = "不带前缀的消息默认交给大脑。";
+const NO_RECIPIENT_NOTE = "不带前缀的消息发给大脑。";
 
 /** 任务列表里 ⏰ 的图例：说的必须是「跑得久」，不是「没动静」——后者是卡住，3 分钟就处理了。 */
 const ALARM_MIN = Math.max(1, Math.round(PROMPT_ALARM_MS / 60_000));
 const LEGEND_ALARM = `⏰ = 这一轮已经跑了 ${ALARM_MIN} 分钟，最终结果还没出来（一直在跑，不是卡住）；⏰⏰ = 已跑满 ${ALARM_MIN * 2} 分钟。要停发「结束任务 <编号>」。`;
 
 function replyFooter(task: Task, kind: "result" | "interrupted"): string {
-  return `\n↩ ${taskHints(task, kind)}${describeDestination(task.userId)}`;
+  return `\n↩ ${taskHints(task, kind)}${describeDestination(task.userId, task.id)}`;
 }
 
 /** 推送任务文本（结果 / 中断说明）。超过阈值改发 .md 文件，发了文件就不跟「怎么回它」那行提示。 */

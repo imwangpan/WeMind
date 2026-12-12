@@ -46,6 +46,11 @@ export class MediaRoute {
     private readonly now: () => number = Date.now,
   ) {}
 
+  /** 临时档的配置时长（毫秒），供推送提示写「闲置 N 秒会超时」。 */
+  get temporaryTtlMs(): number {
+    return this.ttlMs;
+  }
+
   /** 把某条任务设为**临时**收件人（`#N`；重复设置即重置计时）。常驻档不受影响。 */
   arm(userId: string, taskId: number, taskKey: string): void {
     const at = this.now();

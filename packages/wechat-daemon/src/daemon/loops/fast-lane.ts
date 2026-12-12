@@ -83,19 +83,30 @@ export type FastLaneDeps = {
 };
 
 /** 任务推送末尾那句「不带前缀的消息归谁」：只一句、说真话（收件人会变，不能用固定文案）。 */
-export function recipientNote(route: MediaRoute, from: string): string {
+const BRAIN_HINT = "想临时给大脑发一句就发「问大脑：…」，想一直给大脑发就发「回到大脑」。";
+
+function tempIdleText(route: MediaRoute): string {
+  return `闲置 ${Math.max(1, Math.round(route.temporaryTtlMs / 1000))} 秒会超时`;
+}
+
+/**
+ * `taskId` 是这条推送所属的任务：它本身就是生效收件人时，前面已经说了「直接发正文」，
+ * 这里只补「怎么去大脑」，不再重复交代无前缀消息归它。
+ */
+export function recipientNote(route: MediaRoute, from: string, taskId?: number): string {
   const temp = route.tempRecipient(from);
   const sticky = route.stickyRecipient(from);
-  const back = temp ? "回到大脑" : "默认收件人 大脑";
+  const effective = temp ?? sticky;
+  if (!effective) return "不带前缀的消息发给大脑。";
+  if (taskId !== undefined && effective.taskId === taskId) return BRAIN_HINT;
+  const idle = tempIdleText(route);
   if (temp && sticky)
     return (
-      `不带前缀的消息现在交给 #${temp.taskId}（临时）→ 到期` +
-      `${sticky.taskId === temp.taskId ? "仍是" : "回落到"} #${sticky.taskId}（默认收件人）；要回大脑发「${back}」。`
+      `不带前缀的消息现在发给 #${temp.taskId}（临时，${idle}）→ 到期` +
+      `${sticky.taskId === temp.taskId ? "仍是" : "回落到"} #${sticky.taskId}（默认收件人）；${BRAIN_HINT}`
     );
-  if (temp) return `不带前缀的消息现在交给 #${temp.taskId}（临时）；要回大脑发「${back}」。`;
-  if (sticky)
-    return `不带前缀的消息现在交给 #${sticky.taskId}（默认收件人）；要回大脑发「${back}」。`;
-  return "不带前缀的消息默认交给大脑。";
+  if (temp) return `不带前缀的消息现在发给 #${temp.taskId}（临时，${idle}）；${BRAIN_HINT}`;
+  return `不带前缀的消息现在发给 #${sticky!.taskId}（默认收件人）；${BRAIN_HINT}`;
 }
 
 /** `默认收件人`（不带参数）：说清现在交给谁、临时档还剩多久、到期回落到哪。 */
