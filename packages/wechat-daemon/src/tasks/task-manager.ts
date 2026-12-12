@@ -154,6 +154,18 @@ export function setTaskDestination(fn: DestinationFn): void {
 }
 
 /**
+ * 依赖注入：当前收件人指向哪条任务（临时档 / 常驻档都算）。
+ *
+ * 「回这条任务发「#N 正文」」在 #N 已经是收件人时是多余的——直接发正文就归它；
+ * 反向地说，收件人若是别的任务，不加编号就会发错地方。提示得按当前指向写，不能固定。
+ */
+export type TaskRecipient = { temp?: number; sticky?: number };
+let currentRecipient: (userId: string) => TaskRecipient = () => ({});
+export function setTaskRecipient(fn: (userId: string) => TaskRecipient): void {
+  currentRecipient = fn;
+}
+
+/**
  * 依赖注入：答复出口（CLI 写 `task-out/<id>.json`）。
  *
  * 只在「本地命令问结果」时用到：`wemind task` 这类命令丢完命令就只能猜，
@@ -367,19 +379,24 @@ export function stripWorkerContextEcho(text: string): string {
 }
 
 /**
- * 任务回合结束时附带的「怎么回这条任务」提示。
- * 2026-11-02 起不带前缀的消息一律交给大脑，任务必须显式寻址，所以每条需要用户接话的推送都要把当前编号的写法带上；
- * 只拼在发送文本上，不写进 `lastOutput`（任务列表里不需要重复这段）。
- */
-/**
  * 任务推送末尾的「怎么回它」提示。
- * 不带前缀的消息默认交给大脑；只有用户显式发 `#N` 设了收件人，后续无前缀消息才归任务。
+ *
+ * 不带前缀的消息默认交给大脑；只有用户显式发 `#N` 或 `默认收件人 #N` 设了收件人，后续无前缀消息才归任务。
+ * 所以这条提示得看当前收件人：#N 已经是收件人就直说「直接发正文」，否则才教用户加编号；
+ * 否则收件人设成它时，推送还在让人写一遍编号，读起来像没生效。
  * 这行是用户学习寻址语法的主要入口，只拼在发送文本上，不写进 `lastOutput`。
  */
 export function taskHints(task: Task, kind: "result" | "interrupted" = "result"): string {
   const id = `#${task.id}`;
-  return kind === "interrupted"
-    ? `续跑发「${id} 继续」，补充发「${id} 正文」，想连续发消息先发「${id}」设为收件人，结束发「结束任务 ${task.id}」。`
+  const route = currentRecipient(task.userId);
+  // 生效的是临时档（`#N`）优先于常驻档（`默认收件人 #N`），与 mediaRoute.resolve 一致。
+  const direct = (route.temp ?? route.sticky) === task.id;
+  if (kind === "interrupted")
+    return direct
+      ? `续跑发「${id} 继续」，补充直接发正文就行（${id} 已是收件人），结束发「结束任务 ${task.id}」。`
+      : `续跑发「${id} 继续」，补充发「${id} 正文」，想连续发消息先发「${id}」设为收件人，结束发「结束任务 ${task.id}」。`;
+  return direct
+    ? `回这条任务直接发正文就行（${id} 已是收件人），结束发「结束任务 ${task.id}」。`
     : `回这条任务发「${id} 正文」，想连续发消息先发「${id}」设为收件人，结束发「结束任务 ${task.id}」。`;
 }
 

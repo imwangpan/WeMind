@@ -78,6 +78,7 @@ const {
   setTaskStateSink,
   setTaskAckSink,
   setTaskDestination,
+  setTaskRecipient,
   stripWorkerContextEcho,
 } = await import("./task-manager.js");
 import type { TaskStateSnapshot } from "./task-manager.js";
@@ -154,6 +155,7 @@ afterEach(() => {
   setTaskPush(() => {});
   setTaskAckSink(() => {});
   setTaskDestination(() => "不带前缀的消息默认交给大脑。");
+  setTaskRecipient(() => ({}));
   delete process.env.WEMIND_WORKER_CAP_MS; // 报警阈值测试会改它，别漏到下一条用例
   fs.rmSync(tmpDir, { recursive: true, force: true });
 });
@@ -174,6 +176,42 @@ describe("推送末尾的「无前缀消息归谁」", () => {
     await vi.waitFor(() => expect(has(pushed, "结果")).toBe(true));
     expect(has(pushed, "不带前缀的消息现在交给 #7")).toBe(true);
     expect(has(pushed, "不带前缀的消息默认交给大脑")).toBe(false);
+  });
+});
+
+describe("推送末尾的「怎么回它」按收件人改写", () => {
+  /** 跑一轮任务，返回这一轮结果推送（派发回执也带同样的提示，两处一起收在 pushed 里）。 */
+  const round = async (route: { temp?: number; sticky?: number }) => {
+    setTaskRecipient(() => route);
+    const r = deferred();
+    acquire.mockImplementationOnce(async () => {
+      const c = fakeConn();
+      c.ask.mockReturnValueOnce(r.promise);
+      conns.push(c);
+      return { ok: true, conn: c };
+    });
+    dispatchTask("u1", "做Y");
+    await vi.waitFor(() => expect(conns.length).toBe(1));
+    r.resolve("结果");
+    await vi.waitFor(() => expect(has(pushed, "结果")).toBe(true));
+  };
+
+  it("本任务是默认收件人：直接发正文就行，不再让人写编号", async () => {
+    await round({ sticky: 1 });
+    expect(has(pushed, "回这条任务直接发正文就行（#1 已是收件人）")).toBe(true);
+    expect(has(pushed, "想连续发消息先发「#1」")).toBe(false);
+  });
+
+  it("临时收件人是别的任务：临时档优先，仍要写编号", async () => {
+    await round({ temp: 7, sticky: 1 });
+    expect(has(pushed, "回这条任务发「#1 正文」")).toBe(true);
+    expect(has(pushed, "直接发正文就行")).toBe(false);
+  });
+
+  it("没有收件人：保持原来的编号写法", async () => {
+    await round({});
+    expect(has(pushed, "回这条任务发「#1 正文」")).toBe(true);
+    expect(has(pushed, "直接发正文就行")).toBe(false);
   });
 });
 

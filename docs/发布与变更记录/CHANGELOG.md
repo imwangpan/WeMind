@@ -14,6 +14,8 @@
 
 ### Changed
 
+- **任务推送末尾的「怎么回它」按当前收件人改写（2026-12-12）**：`taskHints()` 不再固定拼「回这条任务发「#N 正文」」——当前收件人就是这条任务时（`#N` 临时档或「默认收件人 #N」），改成「回这条任务直接发正文就行（#N 已是收件人）」；收件人是别的任务或没设时保持原来的编号写法。生效档位与 `mediaRoute.resolve()` 一致（临时档优先），由 boot 注入 `setTaskRecipient()`。任务中断提示里的「补充」也按同一规则改写。
+
 - **`停止53` 与不带编号的 `/stop`（2026-12-12）**：`停止<编号>`、`停止 #<编号>`（含全角、中间不带空格）都归后台任务，`停止 53号任务` 里的 `停止 53` 也认；裸「停止/停下/中断」仍停大脑。不带编号的 `/stop`、`停止任务` 改成停**当前收件人**：设了收件人就停那条任务，没设收件人就停大脑这一轮（`daemon/loops/fast-lane.ts` 的 `task.stop` 分流），收件人没在跑时回「#N 没有在跑的回合」并说清当前收件人是谁；`/stop 3` 停 3 号任务，`/stop all` 停全部（`chat-command-specs.ts` 的 `task.stop` 新增 `bare`）。
 
 - **停止改成「当刻停、不重建进程」（2026-12-11）**：用户的停止（裸「停止/停下/中断」停大脑这一轮，`停止 <编号>` / `停止任务 <编号>` / `/stop <编号>` 停后台任务那一轮）不再等 agent 回 `stopReason=cancelled`：abort 当刻写一帧 `session/cancel`，同时把这一轮就地判停（`acp/protocol/acp-connection.ts` 的 `signal` 分支），后到的响应直接忽略；不再有「`cancelMs` 内没回包就重置进程」的兜底（`TurnStoppedError.hard` 已删），也不重建进程、不重试。后台任务与大脑回合改走同一条链路：`tasks/worker-acp.ts` 的 `ask()` 持有本轮的 `AbortController`（`turnStops`），`cancelTurn()` 只负责 `abort()`，`task-manager.ts` 收到 `TurnStoppedError` 后发 `⏸【任务 #N】已按你的要求停下。`+ 已出的正文。指令层：`停止 <编号>` / `停止 #<编号>` 归后台任务（`chat-command-specs.ts` 的 `task.stop`），裸 `停止` 仍是大脑；`/stop` 的说明从「结束任务」改正为「停止任务」。
