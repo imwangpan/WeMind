@@ -22,6 +22,7 @@ import { clearControlDirs, markBridgeReady } from "../../ipc/control-bridge.js";
 import { pruneBridgeResponses } from "../../ipc/file-bridge.js";
 import { ControlInboxRunner } from "../control-inbox-runner.js";
 import { mediaInboxDir, pruneInboundMediaIfDue } from "../messaging/media-store.js";
+import { pruneHistory } from "../../history/recorder.js";
 import { handleControlRequest } from "../daemon-control.js";
 import { clearTurnMarker, readTurnMarker } from "../turn/turn-marker.js";
 import {
@@ -139,6 +140,13 @@ export async function runDaemon(): Promise<void> {
   for (const role of ["worker"] as const) pruneInboundMediaIfDue(undefined, mediaInboxDir(role));
   if (pruned?.removed)
     log.info(`pruned inbound media: ${pruned.removed} files, ${pruned.bytes}B left`);
+  // 聊天记录也在这里清一次：daemon 停了几天再起来，过期记录不该等到下次对话才删。
+  try {
+    const chatPruned = pruneHistory({ force: true });
+    if (chatPruned) log.info(`[history] ${chatPruned}`);
+  } catch (e) {
+    log.warn(`chat history prune failed: ${describeError(e, import.meta.url)}`);
+  }
   let allowCount = 0;
   try {
     allowCount = readAllowFrom(DATA_DIR).length;

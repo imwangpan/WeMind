@@ -128,6 +128,18 @@ describe("HistoryWriter", () => {
     expect(w.maybePrune({ days: 3 })).toBeUndefined();
   });
 
+  it("daemon 启动时的强制清理不受节流限制", () => {
+    const { w } = open({ pruneIntervalMs: 3600_000 });
+    const store = w.storeOrUndefined()!;
+    const sid = store.ensureUnboundSession("u1", NOW);
+    const id = w.beginTurn({ ...turnRow(sid), startedAt: NOW - 30 * 86_400_000 })!;
+    w.finalize(id, { status: "ok", sessionId: sid, endedAt: NOW - 30 * 86_400_000 });
+    // 启动时 force：即使节流窗口内也要真的删掉 30 天前那一轮。
+    const said = w.maybePrune({ days: 7 }, { force: true });
+    expect(said).toContain("清理");
+    expect(store.query("SELECT * FROM chat_turns")).toHaveLength(0);
+  });
+
   it("库打不开时只降级，不影响调用方", () => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), "wemind-history-broken-"));
     dirs.push(dir);
