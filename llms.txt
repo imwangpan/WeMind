@@ -35,6 +35,7 @@
 - [docs/使用指南/微信指令参考.md](docs/使用指南/微信指令参考.md): 微信里能发的指令、全部等价写法与谁能用（由代码生成）
 - [docs/功能手册/README.md](docs/功能手册/README.md): 按功能查“有哪些功能、怎么用”；先看 [功能清单](docs/功能手册/功能清单.md)
 - [docs/使用指南/速查-数据目录与环境变量.md](docs/使用指南/速查-数据目录与环境变量.md): 数据目录、文件清单与环境变量（自动生成的表）
+- [docs/使用指南/配置项参考.md](docs/使用指南/配置项参考.md): 全部设置项、默认值、存放位置、修改方式与生效时机；含可配置化候选与设置页字段契约
 - [packages/wechat-daemon/README.md](packages/wechat-daemon/README.md): `@wemind/cli` 用法
 - [packages/wechat-mcp/README.md](packages/wechat-mcp/README.md): `@wemind/wechat-mcp` 用法
 
