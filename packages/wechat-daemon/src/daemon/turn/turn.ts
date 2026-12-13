@@ -6,7 +6,8 @@ import {
   DATA_DIR,
   type AccountData,
 } from "@wemind/wechat-ilink-core";
-import { askBrain, BRAIN_ALARM_MS, supportsImages, heartbeatMs } from "../../acp/acp-brain.js";
+import { askBrainTurn, BRAIN_ALARM_MS, supportsImages, heartbeatMs } from "../../acp/acp-brain.js";
+import { beginTurn, type TurnRecorder } from "../../history/recorder.js";
 import { getAgent } from "../../agents/agent-slot.js";
 import { readWechatSettings, replyStyleHint } from "../../agents/config/wechat-settings.js";
 import { planImageTurn } from "../messaging/image-reply.js";
@@ -28,10 +29,29 @@ import {
   toolIcon,
   toolSummary,
   type InboundAttachment,
+  type QuoteContext,
 } from "../daemon-routing.js";
 
 const log = createLogger("wechat-daemon");
 let warnedWechatSettingsProblem = "";
+
+/** 附件只记元数据（种类/文件名/大小），不存二进制：记录库要比媒体目录小两个数量级。 */
+function attachmentMeta(list: InboundAttachment[], messageId: string): unknown[] | undefined {
+  if (!list.length) return undefined;
+  return list.map((a) => {
+    if (a.kind === "file") {
+      return {
+        kind: "file",
+        messageId,
+        name: a.item.file_name,
+        bytes: Number(a.item.len) || undefined,
+      };
+    }
+    if (a.kind === "voice") return { kind: "voice", messageId, playtimeMs: a.item.playtime };
+    if (a.kind === "video") return { kind: "video", messageId, bytes: a.item.video_size };
+    return { kind: "image", messageId };
+  });
+}
 
 export type TurnState = {
   activeTurn: { from: string; token: string | undefined; runId: string } | null;
@@ -64,6 +84,8 @@ export async function handleMessage(
     heartbeatDefaultMs: 15_000,
   },
   delegation?: TaskDelegation,
+  /** 被引用消息的上下文（可选）：只记服务端下发的摘要，不存整条引用消息。 */
+  quote?: QuoteContext,
 ): Promise<boolean> {
   const msgAge = () => (createTimeMs ? `${Math.round((Date.now() - createTimeMs) / 1000)}s` : "?"); // 这条消息已存在多久（诊断用）
   // state.activeTurn 只存当前回合的 from/token；连续发送计数用按用户、跨回合的 budgetOf(to)（不在回合开始清零）。
@@ -236,11 +258,24 @@ export async function handleMessage(
     const images = prepared.images;
     const incomingNotes = prepared.notes;
     const incomingFailures = prepared.failures;
+    // 聊天记录：回合一进门就落一条 running 行（先写后跑），崩了也能查到「你发了什么、我们没答完」。
+    const rec: TurnRecorder = beginTurn({
+      userId: to,
+      kind: "brain",
+      agent: getAgent("brain").name,
+      inputText: text,
+      injected: incomingNotes.join("\n"),
+      attachments: attachmentMeta(attachments, messageId),
+      quote,
+      startedAt: turnStartedAt,
+    });
 
     const rejectWith = async (msg: string, logMsg: string): Promise<boolean> => {
       if (keepAlive) clearInterval(keepAlive);
       if (heartbeat) clearInterval(heartbeat);
       finalStarted = true;
+      // 被挡下的回合也要收尾：不然后面列记录时它永远晃在「进行中」。
+      rec.finalize({ status: "failed", error: logMsg, sentText: msg, endedAt: Date.now() });
       cancelAck();
       cancelSecond();
       await setTyping(account, to, cx(), 2);
@@ -288,7 +323,10 @@ export async function handleMessage(
     }
 
     // 一次尝试：带进度（步骤编号每次尝试重置）。进度消息节流：避免一回合刷十几条触发 iLink 发送限流（疑似 ret=-2 主因）
-    const attempt = (promptText: string, imgs: typeof images): Promise<string> => {
+    const attempt = (
+      promptText: string,
+      imgs: typeof images,
+    ): Promise<Awaited<ReturnType<typeof askBrainTurn>>> => {
       answerStarted = false; // 每次重试重新判断本轮正文是否开始，避免上一轮失败尝试的残留
       let step = 0;
       let lastToolStartAt = 0;
@@ -312,10 +350,26 @@ export async function handleMessage(
           mins >= 60 ? `${(mins / 60).toFixed(mins % 60 === 0 ? 0 : 1)} 小时` : `${mins} 分钟`;
         sendProgress(`⏳ 这一轮已经跑了 ${span}，结果还没出来，还在跑（不是卡住）。`);
       }, 5000);
-      return askBrain(
+      return askBrainTurn(
         to,
         promptText,
         (ev) => {
+          // 先记一笔再走原有的发送/节流逻辑：进度可能被节流或丢弃，记录不该跟着丢。
+          if (ev.type === "tool") {
+            rec.event({
+              type: "tool",
+              at: Date.now(),
+              phase: ev.phase,
+              toolId: ev.toolCallId,
+              status: ev.status,
+              kind: ev.kind,
+              purpose: ev.purpose,
+              title: ev.title,
+              detail: ev.detail,
+            });
+          } else if (ev.type === "answer" || ev.type === "thinking") {
+            rec.event({ type: ev.type, at: Date.now(), text: ev.text });
+          }
           if (ev.type === "tool") {
             lastProgressAt = Date.now(); // 工具活动刷新心跳基线
             const isEnd = ev.phase === "end";
@@ -404,7 +458,10 @@ export async function handleMessage(
     };
 
     // 带分类的重试：provider 侧永久错误只试 1 次；backend(模型后端瞬时错误 -32603 等)最多 3 次；timeout/other 最多 2 次
-    const runWithRetry = async (promptText: string, imgs: typeof images): Promise<string> => {
+    const runWithRetry = async (
+      promptText: string,
+      imgs: typeof images,
+    ): Promise<Awaited<ReturnType<typeof askBrainTurn>>> => {
       let n = 0;
       while (true) {
         n++;
@@ -413,6 +470,7 @@ export async function handleMessage(
         } catch (e) {
           const plan = brainFailurePlan(e);
           log.warn(`brain error (try ${n}, ${plan.category}): ${String(e)}`);
+          rec.event({ type: "error", at: Date.now(), text: `${plan.category}: ${String(e)}` });
           if (n < plan.attemptLimit) {
             sendProgress(
               plan.category === "backend"
@@ -448,10 +506,19 @@ export async function handleMessage(
       .join("\n\n");
     let answer: string;
     let ok = true;
+    let failedWith: string | undefined;
+    let answeredBy = getAgent("brain").name;
+    let endedSessionId: string | undefined;
+    let turnUsage: { used: number; size: number } | undefined;
     try {
-      answer = await runWithRetry(promptText, imagesForBrain);
+      const r = await runWithRetry(promptText, imagesForBrain);
+      answer = r.text;
+      answeredBy = r.agent;
+      endedSessionId = r.sessionId;
+      if (r.usage) turnUsage = { used: r.usage.used, size: r.usage.size };
     } catch (e2) {
       ok = false; // 重试也失败 → 只是把错误提示当回复发出去，不算「答成」（交接摘要据此决定留不留）
+      failedWith = String(e2);
       answer = brainErrorMessage(e2, getAgent("brain").name);
     } finally {
       if (keepAlive) clearInterval(keepAlive);
@@ -504,6 +571,17 @@ export async function handleMessage(
       await sends.sendOrdered(to, cx(), finalText, MessageState.FINISH, ft, onError, turn.runId);
     }
     log.info(`replied to ${to} (msgAge=${msgAge()}): ${(answer || "").slice(0, 60)}`);
+    // 聊天记录收尾：把真正发出去的文字也存一份（清洗/去尾后的版本），并归位到可 resume 的会话。
+    rec.finalize({
+      status: ok ? "ok" : failedWith && /用户停止|停止生成/.test(failedWith) ? "stopped" : "failed",
+      sessionId: endedSessionId,
+      agent: answeredBy,
+      error: ok ? undefined : failedWith,
+      sentText: finalText,
+      outMedia: mediaCount,
+      usage: turnUsage,
+      endedAt: Date.now(),
+    });
     sends.flushDeferredTaskPushes(to, latestToken ? latestToken() : cx(), finalSendFailed);
     if (delegationDispatched && delegation) {
       if (!ok || finalSendFailed) delegation.cancelAllPending(to);

@@ -360,6 +360,10 @@ worker 指向真实目录 + 默认免审批（内置预设各用自己 agent 的
 - **资源占用**：池里每个进程都是一个完整 agent（内存/网络），靠空闲回收与上限约束。
 - 中断续跑的可行性最终取决于各 agent 能否 `load`/`resume` 回该会话（2026-10-29 实测：DSH `resume` 与 opencode `load` 能接回同一 sessionId；qoder 的任务续跑已实测（2026-10-27，1.1.78）。见 §7.9 与 [开发指南的端到端验收](11-开发指南.md)）。
 
+## 7.7.1 任务回合也进聊天记录
+
+每条任务回合（`kind = "task"`）同样写进 `<账号>/chat-history/chat.db`：`task-manager.ts` 在回合开始时 `beginTurn()` 拿到 `TurnRecorder`，`worker-acp.ts` 的 `sessionIdOf(key)` 提供真实 ACP sessionId 做会话归属，事件来自同一套进度回调。任务回合和微信回合在同一个库里靠 `kind` / `task_id` 区分，UI 能混着看，也能按任务过滤；记录失败不影响任务本身。
+
 ## 7.8 配置项
 
 | 变量                           | 默认                      | 说明                                                                                                                                       |

@@ -67,6 +67,17 @@ export const PARAM_NOTES = {
   "task-reply --expects-reply": "让对方在合适的时候显式回一条；只是提示，不保证对方一定回复。",
   "task-reply --request-id": "幂等键；同一个 requestId 重复调用不会重复入队（daemon 重启后失效）。",
 
+  "chat --limit": "只显示最近 N 条，默认 list 20 / show 20 / search 10；翻更早的记录时调大。",
+  "chat --agent": "只看某个 agent 的会话（例如 brain、claude-code），不写就是全部。",
+  "chat --days": "只看最近 N 天；不写就是全库（受保留策略决定，早于此的记录已经不存在）。",
+  "chat --fuzzy": "允许中间多一个字也算命中，适合记错一两个字的场景；可能更慢、结果更散。",
+  "chat --format":
+    "导出格式：md（给人读）、jsonl（逐回合一行，给脚本）、csv（表格软件）。默认 md。",
+  "chat --out": "导出到哪个文件或目录；写目录或不写时自动起名，落到数据目录的 exports 下。",
+  "chat --session": "只导出这一场会话，写会话短编号或完整 id。",
+  "chat --incremental": "从上次导出的位置接着追加，只对 jsonl 有效；同一份文件反复导出不会重复。",
+  "chat --yes": "确认删除。清库不可撤销，不加就只打印提示、不动数据。",
+
   "workspace --role": "改哪一侧的默认工作区：brain（对话）或 worker（后台任务），默认 brain。",
 
   "adopt --label": "给登记进来的账号目录起个别名，方便以后用别名代替 key。",

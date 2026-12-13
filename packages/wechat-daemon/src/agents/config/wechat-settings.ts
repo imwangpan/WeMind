@@ -3,6 +3,11 @@ import path from "node:path";
 
 import { DATA_DIR } from "@wemind/wechat-ilink-core";
 
+import {
+  normalizeRetention,
+  RETENTION_DAY_OPTIONS,
+  type RetentionOptions,
+} from "../../history/retention.js";
 import { writeJsonAtomic } from "../../shared/io/atomic-json.js";
 
 /**
@@ -22,6 +27,8 @@ export type WechatSettings = {
   replyStyle: ReplyStyle | null;
   /** brain 主动派活：auto＝允许（默认），off＝只关自动派发，不影响外部 MCP。 */
   delegation: DelegationMode;
+  /** 聊天记录：是否写入、保留天数（0=永久）、体积上限（0=不限）。 */
+  history: RetentionOptions;
 };
 
 export type DelegationMode = "auto" | "off";
@@ -35,7 +42,52 @@ export function wechatSettingsPath(dir: string = DATA_DIR): string {
 }
 
 export function defaultWechatSettings(): WechatSettings {
-  return { version: 1, replyStyle: null, delegation: "auto" };
+  // 聊天记录默认开启：7 天 / 250MB（与设置页默认一致，且老账号升级后也能直接看到记录）。
+  return {
+    version: 1,
+    replyStyle: null,
+    delegation: "auto",
+    history: normalizeRetention({}),
+  };
+}
+
+/**
+ * 规范化 `history` 字段：非法值不报错也不写回文件，只在本次读取里退回默认并产生一条 problem。
+ * 为什么允许 `days=0`：0 表示「永久保留」，与「没填」必须区分——没填用默认 7 天。
+ */
+export function normalizeHistory(raw: unknown): {
+  value: RetentionOptions;
+  problem?: string;
+} {
+  if (raw === undefined || raw === null) return { value: normalizeRetention({}) };
+  if (typeof raw !== "object" || Array.isArray(raw)) {
+    return {
+      value: normalizeRetention({}),
+      problem: "history 不是对象，已按默认（保留 7 天 / 250MB）处理",
+    };
+  }
+  const rec = raw as Record<string, unknown>;
+  const problems: string[] = [];
+  if (rec.enabled !== undefined && typeof rec.enabled !== "boolean")
+    problems.push("history.enabled 不是布尔值，已按开启处理");
+  if (rec.days !== undefined) {
+    const days = Number(rec.days);
+    if (!RETENTION_DAY_OPTIONS.includes(days as never))
+      problems.push(
+        `history.days 取值无效（只支持 ${RETENTION_DAY_OPTIONS.join("/")}，0=永久），已按 7 天处理`,
+      );
+  }
+  if (rec.maxBytes !== undefined) {
+    const max = Number(rec.maxBytes);
+    if (!Number.isFinite(max) || max < 0)
+      problems.push("history.maxBytes 不是合法字节数，已按 250MB 处理");
+  }
+  const value = normalizeRetention({
+    enabled: rec.enabled as boolean,
+    days: rec.days as number,
+    maxBytes: rec.maxBytes as number,
+  });
+  return problems.length ? { value, problem: problems.join("；") } : { value };
 }
 
 /**
@@ -92,7 +144,9 @@ export function readWechatSettings(dir: string = DATA_DIR): {
   const rec = raw as Record<string, unknown>;
   const style = normalizeReplyStyle(rec.replyStyle);
   const delegation = normalizeDelegation(rec.delegation);
+  const history = normalizeHistory(rec.history);
   const problems: string[] = [];
+  if (history.problem) problems.push(history.problem);
   if (style === undefined)
     problems.push(
       `replyStyle 取值无效（只支持 ${REPLY_STYLE_VALUES.join(" / ")} 或 off/null），已按「不注入回复风格」处理`,
@@ -104,6 +158,7 @@ export function readWechatSettings(dir: string = DATA_DIR): {
       version: 1,
       replyStyle: style === undefined ? null : style,
       delegation: delegation === undefined ? "auto" : delegation,
+      history: history.value,
     },
     ...(problems.length ? { problem: `wechat-settings.json 的 ${problems.join("；")}` } : {}),
   };

@@ -8,6 +8,8 @@
 
 ### Added
 
+- **聊天记录落库、可搜可导出（2026-12-14）**：每轮对话（微信 / 远程任务）的输入、思考、工具调用、输出、用量、耗时按「会话 → 回合 → 事件」三层写进 `<账号>/chat-history/chat.db`（SQLite，WAL），默认保留 7 天、上限 250MB，`wemind config history` 可改档位或关掉记录（`packages/wechat-daemon/src/history/*`）。中文搜索用「按字切分 + FTS5 短语/NEAR」，双字词也能中（trigram 需 ≥3 字符，实测不可用）；LIKE 兜底只在 7 天窗口内跑。CLI `wemind chat list|show|turn|search|stats|export|clear` 能翻、搜、导（md / jsonl / csv，支持增量与单会话）、清；UI 侧走 `/api/chat/*` 只读接口。设计见 [`设计文档/聊天记录存储与查看设计.md`](../设计文档/聊天记录存储与查看设计.md)。
+
 - **微信里可以看某条任务的完整最近结果（2026-12-11）**：新增指令 `最近结果 3` / `结果 #3` / `任务结果 3` / `/latest 3`（`chat-command-specs.ts` 的 `task.result`），回显那条任务的完整 `lastOutput`，不再像任务列表那样压成 80 字单行摘要。超过 `WECHAT_REPLY_FILE_THRESHOLD`（默认 7500 字节）就落成 .md 文件发（`task-manager.ts` 的 `setTaskPushFile()` / `pushTaskText()`，`daemon/boot/index.ts` 注册）；连发额度将满时宁可按文本发、让位给最终答案。`/task 5` 这类纯数字不再被当成「派一条叫 5 的任务」。
 
 - **回合中追加的消息可以插进正在跑的回合（2026-12-09）**：agent 在 `initialize` 里自报 `_meta.steering.supported` 时，回合进行中的纯文字消息走 `_session/steering` 直接补给 agent，不再等这一轮结束（见 `acp/acp-brain.ts` 的 `steeringCapableOf()` / `steerBrain()`、`daemon/loops/poller.ts` 的 `canSteer()` / `PollerDeps.trySteer`、`daemon/boot/index.ts` 的注入）。没自报、发送失败、回合刚好结束（`promptRequired`）都回落排队，原有行为不变；带附件的消息不插话。当前 pi-acp 0.0.34 不自报（日志 `steering=off`），实际仍排队。

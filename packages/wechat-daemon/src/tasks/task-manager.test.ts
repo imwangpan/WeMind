@@ -10,6 +10,10 @@ const { acquire, release, drop, killAll } = vi.hoisted(() => ({
   drop: vi.fn(),
   killAll: vi.fn(),
 }));
+// 记录器会落真实库（DATA_DIR/chat-history）：状态机单测里给空壳，验接线不落盘。
+vi.mock("../history/recorder.js", () => ({
+  beginTurn: () => ({ event: () => {}, finalize: () => {} }),
+}));
 vi.mock("./worker-pool.js", () => ({
   acquire: (...a: unknown[]) => acquire(...a),
   release: (...a: unknown[]) => release(...a),
@@ -31,6 +35,9 @@ function fakeConn(name = "kiro") {
     usage: undefined as { used: number; size: number; at: number } | undefined,
     usageOf(_key: string) {
       return this.usage;
+    },
+    sessionIdOf(_key: string): string | undefined {
+      return undefined;
     },
     setCwd(c: string | undefined) {
       this.cwd = c;
@@ -429,7 +436,9 @@ describe("task-manager 状态机（单任务：行为与改造前一致）", () 
     process.env.WEMIND_WORKER_CAP_MS = "4000";
     dispatchTask("u1", "长任务");
     await vi.waitFor(() => expect(conns[0]?.ask).toHaveBeenCalled());
-    await vi.waitFor(() => expect(has(pushed, "⏰ #1")).toBe(true), { timeout: 12_000 });
+    await vi.waitFor(() => expect(has(pushed, "⏰ #1")).toBe(true), {
+      timeout: 12_000,
+    });
     // 文案必须说清「一直在跑，不是卡住」——两种状态用户最容易混。
     expect(has(pushed, "不是卡住")).toBe(true);
     expect(has(pushed, "停止 1")).toBe(true);
@@ -555,7 +564,12 @@ describe("task-manager 状态机（单任务：行为与改造前一致）", () 
     await vi.waitFor(() => expect(states.some((s) => s.status === "waiting")).toBe(true));
     const snap = states[states.length - 1];
     expect(snap.tasks.length).toBe(1);
-    expect(snap.tasks[0]).toMatchObject({ id: 1, agent: "kiro", status: "waiting", turns: 1 });
+    expect(snap.tasks[0]).toMatchObject({
+      id: 1,
+      agent: "kiro",
+      status: "waiting",
+      turns: 1,
+    });
     expect(stopTask("u1")).toContain("已结束");
     await vi.waitFor(() => expect(states[states.length - 1].status).toBe("idle"));
   });
@@ -1097,8 +1111,22 @@ describe("任务表写入磁盘与重启续跑", () => {
         version: 1,
         nextId: { u1: 3 },
         tasks: [
-          { id: 1, userId: "u1", agent: "kiro", key: "task-1@u1", status: "interrupted", turns: 1 },
-          { id: 2, userId: "u1", agent: "kiro", key: "task-2@u1", status: "interrupted", turns: 1 },
+          {
+            id: 1,
+            userId: "u1",
+            agent: "kiro",
+            key: "task-1@u1",
+            status: "interrupted",
+            turns: 1,
+          },
+          {
+            id: 2,
+            userId: "u1",
+            agent: "kiro",
+            key: "task-2@u1",
+            status: "interrupted",
+            turns: 1,
+          },
         ],
       }),
     );
@@ -1335,7 +1363,10 @@ describe("任务表写入磁盘与重启续跑", () => {
       }),
     );
     initTasks(tmpDir);
-    acquire.mockImplementationOnce(async () => ({ ok: false, problem: "已达并发上限（3）" }));
+    acquire.mockImplementationOnce(async () => ({
+      ok: false,
+      problem: "已达并发上限（3）",
+    }));
     injectTask("u1", "继续");
     await vi.waitFor(() => expect(has(pushed, "没起得来")).toBe(true));
     // 关键：记录还在（新派发起不来才该删——用户是照着「修好后回继续」来的，删掉等于把承诺作废）
@@ -1424,7 +1455,10 @@ describe("本地命令的答复（daemon 说了才算）", () => {
 
   it("回复：编号不存在 → 答复带上那句「没有 #9 号任务」（原先只进 daemon 日志）", () => {
     expect(injectTask("u1", "继续", 9, "ack-5")).toContain("没有 #9 号任务");
-    expect(acks[0]).toEqual({ id: "ack-5", text: "没有 #9 号任务。发「任务列表」看现有编号。" });
+    expect(acks[0]).toEqual({
+      id: "ack-5",
+      text: "没有 #9 号任务。发「任务列表」看现有编号。",
+    });
   });
 
   it("回复成功（送进 waiting 的任务）：答复是空文案——CLI 据此**立刻**用自己的措辞，不干等超时", async () => {
@@ -1567,7 +1601,9 @@ describe("媒体：图片随指令进入任务回合（收件人模式）", () =
     r1.resolve("等你发图");
     await vi.waitFor(() => expect(awaitingTasks("u1").length).toBe(1));
     expect(
-      injectTask("u1", "", 1, undefined, { images: [{ data: "C", mimeType: "image/png" }] }),
+      injectTask("u1", "", 1, undefined, {
+        images: [{ data: "C", mimeType: "image/png" }],
+      }),
     ).toBe("");
     await vi.waitFor(() => expect(conns[0].ask).toHaveBeenCalledTimes(2));
     expect(injectTask("u1", "", 1)).toBe("要回给任务的内容是空的。");
@@ -1591,7 +1627,9 @@ describe("媒体：图片随指令进入任务回合（收件人模式）", () =
     const seen: number[] = [];
     // 一条任务都没有：不 arm（也不会凭空设收件人）
     expect(
-      injectTask("u1", "在吗", undefined, undefined, { onTaskId: (id) => seen.push(id) }),
+      injectTask("u1", "在吗", undefined, undefined, {
+        onTaskId: (id) => seen.push(id),
+      }),
     ).toBe("");
     expect(seen).toEqual([]);
 
@@ -1626,14 +1664,18 @@ describe("媒体：图片随指令进入任务回合（收件人模式）", () =
     expect(seen).toEqual([]);
 
     // 指明编号才 arm
-    injectTask("u1", "只回给乙", 2, undefined, { onTaskId: (id) => seen.push(id) });
+    injectTask("u1", "只回给乙", 2, undefined, {
+      onTaskId: (id) => seen.push(id),
+    });
     expect(seen).toEqual([2]);
   });
 
   it("onOutcome 区分「真交出」与「找不到」：返回值非空不等于失败", async () => {
     const outcomes: boolean[] = [];
     // 没有这条任务 → 失败
-    injectTask("u1", "在吗", 42, undefined, { onOutcome: (ok) => outcomes.push(ok) });
+    injectTask("u1", "在吗", 42, undefined, {
+      onOutcome: (ok) => outcomes.push(ok),
+    });
     expect(outcomes).toEqual([false]);
 
     const a1 = deferred();
@@ -1646,7 +1688,9 @@ describe("媒体：图片随指令进入任务回合（收件人模式）", () =
     dispatchTask("u1", "任务甲", { agentKey: "kiro" });
     await vi.waitFor(() => expect(conns.length).toBe(1));
     // 正在跑：进 pendingInjects，算交出去了（虽然回执是一句人话）
-    injectTask("u1", "补充一句", 1, undefined, { onOutcome: (ok) => outcomes.push(ok) });
+    injectTask("u1", "补充一句", 1, undefined, {
+      onOutcome: (ok) => outcomes.push(ok),
+    });
     expect(outcomes).toEqual([false, true]);
     a1.resolve("甲完成");
   });

@@ -182,7 +182,8 @@ describe("handleAcpFrame（响应 / 反向请求 / session/update）", () => {
       host,
     );
     expect(turn.assembling.get("s1")?.join("")).toBe("你好");
-    expect(events.filter((e) => e === "answer")).toHaveLength(1);
+    // 每个片段都发一次 answer，正文随事件带出；记录器负责把连续片段合并成一条事件。
+    expect(events.filter((e) => e === "answer")).toHaveLength(2);
     expect(events.filter((e) => e === "activity")).toHaveLength(2);
 
     const tool = {
@@ -268,7 +269,7 @@ describe("handleAcpFrame（响应 / 反向请求 / session/update）", () => {
     expect(turn.assembling.get("s4")?.join("")).toBe(note);
   });
 
-  it("思考帧每回合只报一次 thinking；工具 purpose/detail 从 rawInput 提取", () => {
+  it("思考片段逐条发 thinking（带原文）；工具 purpose/detail 从 rawInput 提取", () => {
     const { host, turn } = fakeHost();
     const events: Array<{ type: string; purpose?: string; detail?: string }> = [];
     beginAcpTurn(turn, "s1", (ev) => events.push(ev));
@@ -284,7 +285,7 @@ describe("handleAcpFrame（响应 / 反向请求 / session/update）", () => {
     };
     handleAcpFrame(thought, host);
     handleAcpFrame(thought, host);
-    expect(events.filter((e) => e.type === "thinking")).toHaveLength(1);
+    expect(events.filter((e) => e.type === "thinking")).toHaveLength(2);
 
     handleAcpFrame(
       {

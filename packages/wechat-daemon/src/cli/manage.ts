@@ -17,6 +17,7 @@ import { cmdLogin, finalizeStaging } from "./subcommands/cli-login.js";
 import { cmdSession, cmdSessionCurrent } from "./subcommands/cli-session.js";
 import { cmdAutostart } from "./subcommands/autostart.js";
 import { cmdLog, LOG_USAGE, parseLogArgs } from "./subcommands/cli-log.js";
+import { cmdChat } from "./subcommands/cli-chat.js";
 import { cmdConfig, cmdEnv, cmdMcp, cmdWorkspace } from "./subcommands/cli-config.js";
 import { cmdControlMcp } from "./subcommands/cli-control-mcp.js";
 import { cmdTui } from "./subcommands/cli-tui.js";
@@ -153,6 +154,9 @@ export async function runManage(argv: string[]): Promise<void> {
     case "config":
       print(await cmdConfig(rest));
       break;
+    case "chat":
+      print(cmdChat(rest));
+      break;
     case "mcp":
       print(cmdMcp(rest));
       break;
@@ -219,7 +223,9 @@ export async function runManage(argv: string[]): Promise<void> {
           print("（无已登记账号）。用 `login` 添加。");
           break;
         }
-        const r = scheduleRestart([...new Set(keys)], { delaySec: flags.delaySec });
+        const r = scheduleRestart([...new Set(keys)], {
+          delaySec: flags.delaySec,
+        });
         print(r.msg);
         if (!r.ok) process.exitCode = 1;
         break;
@@ -447,7 +453,10 @@ export function parseRestartFlags(rest: string[]): {
  * 为什么默认全部：每个账号是**独立进程**，旧代码只在各自启动时载入内存；只起/停/重启一个号，
  * 剩下的号会跟它不同步（新旧两套行为）。想只动一个必须显式写出 key/label。
  */
-export function accountSelection(rest: string[]): { all: boolean; keys: string[] } {
+export function accountSelection(rest: string[]): {
+  all: boolean;
+  keys: string[];
+} {
   if (!rest.length) return { all: true, keys: [] };
   if (["--all", "all", "全部"].includes((rest[0] ?? "").toLowerCase()))
     return { all: true, keys: [] };
@@ -521,6 +530,13 @@ export function helpText(): string {
                                  默认改**真实 Agent 配置**（JSON/JSONC；写前备份）
   config wechat show|edit <agent>
                                  只改微信独享 overlay（mcp.disable / mcp.extra，不改真实配置）
+  chat list|show|turn|search|stats [--limit N] [--agent 名字] [--days N] [--fuzzy]
+                                 翻聊天记录、搜关键词、看库多大（只读，库不存在也不会新建）
+  chat export [--format md|jsonl|csv] [--out 路径|目录] [--session 会话] [--days N] [--incremental]
+                                 导出一份文件（不给 --out 就落到 <数据目录>/exports）
+  chat clear --days N --yes      删除 N 天之前的记录（N=0 全删；daemon 也会按保留策略自动清）
+  config history [days 3|7|14|30|0] [max-mb N|0] [on|off]
+                                 记多久 / 库体积上限 / 是否记录（0 = 永久或不限）
   mcp list|enable|disable|add|remove [--key <key|label>]
                                  管理 brain MCP 激活集 / overlay disable / extra
   control-mcp print-config [--http|--stdio] [--key <key|label>]

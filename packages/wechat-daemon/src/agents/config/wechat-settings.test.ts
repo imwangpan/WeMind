@@ -65,7 +65,9 @@ describe("normalizeDelegation", () => {
 describe("readWechatSettings", () => {
   it("缺文件回落默认（不注入），不报错", () => {
     const dir = tmp();
-    expect(readWechatSettings(dir)).toEqual({ settings: defaultWechatSettings() });
+    expect(readWechatSettings(dir)).toEqual({
+      settings: defaultWechatSettings(),
+    });
   });
 
   it("坏 JSON / 非对象：回落到默认并带 problem", () => {
@@ -94,6 +96,7 @@ describe("readWechatSettings", () => {
       version: 1,
       replyStyle: "concise",
       delegation: "auto",
+      history: { enabled: true, days: 7, maxBytes: 250 * 1024 * 1024 },
     });
   });
 });
@@ -106,9 +109,18 @@ describe("账户骨架与写入", () => {
       version: 1,
       replyStyle: null,
       delegation: "auto",
+      history: { enabled: true, days: 7, maxBytes: 250 * 1024 * 1024 },
     });
 
-    saveWechatSettings({ version: 1, replyStyle: "concise", delegation: "auto" }, dir);
+    saveWechatSettings(
+      {
+        version: 1,
+        replyStyle: "concise",
+        delegation: "auto",
+        history: { enabled: true, days: 7, maxBytes: 250 * 1024 * 1024 },
+      },
+      dir,
+    );
     ensureWechatSettings(dir);
     ensureParityAccountDirs(dir);
     expect(readWechatSettings(dir).settings.replyStyle).toBe("concise");
@@ -116,8 +128,24 @@ describe("账户骨架与写入", () => {
 
   it("save 后可原样读回 off", () => {
     const dir = tmp();
-    saveWechatSettings({ version: 1, replyStyle: "concise", delegation: "auto" }, dir);
-    saveWechatSettings({ version: 1, replyStyle: null, delegation: "auto" }, dir);
+    saveWechatSettings(
+      {
+        version: 1,
+        replyStyle: "concise",
+        delegation: "auto",
+        history: { enabled: true, days: 7, maxBytes: 250 * 1024 * 1024 },
+      },
+      dir,
+    );
+    saveWechatSettings(
+      {
+        version: 1,
+        replyStyle: null,
+        delegation: "auto",
+        history: { enabled: true, days: 7, maxBytes: 250 * 1024 * 1024 },
+      },
+      dir,
+    );
     expect(readWechatSettings(dir).settings.replyStyle).toBeNull();
   });
 });

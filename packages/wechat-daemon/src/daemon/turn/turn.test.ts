@@ -6,6 +6,12 @@ import type { SendPipeline } from "../messaging/send-pipeline.js";
 
 const m = vi.hoisted(() => ({
   askBrain: vi.fn(async () => "answer"),
+  askBrainTurn: vi.fn(async () => ({
+    text: "answer",
+    agent: "brain",
+    sessionId: "s1",
+    usage: undefined,
+  })),
   setTyping: vi.fn(async () => {}),
   readWechatSettings: vi.fn(() => ({ settings: { replyStyle: "plain" }, problem: "" })),
   sendReplyMedia: vi.fn(async () => ({ text: "answer", mediaCount: 0 })),
@@ -21,9 +27,14 @@ const m = vi.hoisted(() => ({
 
 vi.mock("../../acp/acp-brain.js", () => ({
   askBrain: m.askBrain,
+  askBrainTurn: m.askBrainTurn,
   BRAIN_ALARM_MS: 900_000,
   supportsImages: () => true,
   heartbeatMs: () => 15_000,
+}));
+// 记录器落到真实库会污染 DATA_DIR：单测里给一个空壳，只验证接线不报错。
+vi.mock("../../history/recorder.js", () => ({
+  beginTurn: () => ({ event: () => {}, finalize: () => {} }),
 }));
 vi.mock("../../agents/agent-slot.js", () => ({ getAgent: () => ({ name: "brain" }) }));
 vi.mock("../../agents/config/wechat-settings.js", () => ({
@@ -56,6 +67,12 @@ function run(state: TurnState, sends = fakeSends()) {
 beforeEach(() => {
   vi.useFakeTimers();
   m.askBrain.mockReset().mockResolvedValue("answer");
+  m.askBrainTurn.mockReset().mockResolvedValue({
+    text: "answer",
+    agent: "brain",
+    sessionId: "s1",
+    usage: undefined,
+  });
   m.setTyping.mockReset().mockResolvedValue(undefined);
   m.readWechatSettings.mockReset().mockReturnValue({
     settings: { replyStyle: "plain" },
@@ -102,10 +119,10 @@ describe("handleMessage 回合异常收尾", () => {
   it("跑满单轮阈值：在对话里补一条「结果还没出来，还在跑」，不打断这一轮", async () => {
     process.env.WECHAT_BRAIN_CAP_MS = "4000"; // 现读：4s 就过阈值，不必真等 15 分钟
     let finish: (v: string) => void = () => {};
-    m.askBrain.mockReset().mockImplementationOnce(
+    m.askBrainTurn.mockReset().mockImplementationOnce(
       () =>
-        new Promise<string>((res) => {
-          finish = res;
+        new Promise<{ text: string; agent: string; sessionId: string; usage: undefined }>((res) => {
+          finish = (v) => res({ text: v, agent: "brain", sessionId: "s1", usage: undefined });
         }),
     );
     const sends = fakeSends();
@@ -117,7 +134,7 @@ describe("handleMessage 回合异常收尾", () => {
     expect(texts.some((t) => t.includes("⏳ 这一轮已经跑了") && t.includes("结果还没出来"))).toBe(
       true,
     );
-    // 报警之后这一轮还在继续：askBrain 没被丢弃，回答照样发出去
+    // 报警之后这一轮还在继续：askBrainTurn 没被丢弃，回答照样发出去
     finish("answer");
     await expect(r).resolves.toBeTruthy();
     delete process.env.WECHAT_BRAIN_CAP_MS;

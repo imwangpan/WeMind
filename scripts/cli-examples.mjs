@@ -24,6 +24,14 @@ export const CLI_EXAMPLES = {
   "brain unset|check|show [<key|label>]": "wemind brain check 工作号",
   "agent list|show|spec|probe|check [...]": "wemind agent show claude-code --explain",
   "config show|home-mode|reload [--key <key|label>]": "wemind config reload",
+  "config history [days 3|7|14|30|0] [max-mb N|0] [on|off]":
+    "wemind config history days 14 max-mb 500",
+  "chat list|show|turn|search|stats [--limit N] [--agent 名字] [--days N] [--fuzzy]":
+    "wemind chat search 报错 --days 7 --fuzzy",
+  "chat export [--format md|jsonl|csv] [--out 路径|目录] [--session 会话] [--days N] [--incremental]":
+    "wemind chat export --format md --days 3",
+  "chat clear --days N --yes": "wemind chat clear --days 30 --yes",
+
   "config reply-style [concise|off] [--key <key|label>]": "wemind config reply-style concise",
   "config delegation [auto|off] [--key <key|label>]": "wemind config delegation off",
   "config agent show|get|set|unset|edit <agent> [<file#键路径>] [值] [--file <相对路径>]":

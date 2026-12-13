@@ -273,6 +273,11 @@ export class WorkerConn {
   }
 
   /** 某任务会话最近一次 agent 自报的用量（包括 `session/new` 之后、恢复会话回放时推来的帧）；没有 → undefined。 */
+  /** 当前任务会话的 ACP sessionId（聊天记录归位用）；会话还没建/已清则 undefined。 */
+  sessionIdOf(key: string): string | undefined {
+    return this.sessions.get(key);
+  }
+
   usageOf(key: string): AcpUsage | undefined {
     const sid = this.sessions.get(key);
     return sid ? this.sessionUsage.get(sid) : undefined;
@@ -400,7 +405,9 @@ export class WorkerConn {
 
   private async ensureProcess(): Promise<void> {
     // 指纹盯真实配置：终端改过就让复用的空闲 worker 重建进程。
-    const probe = agentRuntime("worker", this.agent, DATA_DIR, { cwd: this.effectiveCwd() });
+    const probe = agentRuntime("worker", this.agent, DATA_DIR, {
+      cwd: this.effectiveCwd(),
+    });
     const before = configFingerprint(this.agent, probe);
     if (this.isAlive() && this.initialized && this.configFp === before) {
       // 早退也要刷新 runtime：config.reload 改了 homeMode / overlay 后，复用的连接不能继续按旧模式发 MCP 集。
@@ -421,7 +428,9 @@ export class WorkerConn {
     warnForbiddenNativeMcp(this.agent, rt); // 只告警：agent 自己配置里有微信 MCP 时提示回环风险
     // 必须在 ensureWorkerHome 之后取：否则把自己的写入误判成「终端改配置」而每次复用都重启
     const fp = configFingerprint(this.agent, rt);
-    const env = agentEnv(this.agent, rt.home, kept, DATA_DIR, { direct: rt.mode === "direct" }); // 父进程 env → 副本目录（direct 跳过）→ 预设 env（direct 跳过）→ 预设 envDefaults
+    const env = agentEnv(this.agent, rt.home, kept, DATA_DIR, {
+      direct: rt.mode === "direct",
+    }); // 父进程 env → 副本目录（direct 跳过）→ 预设 env（direct 跳过）→ 预设 envDefaults
     if (process.argv[1] && /\.[cm]?js$/i.test(process.argv[1])) env.WEMIND_CLI = process.argv[1];
     // 角色必须由进程注入：存量配置里的 --source brain 不能把 worker 变成主管。
     // 任务编号不在这里写：连接会在多条任务间复用，环境变量会过期；

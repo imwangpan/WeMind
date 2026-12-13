@@ -25,8 +25,9 @@ export type AcpProgressEvent =
       title?: string;
       detail?: string;
     }
-  | { type: "answer" }
-  | { type: "thinking" }
+  // `text`：正文/思考的片段原文。聊天记录靠它还原"agent 当时写了什么"，旧消费方只看 type 不受影响。
+  | { type: "answer"; text?: string }
+  | { type: "thinking"; text?: string }
   | { type: "activity" };
 
 /** 工具调用里能直接读懂的短参数：不同 agent 的 rawInput 形状不统一，按常见键取第一个。 */
@@ -350,18 +351,24 @@ export function handleAcpFrame(f: Record<string, any>, host: AcpHost): void {
         if (arr) arr.push(text);
         if (!turn.answerStarted && turn.currentOnProgress) {
           turn.answerStarted = true;
+        }
+        // 每个片段都带原文发一次：记录器把连续片段合并成一条事件，UI 才能还原完整正文。
+        if (turn.currentOnProgress) {
           try {
-            turn.currentOnProgress({ type: "answer" });
+            turn.currentOnProgress({ type: "answer", text });
           } catch {
             /* ignore */
           }
         }
       }
     } else if (u?.sessionUpdate === "agent_thought_chunk") {
-      if (!turn.thoughtStarted && turn.currentOnProgress) {
-        turn.thoughtStarted = true;
+      if (!turn.thoughtStarted) turn.thoughtStarted = true;
+      if (turn.currentOnProgress) {
         try {
-          turn.currentOnProgress({ type: "thinking" });
+          turn.currentOnProgress({
+            type: "thinking",
+            text: String(u.content?.text ?? ""),
+          });
         } catch {
           /* ignore */
         }
@@ -400,7 +407,13 @@ export function handleAcpFrame(f: Record<string, any>, host: AcpHost): void {
         if (status && ["completed", "failed", "blocked"].includes(status)) {
           turn.endedTools.add(tid);
           turn.inflightTools.delete(tid);
-          emit({ type: "tool", phase: "end", toolCallId: tid, status, title: u.title });
+          emit({
+            type: "tool",
+            phase: "end",
+            toolCallId: tid,
+            status,
+            title: u.title,
+          });
         }
       } else if (
         tid &&
@@ -410,7 +423,13 @@ export function handleAcpFrame(f: Record<string, any>, host: AcpHost): void {
       ) {
         turn.endedTools.add(tid);
         turn.inflightTools.delete(tid);
-        emit({ type: "tool", phase: "end", toolCallId: tid, status, title: u.title });
+        emit({
+          type: "tool",
+          phase: "end",
+          toolCallId: tid,
+          status,
+          title: u.title,
+        });
       }
     } else if (u?.sessionUpdate === "usage_update") {
       // 用量是**会话级**事实，不是回合级：`session/new` 之后、恢复会话回放时都会推，那时回合对象还没开始。
@@ -475,7 +494,12 @@ export function requestAcp(
       host.pending.delete(id);
       reject(new Error(`${method} timeout after ${timeoutMs}ms`));
     }, timeoutMs);
-    host.pending.set(id, { resolve, reject, clear: () => clearTimeout(t), method });
+    host.pending.set(id, {
+      resolve,
+      reject,
+      clear: () => clearTimeout(t),
+      method,
+    });
     host.write({ jsonrpc: "2.0", id, method, params });
   });
 }
@@ -622,7 +646,11 @@ export function promptAcp(host: AcpHost, params: unknown, timeouts: PromptTimeou
           "warn",
         );
         if (sessionId !== undefined) {
-          host.write({ jsonrpc: "2.0", method: "session/cancel", params: { sessionId } });
+          host.write({
+            jsonrpc: "2.0",
+            method: "session/cancel",
+            params: { sessionId },
+          });
         }
         // 第三步：取消也唤不回来，判死。用独立的定时器等，不跟 5s 轮询对齐。
         cancelTimer = setTimeout(() => fail(lastTimeoutWhy ?? why), cancelMs);
@@ -638,7 +666,11 @@ export function promptAcp(host: AcpHost, params: unknown, timeouts: PromptTimeou
         host.log(`session/prompt#${id} 用户中断，发 session/cancel（不等回包）`, "warn");
         cancelSentAt = Date.now();
         if (sessionId !== undefined) {
-          host.write({ jsonrpc: "2.0", method: "session/cancel", params: { sessionId } });
+          host.write({
+            jsonrpc: "2.0",
+            method: "session/cancel",
+            params: { sessionId },
+          });
         }
         fail("user");
       };
