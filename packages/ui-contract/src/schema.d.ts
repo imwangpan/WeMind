@@ -925,7 +925,37 @@ export interface components {
       text?: string | null;
       detail?: string | null;
     };
-    ChatTurnDetail: components["schemas"]["ChatTurn"] & {
+    ChatTurnDetail: {
+      /** Format: int64 */
+      id: number;
+      sessionId: string;
+      shortId?: number | null;
+      sessionLabel?: string | null;
+      userId: string;
+      kind: string;
+      origin?: string | null;
+      taskId?: number | null;
+      agent: string;
+      model?: string | null;
+      /** @enum {string} */
+      status: "running" | "ok" | "failed" | "stopped";
+      error?: string | null;
+      inputText: string;
+      sentText?: string | null;
+      /** @description 入站附件的元数据数组（不含二进制） */
+      attachments?: unknown;
+      /** @description 引用消息（原样保存） */
+      quote?: unknown;
+      /** Format: int64 */
+      startedAt: number;
+      /** Format: int64 */
+      endedAt?: number | null;
+      /** Format: int64 */
+      durationMs?: number | null;
+      answerChars?: number | null;
+      outMedia?: number | null;
+      usage?: components["schemas"]["ChatUsage"];
+      eventCount: number;
       sessionRef?: string | null;
       injected?: string | null;
       promptChars?: number | null;

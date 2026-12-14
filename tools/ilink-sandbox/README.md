@@ -37,6 +37,9 @@ npm run sandbox -- quote
 # 长命令不被看门狗误杀（4 分钟静默 bash，声明 timeout=300）
 npm run sandbox -- long-tool
 
+# 聊天记录：三轮对话后去聊天库/CLI 里逐条核对
+npm run sandbox -- history
+
 # 换个模拟账号目录（各自独立，互不影响；只接受 <WEMIND_HOME>/sandbox*）
 npm run sandbox -- --data-dir ~/.wemind/sandbox-b
 
