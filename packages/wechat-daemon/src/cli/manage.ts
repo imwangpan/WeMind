@@ -535,8 +535,8 @@ export function helpText(): string {
   chat export [--format md|jsonl|csv] [--out 路径|目录] [--session 会话] [--days N] [--incremental]
                                  导出一份文件（不给 --out 就落到 <数据目录>/exports）
   chat clear --days N --yes      删除 N 天之前的记录（N=0 全删；daemon 也会按保留策略自动清）
-  config history [days 3|7|14|30|0] [max-mb N|0] [on|off]
-                                 记多久 / 库体积上限 / 是否记录（0 = 永久或不限）
+  chat config [days 3|7|14|30|0] [max-mb N|0] [on|off]
+                                 记多久 / 库体积上限 / 是否记录（0 = 永久或不限；不给参数显示当前档位）
   mcp list|enable|disable|add|remove [--key <key|label>]
                                  管理 brain MCP 激活集 / overlay disable / extra
   control-mcp print-config [--http|--stdio] [--key <key|label>]

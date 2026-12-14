@@ -75,12 +75,19 @@ function shortId(): number {
   }
 }
 
+let savedDataDir: string | undefined;
+
 beforeEach(() => {
   dataDir = fs.mkdtempSync(path.join(os.tmpdir(), "wemind-chat-cli-"));
   dbPath = path.join(dataDir, "chat-history", "chat.db");
+  // chat 命令按 WECHAT_DATA_DIR 定位账号目录；测试里必须指到临时目录，不能读机器的真实账号。
+  savedDataDir = process.env.WECHAT_DATA_DIR;
+  process.env.WECHAT_DATA_DIR = dataDir;
 });
 
 afterEach(() => {
+  if (savedDataDir === undefined) delete process.env.WECHAT_DATA_DIR;
+  else process.env.WECHAT_DATA_DIR = savedDataDir;
   fs.rmSync(dataDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
 });
 
@@ -151,5 +158,18 @@ describe("wemind chat", () => {
     expect(() => cmdChat(["clear", "--days", "0"])).toThrow("--yes");
     expect(cmdChat(["clear", "--days", "0", "--yes"])).toContain("已删除全部 1 轮");
     expect(cmdChat(["stats"])).toContain("回合 0");
+  });
+
+  it("config 不给参数报当前档位；给了就写进 wechat-settings.json", () => {
+    seed(dataDir);
+    expect(cmdChat(["config"])).toContain("保留 7 天");
+    const msg = cmdChat(["config", "days", "14", "max-mb", "500"]);
+    expect(msg).toContain("days=14");
+    const saved = JSON.parse(fs.readFileSync(path.join(dataDir, "wechat-settings.json"), "utf-8"));
+    expect(saved.history).toMatchObject({ days: 14, maxBytes: 500 * 1024 * 1024, enabled: true });
+    expect(cmdChat(["stats"])).toContain("保留 14 天");
+    expect(cmdChat(["config", "off"])).toContain("enable=false");
+    expect(cmdChat(["config", "max-mb", "0"])).toContain("max-mb=0");
+    expect(() => cmdChat(["config", "days", "5"])).toThrow("days 只能是");
   });
 });

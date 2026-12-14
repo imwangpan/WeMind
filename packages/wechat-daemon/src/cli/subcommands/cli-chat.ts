@@ -1,9 +1,15 @@
 import fs from "node:fs";
 import path from "node:path";
 
-import { DATA_DIR } from "@wemind/wechat-ilink-core";
+import { accountDir, DATA_DIR } from "@wemind/wechat-ilink-core";
 
-import { describeRetention, normalizeRetention } from "../../history/retention.js";
+import { pickKey } from "../cli-context.js";
+import {
+  describeRetention,
+  normalizeRetention,
+  RETENTION_DAY_OPTIONS,
+  type RetentionOptions,
+} from "../../history/retention.js";
 import { exportHistory, localTime } from "../../history/export.js";
 import {
   chatStats,
@@ -15,7 +21,11 @@ import {
 } from "../../history/query.js";
 import { searchTurns } from "../../history/search.js";
 import { HistoryStore, historyDbPath } from "../../history/store.js";
-import { readWechatSettings } from "../../agents/config/wechat-settings.js";
+import {
+  readWechatSettings,
+  saveWechatSettings,
+  wechatSettingsPath,
+} from "../../agents/config/wechat-settings.js";
 
 /**
  * `wemind chat`：在没有 UI 的情况下翻聊天记录、搜关键词、导出一份文件、清理旧记录。
@@ -33,10 +43,24 @@ const USAGE = `用法：
   chat export [--format md|jsonl|csv] [--out 路径|目录] [--session 会话] [--days N] [--incremental]
                                              导出成文件（不给 --out 就存到数据目录的 exports 下）
   chat clear --days N --yes                  删除最近 N 天之前的记录（N=0 就是全删，不可撤销）
+  chat config [days 3|7|14|30|0] [max-mb N|0] [on|off]
+                                             记多久 / 库体积上限 / 是否记录（不给参数就显示当前档位）
 
-保留策略（记多久、多大）用 config history 改，别在这里另开一套写法。
+说明：下面这些子命令读写同一个库 <数据目录>/chat-history/chat.db；清理由 daemon 每轮结束和启动时按保留策略自动执行。`;
 
-说明：chat 与 config history 读写同一个库 <数据目录>/chat-history/chat.db；保留策略由 daemon 后台执行。`;
+/**
+ * chat 命令统一的数据目录：显式 `WECHAT_DATA_DIR` 优先，否则看当前账号目录。
+ * 不能直接用 core 的 `DATA_DIR`——它在没设环境变量时落到 `~/.wemind/default`，多账号机器上会是空目录。
+ */
+function dataDir(): string {
+  const env = process.env.WECHAT_DATA_DIR?.trim();
+  if (env) return env;
+  try {
+    return accountDir(pickKey());
+  } catch {
+    return DATA_DIR; // 没有登记账号（未 login / 测试）时才退回 core 的默认目录
+  }
+}
 
 function flag(args: string[], name: string): string | undefined {
   const i = args.indexOf(name);
@@ -82,8 +106,8 @@ function short(text: string, max = 60): string {
 }
 
 function requireStore(): HistoryStore {
-  const store = openHistoryForRead(DATA_DIR);
-  if (!store) throw new Error(`还没有聊天记录（库文件 ${historyDbPath(DATA_DIR)} 不存在）。`);
+  const store = openHistoryForRead(dataDir());
+  if (!store) throw new Error(`还没有聊天记录（库文件 ${historyDbPath(dataDir())} 不存在）。`);
   return store;
 }
 
@@ -114,6 +138,8 @@ export function cmdChat(args: string[]): string {
       return chatExport(args);
     case "clear":
       return chatClear(args);
+    case "config":
+      return chatConfig(args);
     default:
       throw new Error(`未知的 chat 子命令「${sub}」。\n\n${USAGE}`);
   }
@@ -231,7 +257,7 @@ function chatStatsText(): string {
   const store = requireStore();
   try {
     const s = chatStats(store);
-    const settings = normalizeRetention(readWechatSettings(DATA_DIR).settings.history);
+    const settings = normalizeRetention(readWechatSettings(dataDir()).settings.history);
     const lines = [
       `记录库：${store.path}`,
       `体积：${bytesText(s.dbBytes)}  ·  会话 ${s.sessions}  ·  回合 ${s.turns}  ·  事件 ${s.events}`,
@@ -254,7 +280,7 @@ function chatExport(args: string[]): string {
   const incremental = hasFlag(args, "--incremental");
   const days = num(flag(args, "--days"));
   const sessionRef = flag(args, "--session");
-  const out = flag(args, "--out") ?? path.join(DATA_DIR, "exports");
+  const out = flag(args, "--out") ?? path.join(dataDir(), "exports");
   const store = requireStore();
   try {
     const numeric = Number(sessionRef);
@@ -301,4 +327,57 @@ function chatClear(args: string[]): string {
   } finally {
     store.close();
   }
+}
+
+/**
+ * `chat config`：聊天记录的保留设置（`days 3|7|14|30|0`、`max-mb N|0`、`on|off`）。
+ * 写的是 daemon 每轮读的同一份 `wechat-settings.json`，不另设一套开关；`chat stats` 只读展示。
+ */
+function chatConfig(args: string[]): string {
+  const dir = dataDir();
+  const cur = readWechatSettings(dir);
+  const next: RetentionOptions = { ...cur.settings.history };
+  if (args.length === 0) {
+    return [
+      `聊天记录：${describeRetention(next)}`,
+      `可选：days ${RETENTION_DAY_OPTIONS.join("/")}（0＝永久）；max-mb 任意整数 或 0（不限制）；on / off`,
+      `写 ${wechatSettingsPath(dir)}；下一次清理时生效（每轮结束扫、daemon 启动扫），不需重启。`,
+      `例：wemind chat config days 14 max-mb 500`,
+    ].join("\n");
+  }
+  const changes: string[] = [];
+  while (args.length) {
+    const what = (args.shift() ?? "").toLowerCase();
+    if (what === "on" || what === "off") {
+      next.enabled = what === "on";
+      changes.push(`enable=${next.enabled}`);
+      continue;
+    }
+    const raw = args.shift();
+    if (raw === undefined) throw new Error(`${what} 缺少参数值`);
+    if (what === "days") {
+      const days = Number(raw);
+      if (!RETENTION_DAY_OPTIONS.includes(days as never))
+        throw new Error(`days 只能是 ${RETENTION_DAY_OPTIONS.join("/")}（0＝永久）`);
+      next.days = days;
+      changes.push(`days=${days}`);
+      continue;
+    }
+    if (what === "max-mb" || what === "maxmb") {
+      const mb = Number(raw);
+      if (!Number.isFinite(mb) || mb < 0 || !Number.isInteger(mb))
+        throw new Error("max-mb 需要非负整数（单位 MB；0＝不限制）");
+      next.maxBytes = mb === 0 ? 0 : mb * 1024 * 1024;
+      changes.push(`max-mb=${mb}`);
+      continue;
+    }
+    throw new Error(`不认识的设置项「${what}」：只支持 days / max-mb / on / off`);
+  }
+  const merged = normalizeRetention(next);
+  saveWechatSettings({ ...cur.settings, history: merged }, dir);
+  return [
+    `聊天记录已更新：${changes.join("，")}`,
+    `当前：${describeRetention(merged)}`,
+    "下一次清理时生效（不需要重启）。",
+  ].join("\n");
 }

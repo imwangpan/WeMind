@@ -49,12 +49,7 @@ import {
 } from "../../agents/config/workspace.js";
 import { addMcp, catalogNames, loadActive, removeMcp } from "../../agents/managed/mcp-brain.js";
 import { bridgeReady, pickKey, viaBridge } from "../cli-context.js";
-import {
-  describeRetention,
-  normalizeRetention,
-  RETENTION_DAY_OPTIONS,
-  type RetentionOptions,
-} from "../../history/retention.js";
+import { describeRetention } from "../../history/retention.js";
 import { buildShellLine, shellEnv } from "../../shared/process/spawn-agent.js";
 
 type Opts = { key?: string; file?: string; role?: "brain" | "worker" };
@@ -135,7 +130,7 @@ function showConfig(dir: string, key: string): string {
     `brain MCP 激活集：${path.join(dir, "brain-mcps.json")}`,
     `微信回复风格：${wx.settings.replyStyle ?? "off（与终端一致）"}${wx.problem ? `（${wx.problem}）` : ""}（${wechatSettingsPath(dir)}）`,
     `brain 主动派活：${wx.settings.delegation}（auto＝允许，off＝关闭）`,
-    `聊天记录：${describeRetention(wx.settings.history)}`,
+    `聊天记录：${describeRetention(wx.settings.history)}（用 wemind chat config 改）`,
   ];
   return lines.join("\n");
 }
@@ -209,58 +204,6 @@ function cmdRealAgent(rest: string[], opts: Opts, dir: string, agent: string): s
   ].join("\n");
 }
 
-/**
- * 聊天记录的保留设置：`days 3|7|14|30|0`（0=永久）、`max-mb 250|0`（0=不限）、`on|off`。
- * 只有 `wemind config history ...` 这一处入口（`wemind chat stats` 只读展示，不另设写入口）。
- */
-function cmdHistory(rest: string[], dir: string, key: string): string {
-  const cur = readWechatSettings(dir);
-  const next: RetentionOptions = { ...cur.settings.history };
-  if (rest.length === 0) {
-    return [
-      `账号 ${key} 的聊天记录：${describeRetention(next)}`,
-      `可选：days ${RETENTION_DAY_OPTIONS.join("/")}（0＝永久）；max-mb 任意整数 或 0（不限制）；on / off`,
-      `写 ${wechatSettingsPath(dir)}；下一次清理时生效（每轮开始扫、daemon 启动扫），不需重启。`,
-      `例：wemind config history days 14 max-mb 500`,
-    ].join("\n");
-  }
-  const changes: string[] = [];
-  while (rest.length) {
-    const what = (rest.shift() ?? "").toLowerCase();
-    if (what === "on" || what === "off") {
-      next.enabled = what === "on";
-      changes.push(`enable=${next.enabled}`);
-      continue;
-    }
-    const raw = rest.shift();
-    if (raw === undefined) throw new Error(`${what} 缺少参数值`);
-    if (what === "days") {
-      const days = Number(raw);
-      if (!RETENTION_DAY_OPTIONS.includes(days as never))
-        throw new Error(`days 只能是 ${RETENTION_DAY_OPTIONS.join("/")}（0＝永久）`);
-      next.days = days;
-      changes.push(`days=${days}`);
-      continue;
-    }
-    if (what === "max-mb" || what === "maxmb") {
-      const mb = Number(raw);
-      if (!Number.isFinite(mb) || mb < 0 || !Number.isInteger(mb))
-        throw new Error("max-mb 需要非负整数（单位 MB；0＝不限制）");
-      next.maxBytes = mb === 0 ? 0 : mb * 1024 * 1024;
-      changes.push(`max-mb=${mb}`);
-      continue;
-    }
-    throw new Error(`不认识的设置项「${what}」：只支持 days / max-mb / on / off`);
-  }
-  const merged = normalizeRetention(next);
-  saveWechatSettings({ ...cur.settings, history: merged }, dir);
-  return [
-    `账号 ${key} 的聊天记录已更新：${changes.join("，")}`,
-    `当前：${describeRetention(merged)}`,
-    "下一次清理时生效（不需要重启）。",
-  ].join("\n");
-}
-
 export async function cmdConfig(rest: string[]): Promise<string> {
   const opts = parseOpts(rest);
   const key = pickKey(opts.key);
@@ -324,12 +267,7 @@ export async function cmdConfig(rest: string[]): Promise<string> {
     saveWechatSettings({ ...cur.settings, replyStyle: style }, dir);
     return `账号 ${key} 的微信回复风格已设为 ${style ?? "off"}；下一条消息即生效（不需要 reload / 新会话）。`;
   }
-  if (sub === "history") {
-    return cmdHistory(rest, dir, key);
-  }
-  throw new Error(
-    "用法：config show|home-mode|reload|agent|wechat|reply-style|delegation|history|mcp",
-  );
+  throw new Error("用法：config show|home-mode|reload|agent|wechat|reply-style|delegation|mcp");
 }
 
 export function cmdWorkspace(rest: string[]): string {
