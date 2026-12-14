@@ -1,7 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
 
-import { accountDir, DATA_DIR } from "@wemind/wechat-ilink-core";
+import { accountDir } from "@wemind/wechat-ilink-core";
 
 import { pickKey } from "../cli-context.js";
 import {
@@ -45,21 +45,21 @@ const USAGE = `用法：
   chat clear --days N --yes                  删除最近 N 天之前的记录（N=0 就是全删，不可撤销）
   chat config [days 3|7|14|30|0] [max-mb N|0] [on|off]
                                              记多久 / 库体积上限 / 是否记录（不给参数就显示当前档位）
+  --key <key|label>                          查指定账号；不写就是默认账号（目录跟着账号走）
 
 说明：下面这些子命令读写同一个库 <数据目录>/chat-history/chat.db；清理由 daemon 每轮结束和启动时按保留策略自动执行。`;
 
 /**
- * chat 命令统一的数据目录：显式 `WECHAT_DATA_DIR` 优先，否则看当前账号目录。
- * 不能直接用 core 的 `DATA_DIR`——它在没设环境变量时落到 `~/.wemind/default`，多账号机器上会是空目录。
+ * chat 命令看哪个目录：目录始终跟着账号走（`accounts.json` 里登记的目录）。
+ *  1. 给了 `--key`（key 或 label）就查指定账号；
+ *  2. 否则看 `WECHAT_DATA_DIR`——daemon / worker / agent 会话里注入的就是所属账号目录；
+ *  3. 都没有就按默认账号（`accounts.json` 的 default）。
+ * 不能直接用 core 的 `DATA_DIR`：它没环境变量时固定落 `~/.wemind/default`，多账号机器上是空目录。
  */
-function dataDir(): string {
+function chatDataDir(sel?: string): string {
+  if (sel) return accountDir(pickKey(sel));
   const env = process.env.WECHAT_DATA_DIR?.trim();
-  if (env) return env;
-  try {
-    return accountDir(pickKey());
-  } catch {
-    return DATA_DIR; // 没有登记账号（未 login / 测试）时才退回 core 的默认目录
-  }
+  return env || accountDir(pickKey());
 }
 
 function flag(args: string[], name: string): string | undefined {
@@ -105,9 +105,9 @@ function short(text: string, max = 60): string {
   return t.length > max ? `${t.slice(0, max)}…` : t;
 }
 
-function requireStore(): HistoryStore {
-  const store = openHistoryForRead(dataDir());
-  if (!store) throw new Error(`还没有聊天记录（库文件 ${historyDbPath(dataDir())} 不存在）。`);
+function requireStore(dir: string): HistoryStore {
+  const store = openHistoryForRead(dir);
+  if (!store) throw new Error(`还没有聊天记录（库文件 ${historyDbPath(dir)} 不存在）。`);
   return store;
 }
 
@@ -117,38 +117,36 @@ function sessionLabel(shortId: number | undefined, label: string | undefined): s
 }
 
 export function cmdChat(args: string[]): string {
+  const sel = flag(args, "--key");
   const sub = args.shift();
+  if (sub === undefined || sub === "help" || sub === "--help" || sub === "-h") return USAGE;
+  const dir = chatDataDir(sel);
   switch (sub) {
-    case undefined:
-    case "help":
-    case "--help":
-    case "-h":
-      return USAGE;
     case "list":
-      return chatList(args);
+      return chatList(args, dir);
     case "show":
-      return chatShow(args);
+      return chatShow(args, dir);
     case "turn":
-      return chatTurn(args);
+      return chatTurn(args, dir);
     case "search":
-      return chatSearch(args);
+      return chatSearch(args, dir);
     case "stats":
-      return chatStatsText();
+      return chatStatsText(dir);
     case "export":
-      return chatExport(args);
+      return chatExport(args, dir);
     case "clear":
-      return chatClear(args);
+      return chatClear(args, dir);
     case "config":
-      return chatConfig(args);
+      return chatConfig(args, dir);
     default:
       throw new Error(`未知的 chat 子命令「${sub}」。\n\n${USAGE}`);
   }
 }
 
-function chatList(args: string[]): string {
+function chatList(args: string[], dir: string): string {
   const limit = num(flag(args, "--limit")) ?? 20;
   const agent = flag(args, "--agent");
-  const store = requireStore();
+  const store = requireStore(dir);
   try {
     const { items } = listSessions(store, { agent, limit });
     if (!items.length) return "还没有聊天记录。";
@@ -163,11 +161,11 @@ function chatList(args: string[]): string {
   }
 }
 
-function chatShow(args: string[]): string {
+function chatShow(args: string[], dir: string): string {
   const ref = args.shift();
   if (!ref) throw new Error("用法：chat show <会话短编号|完整 id> [--limit N]");
   const limit = num(flag(args, "--limit")) ?? 20;
-  const store = requireStore();
+  const store = requireStore(dir);
   try {
     const numeric = Number(ref);
     const sessionId = resolveSessionId(store, {
@@ -193,10 +191,10 @@ function chatShow(args: string[]): string {
   }
 }
 
-function chatTurn(args: string[]): string {
+function chatTurn(args: string[], dir: string): string {
   const id = num(args.shift());
   if (!id) throw new Error("用法：chat turn <回合 id>");
-  const store = requireStore();
+  const store = requireStore(dir);
   try {
     const turn = getTurn(store, id);
     if (!turn) throw new Error(`没有 ${id} 号回合（可能已被保留策略清理）。`);
@@ -226,13 +224,13 @@ function chatTurn(args: string[]): string {
   }
 }
 
-function chatSearch(args: string[]): string {
+function chatSearch(args: string[], dir: string): string {
   const fuzzy = hasFlag(args, "--fuzzy");
   const days = num(flag(args, "--days"));
   const limit = num(flag(args, "--limit")) ?? 10;
   const q = args.join(" ").trim();
   if (!q) throw new Error("用法：chat search <关键词> [--days N] [--fuzzy]");
-  const store = requireStore();
+  const store = requireStore(dir);
   try {
     const result = searchTurns(store, { query: q, days, fuzzy, limit });
     if (!result.hits.length) return result.note ?? `没有搜到「${q}」。`;
@@ -253,11 +251,11 @@ function chatSearch(args: string[]): string {
   }
 }
 
-function chatStatsText(): string {
-  const store = requireStore();
+function chatStatsText(dir: string): string {
+  const store = requireStore(dir);
   try {
     const s = chatStats(store);
-    const settings = normalizeRetention(readWechatSettings(dataDir()).settings.history);
+    const settings = normalizeRetention(readWechatSettings(dir).settings.history);
     const lines = [
       `记录库：${store.path}`,
       `体积：${bytesText(s.dbBytes)}  ·  会话 ${s.sessions}  ·  回合 ${s.turns}  ·  事件 ${s.events}`,
@@ -274,14 +272,14 @@ function chatStatsText(): string {
   }
 }
 
-function chatExport(args: string[]): string {
+function chatExport(args: string[], dir: string): string {
   const format = (flag(args, "--format") ?? "md") as "md" | "jsonl" | "csv";
   if (!["md", "jsonl", "csv"].includes(format)) throw new Error("--format 只能是 md、jsonl 或 csv");
   const incremental = hasFlag(args, "--incremental");
   const days = num(flag(args, "--days"));
   const sessionRef = flag(args, "--session");
-  const out = flag(args, "--out") ?? path.join(dataDir(), "exports");
-  const store = requireStore();
+  const out = flag(args, "--out") ?? path.join(dir, "exports");
+  const store = requireStore(dir);
   try {
     const numeric = Number(sessionRef);
     const sessionId = sessionRef
@@ -306,14 +304,14 @@ function chatExport(args: string[]): string {
   }
 }
 
-function chatClear(args: string[]): string {
+function chatClear(args: string[], dir: string): string {
   const rawDays = flagAllowValue(args, "--days");
   const yes = hasFlag(args, "--yes");
   const days = rawDays === undefined ? undefined : Number(rawDays);
   if (days === undefined || !Number.isInteger(days) || days < 0)
     throw new Error("用法：chat clear --days N --yes（N=0 表示全删）");
   if (!yes) throw new Error("这会永久删除聊天记录，确认请在后面加 --yes。");
-  const store = requireStore();
+  const store = requireStore(dir);
   try {
     // N=0 → 今天之前全部删掉；N>0 → 只删 N 天之前的。
     const cutoff = Date.now() - days * 86_400_000;
@@ -333,8 +331,7 @@ function chatClear(args: string[]): string {
  * `chat config`：聊天记录的保留设置（`days 3|7|14|30|0`、`max-mb N|0`、`on|off`）。
  * 写的是 daemon 每轮读的同一份 `wechat-settings.json`，不另设一套开关；`chat stats` 只读展示。
  */
-function chatConfig(args: string[]): string {
-  const dir = dataDir();
+function chatConfig(args: string[], dir: string): string {
   const cur = readWechatSettings(dir);
   const next: RetentionOptions = { ...cur.settings.history };
   if (args.length === 0) {

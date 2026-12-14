@@ -530,12 +530,13 @@ export function helpText(): string {
                                  默认改**真实 Agent 配置**（JSON/JSONC；写前备份）
   config wechat show|edit <agent>
                                  只改微信独享 overlay（mcp.disable / mcp.extra，不改真实配置）
-  chat list|show|turn|search|stats [--limit N] [--agent 名字] [--days N] [--fuzzy]
+  chat list|show|turn|search|stats [--limit N] [--agent 名字] [--days N] [--fuzzy] [--key <key|label>]
                                  翻聊天记录、搜关键词、看库多大（只读，库不存在也不会新建）
-  chat export [--format md|jsonl|csv] [--out 路径|目录] [--session 会话] [--days N] [--incremental]
+  chat export [--format md|jsonl|csv] [--out 路径|目录] [--session 会话] [--days N] [--incremental] [--key <key|label>]
                                  导出一份文件（不给 --out 就落到 <数据目录>/exports）
-  chat clear --days N --yes      删除 N 天之前的记录（N=0 全删；daemon 也会按保留策略自动清）
-  chat config [days 3|7|14|30|0] [max-mb N|0] [on|off]
+  chat clear --days N --yes [--key <key|label>]
+                                 删除 N 天之前的记录（N=0 全删；daemon 也会按保留策略自动清）
+  chat config [days 3|7|14|30|0] [max-mb N|0] [on|off] [--key <key|label>]
                                  记多久 / 库体积上限 / 是否记录（0 = 永久或不限；不给参数显示当前档位）
   mcp list|enable|disable|add|remove [--key <key|label>]
                                  管理 brain MCP 激活集 / overlay disable / extra

@@ -67,6 +67,7 @@ export const PARAM_NOTES = {
   "task-reply --expects-reply": "让对方在合适的时候显式回一条；只是提示，不保证对方一定回复。",
   "task-reply --request-id": "幂等键；同一个 requestId 重复调用不会重复入队（daemon 重启后失效）。",
 
+  "chat --key": "查哪个账号（写 key 或 label）；不写就是默认账号（`accounts.json` 的 default）。",
   "chat --limit": "只显示最近 N 条，默认 list 20 / show 20 / search 10；翻更早的记录时调大。",
   "chat --agent": "只看某个 agent 的会话（例如 brain、claude-code），不写就是全部。",
   "chat --days": "只看最近 N 天；不写就是全库（受保留策略决定，早于此的记录已经不存在）。",

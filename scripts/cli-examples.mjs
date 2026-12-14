@@ -24,12 +24,13 @@ export const CLI_EXAMPLES = {
   "brain unset|check|show [<key|label>]": "wemind brain check 工作号",
   "agent list|show|spec|probe|check [...]": "wemind agent show claude-code --explain",
   "config show|home-mode|reload [--key <key|label>]": "wemind config reload",
-  "chat list|show|turn|search|stats [--limit N] [--agent 名字] [--days N] [--fuzzy]":
+  "chat list|show|turn|search|stats [--limit N] [--agent 名字] [--days N] [--fuzzy] [--key <key|label>]":
     "wemind chat search 报错 --days 7 --fuzzy",
-  "chat export [--format md|jsonl|csv] [--out 路径|目录] [--session 会话] [--days N] [--incremental]":
+  "chat export [--format md|jsonl|csv] [--out 路径|目录] [--session 会话] [--days N] [--incremental] [--key <key|label>]":
     "wemind chat export --format md --days 3",
-  "chat clear --days N --yes": "wemind chat clear --days 30 --yes",
-  "chat config [days 3|7|14|30|0] [max-mb N|0] [on|off]": "wemind chat config days 14 max-mb 500",
+  "chat clear --days N --yes [--key <key|label>]": "wemind chat clear --days 30 --yes",
+  "chat config [days 3|7|14|30|0] [max-mb N|0] [on|off] [--key <key|label>]":
+    "wemind chat config days 14 max-mb 500",
 
   "config reply-style [concise|off] [--key <key|label>]": "wemind config reply-style concise",
   "config delegation [auto|off] [--key <key|label>]": "wemind config delegation off",
