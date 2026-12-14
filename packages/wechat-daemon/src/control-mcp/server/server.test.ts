@@ -380,7 +380,7 @@ describe("控制 MCP HTTP 端点", () => {
     }
   });
 
-  it("列出 7 个工具，并能读取 daemon/任务状态", async () => {
+  it("列出 11 个工具，并能读取 daemon/任务状态", async () => {
     const started = await start();
     const client = await connect(started);
     const tools = await client.listTools();

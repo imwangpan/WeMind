@@ -137,7 +137,7 @@ HTTP 直连仍然保留，适合明确支持 Streamable HTTP、且能接受 toke
 
 ## 4. 工具面
 
-所有工具都在 `packages/wechat-daemon/src/control-mcp/server/tools.ts` 注册，共 7 个：
+所有工具都在 `packages/wechat-daemon/src/control-mcp/server/tools.ts` 注册，共 11 个（7 个任务/状态工具 + 4 个只读的 `wemind_agent_guide/spec/list/check`，后者见[Agent-自助接入-guide与verify设计](Agent-自助接入-guide与verify设计.md)）：
 
 | 工具                   | 参数                            | 行为                                                  |
 | ---------------------- | ------------------------------- | ----------------------------------------------------- |
@@ -264,7 +264,7 @@ wemind control-mcp status --agent <name> [--json]
 ```text
 server/
   server.ts      # HTTP 端点、认证、runtime 生命周期
-  tools.ts       # 7 个工具
+  tools.ts       # 11 个工具
   runtime.ts     # runtime 文件读写、端口/auth/env
 client/
   proxy.ts       # stdio MCP server + HTTP MCP client
@@ -286,7 +286,7 @@ shared/
 
 单元/集成测试：
 
-- `server.test.ts`：runtime `0600`（Windows 跳过断言）、`/health`、无 token/错 token 401、非本机 Origin 403、`tools/list` 7 个工具、stop 后媒体清理回调、close 删除 runtime、`WEMIND_CONTROL_MCP=0` 返回 null、`WEMIND_CONTROL_AUTH=0` 可无 token 连接。
+- `server.test.ts`：runtime `0600`（Windows 跳过断言）、`/health`、无 token/错 token 401、非本机 Origin 403、`tools/list` 11 个工具、stop 后媒体清理回调、close 删除 runtime、`WEMIND_CONTROL_MCP=0` 返回 null、`WEMIND_CONTROL_AUTH=0` 可无 token 连接。
 - `cli-control-mcp.test.ts`：HTTP 带 token、auth=false 不带 headers、stdio 用 node + cli.js 且带 `--key`/`env`、`instructions`。
 - `proxy-backend.test.ts`：env 优先、只给一个 env 报错、读文件、缺文件提示、拒绝远程 URL、账号发现、/health 探活。
 - `proxy.test.ts`：启动不连 daemon、把 instructions 交给 MCP 客户端。

@@ -99,6 +99,18 @@ describe("checkWorkerLog（四行顺序）", () => {
     expect(r.ok).toBe(false);
     expect(r.missing).toContain("spawn fake worker");
   });
+
+  it("四行各出现但顺序不对 → 红", () => {
+    const text = [
+      "[worker-acp] spawn fake worker",
+      "[worker-acp] session/new ok",
+      "[worker-acp] initialized",
+      "[worker-acp] prompt ok",
+    ].join("\n");
+    const r = checkWorkerLog(text, "fake");
+    expect(r.ok).toBe(false);
+    expect(r.missing).toEqual(["session/new ok"]);
+  });
 });
 
 describe("cmdAgentVerify 编排", () => {
@@ -108,6 +120,24 @@ describe("cmdAgentVerify 编排", () => {
 
   it("未知参数 → 报错，不静默忽略", async () => {
     await expect(cmdAgentVerify(["fake", "--nope"], deps())).rejects.toThrow(/未知参数/);
+  });
+
+  it("--wait / --timeout 非法值 → 立刻报错，不跑成「等了 NaNs」", async () => {
+    for (const args of [
+      ["fake", "--wait", "abc"],
+      ["fake", "--wait", "0"],
+      ["fake", "--wait", "-3"],
+      ["fake", "--wait", "NaN"],
+      ["fake", "--timeout", "abc"],
+      ["fake", "--timeout", "0"],
+    ]) {
+      await expect(cmdAgentVerify(args, deps())).rejects.toThrow(/--(wait|timeout) 需要大于 0/);
+    }
+  });
+
+  it("--wait 接受合法秒数，原样换算成毫秒", async () => {
+    const text = await cmdAgentVerify(["fake", "--wait", "5"], deps());
+    expect(text).toContain("✅ agent verify：fake（共 4 步，4 步通过）");
   });
 
   it("四步全过；默认不切换大脑", async () => {
@@ -144,5 +174,138 @@ describe("cmdAgentVerify 编排", () => {
     } finally {
       delete process.env.WECHAT_DATA_DIR;
     }
+  });
+
+  it("第 3 步派发失败 → 第 3 步红、退出码 1，第 4 步照跑", async () => {
+    let logRead = false;
+    const text = await cmdAgentVerify(
+      ["fake"],
+      deps({
+        dispatch: async () => {
+          throw new Error("daemon 没回复 #7");
+        },
+        logTail: () => {
+          logRead = true;
+          return OK_LOG;
+        },
+      }),
+    );
+    expect(text).toContain("任务通道 ❌ daemon 没回复 #7");
+    expect(text).toContain("4/4 日志核对 ✅");
+    expect(logRead).toBe(true); // 第 4 步照跑：派发失败时日志照样能帮人看清起没起进程
+    expect(process.exitCode).toBe(1);
+    process.exitCode = 0;
+  });
+
+  it("第 3 步派发的任务一直不回话 → 超时报红（用 --wait 秒数）", async () => {
+    const text = await cmdAgentVerify(
+      ["fake", "--wait", "0.001"],
+      deps({
+        readState: () => ({
+          tasks: [{ id: 7, agent: "fake", startedAt: Date.now(), turns: 0, status: "running" }],
+        }),
+      }),
+    );
+    expect(text).toContain("任务通道 ❌ 等了 0s，任务 #7 还没回话");
+    expect(text).not.toContain("NaN");
+    expect(process.exitCode).toBe(1);
+    process.exitCode = 0;
+  });
+
+  it("第 4 步日志缺行 → 点名缺哪行", async () => {
+    const text = await cmdAgentVerify(
+      ["fake"],
+      deps({ logTail: () => OK_LOG.replace("[worker-acp] prompt ok", "") }),
+    );
+    expect(text).toContain("日志核对 ❌ 缺少：prompt ok");
+    expect(process.exitCode).toBe(1);
+    process.exitCode = 0;
+  });
+
+  it("--json：stdout 是纯 JSON，形状稳定且不含表格文字", async () => {
+    const text = await cmdAgentVerify(["fake", "--json"], deps());
+    const parsed = JSON.parse(text);
+    expect(parsed).toEqual({
+      schemaVersion: 1,
+      ok: true,
+      agent: "fake",
+      key: "real",
+      steps: [
+        { id: 1, title: "定义有效", ok: true, detail: "ok" },
+        { id: 2, title: "真机握手", ok: true, detail: "ok" },
+        { id: 3, title: "任务通道", ok: true, detail: "任务 #7 首轮已回话：OK" },
+        {
+          id: 4,
+          title: "日志核对",
+          ok: true,
+          detail: "spawn → initialized → session/new ok → prompt ok 全部出现",
+        },
+      ],
+    });
+    expect(text).not.toContain("未切换");
+  });
+
+  it("--switch 成功：第 5 步进 steps / --json，头改「全部完成」且 5 步全过", async () => {
+    let switched: string[] = [];
+    const json = await cmdAgentVerify(
+      ["fake", "--switch", "--json"],
+      deps({
+        switchTo: async (n: string, k: string) => {
+          switched = [n, k];
+          return "✅ 已把 real 的大脑从 pi 换成 fake\n账号：real（main）";
+        },
+      }),
+    );
+    const parsed = JSON.parse(json);
+    expect(switched).toEqual(["fake", "real"]);
+    expect(parsed.ok).toBe(true);
+    expect(parsed.steps).toHaveLength(5);
+    expect(parsed.steps[4]).toEqual({
+      id: 5,
+      title: "切换大脑",
+      ok: true,
+      detail: "✅ 已把 real 的大脑从 pi 换成 fake",
+    });
+
+    const text = await cmdAgentVerify(
+      ["fake", "--switch"],
+      deps({ switchTo: async () => "✅ 已切换" }),
+    );
+    expect(text).toContain("✅ agent verify：fake（共 5 步，5 步通过）");
+    expect(text).toContain("5/5 切换大脑 ✅ ✅ 已切换");
+    expect(text).toContain("全部完成");
+    expect(text).not.toContain("四步全过");
+    process.exitCode = 0;
+  });
+
+  it("--switch 失败：第 5 步红、退出码 1、头是失败且不提示「已接上」", async () => {
+    const text = await cmdAgentVerify(
+      ["fake", "--switch"],
+      deps({
+        switchTo: async () => {
+          throw new Error("daemon 未在运行");
+        },
+      }),
+    );
+    expect(text).toContain("❌ agent verify：fake（共 5 步，4 步通过）");
+    expect(text).toContain("5/5 切换大脑 ❌ daemon 未在运行");
+    expect(text).not.toContain("四步全过");
+    expect(process.exitCode).toBe(1);
+    process.exitCode = 0;
+  });
+
+  it("子命令污染 exitCode（派发失败时置 1）→ 整体全过时按结果还原为 0", async () => {
+    process.exitCode = 0;
+    const text = await cmdAgentVerify(
+      ["fake"],
+      deps({
+        dispatch: async () => {
+          process.exitCode = 1; // cmdTask 的 ack 失败会这么干
+          return "任务 #7 已派发（agent=fake）";
+        },
+      }),
+    );
+    expect(text).toContain("✅ agent verify：fake（共 4 步，4 步通过）");
+    expect(process.exitCode).toBe(0);
   });
 });

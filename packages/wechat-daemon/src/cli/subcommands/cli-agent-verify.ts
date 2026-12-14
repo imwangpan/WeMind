@@ -69,16 +69,23 @@ function parseOpts(rest: string[]): { opts: VerifyOpts; target?: string } {
     else if (arg === "--deep") opts.deep = true;
     else if (arg === "--json") opts.json = true;
     else if (arg === "--keep-task") opts.keepTask = true;
-    else if (arg === "--wait") opts.waitMs = Math.max(1, Number(value())) * 1000;
-    else if (arg === "--timeout") opts.timeoutMs = Number(value());
-    else if (arg === "--key") opts.key = value();
+    else if (arg === "--wait") {
+      const raw = value();
+      const sec = Number(raw);
+      if (raw.trim() === "" || !Number.isFinite(sec) || sec <= 0)
+        throw new Error(`--wait 需要大于 0 的秒数（收到「${raw}」）\n${VERIFY_USAGE}`);
+      opts.waitMs = sec * 1000;
+    } else if (arg === "--timeout") {
+      const raw = value();
+      const ms = Number(raw);
+      if (raw.trim() === "" || !Number.isFinite(ms) || ms <= 0)
+        throw new Error(`--timeout 需要大于 0 的毫秒数（收到「${raw}」）\n${VERIFY_USAGE}`);
+      opts.timeoutMs = ms;
+    } else if (arg === "--key") opts.key = value();
     else if (arg.startsWith("--")) throw new Error(`未知参数「${arg}」\n${VERIFY_USAGE}`);
     else if (target === undefined) target = arg;
     else throw new Error(`verify 只接受一个名字或文件：${rest.join(" ")}`);
   }
-  if (opts.waitMs > 0 && !Number.isFinite(opts.waitMs)) throw new Error(`--wait 不是有效秒数`);
-  if (opts.timeoutMs !== undefined && !Number.isFinite(opts.timeoutMs))
-    throw new Error(`--timeout 不是有效毫秒数`);
   return { opts, ...(target !== undefined ? { target } : {}) };
 }
 
@@ -221,9 +228,13 @@ function accountLine(key: string): string {
   ].join(" · ");
 }
 
+/** `--switch` 成功时追加的第五步：编号接在四步之后，标题固定，`total` 随之变成 5。 */
+const SWITCH_STEP = { id: VERIFY_STEPS.length + 1, title: "切换大脑" } as const;
+
 function renderText(name: string, key: string, steps: StepResult[], extra: string[]): string {
   const ok = steps.every((s) => s.ok || s.skipped);
   const total = Math.max(VERIFY_STEPS.length, steps.length);
+  const switched = steps.some((s) => s.id === SWITCH_STEP.id);
   const head = `${ok ? "✅" : "❌"} agent verify：${name}（共 ${total} 步，${steps.filter((s) => s.ok).length} 步通过）`;
   const lines = [head];
   for (const s of steps) {
@@ -237,6 +248,8 @@ function renderText(name: string, key: string, steps: StepResult[], extra: strin
   lines.push(accountLine(key), ...extra);
   if (!ok) {
     lines.push("下一步：按上面第一个 ❌ 的提示改。完整流程重看 `agent guide`。");
+  } else if (switched) {
+    lines.push("全部完成：这个 agent 已经接上真实对话，大脑也切过去了。");
   } else {
     lines.push(
       "四步全过：这个 agent 已经能接真实对话。要切过去就加 --switch 再跑一次（或用户说「切到 " +
@@ -253,11 +266,13 @@ export async function cmdAgentVerify(rest: string[], deps: VerifyDeps = {}): Pro
   const key = pickKey(opts.key);
   const check = deps.check ?? checkTarget;
   const name = definitionNameOf(target) ?? target;
+  // 子命令（cmdTask / cmdTaskEnd / viaBridge）失败时会自己置 exitCode=1；这里记下来，结束时按整体结果显式设退出码。
+  const baseExit = process.exitCode ?? 0;
 
   const steps: StepResult[] = [];
   const finish = (): string => {
     const ok = steps.every((s) => s.ok || s.skipped);
-    if (!ok) process.exitCode = 1;
+    process.exitCode = ok ? baseExit : 1;
     if (opts.json)
       return JSON.stringify(
         {
@@ -311,7 +326,8 @@ export async function cmdAgentVerify(rest: string[], deps: VerifyDeps = {}): Pro
   const startedAt = Date.now();
   const logFrom = (deps.logSize ?? defaultLogSize)(key);
   const dispatch =
-    deps.dispatch ?? ((text: string, k: string, n: string) => cmdTask(text, undefined, k, n));
+    deps.dispatch ??
+    ((text: string, k: string, n: string) => cmdTask(text, undefined, k, n, false));
   let taskId: number | undefined;
   let taskOk = false;
   let taskDetail = "";
@@ -331,7 +347,10 @@ export async function cmdAgentVerify(rest: string[], deps: VerifyDeps = {}): Pro
   // 自己派出去的任务收尾：不留在任务列表里（失败也收，避免挂一条没人看的分身）。
   if (taskId && !opts.keepTask) {
     try {
-      await (deps.endTask ?? ((k: string, id: number) => cmdTaskEnd(k, id)))(key, taskId);
+      const end = deps.endTask ?? ((k: string, id: number) => cmdTaskEnd(k, id));
+      const before = process.exitCode;
+      await end(key, taskId);
+      process.exitCode = before; // end 失败不影响结论，也别污染退出码
     } catch {
       /* 任务已经被 daemon 收掉时 end 会报「没有这条」——不影响结论 */
     }
@@ -365,15 +384,18 @@ export async function cmdAgentVerify(rest: string[], deps: VerifyDeps = {}): Pro
       const switched = await (
         deps.switchTo ?? ((n: string, k: string) => cmdBrainSwitch(n, k, false))
       )(name, key);
+      steps.push({
+        ...SWITCH_STEP,
+        ok: true,
+        detail: switched.split("\n")[0] || `已切到 ${name}`,
+      });
       extraLines.push(switched);
     } catch (e) {
       steps.push({
-        id: 5,
-        title: "切换大脑",
+        ...SWITCH_STEP,
         ok: false,
         detail: e instanceof Error ? e.message : String(e),
       });
-      process.exitCode = 1;
     }
   } else if (allOk) {
     extraLines.push(`未切换：加 --switch 才会切（或用户在微信里说「切到 ${name}」）。`);

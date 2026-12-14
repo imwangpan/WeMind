@@ -158,6 +158,12 @@ wemind control-mcp remove --agent pi
 | `wemind_task_dispatch` | `instruction`，可选 `context` / `agent` / `cwd`           | 返回 `task_id` 和 `MUST_SEND_VERBATIM` 标记下方那段；brain 回合内先进入 10 秒 `pending`，外部 MCP 立即执行；结果仍推给微信登录者 |
 | `wemind_task_inject`   | `task_id` + `text`，可选 `expects_reply` / `from_task_id` | 给任务补话：等你回复 → 立即交付；运行中 → 排队进下一轮；已中断 → 续跑；worker 必须带自己的任务身份                               |
 | `wemind_task_stop`     | 可选 `task_id`（数字或 `"all"`）                          | 结束一条/全部；正在跑的任务会被杀，等回复的任务保留给池复用                                                                      |
+| `wemind_agent_guide`   | 可选 `format`（`text`/`json`）                            | 返回本机接入指南（同 `agent guide`，含本机命令前缀与给 Agent 的一句话模板）                                                      |
+| `wemind_agent_spec`    | 可选 `format`（`markdown`/`json`）                        | 返回自定义 Agent 定义的字段表（`agent spec` 的 MCP 版；`json` 含 JSON Schema）                                                   |
+| `wemind_agent_list`    | 无                                                        | 列出本机 Agent 定义：来源（内置/本机/包）、可用性、最近一条探测记录                                                              |
+| `wemind_agent_check`   | `target`（已安装的定义名，或 `.json` 文件路径）           | 只做 schema 校验与定义摘要，**不 spawn 进程**（避免 MCP 调用卡住）                                                               |
+
+四个 `wemind_agent_*` 工具是只读的：写盘与换脑仍走 CLI（`agent add` / `brain switch`），MCP 不提供。
 
 `instruction` 上限 4000 字。worker **看不到当前对话**，所以指令要自包含：目标、输入、输出位置、验收标准；需要少量聊天背景时用 `context`（同样上限 4000 字），不要整段粘贴聊天记录。`cwd` 必须是已存在的绝对目录；UNC/网络路径会被拒绝。
 

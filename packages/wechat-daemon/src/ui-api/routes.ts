@@ -92,11 +92,21 @@ function parseStatus(raw: string | null): string | undefined {
   return raw;
 }
 
+/**
+ * 路径按 `/` 切段后逐段解码。非法百分号编码（`%E0%A4%A` 这类）别让 `decodeURIComponent` 的 URIError
+ * 溢成 500：那是客户端发错了请求，回 400。
+ */
 function segments(pathname: string): string[] {
   return pathname
     .split("/")
     .filter(Boolean)
-    .map((part) => decodeURIComponent(part));
+    .map((part) => {
+      try {
+        return decodeURIComponent(part);
+      } catch {
+        throw new UiApiError(400, "BAD_PATH", "路径里有非法的百分号编码；接口目录：GET /api/v1。");
+      }
+    });
 }
 
 /** 路由目录：与被实现的接口共用一份，避免「目录里写有、实际不存在」。路径里 `:参数` 只作展示。 */

@@ -112,7 +112,7 @@ packages/wechat-daemon/src/
 │   ├── chat-command-specs.ts # 微信/CLI 指令表（类型 + 规格 + owner-only 判定）
 │   └── chat-commands.ts      # 整串锚定匹配与帮助渲染（COMMAND_SPECS 在 specs）
 ├── control-mcp/              # 本机控制 MCP：daemon 自己在 127.0.0.1 开的端点（→ 10.8）
-│   ├── server/               # server.ts（HTTP/SSE、Host 与 Origin 校验）/ tools.ts（7 个工具）/ runtime.ts
+│   ├── server/               # server.ts（HTTP/SSE、Host 与 Origin 校验）/ tools.ts（11 个工具）/ runtime.ts
 │   ├── client/               # proxy.ts、proxy-backend.ts：stdio 客户端把调用转给本地端点
 │   ├── shared/               # protocol.ts（control-mcp.json 契约）/ instructions.ts（工具说明）/ runtime.ts
 │   └── config-install.ts     # control-mcp install/remove：给 config 型 Agent 写 MCP 副本

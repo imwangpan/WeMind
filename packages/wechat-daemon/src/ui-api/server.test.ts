@@ -246,6 +246,21 @@ describe("本地 UI API", () => {
 
     const unknown = await request(started.port, "/api/v1/nope", { token });
     expect(unknown.status).toBe(404);
+
+    // 非法百分号编码是客户端发错了请求（400），不该溢成 500
+    const badEncoding = await request(started.port, "/api/v1/tasks/%E0%A4%A", { token });
+    expect(badEncoding.status).toBe(400);
+    expect(json(badEncoding.body).error.code).toBe("BAD_PATH");
+    const badEncodingInHeader = await request(started.port, "/api/v1/tasks/%E0%A4%A", {
+      method: "DELETE",
+      token,
+    });
+    expect(badEncodingInHeader.status).toBe(400);
+
+    // 路径里合法编码的 id 仍能解出来
+    const encodedId = await request(started.port, "/api/v1/tasks/%31", { token });
+    expect(encodedId.status).toBe(404);
+    expect(json(encodedId.body).error.code).toBe("TASK_NOT_FOUND");
   });
 
   it("关闭时移除自己的 ui.json", async () => {

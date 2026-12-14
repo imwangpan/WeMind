@@ -1,6 +1,6 @@
 # Agent 自助接入：guide 与 verify 设计与实现
 
-> 状态：已与用户确认方案（2026-12-14），待实现。
+> 状态：已实现（2026-12-15，分支 `feat/agent-self-onboarding`）。
 > 关联：`docs/使用指南/05-换大脑与接入新-Agent.md`、`docs/功能手册/12-自定义-Agent.md`、`docs/接入方案/接入其它-ACP-Agent.md`。
 
 ## 1. 背景与目标
@@ -63,7 +63,9 @@
 - 第 3 步只在定义**已安装**时执行；传文件且未安装 → 停在 2/4，提示先 `agent add`。
 - 第 3 步的测试任务结束后自动 `task-end`，不留在任务列表里（`--keep-task` 可保留）。
 - `--switch` 语义：四步全绿后执行 `brain switch <name>`；输出会写明账号。**不能不带 `--switch` 自动切**。
-- `--json`：`{schemaVersion, ok, steps:[{id, ok, detail, ms?}], agent, switched?}`。
+- `--switch` 成功也会在第 4 步之后追加第 5 步「切换大脑」（`steps` 里 `id:5, ok:true/ false`，`total` 随之变 5，头改「全部完成」而不是「四步全过」）。
+- `--json`：`{schemaVersion:1, ok, agent, key, steps:[{id, title, ok, detail, skipped?}]}`；`--switch` 的结果就是第 5 个 step。
+- 退出码：整体全过才保持原值（0），任何一步红就是 1；`--wait`/`--timeout` 必须是大于 0 的数，否则立刻报错。
 
 ### 2.3 `wemind <命令> [子命令] --help|-h` 通用支持
 
@@ -130,11 +132,11 @@
 单元/集成（vitest）：
 
 - `cli/cli-invocation.test.ts`：PATH 与 node 两种前缀、含空格路径加引号。
-- `cli/subcommands/cli-agent-guide.test.ts`：guide 文本含本机前缀、`--message` 只有一句、`--json` 结构、不出现未替换的 `wemind` 硬编码。
+- `agents/agent-guide.test.ts`：guide 文本含本机前缀、`--message` 只有一句、`--json` 结构、不出现未替换的 `wemind` 硬编码。
 - `cli/subcommands/cli-agent-verify.test.ts`（mock 握手/任务/日志）：四步全绿、schema 失败、握手失败、任务超时、日志缺行、未安装只到 2/4、`--switch` 调用顺序、测试任务自动 end。
 - `acp/agent-probe`：contextKept 三态、抖动重试后不红。
-- `ui-api/routes.test.ts`：目录覆盖全部已实现路由、405 + Allow。
-- `control-mcp/server/tools.test.ts`：四个只读工具存在、check 不 spawn。
+- `ui-api/server.test.ts`：目录覆盖全部已实现路由、405 + Allow、非法百分号编码 400。
+- `control-mcp/server/server.test.ts`：四个只读工具存在、check 不 spawn。
 - `cli/manage.test.ts`：`brain --help`、`agent probe --help` 退出 0 且打印用法。
 
 验收：
