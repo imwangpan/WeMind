@@ -57,6 +57,10 @@ export function resolveKey(arg: string): string {
   if (!arg) throw new Error("需要 <key 或 label>");
   const accs = listAccounts();
   if (accs.some((a) => a.key === arg)) return arg;
+  // 未登记但正是 WECHAT_DATA_DIR 指向的目录（演练台账号）：按目录名当 key，
+  // 好让 `agent verify` 这类按 key 寻址的命令也能落到演练台上。
+  const envDir = process.env.WECHAT_DATA_DIR?.trim();
+  if (envDir && arg === path.basename(envDir)) return arg;
   const byLabel = accs.filter((a) => a.label === arg);
   if (byLabel.length === 1) return byLabel[0].key;
   if (byLabel.length > 1)
@@ -81,7 +85,11 @@ export function pickKey(sel?: string): string {
   const envDir = process.env.WECHAT_DATA_DIR?.trim();
   if (envDir) {
     const byDir = path.basename(envDir);
-    if (listAccounts().some((a) => a.key === byDir || a.label === byDir)) return resolveKey(byDir);
+    if (byDir && listAccounts().some((a) => a.key === byDir || a.label === byDir))
+      return resolveKey(byDir);
+    // 未登记在 accounts.json 的目录（演练台的 sandbox、临时数据目录）：目录名就是它的 key。
+    // 不能静默回落到默认账号——否则沙箱/演练命令会打到真实账号上。
+    if (byDir) return byDir;
   }
   const d = getDefaultKey();
   if (!d) throw new Error("无默认账号，请指定 <key|label> 或先 login");

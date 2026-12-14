@@ -18,6 +18,8 @@ import { pickKey } from "../cli-context.js";
  * 默认**不切换**大脑；只有用户明确要求时才加 `--switch`。
  */
 const VERIFY_PROMPT = "只回复 OK";
+/** 固定四步的名字，提前失败时也按这个列表列出没跑到的步骤。 */
+const VERIFY_STEPS = ["定义有效", "真机握手", "任务通道", "日志核对"] as const;
 const VERIFY_USAGE = `用法：
   wemind agent verify <name|文件.json> [--switch] [--deep] [--wait <秒>] [--timeout <毫秒>] [--key <key|label>] [--json]`;
 
@@ -88,13 +90,18 @@ function readJson(file: string): unknown {
   }
 }
 
+/** 账号目录：WECHAT_DATA_DIR 优先（演练台账号不在 accounts.json 里，accountDir(key) 找不到它）。 */
+function stateDir(key: string): string {
+  return process.env.WECHAT_DATA_DIR?.trim() || accountDir(key);
+}
+
 /** 任务状态（daemon 每轮结束都会写 task-state.json；用它判断「首轮真的回话了」）。 */
 function defaultReadState(key: string): unknown {
-  return readJson(path.join(accountDir(key), "task-state.json"));
+  return readJson(path.join(stateDir(key), "task-state.json"));
 }
 
 function logPath(key: string): string {
-  return path.join(accountDir(key), "daemon.log");
+  return path.join(stateDir(key), "daemon.log");
 }
 
 function defaultLogSize(key: string): number {
@@ -206,20 +213,27 @@ function accountLine(key: string): string {
   const defLabel = accounts.find((a) => a.key === def)?.label ?? def ?? "无";
   const others = accounts.filter((a) => a.key !== key).map((a) => a.key);
   return [
-    `账号：${key}${me ? `（${me.label}）` : ""}`,
-    `默认账号：${def ?? "无"}${def ? `（${defLabel}）` : ""}`,
+    me
+      ? `账号：${key}（${me.label}）`
+      : `账号：${key}（来自 WECHAT_DATA_DIR，未登记在 accounts.json）`,
+    `默认账号：${def ?? "无"}${def ? `（${defLabel}）` : ""}${me ? "" : "，未改动"}`,
     others.length ? `其它账号未改动：${others.join("、")}` : "没有其它账号",
   ].join(" · ");
 }
 
 function renderText(name: string, key: string, steps: StepResult[], extra: string[]): string {
   const ok = steps.every((s) => s.ok || s.skipped);
-  const head = `${ok ? "✅" : "❌"} agent verify：${name}（共 ${steps.length} 步，${steps.filter((s) => s.ok).length} 步通过）`;
+  const total = Math.max(VERIFY_STEPS.length, steps.length);
+  const head = `${ok ? "✅" : "❌"} agent verify：${name}（共 ${total} 步，${steps.filter((s) => s.ok).length} 步通过）`;
   const lines = [head];
   for (const s of steps) {
     const mark = s.skipped ? "⏭️" : s.ok ? "✅" : "❌";
-    lines.push(`  ${s.id}/${steps.length} ${s.title} ${mark} ${s.detail}`);
+    lines.push(`  ${s.id}/${total} ${s.title} ${mark} ${s.detail}`);
   }
+  // 提前停时把没跑到的步骤也列出来，否则「共 2 步」会让人以为 verify 只有两步。
+  if (!ok)
+    for (let i = steps.length; i < VERIFY_STEPS.length; i += 1)
+      lines.push(`  ${i + 1}/${total} ${VERIFY_STEPS[i]} ⏸ 未跑到（前面先红了）`);
   lines.push(accountLine(key), ...extra);
   if (!ok) {
     lines.push("下一步：按上面第一个 ❌ 的提示改。完整流程重看 `agent guide`。");
