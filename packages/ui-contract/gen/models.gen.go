@@ -43,6 +43,7 @@ const (
 
 // Defines values for ChatEventType.
 const (
+	Activity   ChatEventType = "activity"
 	Answer     ChatEventType = "answer"
 	EventError ChatEventType = "error"
 	In         ChatEventType = "in"
@@ -67,10 +68,11 @@ const (
 
 // Defines values for ChatTurnStatus.
 const (
-	ChatTurnStatusFailed  ChatTurnStatus = "failed"
-	ChatTurnStatusOk      ChatTurnStatus = "ok"
-	ChatTurnStatusRunning ChatTurnStatus = "running"
-	ChatTurnStatusStopped ChatTurnStatus = "stopped"
+	ChatTurnStatusFailed      ChatTurnStatus = "failed"
+	ChatTurnStatusInterrupted ChatTurnStatus = "interrupted"
+	ChatTurnStatusOk          ChatTurnStatus = "ok"
+	ChatTurnStatusRunning     ChatTurnStatus = "running"
+	ChatTurnStatusStopped     ChatTurnStatus = "stopped"
 )
 
 // Defines values for TaskStatus.
@@ -216,7 +218,7 @@ type ChatSession struct {
 // ChatSessionPage defines model for ChatSessionPage.
 type ChatSessionPage struct {
 	Items      []ChatSession `json:"items"`
-	NextCursor *int64        `json:"nextCursor"`
+	NextCursor *string       `json:"nextCursor"`
 	Total      int           `json:"total"`
 }
 
@@ -301,8 +303,8 @@ type ChatTurnDetail struct {
 // ChatTurnPage defines model for ChatTurnPage.
 type ChatTurnPage struct {
 	Items      []ChatTurn `json:"items"`
-	NextCursor *int64     `json:"nextCursor"`
-	SessionId  string     `json:"sessionId"`
+	NextCursor *string     `json:"nextCursor"`
+	SessionId  string      `json:"sessionId"`
 }
 
 // ChatTurnStatus defines model for ChatTurn.Status.
