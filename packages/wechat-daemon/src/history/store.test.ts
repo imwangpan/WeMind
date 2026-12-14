@@ -32,13 +32,18 @@ afterEach(() => {
   for (const d of dirs.splice(0)) fs.rmSync(d, { recursive: true, force: true });
 });
 
-function turnRow(sessionId: string, startedAt: number, inputText = "你好") {
+function turnRow(
+  sessionId: string,
+  startedAt: number,
+  inputText = "你好",
+  status: "running" | "ok" = "running",
+) {
   return {
     sessionId,
     userId: "u1",
     kind: "brain" as const,
     agent: "brain",
-    status: "running" as const,
+    status,
     inputText,
     startedAt,
   };
@@ -187,7 +192,7 @@ describe("回合与事件", () => {
   it("事件按 seq 排序写入，删回合时级联清掉事件", () => {
     const s = open(tmp());
     const sid = s.ensureUnboundSession("u1", 1);
-    const id = s.insertTurn(turnRow(sid, 100));
+    const id = s.insertTurn(turnRow(sid, 100, "你好", "ok"));
     s.insertEvents(id, [
       {
         seq: 2,
@@ -238,8 +243,8 @@ describe("清理与统计", () => {
       createdAt: 1,
       lastUsedAt: 1,
     });
-    s.insertTurn(turnRow("s-old", 1));
-    s.insertTurn(turnRow(unbound, 9_999));
+    s.insertTurn(turnRow("s-old", 1, "你好", "ok"));
+    s.insertTurn(turnRow(unbound, 9_999, "你好", "ok"));
     s.deleteTurnsBefore(1000);
     expect(s.countTurns()).toBe(1);
     expect(s.shortIdOf("s-old")).toBeUndefined();
@@ -251,7 +256,7 @@ describe("清理与统计", () => {
     const sid = s.ensureUnboundSession("u1", 1);
     const ids: number[] = [];
     for (let i = 0; i < 5; i++) {
-      const id = s.insertTurn(turnRow(sid, i + 1, `第${i}轮`));
+      const id = s.insertTurn(turnRow(sid, i + 1, `第${i}轮`, "ok"));
       s.insertEvents(id, [{ seq: 1, at: i, type: "answer", text: "x" }]);
       ids.push(id);
     }

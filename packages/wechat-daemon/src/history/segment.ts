@@ -95,9 +95,21 @@ export function buildMatchExpr(raw: string, opts: { fuzzy?: boolean } = {}): Mat
  * 字符间插 `%` 让「报错」也能在「今天报错了」里命中。
  */
 export function likePattern(raw: string): string {
-  const chars = [...normalizeForSearch(raw).replace(/[%_]/g, "")].filter((c) => c.trim() !== "");
-  if (chars.length === 0) return "";
-  return `%${chars.join("%")}%`;
+  // 中文逐字插 `%`（「报错」也要能命中「今天报错了」）；英文/数字整词保留，
+  // 否则 `error` 会被拆成 e%r%r%o%r，在长日志里误命中且扫得更慢。
+  const parts: string[] = [];
+  for (const token of normalizeForSearch(raw).split(/\s+/)) {
+    if (!token) continue;
+    if (/^[a-z0-9_.@/-]{3,}$/i.test(token)) {
+      parts.push(token);
+      continue;
+    }
+    for (const ch of token.replace(/[%_]/g, "")) {
+      if (ch.trim() !== "") parts.push(ch);
+    }
+  }
+  if (parts.length === 0) return "";
+  return `%${parts.join("%")}%`;
 }
 
 /** 常见密钥前缀：命中即掩码。只堵「明显是密钥」的形态，不强求脱敏全文（记录仍是本机明文）。 */

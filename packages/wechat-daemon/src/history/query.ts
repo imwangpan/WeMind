@@ -81,10 +81,15 @@ export type ChatStats = {
  * 只读打开记录库：文件不存在返回 undefined（**不要**为了「看一眼」建空库）。
  * daemon 正在写时靠 WAL 并发读，不会卡住写入。
  */
+/** 写入口（CLI 清理用）：库不存在就建，建完照常迁移；常规写入走 HistoryWriter。 */
+export function openHistoryForWrite(dir: string = DATA_DIR): HistoryStore {
+  return new HistoryStore(historyDbPath(dir));
+}
+
 export function openHistoryForRead(dir: string = DATA_DIR): HistoryStore | undefined {
   const dbPath = historyDbPath(dir);
   if (!fs.existsSync(dbPath)) return undefined;
-  return new HistoryStore(dbPath);
+  return new HistoryStore(dbPath, Date.now(), { readOnly: true });
 }
 
 type SessionRowRaw = {
@@ -114,16 +119,27 @@ function sessionFrom(r: SessionRowRaw): SessionSummary {
   return out;
 }
 
-/** 会话列表：按最近使用倒序。`cursor` 是上一页最后一条的 lastUsedAt（同刻多条时用短编号兜底）。 */
+/** 会话分页游标：`lastUsedAt:shortId`。只带时间会在同毫秒的会话间跳条（或重复）。 */
+export type SessionCursor = { lastUsedAt: number; shortId: number };
+
+/** 解析/生成会话游标；非法格式返回 undefined（CLI 与 UI 共用一份口径）。 */
+export function parseSessionCursor(raw: string | undefined): SessionCursor | undefined {
+  if (!raw) return undefined;
+  const m = /^(\d+):(\d+)$/.exec(raw.trim());
+  if (!m) return undefined;
+  return { lastUsedAt: Number(m[1]), shortId: Number(m[2]) };
+}
+
+/** 会话列表：按最近使用倒序，游标带短编号兜底同毫秒的顺序。 */
 export function listSessions(
   store: HistoryStore,
   opts: {
     userId?: string;
     agent?: string;
     limit?: number;
-    cursor?: number;
+    cursor?: SessionCursor;
   } = {},
-): { items: SessionSummary[]; nextCursor?: number } {
+): { items: SessionSummary[]; nextCursor?: string } {
   const limit = clampLimit(opts.limit, 20, MAX_PAGE);
   const where: string[] = [];
   const params: Array<string | number> = [];
@@ -136,8 +152,8 @@ export function listSessions(
     params.push(opts.agent);
   }
   if (opts.cursor !== undefined) {
-    where.push("s.last_used_at < ?");
-    params.push(opts.cursor);
+    where.push("(s.last_used_at < ? OR (s.last_used_at = ? AND s.short_id < ?))");
+    params.push(opts.cursor.lastUsedAt, opts.cursor.lastUsedAt, opts.cursor.shortId);
   }
   const sql = `SELECT s.*, (SELECT COUNT(*) FROM chat_turns t WHERE t.session_id = s.session_id) AS turns
     FROM chat_sessions s
@@ -147,9 +163,8 @@ export function listSessions(
   const rows = store.query<SessionRowRaw>(sql, ...params, limit + 1);
   const items = rows.slice(0, limit).map(sessionFrom);
   const more = rows.length > limit;
-  return more && items.length
-    ? { items, nextCursor: items[items.length - 1].lastUsedAt }
-    : { items };
+  const last = items[items.length - 1];
+  return more && last ? { items, nextCursor: `${last.lastUsedAt}:${last.shortId}` } : { items };
 }
 
 type TurnRowRaw = {
@@ -244,6 +259,8 @@ export function listTurns(
   store: HistoryStore,
   opts: {
     sessionId: string;
+    /** UI 会话隔离：只返回该用户的回合；不传表示内部/CLI 不限制。 */
+    userId?: string;
     limit?: number;
     cursor?: number;
     before?: number;
@@ -254,6 +271,10 @@ export function listTurns(
   const limit = clampLimit(opts.limit, 30, MAX_PAGE);
   const where = ["t.session_id = ?"];
   const params: Array<string | number> = [opts.sessionId];
+  if (opts.userId) {
+    where.push("t.user_id = ?");
+    params.push(opts.userId);
+  }
   if (opts.cursor !== undefined) {
     where.push("t.id < ?");
     params.push(opts.cursor);
@@ -281,14 +302,14 @@ export function listTurns(
 export function getTurn(
   store: HistoryStore,
   id: number,
-  opts: { maxEvents?: number } = {},
+  opts: { maxEvents?: number; userId?: string } = {},
 ): TurnDetail | undefined {
   const row = store.query<TurnRowRaw>(
     `SELECT t.*, s.short_id, s.label,
             (SELECT COUNT(*) FROM chat_events e WHERE e.turn_id = t.id) AS event_count
      FROM chat_turns t LEFT JOIN chat_sessions s ON s.session_id = t.session_id
-     WHERE t.id = ?`,
-    id,
+     WHERE t.id = ? ${opts.userId ? "AND t.user_id = ?" : ""}`,
+    ...(opts.userId ? [id, opts.userId] : [id]),
   )[0];
   if (!row) return undefined;
   const maxEvents = clampLimit(opts.maxEvents, MAX_EVENTS, MAX_EVENTS);

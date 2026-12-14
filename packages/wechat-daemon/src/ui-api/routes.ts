@@ -1,4 +1,5 @@
 import { UiApiError } from "./errors.js";
+import { parseSessionCursor } from "../history/query.js";
 import {
   exportChat,
   getChatStats,
@@ -47,11 +48,11 @@ function parseId(raw: string | undefined): number {
   return id;
 }
 
-function parseLimit(raw: string | null): number | undefined {
+function parseLimit(raw: string | null, max = 500): number | undefined {
   if (raw === null || raw === "") return undefined;
   const n = Number(raw);
-  if (!Number.isInteger(n) || n < 1 || n > 500) {
-    throw new UiApiError(400, "INVALID_LIMIT", "limit 必须是 1..500 的整数。");
+  if (!Number.isInteger(n) || n < 1 || n > max) {
+    throw new UiApiError(400, "INVALID_LIMIT", `limit 必须是 1..${max} 的整数。`);
   }
   return n;
 }
@@ -64,6 +65,19 @@ function parseCursor(raw: string | null): number | undefined {
     throw new UiApiError(400, "INVALID_CURSOR", "cursor/shortId/since/days 必须是非负整数。");
   }
   return n;
+}
+
+/** 会话游标是字符串，非法值必须 400（不能静默当成「没传」直接回第一页）。 */
+function parseSessionCursorArg(raw: string | null): ReturnType<typeof parseSessionCursor> {
+  if (raw === null || raw === "") return undefined;
+  const cursor = parseSessionCursor(raw);
+  if (!cursor)
+    throw new UiApiError(
+      400,
+      "INVALID_CURSOR",
+      "cursor 必须是 `lastUsedAt:shortId`（如 1700000000000:3）。",
+    );
+  return cursor;
 }
 
 function parseStatus(raw: string | null): string | undefined {
@@ -176,8 +190,8 @@ export function routeApi(ctx: ApiContext, req: RouteRequest): RouteResult {
       data: listChatSessions(ctx.dataDir, {
         userId: ctx.owner,
         agent: req.query.get("agent") ?? undefined,
-        limit: parseLimit(req.query.get("limit")),
-        cursor: parseCursor(req.query.get("cursor")),
+        limit: parseLimit(req.query.get("limit"), 100),
+        cursor: parseSessionCursorArg(req.query.get("cursor")),
       }),
     };
   }
@@ -189,14 +203,17 @@ export function routeApi(ctx: ApiContext, req: RouteRequest): RouteResult {
         userId: ctx.owner,
         sessionId: req.query.get("sessionId") ?? undefined,
         shortId: parseCursor(req.query.get("shortId")),
-        limit: parseLimit(req.query.get("limit")),
+        limit: parseLimit(req.query.get("limit"), 100),
         cursor: parseCursor(req.query.get("cursor")),
       }),
     };
   }
 
   if (resource === "chat" && parts.length === 5 && parts[3] === "turns" && req.method === "GET") {
-    return { status: 200, data: getChatTurn(ctx.dataDir, parseId(parts[4])) };
+    return {
+      status: 200,
+      data: getChatTurn(ctx.dataDir, parseId(parts[4]), { userId: ctx.owner }),
+    };
   }
 
   if (resource === "chat" && parts.length === 4 && parts[3] === "search" && req.method === "GET") {
@@ -207,7 +224,7 @@ export function routeApi(ctx: ApiContext, req: RouteRequest): RouteResult {
         userId: ctx.owner,
         sessionId: req.query.get("sessionId") ?? undefined,
         days: parseCursor(req.query.get("days")),
-        limit: parseLimit(req.query.get("limit")),
+        limit: parseLimit(req.query.get("limit"), 100),
         fuzzy: req.query.get("fuzzy") === "1" || req.query.get("fuzzy") === "true",
       }),
     };
@@ -231,7 +248,7 @@ export function routeApi(ctx: ApiContext, req: RouteRequest): RouteResult {
       sessionId: req.query.get("sessionId") ?? undefined,
       shortId: parseCursor(req.query.get("shortId")),
       since: parseCursor(req.query.get("since")),
-      limit: parseLimit(req.query.get("limit")),
+      limit: parseLimit(req.query.get("limit"), 100),
     });
     return { status: 200, raw: out };
   }

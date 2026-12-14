@@ -68,8 +68,11 @@ export function normalizeHistory(raw: unknown): {
   }
   const rec = raw as Record<string, unknown>;
   const problems: string[] = [];
+  // 非布尔就当成「没填」：normalizeRetention 只认严格的 true，
+  // 直接强转会把 "no"/1 静默当成关闭，和提示的「按开启处理」对不上。
   if (rec.enabled !== undefined && typeof rec.enabled !== "boolean")
     problems.push("history.enabled 不是布尔值，已按开启处理");
+  const enabled = typeof rec.enabled === "boolean" ? rec.enabled : undefined;
   if (rec.days !== undefined) {
     const days = Number(rec.days);
     if (!RETENTION_DAY_OPTIONS.includes(days as never))
@@ -83,7 +86,7 @@ export function normalizeHistory(raw: unknown): {
       problems.push("history.maxBytes 不是合法字节数，已按 250MB 处理");
   }
   const value = normalizeRetention({
-    enabled: rec.enabled as boolean,
+    enabled,
     days: rec.days as number,
     maxBytes: rec.maxBytes as number,
   });
@@ -167,14 +170,26 @@ export function readWechatSettings(dir: string = DATA_DIR): {
 export function saveWechatSettings(settings: WechatSettings, dir: string = DATA_DIR): void {
   // 只覆盖已知字段，保留未来版本/用户手写的其它键，避免一次 CLI 保存把文件截断。
   let base: Record<string, unknown> = {};
+  const target = wechatSettingsPath(dir);
+  let text: string | undefined;
   try {
-    const raw: unknown = JSON.parse(fs.readFileSync(wechatSettingsPath(dir), "utf-8"));
-    if (raw && typeof raw === "object" && !Array.isArray(raw))
-      base = raw as Record<string, unknown>;
-  } catch {
-    /* 坏文件按空对象重写 */
+    text = fs.readFileSync(target, "utf-8");
+  } catch (e) {
+    // 不存在＝首次写入；其它错误（权限/磁盘）必须报，不能当成空文件直接覆盖。
+    if ((e as NodeJS.ErrnoException).code !== "ENOENT")
+      throw new Error(`读不了 ${target}：${(e as Error).message}，未做任何修改。`);
   }
-  writeJsonAtomic(wechatSettingsPath(dir), { ...base, ...settings });
+  if (text !== undefined) {
+    try {
+      const raw: unknown = JSON.parse(text);
+      if (raw && typeof raw === "object" && !Array.isArray(raw))
+        base = raw as Record<string, unknown>;
+    } catch {
+      // 文件坏了就拒绝写：用读到的默认值整份覆盖，会把用户其它设置一起抹掉。
+      throw new Error(`${target} 不是合法 JSON，未覆盖；修好后再保存。`);
+    }
+  }
+  writeJsonAtomic(target, { ...base, ...settings });
 }
 
 /** 新账号骨架：文件不存在才创建空设置，已存在绝不覆盖用户的选择。 */

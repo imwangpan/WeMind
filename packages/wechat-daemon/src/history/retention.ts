@@ -51,6 +51,8 @@ export type PruneResult = {
   bytesAfter: number;
   /** 体积上限删到「库都空了还是超」时为真：说明上限比单行数据还小，只能提示用户调大。 */
   cannotFit: boolean;
+  /** VACUUM 后体积连续不降：文件没真的回收（如锁住/损坏），继续删也救不回来。 */
+  vacuumFailed?: boolean;
 };
 
 /** 归一配置：非法值退回默认，而不是让整条功能因为一个坏数字失效。 */
@@ -134,8 +136,11 @@ export function pruneNow(
   }
 
   let cannotFit = false;
+  let vacuumFailed = false;
   if (options.maxBytes > 0 && historySizeBytes(store.path) > options.maxBytes) {
     // 迭代：删一批 → 重新量体积。WAL 不缩小是常态，所以每批都 checkpoint，否则永远判断「还超」。
+    let stagnant = 0;
+    let lastBytes = historySizeBytes(store.path);
     for (let guard = 0; guard < 10_000; guard++) {
       const removed = store.deleteOldestTurns(SIZE_DELETE_BATCH);
       if (removed.turns === 0) {
@@ -145,7 +150,16 @@ export function pruneNow(
       sizeTurns += removed.turns;
       eventsDeleted += removed.events;
       store.vacuum();
-      if (historySizeBytes(store.path) <= options.maxBytes) break;
+      const bytesNow = historySizeBytes(store.path);
+      if (bytesNow <= options.maxBytes) break;
+      // vacuum 连续两个批次都不回收（文件锁/异常被吞）就停：再删只会把数据删光还不达标。
+      stagnant = bytesNow >= lastBytes ? stagnant + 1 : 0;
+      lastBytes = bytesNow;
+      if (stagnant >= 2) {
+        cannotFit = true;
+        vacuumFailed = true;
+        break;
+      }
     }
   }
 
@@ -158,6 +172,7 @@ export function pruneNow(
     bytesBefore,
     bytesAfter: historySizeBytes(store.path),
     cannotFit,
+    ...(vacuumFailed ? { vacuumFailed: true } : {}),
   };
 }
 
@@ -168,7 +183,11 @@ export function describePrune(r: PruneResult): string {
   if (r.expiredTurns > 0) parts.push(`过期 ${r.expiredTurns} 轮`);
   if (r.sizeTurns > 0) parts.push(`超体积删 ${r.sizeTurns} 轮`);
   if (parts.length === 0) return `无需清理（${mb(r.bytesAfter)}）。`;
-  const tail = r.cannotFit ? "；已达上限但仍超，请调大体积上限" : "";
+  const tail = r.vacuumFailed
+    ? "；删除后文件没能回收（可能被占用），已停止继续删"
+    : r.cannotFit
+      ? "；已达上限但仍超，请调大体积上限"
+      : "";
   return `清理了${parts.join("、")}：${mb(r.bytesBefore)} → ${mb(r.bytesAfter)}${tail}。`;
 }
 

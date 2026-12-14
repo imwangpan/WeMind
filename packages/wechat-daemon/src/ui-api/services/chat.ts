@@ -8,6 +8,7 @@ import {
   listTurns,
   openHistoryForRead,
   resolveSessionId,
+  type SessionCursor,
 } from "../../history/query.js";
 import { searchTurns } from "../../history/search.js";
 import type { SearchOptions, SearchResult } from "../../history/search.js";
@@ -42,11 +43,11 @@ export function listChatSessions(
     userId?: string;
     agent?: string;
     limit?: number;
-    cursor?: number;
+    cursor?: SessionCursor;
   } = {},
 ): {
   items: ReturnType<typeof listSessions>["items"];
-  nextCursor?: number;
+  nextCursor?: string;
   total: number;
 } {
   const empty = { items: [], nextCursor: undefined, total: 0 };
@@ -84,6 +85,7 @@ export function listChatTurns(
       const sessionId = requireSessionId(store, opts);
       const page = listTurns(store, {
         sessionId,
+        userId: opts.userId,
         limit: opts.limit,
         cursor: opts.cursor,
       });
@@ -100,8 +102,8 @@ function requireSessionId(
   const sessionId = resolveSessionId(store, opts);
   const exists = sessionId
     ? store.query<{ session_id: string }>(
-        "SELECT session_id FROM chat_sessions WHERE session_id = ?",
-        sessionId,
+        `SELECT session_id FROM chat_sessions WHERE session_id = ?${opts.userId ? " AND user_id = ?" : ""}`,
+        ...(opts.userId ? [sessionId, opts.userId] : [sessionId]),
       )[0]
     : undefined;
   if (!sessionId || !exists) {
@@ -113,7 +115,7 @@ function requireSessionId(
 export function getChatTurn(
   dataDir: string,
   id: number,
-  opts: { maxEvents?: number } = {},
+  opts: { maxEvents?: number; userId?: string } = {},
 ): NonNullable<ReturnType<typeof getTurn>> {
   const turn = withStore(dataDir, undefined, (store) => getTurn(store, id, opts));
   if (!turn)
@@ -183,15 +185,24 @@ export function exportChat(
   return withStore<ChatExportPayload>(dataDir, emptyContent(format), (store) => {
     const hasSessionRef = Boolean(opts.sessionId || opts.shortId);
     const sessionId = hasSessionRef ? requireSessionId(store, opts) : undefined;
-    const result = exportHistory(store, {
-      format,
-      out: "",
-      userId: opts.userId,
-      sessionId,
-      from: opts.since,
-      maxTurns: Math.min(opts.limit ?? DEFAULT_EXPORT_LIMIT, DEFAULT_EXPORT_LIMIT * 10),
-      dryRun: true,
-    });
+    let result: ReturnType<typeof exportHistory>;
+    try {
+      result = exportHistory(store, {
+        format,
+        out: "",
+        userId: opts.userId,
+        sessionId,
+        from: opts.since,
+        maxTurns: Math.min(opts.limit ?? DEFAULT_EXPORT_LIMIT, DEFAULT_EXPORT_LIMIT * 10),
+        dryRun: true,
+        // 边拼边限字节：拼完再量时已经把一个超大库塞进内存了。
+        maxBytes: MAX_EXPORT_BYTES,
+      });
+    } catch (e) {
+      if (e instanceof Error && /字节上限/.test(e.message))
+        throw new UiApiError(413, "EXPORT_TOO_LARGE", "这批记录太大，缩小范围或按会话导出。");
+      throw e;
+    }
     if (result.bytes > MAX_EXPORT_BYTES) {
       throw new UiApiError(413, "EXPORT_TOO_LARGE", "这批记录太大，缩小时间范围或按会话导出。");
     }

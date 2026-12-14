@@ -1,12 +1,13 @@
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { DatabaseSync } from "node:sqlite";
 
 import { afterEach, describe, expect, it } from "vitest";
 
 import { searchTurns } from "./search.js";
 import { segmentText } from "./segment.js";
-import { historyDbPath } from "./store.js";
+import { historyDbPath, HistoryStore } from "./store.js";
 import { HistoryWriter } from "./writer.js";
 
 const dirs: string[] = [];
@@ -153,5 +154,60 @@ describe("HistoryWriter", () => {
     expect(h.problem).toBeTruthy();
     expect(w.beginTurn(turnRow("unbound:u1"))).toBeUndefined();
     expect(w.storeOrUndefined()).toBeUndefined();
+  });
+});
+
+describe("评审修复回归", () => {
+  it("close（进程退出）先刷完缓冲再关库", () => {
+    const { w, db } = open({ batchMax: 1000 });
+    const store = w.storeOrUndefined()!;
+    const sid = store.ensureUnboundSession("u1", NOW);
+    const id = w.beginTurn(turnRow(sid))!;
+    w.pushEvents(id, [{ seq: 0, at: NOW, type: "answer", text: "退出前" }]);
+    w.close();
+    const s = new HistoryStore(db, NOW);
+    expect(s.query("SELECT * FROM chat_events WHERE turn_id = ?", id)).toHaveLength(1);
+    s.close();
+  });
+
+  it("关闭记录后不再清理已有数据", () => {
+    const { w } = open();
+    const store = w.storeOrUndefined()!;
+    const sid = store.ensureUnboundSession("u1", NOW);
+    const id = w.beginTurn({ ...turnRow(sid), startedAt: NOW - 100 * 86_400_000 })!;
+    w.finalize(id, { status: "ok", sessionId: sid, endedAt: NOW - 100 * 86_400_000 });
+    expect(w.maybePrune({ enabled: false, days: 3 }, { force: true })).toBeUndefined();
+    expect(store.query("SELECT * FROM chat_turns")).toHaveLength(1);
+  });
+
+  it("进行中的回合跳过清理，收尾时还能正常写", () => {
+    const { w } = open({ pruneIntervalMs: 0, batchMax: 1 });
+    const store = w.storeOrUndefined()!;
+    const sid = store.ensureUnboundSession("u1", NOW);
+    const id = w.beginTurn({ ...turnRow(sid), startedAt: NOW - 100 * 86_400_000 })!;
+    // 上限 1 字节逼它删到空；running 行必须留下来。
+    w.maybePrune({ enabled: true, days: 0, maxBytes: 1 }, { force: true });
+    expect(store.query("SELECT status FROM chat_turns WHERE id = ?", id)[0]).toMatchObject({
+      status: "running",
+    });
+    w.finalize(id, { status: "ok", sessionId: sid, endedAt: NOW, sentText: "答完了" });
+    w.pushEvents(id, [{ seq: 0, at: NOW, type: "answer", text: "过程" }]);
+    expect(store.query("SELECT * FROM chat_events WHERE turn_id = ?", id)).toHaveLength(1);
+  });
+
+  it("库版本过新：连续两次都降级，不会静默写入", () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "wemind-history-future-"));
+    dirs.push(dir);
+    const db = historyDbPath(dir);
+    const seed = new HistoryStore(db, NOW);
+    seed.close();
+    const raw = new DatabaseSync(db);
+    raw.exec("PRAGMA user_version = 99");
+    raw.close();
+    const w = new HistoryWriter({ dbPath: db, now: () => NOW });
+    writers.push(w);
+    expect(w.beginTurn(turnRow("unbound:u1"))).toBeUndefined();
+    expect(w.beginTurn(turnRow("unbound:u1"))).toBeUndefined();
+    expect(w.health().problem).toContain("版本");
   });
 });

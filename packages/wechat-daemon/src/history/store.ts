@@ -62,6 +62,8 @@ export type TurnFinalize = {
   sessionRef?: string;
   status: TurnStatus;
   error?: string;
+  /** 收尾时补写「拼给大脑的提示」：附件下载阶段就建行，那时还不知道注入了什么。 */
+  injected?: string;
   sentText?: string;
   outMedia?: number;
   usageUsed?: number;
@@ -185,14 +187,22 @@ export class HistoryStore {
   private readonly stmts = new Map<string, StatementSync>();
   private closed = false;
 
-  constructor(dbPath: string, now: number = Date.now()) {
+  constructor(dbPath: string, now: number = Date.now(), opts: { readOnly?: boolean } = {}) {
     this.path = dbPath;
+    if (opts.readOnly) {
+      // 只读浏览（导出/搜索）：不建目录、不设 WAL、不迁移——CLI 看记录绝不能顺手改库。
+      this.db = new DatabaseSync(dbPath, { readOnly: true });
+      this.db.exec("PRAGMA busy_timeout = 5000");
+      this.db.exec("PRAGMA query_only = ON");
+      return;
+    }
     fs.mkdirSync(path.dirname(dbPath), { recursive: true });
     this.db = new DatabaseSync(dbPath);
-    // WAL：读（导出/搜索）不被写阻塞；busy_timeout 让「UI 正在导库」不至于直接抛 SQLITE_BUSY。
+    // busy_timeout 必须先于 WAL：设 journal_mode 时也要抢锁，超时会直接抛 SQLITE_BUSY。
+    this.db.exec("PRAGMA busy_timeout = 5000");
+    // WAL：读（导出/搜索）不被写阻塞。
     this.db.exec("PRAGMA journal_mode = WAL");
     this.db.exec("PRAGMA synchronous = NORMAL");
-    this.db.exec("PRAGMA busy_timeout = 5000");
     this.db.exec("PRAGMA foreign_keys = ON");
     // 增量回收：按体积清理后文件才真的变小。必须在建表之前设，否则要先整库 VACUUM 才生效。
     this.db.exec("PRAGMA auto_vacuum = INCREMENTAL");
@@ -268,6 +278,11 @@ export class HistoryStore {
 
   /** 会话登记：不存在就建（顺带分配短编号），存在就刷新标签/标题/最近使用时间。 */
   upsertSession(row: Omit<SessionRow, "shortId">): void {
+    // 分配短编号和插入必须同一个写事务：崩溃在两者之间会留下永远占位的编号。
+    this.tx(() => this.upsertSessionInTx(row));
+  }
+
+  private upsertSessionInTx(row: Omit<SessionRow, "shortId">): void {
     const shortId = this.allocateShortIdFor(row.userId, row.sessionId);
     const args: SQLInputValue[] = [
       row.sessionId,
@@ -348,7 +363,8 @@ export class HistoryStore {
          agent = COALESCE(?, agent),
          model = COALESCE(?, model),
          session_ref = COALESCE(?, session_ref),
-         status = ?, error = ?, sent_text = COALESCE(?, sent_text), out_media = COALESCE(?, out_media),
+         status = ?, error = ?, injected = COALESCE(?, injected),
+         sent_text = COALESCE(?, sent_text), out_media = COALESCE(?, out_media),
          usage_used = COALESCE(?, usage_used), usage_size = COALESCE(?, usage_size),
          ended_at = ?, duration_ms = COALESCE(?, duration_ms), answer_chars = COALESCE(?, answer_chars),
          attempts = COALESCE(?, attempts)
@@ -360,6 +376,7 @@ export class HistoryStore {
       patch.sessionRef ?? null,
       patch.status,
       patch.error ?? null,
+      patch.injected ?? null,
       patch.sentText ?? null,
       patch.outMedia ?? null,
       patch.usageUsed ?? null,
@@ -374,8 +391,9 @@ export class HistoryStore {
 
   insertEvents(turnId: number, rows: EventRow[]): void {
     if (rows.length === 0) return;
+    // 不用 OR REPLACE：seq 撞车说明重放/并发写坏了，覆盖会静默改掉已有事件；忽略重复才是幂等重试。
     const st = this.stmt(
-      "INSERT OR REPLACE INTO chat_events(turn_id, seq, at, type, tool_id, text, detail) VALUES(?, ?, ?, ?, ?, ?, ?)",
+      "INSERT INTO chat_events(turn_id, seq, at, type, tool_id, text, detail) VALUES(?, ?, ?, ?, ?, ?, ?) ON CONFLICT(turn_id, seq) DO NOTHING",
     );
     this.tx(() => {
       for (const e of rows)
@@ -385,6 +403,8 @@ export class HistoryStore {
 
   /** 成品回答入检索表（一条回合一行，不做事件级索引，否则库体积翻几倍）。 */
   insertSearchRow(turnId: number, sessionId: string, text: string): void {
+    // 回合可能刚被保留策略删掉：没有对应回合时不写检索行，免得留下永远 join 不上的孤儿。
+    if (!this.stmt("SELECT 1 AS x FROM chat_turns WHERE id = ?").get(turnId)) return;
     this.stmt("INSERT INTO chat_fts(text, turn_id, session_id) VALUES(?, ?, ?)").run(
       text,
       turnId,
@@ -405,9 +425,10 @@ export class HistoryStore {
   /** 到期删除：事件靠外键级联；检索行按 turn_id 先删（虚拟表不支持外键）。 */
   deleteTurnsBefore(cutoffMs: number): { turns: number; events: number } {
     return this.tx(() => {
-      const ids = this.stmt("SELECT id FROM chat_turns WHERE started_at < ?").all(
-        cutoffMs,
-      ) as Array<{ id: number }>;
+      // 进行中的回合不能删：先删它，收尾时 UPDATE 找不到行，后续事件还会撞外键把整库写入拖死。
+      const ids = this.stmt(
+        "SELECT id FROM chat_turns WHERE started_at < ? AND status <> 'running'",
+      ).all(cutoffMs) as Array<{ id: number }>;
       if (ids.length === 0) return { turns: 0, events: 0 };
       const delFts = this.stmt("DELETE FROM chat_fts WHERE turn_id = ?");
       const delTurn = this.stmt("DELETE FROM chat_turns WHERE id = ?");
@@ -419,8 +440,8 @@ export class HistoryStore {
         delTurn.run(id);
       }
       this.stmt(
-        "DELETE FROM chat_sessions WHERE last_used_at < ? AND session_id NOT IN (SELECT DISTINCT session_id FROM chat_turns)",
-      ).run(cutoffMs);
+        "DELETE FROM chat_sessions WHERE last_used_at < ? AND session_id NOT LIKE ? AND session_id NOT IN (SELECT DISTINCT session_id FROM chat_turns)",
+      ).run(cutoffMs, `${UNBOUND_PREFIX}%`);
       return { turns: ids.length, events };
     });
   }
@@ -433,7 +454,7 @@ export class HistoryStore {
   deleteOldestTurns(limit: number): { turns: number; events: number } {
     return this.tx(() => {
       const ids = this.stmt(
-        "SELECT id FROM chat_turns ORDER BY started_at ASC, id ASC LIMIT ?",
+        "SELECT id FROM chat_turns WHERE status <> 'running' ORDER BY started_at ASC, id ASC LIMIT ?",
       ).all(limit) as Array<{ id: number }>;
       if (ids.length === 0) return { turns: 0, events: 0 };
       const delFts = this.stmt("DELETE FROM chat_fts WHERE turn_id = ?");

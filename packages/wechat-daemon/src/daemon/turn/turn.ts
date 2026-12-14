@@ -110,6 +110,17 @@ export async function handleMessage(
       secondTimer = undefined;
     }
   };
+  // 聊天记录：回合一进门就落一条 running 行（先写后跑），崩了也能查到「你发了什么、我们没答完」。
+  // 放在下载附件/调用大脑之前：那两步最耗时，也是用户最想看到「还在处理」的地方。
+  const rec: TurnRecorder = beginTurn({
+    userId: to,
+    kind: "brain",
+    agent: getAgent("brain").name,
+    inputText: text,
+    attachments: attachmentMeta(attachments, messageId),
+    quote,
+    startedAt: turnStartedAt,
+  });
   try {
     await setTyping(account, to, cx(), 1);
     // 处理期间每 5s 续发"正在输入"（sendtyping 不计入连续消息上限），避免长任务时指示消失、用户以为卡了。
@@ -258,17 +269,6 @@ export async function handleMessage(
     const images = prepared.images;
     const incomingNotes = prepared.notes;
     const incomingFailures = prepared.failures;
-    // 聊天记录：回合一进门就落一条 running 行（先写后跑），崩了也能查到「你发了什么、我们没答完」。
-    const rec: TurnRecorder = beginTurn({
-      userId: to,
-      kind: "brain",
-      agent: getAgent("brain").name,
-      inputText: text,
-      injected: incomingNotes.join("\n"),
-      attachments: attachmentMeta(attachments, messageId),
-      quote,
-      startedAt: turnStartedAt,
-    });
 
     const rejectWith = async (msg: string, logMsg: string): Promise<boolean> => {
       if (keepAlive) clearInterval(keepAlive);
@@ -369,6 +369,9 @@ export async function handleMessage(
             });
           } else if (ev.type === "answer" || ev.type === "thinking") {
             rec.event({ type: ev.type, at: Date.now(), text: ev.text });
+          } else if (ev.type === "activity") {
+            // 大脑在跑但没吐工具/正文（检索、思考停顿）：留一个时间点，事后能看出「这几秒在干什么」。
+            rec.event({ type: "activity", at: Date.now() });
           }
           if (ev.type === "tool") {
             lastProgressAt = Date.now(); // 工具活动刷新心跳基线
@@ -518,7 +521,7 @@ export async function handleMessage(
       if (r.usage) turnUsage = { used: r.usage.used, size: r.usage.size };
     } catch (e2) {
       ok = false; // 重试也失败 → 只是把错误提示当回复发出去，不算「答成」（交接摘要据此决定留不留）
-      failedWith = String(e2);
+      failedWith = e2 instanceof Error ? (e2.stack ?? e2.message) : String(e2);
       answer = brainErrorMessage(e2, getAgent("brain").name);
     } finally {
       if (keepAlive) clearInterval(keepAlive);
@@ -577,6 +580,7 @@ export async function handleMessage(
       sessionId: endedSessionId,
       agent: answeredBy,
       error: ok ? undefined : failedWith,
+      injected: incomingNotes.join("\n"),
       sentText: finalText,
       outMedia: mediaCount,
       usage: turnUsage,
@@ -595,6 +599,8 @@ export async function handleMessage(
     if (heartbeat) clearInterval(heartbeat);
     cancelAck();
     cancelSecond();
+    // 正常路径上面已收尾；这里兜底任何中途抛错（发媒体/读设置/发送）：running 行不会永远挂着。幂等。
+    rec.finalize({ status: "failed", error: "回合异常中断，未走到收尾", endedAt: Date.now() });
     state.activeTurn = null;
   }
 }

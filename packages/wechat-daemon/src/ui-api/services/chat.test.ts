@@ -170,7 +170,7 @@ describe("chat 路由", () => {
     expect(req(dir, "/api/v1/chat/turns/1").status).toBe(200);
     expect(req(dir, "/api/v1/chat/search", "q=报错").status).toBe(200);
     expect(req(dir, "/api/v1/chat/stats").status).toBe(200);
-    expect(() => req(dir, "/api/v1/chat/sessions", "cursor=abc")).toThrow(/非负整数/);
+    expect(() => req(dir, "/api/v1/chat/sessions", "cursor=abc")).toThrow(/lastUsedAt:shortId/);
     expect(() => req(dir, "/api/v1/chat/export", "format=xml")).toThrow(/format 只能是/);
   });
 

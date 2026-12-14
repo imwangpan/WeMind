@@ -121,6 +121,8 @@ export type TurnFinalizePatch = {
   /** ACP sessionId；不传则沿用 `unbound:<userId>` 兜底会话。 */
   sessionId?: string;
   sessionRef?: string;
+  /** 收尾时补写「拼给大脑的提示」（附件下载提示等）：建行时还不知道注入了什么。 */
+  injected?: string;
   agent?: string;
   model?: string;
   error?: string;
@@ -167,7 +169,7 @@ function labelForSession(
 /** 一轮聊天的写入句柄；`turnId` 为空表示这轮没有记录（记录关闭或库不可用）。 */
 export class TurnRecorder {
   readonly turnId?: number;
-  private seq = 0;
+  private seq = -1;
   private events = 0;
   private pendingText?: {
     type: "answer" | "thinking";
@@ -208,7 +210,13 @@ export class TurnRecorder {
       inputText: redactSecrets(clip(input.inputText) ?? ""),
       injected: input.injected ? redactSecrets(clip(input.injected) ?? "") : undefined,
       attachments: input.attachments,
-      quote: input.quote,
+      quote:
+        input.quote === undefined
+          ? undefined
+          : redactSecrets(
+              clip(typeof input.quote === "string" ? input.quote : JSON.stringify(input.quote)) ??
+                "",
+            ),
       startedAt: this.startedAt,
       promptChars: input.promptText?.length,
     });
@@ -223,7 +231,14 @@ export class TurnRecorder {
       if (!text) return;
       if (this.pendingText && this.pendingText.type === ev.type) {
         const merged = this.pendingText.text + text;
-        if (merged.length <= MAX_EVENT_TEXT) this.pendingText.text = merged;
+        if (merged.length <= MAX_EVENT_TEXT) {
+          this.pendingText.text = merged;
+          return;
+        }
+        // 超长不是“丢掉后续”：先把已攒的部分收成一条（带省略号表明续），再从这里接着攒。
+        this.pendingText.text = `${merged.slice(0, MAX_EVENT_TEXT)}…`;
+        this.flushText();
+        this.pendingText = { type: ev.type, at: ev.at, text: "" };
         return;
       }
       this.flushText();
@@ -289,7 +304,12 @@ export class TurnRecorder {
           label: meta.label,
           userId: this.input.userId,
           agent: patch.agent ?? this.input.agent,
-          title: meta.title,
+          // 没有现成标题时用首条输入兜底（只取一行）；已有标题不会被覆盖。
+          title:
+            meta.title ??
+            redactSecrets(clip(this.input.inputText) ?? "")
+              .replace(/\s+/g, " ")
+              .slice(0, 60),
           createdAt: endedAt,
           lastUsedAt: endedAt,
         });
@@ -301,9 +321,10 @@ export class TurnRecorder {
         sessionId,
         agent: patch.agent ?? this.input.agent,
         model: patch.model,
-        sessionRef: patch.sessionRef ?? patch.sessionId ?? this.input.sessionRef,
+        sessionRef: patch.sessionRef ?? this.input.sessionRef,
         status: patch.status,
-        error: patch.error ? clipEvent(patch.error) : undefined,
+        injected: patch.injected ? redactSecrets(clip(patch.injected) ?? "") : undefined,
+        error: patch.error ? redactSecrets(clipEvent(patch.error) ?? "") : undefined,
         sentText,
         outMedia: patch.outMedia,
         usageUsed: patch.usage?.used,
@@ -313,8 +334,11 @@ export class TurnRecorder {
         answerChars: sentText.length,
         attempts: patch.attempts,
       },
-      // 检索文本 = 输入 + 注入 + 输出，按字切分后交给 FTS5。
-      segmentText(`${this.input.inputText}\n${this.input.injected ?? ""}\n${sentText}`),
+      // 检索文本 = 输入 + 注入 + 输出，按字切分后交给 FTS5；写入前同样脱敏，
+      // 否则搜密钥能搜到原文，等于脱敏只修了展示层。
+      segmentText(
+        `${redactSecrets(clip(this.input.inputText) ?? "")}\n${redactSecrets(clip(this.input.injected ?? "") ?? "")}\n${sentText}`,
+      ),
     );
     // 清理放在回合边界：用户刚说完话，删旧数据不会影响他正在等什么。
     try {

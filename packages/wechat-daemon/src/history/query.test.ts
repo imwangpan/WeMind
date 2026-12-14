@@ -10,6 +10,7 @@ import {
   listSessions,
   listTurns,
   openHistoryForRead,
+  parseSessionCursor,
   resolveSessionId,
   MAX_PAGE,
 } from "./query.js";
@@ -98,7 +99,7 @@ describe("listSessions / resolveSessionId", () => {
     const p1 = listSessions(s, { limit: 3 });
     expect(p1.items).toHaveLength(3);
     expect(p1.nextCursor).toBeDefined();
-    const p2 = listSessions(s, { limit: 3, cursor: p1.nextCursor });
+    const p2 = listSessions(s, { limit: 3, cursor: parseSessionCursor(p1.nextCursor) });
     expect(p2.items[0].sessionId).toBe("s2");
     expect(listSessions(s, { limit: 999 }).items.length).toBeLessThanOrEqual(MAX_PAGE);
   });
@@ -181,5 +182,22 @@ describe("chatStats / openHistoryForRead", () => {
     dirs.push(d);
     expect(openHistoryForRead(d)).toBeUndefined();
     expect(fs.existsSync(historyDbPath(d))).toBe(false);
+  });
+});
+
+describe("同毫秒会话翻页", () => {
+  it("cursor 带短编号兜底，不会在同一时间戳的会话间跳条或重复", () => {
+    const { s } = open();
+    for (let i = 0; i < 5; i++) session(s, `same-${i}`, NOW);
+    const seen: string[] = [];
+    let cursor: string | undefined;
+    for (let page = 0; page < 10; page++) {
+      const p = listSessions(s, { limit: 2, cursor: parseSessionCursor(cursor) });
+      seen.push(...p.items.map((x) => x.sessionId));
+      cursor = p.nextCursor;
+      if (!cursor) break;
+    }
+    expect(seen).toHaveLength(5);
+    expect(new Set(seen).size).toBe(5);
   });
 });

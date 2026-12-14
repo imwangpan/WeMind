@@ -207,3 +207,38 @@ describe("exportHistory", () => {
     expect(fs.readFileSync(out, "utf-8")).not.toContain("昨天的");
   });
 });
+
+describe("导出修复回归", () => {
+  it("同一秒导出到目录不会互相覆盖", () => {
+    const { s, dir } = open();
+    const sid = s.ensureUnboundSession("u1", NOW);
+    addTurn(s, sid, "你好", "在的");
+    const r1 = exportHistory(s, { format: "md", out: dir, now: NOW });
+    const r2 = exportHistory(s, { format: "md", out: dir, now: NOW });
+    expect(r2.path).not.toBe(r1.path);
+    expect(fs.existsSync(r1.path)).toBe(true);
+    expect(fs.existsSync(r2.path)).toBe(true);
+  });
+
+  it("非增量 jsonl 重新导出是覆盖而不是追加", () => {
+    const { s, dir } = open();
+    const sid = s.ensureUnboundSession("u1", NOW);
+    addTurn(s, sid, "你好", "在的");
+    const out = path.join(dir, "records.jsonl");
+    exportHistory(s, { format: "jsonl", out, now: NOW });
+    exportHistory(s, { format: "jsonl", out, now: NOW });
+    const lines = fs.readFileSync(out, "utf-8").split("\n").filter(Boolean);
+    expect(lines).toHaveLength(1);
+  });
+
+  it("CSV 带 BOM，公式开头的内容按文本写", () => {
+    const { s, dir } = open();
+    const sid = s.ensureUnboundSession("u1", NOW);
+    addTurn(s, sid, "=1+1", "@SUM(A1)");
+    const r = exportHistory(s, { format: "csv", out: dir, now: NOW });
+    const text = fs.readFileSync(r.path, "utf-8");
+    expect(text.startsWith("\uFEFF")).toBe(true);
+    expect(text).toContain("'=1+1");
+    expect(text).toContain("'@SUM(A1)");
+  });
+});

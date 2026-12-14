@@ -74,16 +74,21 @@ export class HistoryWriter {
   /** 懒打开：没配库、或打不开时只降级，不影响聊天。 */
   private open(): HistoryStore | undefined {
     if (this.closed) return undefined;
-    if (this.store) return this.store;
+    // 降级是永久决定，先于「已打开的库」判断：否则坏库会被下一次调用原样返回、继续写。
     if (this.problem && this.failedOnce) return undefined;
+    if (this.store) return this.store;
     try {
-      this.store = new HistoryStore(this.dbPath, this.now());
-      if (this.store.problem) {
-        this.problem = this.store.problem;
-        log.warn(`[history] ${this.store.problem}，聊天记录暂停写入`);
+      const store = new HistoryStore(this.dbPath, this.now());
+      if (store.problem) {
+        // 版本过高/迁移失败属于永久问题：不保留连接，下次也别再试（保留只读浏览靠 CLI 单独入口）。
+        this.problem = store.problem;
+        this.failedOnce = true;
+        store.close();
+        log.warn(`[history] ${this.problem}，聊天记录暂停写入`);
         return undefined;
       }
-      return this.store;
+      this.store = store;
+      return store;
     } catch (e) {
       this.problem = `记录库打不开：${(e as Error).message}`;
       this.failedOnce = true;
@@ -181,25 +186,31 @@ export class HistoryWriter {
     return this.guard((s) => s.sweepRunningTurns(now), 0);
   }
 
-  /** 到点才清理（默认 1 小时一次），`force` 供 CLI/设置页手动触发。 */
+  /** 到点才清理（默认 1 小时一次）；关记录时连清理也停（不建库、不删已有数据）。 */
   maybePrune(input: RetentionInput, opts: { force?: boolean } = {}): string | undefined {
+    const options = normalizeRetention(input);
+    if (!options.enabled) return undefined;
     const s = this.open();
     if (!s) return undefined;
     const now = this.now();
     const last = Number(s.metaGet(LAST_PRUNE_KEY) ?? 0);
     if (!opts.force && now - last < this.pruneIntervalMs) return undefined;
-    const res = this.guard((st) => {
-      st.metaSet(LAST_PRUNE_KEY, String(now));
-      return pruneNow(st, normalizeRetention(input), now);
-    }, undefined);
+    const res = this.guard((st) => pruneNow(st, options, now), undefined);
+    // 水位写在清理之后：清理中途崩了，下次启动会重新扫，不会误以为「刚清过」。
+    if (res)
+      this.guard((st) => {
+        st.metaSet(LAST_PRUNE_KEY, String(now));
+        return true;
+      }, false);
     if (!res) return undefined;
     if (res.turnsDeleted > 0 || res.cannotFit) log.info(`[history] ${describePrune(res)}`);
     return describePrune(res);
   }
 
   close(): void {
-    this.closed = true;
+    // 先刷再关：先置 closed 会让 flush() 里的 open() 直接返回 undefined，最后一批事件静默丢掉。
     this.flush();
+    this.closed = true;
     this.store?.close();
     this.store = undefined;
   }

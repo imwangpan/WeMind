@@ -867,8 +867,7 @@ export interface components {
     };
     ChatSessionPage: {
       items: components["schemas"]["ChatSession"][];
-      /** Format: int64 */
-      nextCursor?: number | null;
+      nextCursor?: string | null;
       total: number;
     };
     ChatUsage: {
@@ -890,7 +889,7 @@ export interface components {
       agent: string;
       model?: string | null;
       /** @enum {string} */
-      status: "running" | "ok" | "failed" | "stopped";
+      status: "running" | "ok" | "failed" | "stopped" | "interrupted";
       error?: string | null;
       inputText: string;
       sentText?: string | null;
@@ -920,7 +919,7 @@ export interface components {
       /** Format: int64 */
       at: number;
       /** @enum {string} */
-      type: "in" | "out" | "thinking" | "answer" | "tool" | "retry" | "error";
+      type: "in" | "out" | "thinking" | "answer" | "tool" | "activity" | "retry" | "error";
       toolId?: string | null;
       text?: string | null;
       detail?: string | null;
@@ -938,7 +937,7 @@ export interface components {
       agent: string;
       model?: string | null;
       /** @enum {string} */
-      status: "running" | "ok" | "failed" | "stopped";
+      status: "running" | "ok" | "failed" | "stopped" | "interrupted";
       error?: string | null;
       inputText: string;
       sentText?: string | null;

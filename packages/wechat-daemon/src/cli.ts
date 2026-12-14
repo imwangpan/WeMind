@@ -29,6 +29,12 @@ async function main(): Promise<void> {
 
 main().catch((err: unknown) => {
   const target = hook === "watchdog" ? watchdogLog : hook === "daemon" ? log : cliLog;
-  target.error("fatal:", describeError(err, import.meta.url));
+  // CLI 是给人看的：配置错/参数错只报一句，别把整段堆栈倒进微信终端。
+  // daemon/watchdog 的崩溃仍要完整堆栈（后台事故靠日志定位）。
+  const showStack = hook === "daemon" || hook === "watchdog" || !!process.env.WEMIND_DEBUG;
+  target.error(
+    "fatal:",
+    showStack ? describeError(err, import.meta.url) : String((err as Error)?.message ?? err),
+  );
   process.exit(1);
 });

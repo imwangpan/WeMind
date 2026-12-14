@@ -31,6 +31,8 @@ export type ExportOptions = {
   maxTurns?: number;
   /** 只渲染到内存里，不碰文件系统（UI 直接把内容当下载发出）。 */
   dryRun?: boolean;
+  /** 内存渲染的上限（字节）：到顶就报错，别把一个几 GB 的库拼进内存。 */
+  maxBytes?: number;
   now?: number;
 };
 
@@ -48,6 +50,13 @@ export type ExportResult = {
 };
 
 const WATERMARK_KEY = "export:last_turn";
+
+/** 增量水位按「范围」分开存：导出过 A 会话后再导 B，不能把 B 当成「A 的位点之后」直接跳过。 */
+function watermarkKey(opts: ExportOptions): string {
+  return opts.userId || opts.sessionId
+    ? `${WATERMARK_KEY}:${opts.userId ?? ""}:${opts.sessionId ?? ""}`
+    : WATERMARK_KEY;
+}
 
 type ExportTurn = {
   turn_id: number;
@@ -194,9 +203,21 @@ export function describeAttachments(raw: string): string {
 
 function defaultFileName(format: ExportFormat, now: number): string {
   const d = new Date(now);
-  const stamp = `${d.getFullYear()}${pad(d.getMonth() + 1)}${pad(d.getDate())}-${pad(d.getHours())}${pad(d.getMinutes())}`;
+  const stamp = `${d.getFullYear()}${pad(d.getMonth() + 1)}${pad(d.getDate())}-${pad(d.getHours())}${pad(d.getMinutes())}${pad(d.getSeconds())}`;
   const ext = format === "md" ? "md" : format === "jsonl" ? "jsonl" : "csv";
   return `聊天记录-${stamp}.${ext}`;
+}
+
+/** 自动落地的文件名撞车时补 `-2`、`-3`…：同一秒里手动导两次不能静默覆盖前一份。 */
+function uniquePath(target: string): string {
+  if (!fs.existsSync(target)) return target;
+  const ext = path.extname(target);
+  const base = target.slice(0, target.length - ext.length);
+  for (let n = 2; n < 10_000; n++) {
+    const candidate = `${base}-${n}${ext}`;
+    if (!fs.existsSync(candidate)) return candidate;
+  }
+  return `${base}-${Date.now()}${ext}`;
 }
 
 const EVENTS_SQL =
@@ -205,7 +226,9 @@ const EVENTS_SQL =
 /** 一轮的扁平行：事件数只给计数，正文只保留输入/输出——CSV 适合扫，不适合装深层结构。 */
 function turnCsvColumns(turn: ExportTurn, eventCount: number): string[] {
   const cell = (v: unknown): string => {
-    const s = v == null ? "" : String(v);
+    const raw = v == null ? "" : String(v);
+    // 公式注入：Excel/Sheets 会把 = + - @ 开头的单元格当公式执行，前置单引号强制当文本。
+    const s = /^[=+\-@\t\r]/.test(raw) ? `'${raw}` : raw;
     return /[",\n\r]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
   };
   const usage =
@@ -251,10 +274,9 @@ const CSV_HEADER = [
 export function exportHistory(store: HistoryStore, opts: ExportOptions): ExportResult {
   const now = opts.now ?? Date.now();
   const incremental = opts.incremental === true && opts.format === "jsonl";
+  const markKey = watermarkKey(opts);
   const afterId =
-    incremental && opts.afterId === undefined
-      ? Number(store.metaGet(WATERMARK_KEY) ?? 0)
-      : opts.afterId;
+    incremental && opts.afterId === undefined ? Number(store.metaGet(markKey) ?? 0) : opts.afterId;
 
   let outPath = path.resolve(opts.out);
   let isDir = false;
@@ -267,7 +289,7 @@ export function exportHistory(store: HistoryStore, opts: ExportOptions): ExportR
     outPath = defaultFileName(opts.format, now);
   } else if (isDir || !path.extname(outPath)) {
     fs.mkdirSync(outPath, { recursive: true });
-    outPath = path.join(outPath, defaultFileName(opts.format, now));
+    outPath = uniquePath(path.join(outPath, defaultFileName(opts.format, now)));
   } else {
     fs.mkdirSync(path.dirname(outPath), { recursive: true });
   }
@@ -294,31 +316,36 @@ export function exportHistory(store: HistoryStore, opts: ExportOptions): ExportR
   if (turns.length === 0 && !appended) {
     // 没有记录也算「导成功」：生成一个空文件，用户能看到「确实没有」而不是「命令没生效」。
     if (opts.format === "md") return writeOrReturn("# 聊天记录\n\n（这个范围内没有记录）\n");
-    if (opts.format === "csv") return writeOrReturn(`${CSV_HEADER.join(",")}\n`);
+    if (opts.format === "csv") return writeOrReturn(`\uFEFF${CSV_HEADER.join(",")}\n`);
     return writeOrReturn("");
   }
 
   if (opts.format === "jsonl") {
     const lines: string[] = [];
+    let rendered = 0;
     for (const t of turns) {
       const events = store.query<ExportEvent>(EVENTS_SQL, t.turn_id);
-      lines.push(
-        JSON.stringify({
-          session: sessionMetaOf(t),
-          turn: turnJson(t),
-          events,
-        }),
-      );
+      const line = JSON.stringify({
+        session: sessionMetaOf(t),
+        turn: turnJson(t),
+        events,
+      });
+      rendered += Buffer.byteLength(`${line}\n`, "utf-8");
+      if (opts.maxBytes && rendered > opts.maxBytes)
+        throw new Error(`导出内容超过 ${opts.maxBytes} 字节上限，请缩小范围`);
+      lines.push(line);
     }
     const content = `${lines.join("\n")}${lines.length ? "\n" : ""}`;
     const lastTurnId = turns.length > 0 ? Number(turns[turns.length - 1]!.turn_id) : afterId;
     if (!opts.dryRun && incremental && lastTurnId !== undefined && lastTurnId > 0) {
-      store.metaSet(WATERMARK_KEY, String(lastTurnId));
+      store.metaSet(markKey, String(lastTurnId));
     }
     const extra: Partial<ExportResult> = { appended };
     if (lastTurnId !== undefined && lastTurnId > 0) extra.lastTurnId = lastTurnId;
     if (opts.dryRun) return finish(content, extra);
-    fs.appendFileSync(outPath, content, "utf-8");
+    // 只有真增量才追加：非增量写同一个路径是「重新导出」，追加会把旧数据和表头混在一起。
+    if (appended) fs.appendFileSync(outPath, content, "utf-8");
+    else fs.writeFileSync(outPath, content, "utf-8");
     return finish(content, extra);
   }
 
@@ -333,7 +360,8 @@ export function exportHistory(store: HistoryStore, opts: ExportOptions): ExportR
       );
       rows.push(turnCsvColumns(t, count).join(","));
     }
-    return writeOrReturn(`${rows.join("\n")}\n`);
+    // BOM 让 Excel 直接认出 UTF-8，不然中文全是乱码。
+    return writeOrReturn(`\uFEFF${rows.join("\n")}\n`);
   }
 
   // Markdown：整篇重写（增量对 md 没有意义，写半截文件比覆盖更糟）。

@@ -224,7 +224,9 @@ worker 的微信侧路由在 `fastLoop` 的任务分支（详见 [5. daemon](05-
 
 **「用户叫停」按时间戳判，不按布尔标志**：一条任务连续跑多轮，`stopping` 布尔只能回答「有人按过停止」，回答不了「按的是不是这一轮」——用户在本轮返回的那个窗口里按停止，已成功的一轮会被误标为「⏸ 已按你的要求停下」（拼接进 `lastOutput`，也跟着推送给用户）。改用 `turnStartedAt`（本轮 `conn.ask` 发起时刻）与 `stoppedAt`（收到停止的时刻）比大小：`stoppedAt >= turnStartedAt` 才算用户叫停；成功/失败/`isUserStop` 三条收尾路径都要清 `stoppedAt`。
 
-> **不做历史归档**：微信聊天记录本身就是每条任务输出的归档，另存历史收益低、维护面大。
+> **任务回合同样进聊天记录**：`task-manager.ts` 每轮都 `beginTurn({kind:"task", taskId, sessionRef: task.key})`，输入、输出、工具/思考事件与收尾状态写进 `chat-history/chat.db`；微信里的任务消息只是即时通知，不再当唯一归档。Agent 自己的会话库不复制。
+>
+> **收尾顺序保住半成品**：`catch` 里先判「用户叫停 → 保住 `partial` 输出、`status:"stopped"` 收尾」，再判任务是否已不在 `tasks` 里（`break`）。反过来先 `break` 会把已经生成的内容丢成空失败。
 
 **「继续」的含义**（2026-12-09 收缩后只剩一层半）：**裸「继续」只恢复连续发送上限的等待段**（`budgetOf.awaiting`，不入队）；**续跑「待继续」（`interrupted`）的任务一律显式寻址**——`#n 继续` 或「全部继续」。`waiting` 不在此列：它上一轮已经跑完，`#n 继续` 只是把「继续」当正文发过去。
 

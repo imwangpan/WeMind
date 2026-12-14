@@ -76,8 +76,14 @@ function flagAllowValue(args: string[], name: string): string | undefined {
   const i = args.indexOf(name);
   if (i < 0) return undefined;
   const v = args[i + 1];
+  if (v === undefined || v.startsWith("--")) throw new Error(`${name} 缺少参数值`);
   args.splice(i, 2);
   return v;
+}
+
+/** 解析完已知参数后，还有剩的都没取——报错而不是静默吞掉（拼错 --days 会悄悄按默认值跑）。 */
+function noExtra(args: string[], usage: string): void {
+  if (args.length > 0) throw new Error(`不认识的参数：${args.join(" ")}\n用法：${usage}`);
 }
 
 function hasFlag(args: string[], name: string): boolean {
@@ -108,6 +114,12 @@ function short(text: string, max = 60): string {
 function requireStore(dir: string): HistoryStore {
   const store = openHistoryForRead(dir);
   if (!store) throw new Error(`还没有聊天记录（库文件 ${historyDbPath(dir)} 不存在）。`);
+  // 库版本过新（旧版 CLI 看新版库）时只能只读浏览，交给上层报清楚，不能装成空库。
+  if (store.problem) {
+    const problem = store.problem;
+    store.close();
+    throw new Error(problem);
+  }
   return store;
 }
 
@@ -131,6 +143,7 @@ export function cmdChat(args: string[]): string {
     case "search":
       return chatSearch(args, dir);
     case "stats":
+      noExtra(args, "chat stats");
       return chatStatsText(dir);
     case "export":
       return chatExport(args, dir);
@@ -146,6 +159,7 @@ export function cmdChat(args: string[]): string {
 function chatList(args: string[], dir: string): string {
   const limit = num(flag(args, "--limit")) ?? 20;
   const agent = flag(args, "--agent");
+  noExtra(args, "chat list [--limit N] [--agent 名称]");
   const store = requireStore(dir);
   try {
     const { items } = listSessions(store, { agent, limit });
@@ -165,6 +179,7 @@ function chatShow(args: string[], dir: string): string {
   const ref = args.shift();
   if (!ref) throw new Error("用法：chat show <会话短编号|完整 id> [--limit N]");
   const limit = num(flag(args, "--limit")) ?? 20;
+  noExtra(args, "chat show <会话短编号|完整 id> [--limit N]");
   const store = requireStore(dir);
   try {
     const numeric = Number(ref);
@@ -194,6 +209,7 @@ function chatShow(args: string[], dir: string): string {
 function chatTurn(args: string[], dir: string): string {
   const id = num(args.shift());
   if (!id) throw new Error("用法：chat turn <回合 id>");
+  noExtra(args, "chat turn <回合 id>");
   const store = requireStore(dir);
   try {
     const turn = getTurn(store, id);
@@ -229,6 +245,8 @@ function chatSearch(args: string[], dir: string): string {
   const days = num(flag(args, "--days"));
   const limit = num(flag(args, "--limit")) ?? 10;
   const q = args.join(" ").trim();
+  if (args.some((a) => a.startsWith("--")))
+    throw new Error(`不认识的参数：${args.filter((a) => a.startsWith("--")).join(" ")}`);
   if (!q) throw new Error("用法：chat search <关键词> [--days N] [--fuzzy]");
   const store = requireStore(dir);
   try {
@@ -279,6 +297,10 @@ function chatExport(args: string[], dir: string): string {
   const days = num(flag(args, "--days"));
   const sessionRef = flag(args, "--session");
   const out = flag(args, "--out") ?? path.join(dir, "exports");
+  noExtra(
+    args,
+    "chat export [--format md|jsonl|csv] [--days N] [--session 会话] [--out 路径] [--incremental]",
+  );
   const store = requireStore(dir);
   try {
     const numeric = Number(sessionRef);
@@ -308,20 +330,37 @@ function chatClear(args: string[], dir: string): string {
   const rawDays = flagAllowValue(args, "--days");
   const yes = hasFlag(args, "--yes");
   const days = rawDays === undefined ? undefined : Number(rawDays);
+  noExtra(args, "chat clear --days N --yes（N=0 表示全删）");
   if (days === undefined || !Number.isInteger(days) || days < 0)
     throw new Error("用法：chat clear --days N --yes（N=0 表示全删）");
   if (!yes) throw new Error("这会永久删除聊天记录，确认请在后面加 --yes。");
-  const store = requireStore(dir);
+  // 清理是写操作：只读连接改不了库，这里直接开可写库；库不存在就当没记录。
+  if (!fs.existsSync(historyDbPath(dir)))
+    throw new Error(`还没有聊天记录（库文件 ${historyDbPath(dir)} 不存在）。`);
+  const store = new HistoryStore(historyDbPath(dir));
+  if (store.problem) {
+    const problem = store.problem;
+    store.close();
+    throw new Error(problem);
+  }
   try {
     // N=0 → 今天之前全部删掉；N>0 → 只删 N 天之前的。
     const cutoff = Date.now() - days * 86_400_000;
     const { turns } = store.deleteTurnsBefore(cutoff);
+    // 进行中的回合不删（删了收尾时撞外键）；告诉用户它还在，不是漏清。
+    const running = Number(
+      store.query<{ n: number }>(
+        "SELECT COUNT(*) AS n FROM chat_turns WHERE started_at < ? AND status = 'running'",
+        cutoff,
+      )[0]?.n ?? 0,
+    );
     store.vacuum();
+    const skipped = running > 0 ? `（${running} 轮进行中的保留，结束之后再清一次）` : "";
     return turns === 0
-      ? "没有需要删除的记录。"
+      ? `没有需要删除的记录。${skipped}`
       : days === 0
-        ? `已删除全部 ${turns} 轮聊天记录。`
-        : `已删除 ${turns} 轮（保留最近 ${days} 天）。`;
+        ? `已删除全部 ${turns} 轮聊天记录。${skipped}`
+        : `已删除 ${turns} 轮（保留最近 ${days} 天）。${skipped}`;
   } finally {
     store.close();
   }
@@ -333,6 +372,11 @@ function chatClear(args: string[], dir: string): string {
  */
 function chatConfig(args: string[], dir: string): string {
   const cur = readWechatSettings(dir);
+  // 读不懂就别写：保存时用「读到的部分」整份覆盖会把用户其它设置抹掉。
+  if (cur.problem)
+    throw new Error(
+      `${cur.problem}\n先修好 ${wechatSettingsPath(dir)} 再改聊天记录设置（这里不会替你覆盖）。`,
+    );
   const next: RetentionOptions = { ...cur.settings.history };
   if (args.length === 0) {
     return [

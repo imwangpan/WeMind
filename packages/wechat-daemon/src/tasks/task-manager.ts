@@ -925,10 +925,10 @@ async function runTask(
       task.lastOutput = `🤖【${label}】\n${body}`;
       pushTaskText(task, task.lastOutput, "result");
     } catch (e) {
-      if (tasks.get(task.id) !== task) break; // 被 stop 导致的 reject，不算中断
       // 用户叫停：`cancelTurn` 的中止信号让 `ask` 抛 `TurnStoppedError`——这不是失败，不重建、不当出错报。
-      // 停下时已流出来的正文照发，然后回到「等你回复」（本轮已结束，用户要接着说就直接说）。
+      // 先于「任务已被替换」判断：取消可能顺带把任务从表里拿掉，但已经流出来的正文仍要先落 stoppen 收尾。
       if (isUserStop(e)) {
+        // 停下时已流出来的正文照发，然后回到「等你回复」（本轮已结束，用户要接着说就直接说）。
         const label = labelOf(task);
         const raw = stripWorkerContextEcho(e.partial || "");
         rec?.finalize({
@@ -947,6 +947,7 @@ async function runTask(
         log.info(`task ${task.id} 用户叫停（不重建进程）`);
         break;
       }
+      if (tasks.get(task.id) !== task) break; // 被 stop 导致的 reject，不算中断
       task.stopping = false; // 这一轮没跑成，标记不能留给下一轮
       task.stoppedAt = undefined;
       rec?.finalize({
