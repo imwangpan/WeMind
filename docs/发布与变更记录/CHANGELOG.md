@@ -8,6 +8,8 @@
 
 ### Added
 
+- **UI 契约生成物守卫 + 本机 Go 说明（2026-12-15）**：`check:ui-contract` 不再因本机没装 Go 就静默跳过——碰了 `packages/ui-contract/**`（契约/生成物/脚本）或 CI/`--strict` 时会报红并提示安装 Go 1.23+（`WEMIND_UI_CONTRACT_SKIP=1` 可显式跳过）；同时开始校验 `src/schema.d.ts` 与 `openapi.yaml` 同步（openapi-typescript），两份生成物任一过期都点名。`packages/ui-contract/src/schema.d.ts` 补上上一提交漏掉的 `cursor` 描述与类型（string），开发指南同步说明。
+
 - **聊天记录落库、可搜可导出（2026-12-14）**：每轮对话（微信 / 远程任务）的输入、思考、工具调用、输出、用量、耗时按「会话 → 回合 → 事件」三层写进 `<账号>/chat-history/chat.db`（SQLite，WAL），默认保留 7 天、上限 250MB，`wemind chat config` 可改档位或关掉记录（`packages/wechat-daemon/src/history/*`）。中文搜索用「按字切分 + FTS5 短语/NEAR」，双字词也能中（trigram 需 ≥3 字符，实测不可用）；LIKE 兜底只在 7 天窗口内跑。CLI `wemind chat list|show|turn|search|stats|export|clear` 能翻、搜、导（md / jsonl / csv，支持增量与单会话）、清；UI 侧走 `/api/chat/*` 只读接口。设计见 [`设计文档/聊天记录存储与查看设计.md`](../设计文档/聊天记录存储与查看设计.md)。
 
 - **微信里可以看某条任务的完整最近结果（2026-12-11）**：新增指令 `最近结果 3` / `结果 #3` / `任务结果 3` / `/latest 3`（`chat-command-specs.ts` 的 `task.result`），回显那条任务的完整 `lastOutput`，不再像任务列表那样压成 80 字单行摘要。超过 `WECHAT_REPLY_FILE_THRESHOLD`（默认 7500 字节）就落成 .md 文件发（`task-manager.ts` 的 `setTaskPushFile()` / `pushTaskText()`，`daemon/boot/index.ts` 注册）；连发额度将满时宁可按文本发、让位给最终答案。`/task 5` 这类纯数字不再被当成「派一条叫 5 的任务」。
