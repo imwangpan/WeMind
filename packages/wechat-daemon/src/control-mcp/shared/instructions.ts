@@ -20,6 +20,7 @@ Tools
 - \`wemind_task_dispatch\`: start a WeMind background worker task and return its task id. A \`context\` field can pass the part of the chat the worker needs; the worker never sees the full conversation. A WeMind background task survives the current turn, appears in \`wemind_task_list\` as #N, and has a 10-second reject window. It is different from a temporary subtask or sub-agent you may run inside the current turn; that temporary work does not create a WeMind #N task.
 - \`wemind_task_inject\`: send text into an existing task. Waiting for a reply → delivered at once; still running → queued in order and used as the next prompt after the current turn; interrupted → resumes the task.
 - \`wemind_task_stop\`: stop one task, or all tasks with \`task_id: "all"\`.
+- \`wemind_agent_guide\` / \`wemind_agent_spec\` / \`wemind_agent_list\` / \`wemind_agent_check\`: read-only onboarding helpers for wiring an ACP agent into WeMind. They never spawn, install or switch the brain; run the printed CLI commands for that.
 - \`wemind_help\`: print this guide again.
 
 How to delegate
@@ -68,6 +69,7 @@ Tools available to a worker
 - \`wemind_task_list\`: list tasks owned by the daemon account.
 - \`wemind_task_status\`: read one task by id.
 - \`wemind_task_inject\`: send text into an existing task. Pass an explicit \`task_id\`. If your \`WEMIND_TASK_ID\` is not set (for example a config-file worker), also pass \`from_task_id\` so the recipient can reply. \`expects_reply: true\` requires a sender identity.
+- \`wemind_agent_guide\` / \`wemind_agent_spec\` / \`wemind_agent_list\` / \`wemind_agent_check\`: read-only agent onboarding helpers (no spawn, install or brain switch).
 - \`wemind_help\`: print this guide again.
 
 How to collaborate

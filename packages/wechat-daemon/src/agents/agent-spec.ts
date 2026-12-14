@@ -218,16 +218,19 @@ function fieldRows(): Array<{
   });
 }
 
-const COMMANDS = {
-  spec: "wemind agent spec [--json]",
-  probe: "wemind agent probe <bin> [--args <JSON数组|空格分隔>] [--shell] [--draft] [--deep]",
-  checkSchema: "wemind agent check <name|文件.json> --schema",
-  check: "wemind agent check <name|文件.json> [--deep]",
-  install:
-    "wemind agent add <包目录|package.json|定义.json>（复制到 ~/.wemind/.agents/；也可手工保存 <name>.json）",
-  remove: "wemind agent remove <name>（只删本机/数据包层；同名内置定义恢复）",
-  select: "wemind brain switch <name>（写完不会自动切换；微信里说「切到 <name>」）",
-} as const;
+function commands(cli: string) {
+  return {
+    guide: `${cli} agent guide`,
+    spec: `${cli} agent spec [--json]`,
+    probe: `${cli} agent probe <bin> [--args <JSON数组|空格分隔>] [--shell] [--draft] [--deep]`,
+    checkSchema: `${cli} agent check <name|文件.json> --schema`,
+    check: `${cli} agent check <name|文件.json> [--deep]`,
+    verify: `${cli} agent verify <name> [--switch]`,
+    install: `${cli} agent add <包目录|package.json|定义.json>（复制到 ~/.wemind/.agents/；也可手工保存 <name>.json）`,
+    remove: `${cli} agent remove <name>（只删本机/数据包层；同名内置定义恢复）`,
+    select: `${cli} brain switch <name>（写完不会自动切换；微信里说「切到 <name>」）`,
+  } as const;
+}
 
 /** adapter hook 契约（人读与机器可读都用同一份）。 */
 const ADAPTER_HOOKS = [
@@ -249,13 +252,13 @@ const ADAPTER_HOOKS = [
 ] as const;
 
 /** 机器可读版本：字段、JSON Schema、命令与示例一次给全。 */
-export function agentSpecJson(): Record<string, unknown> {
+export function agentSpecJson(cli: string = "wemind"): Record<string, unknown> {
   return {
     schemaVersion: AGENT_DEFINITION_SCHEMA_VERSION,
     adapterApiVersion: AGENT_ADAPTER_API_VERSION,
     adapterHooks: ADAPTER_HOOKS.map(([name, desc]) => ({ name, desc })),
     definitionDir: agentsDir(),
-    commands: COMMANDS,
+    commands: commands(cli),
     fields: fieldRows(),
     jsonSchema: agentDefinitionJsonSchema(),
     examples: {
@@ -279,20 +282,23 @@ function escapeCell(text: string): string {
 }
 
 /** 人读版本：给用户或大脑直接照着做，不需要先解析 JSON。 */
-export function agentSpecMarkdown(): string {
+export function agentSpecMarkdown(cli: string = "wemind"): string {
   const rows = fieldRows();
+  const cmd = commands(cli);
   const lines = [
     `# WeMind agent 定义规格（schemaVersion ${AGENT_DEFINITION_SCHEMA_VERSION}）`,
     "",
     `定义目录：\`${agentsDir()}\`。文件名必须与 \`name\` 完全一致；同名会整条覆盖内置定义（不做字段合并）。`,
     "",
+    `不知道从哪开始：\`${cmd.guide}\`（一条命令给完整步骤与一句话模板）。`,
+    "",
     "## 自助接入流程",
     "",
-    "1. 先跑 `wemind agent probe <bin> --args <进入 ACP 的参数> --draft`，拿到协议层草稿。Windows 的 `.cmd/.bat` 自动经 shell；无扩展名的 wrapper 才需要 `--shell`。",
+    `1. 先跑 \`${cmd.probe}\`，拿到协议层草稿。Windows 的 \`.cmd/.bat\` 自动经 shell；无扩展名的 wrapper 才需要 \`--shell\`。`,
     "2. 按下面的字段表补 `realHome`、`mcpFormat`、`mcpConfigFile`、凭据/继承清单等探针推不出的字段。",
-    "3. 保存到临时文件，先跑 `wemind agent check <文件> --schema` 修 schema；再跑 `wemind agent check <文件>` 做真实握手。",
-    "4. 握手通过后用 `wemind agent add <包目录|文件.json>` 安装（或手工保存到定义目录），再运行 `wemind agent list` / `wemind brain switch <name>`。",
-    "5. **不要替用户自动切换大脑**；完成后回一句「要切过去就说『切到 <name>』」。",
+    `3. 保存到临时文件，先跑 \`${cmd.checkSchema}\` 修 schema；再跑 \`${cmd.check}\` 做真实握手。`,
+    `4. 握手通过后用 \`${cmd.install}\` 安装（或手工保存到定义目录），再跑 \`${cmd.verify}\` 验到底（真任务 + 日志四行）。`,
+    `5. **不要替用户自动切换大脑**；\`${cmd.verify}\` 默认不切，用户明确要求时才加 \`--switch\`。`,
     "",
     "探针默认不发真实 prompt；只有显式 `--deep` 才会花钱并可能写入 agent 的会话历史。",
     "",
@@ -324,11 +330,12 @@ export function agentSpecMarkdown(): string {
     "",
     "## 校验、安装与选择",
     "",
-    `- 只校验数据：\`${COMMANDS.checkSchema}\``,
-    `- 校验 + 真实握手：\`${COMMANDS.check}\`（\`--deep\` 再发一条真实 prompt）`,
-    `- 安装：${COMMANDS.install}`,
-    `- 移除：${COMMANDS.remove}`,
-    `- 选择：${COMMANDS.select}`,
+    `- 只校验数据：\`${cmd.checkSchema}\``,
+    `- 校验 + 真实握手：\`${cmd.check}\`（\`--deep\` 再发一条真实 prompt）`,
+    `- 一条命令验到底：\`${cmd.verify}\``,
+    `- 安装：${cmd.install}`,
+    `- 移除：${cmd.remove}`,
+    `- 选择：${cmd.select}`,
     "",
     "## adapter 插件（数据表达不了时才用）",
     "",
@@ -346,9 +353,11 @@ export function agentSpecMarkdown(): string {
     "- `adapter` 会执行代码；安装即授权。`agent list` / `agent show` 会显示来源，`agent add` 会提示哪些定义带代码。",
     "- 外部模块随 daemon 进程加载；运行期不联网拉取。ESM 插件由 CLI/daemon 启动时预加载，新增/修改后运行 `wemind config reload`。",
     "- 未知字段、版本不匹配、文件名与 `name` 不一致都 fail-closed；错误会给出字段路径与修法。",
-    "- 定义写好不会自动切换大脑；用户明确要求切换时才执行 `wemind brain switch` 或让用户在微信里说「切到 <name>」。",
+    "- 定义写好不会自动切换大脑；用户明确要求切换时才执行 `" +
+      cmd.select.split("（")[0] +
+      "` 或让用户在微信里说「切到 <name>」。",
     "",
-    "机器可读版本（含 JSON Schema）：`wemind agent spec --json`。",
+    `机器可读版本（含 JSON Schema）：\`${cmd.spec}\`。`,
   );
   return lines.join("\n");
 }

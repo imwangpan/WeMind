@@ -5,6 +5,7 @@ import { accountDir } from "@wemind/wechat-ilink-core";
 
 import { checkAgent } from "../../acp/brain-check.js";
 import { draftFromProbe, probeAgent, type AgentProbeResult } from "../../acp/agent-probe.js";
+import { agentGuideJson, agentGuideMessage, agentGuideText } from "../../agents/agent-guide.js";
 import { agentSpecJson, agentSpecMarkdown } from "../../agents/agent-spec.js";
 import { preloadAgentAdapterForDefinition } from "../../agents/agent-adapter-loader.js";
 import { loadBrainConfig } from "../../agents/brain-config.js";
@@ -31,6 +32,7 @@ import {
   getAgentRegistry,
 } from "../../agents/agent-registry.js";
 import { pickKey } from "../cli-context.js";
+import { cliCommand } from "../cli-invocation.js";
 import { installAgentPackage, removeAgentDefinition } from "../../agents/agent-install.js";
 
 /**
@@ -43,6 +45,7 @@ const AGENT_USAGE = `用法：
   wemind agent list [--key <key|label>]        列出内置与本机定义、可用性与探测记录
   wemind agent show <name> [--explain] [--key <key|label>]
                                                查看最终生效值；--explain 打印每一层来源
+  wemind agent guide [--json] [--message]      本机自助接入指南（命令按当前调用方式回显，含一句话模板）
   wemind agent spec [--json]                   规格、字段说明、正反例与校验方式
   wemind agent probe <bin> [选项]              探测 ACP 能力；Windows 的 .cmd/.bat 自动经 shell
     启动：--args <JSON数组|空格分隔> --shell --cwd <目录> --home <目录> --home-env <变量名>
@@ -53,11 +56,13 @@ const AGENT_USAGE = `用法：
     输出：--draft 输出定义草稿；--json 输出完整结果
   wemind agent check <name|文件.json> [--schema] [--deep]
                                                校验 schema + 真实 ACP 握手；--schema 不启动进程
+  wemind agent verify <name|文件.json> [--switch] [--deep] [--wait <秒>] [--key <key|label>] [--json]
+                                               四步验到底：定义 → 握手 → 真任务首轮 → 日志四行（默认不切换）
   wemind agent add <包目录|package.json|定义.json>
                                                复制安装定义（可选 adapter）；运行期不联网
   wemind agent remove <name>                   移除本机/数据包定义（同名内置恢复）`;
 
-type AgentOpts = {
+export type AgentOpts = {
   key?: string;
   explain: boolean;
   json: boolean;
@@ -455,6 +460,53 @@ function cmdShow(name: string | undefined, opts: AgentOpts): string {
   return lines.join("\n");
 }
 
+function cmdGuide(rest: string[]): string {
+  const flags = new Set(rest);
+  for (const arg of flags)
+    if (!["--json", "--message"].includes(arg))
+      throw new Error(`未知参数「${arg}」\n${AGENT_USAGE}`);
+  const message = flags.has("--message");
+  if (message && flags.has("--json")) throw new Error("guide --message 与 --json 不能同时用");
+  const cli = cliCommand();
+  if (message) return agentGuideMessage(cli);
+  if (flags.has("--json")) return JSON.stringify(agentGuideJson(cli), null, 2);
+  return agentGuideText(cli);
+}
+
+/**
+ * 供 `agent verify` 复用的一次性 check：返回成败 + 文案，不直接把文本打给用户。
+ * 成败仍以 check 的约定为准（失败时置 process.exitCode=1），这里读完就还原，避免污染调用方。
+ */
+export async function checkTarget(
+  target: string,
+  opts: Partial<AgentOpts> = {},
+): Promise<{ ok: boolean; text: string }> {
+  const before = process.exitCode;
+  const merged: AgentOpts = {
+    explain: false,
+    json: false,
+    draft: false,
+    deep: false,
+    schemaOnly: false,
+    image: false,
+    tool: false,
+    testMcp: true,
+    keep: false,
+    hardKill: false,
+    rejectPermissions: false,
+    ...opts,
+  };
+  const known =
+    findAgentDefinition(target) !== undefined || findBrokenAgentDefinition(target) !== undefined;
+  const text =
+    !known && looksLikeFile(target)
+      ? await checkFile(target, merged)
+      : await checkName(target, merged);
+  const ok = (process.exitCode ?? 0) === (before ?? 0);
+  process.exitCode = before;
+  return { ok, text };
+}
+
 function looksLikeFile(arg: string): boolean {
   return (
     fs.existsSync(arg) ||
@@ -596,7 +648,7 @@ async function checkName(name: string, opts: AgentOpts): Promise<string> {
   return result.text;
 }
 
-function probeSummary(r: AgentProbeResult): string[] {
+function probeSummary(r: AgentProbeResult, cli: string): string[] {
   const lines = [
     `agent probe：${r.ok ? "✅" : "❌"} ${r.bin} ${r.args.length ? `args=[${r.args.join(" ")}]` : "（无 args）"}`,
     `  cwd=${r.cwd}${r.homeEnv ? `  ${r.homeEnv}` : ""}`,
@@ -638,7 +690,7 @@ function probeSummary(r: AgentProbeResult): string[] {
     );
   if (r.deep?.prompt2)
     lines.push(
-      `  prompt2：${r.deep.prompt2.ok ? "成功" : "失败"} contextKept=${r.deep.contextKept === true} replayFrames=${r.restore.replayFrames ?? 0}`,
+      `  prompt2：${r.deep.prompt2.ok ? "成功" : "失败"} contextKept=${r.deep.contextKept === true ? "是" : r.deep.contextKept === false ? "否" : "未确认（不算失败）"} replayFrames=${r.restore.replayFrames ?? 0}`,
     );
   if (r.reverseRequests.length)
     lines.push(`  反向请求：${[...new Set(r.reverseRequests)].join("、")}`);
@@ -646,7 +698,7 @@ function probeSummary(r: AgentProbeResult): string[] {
   lines.push("");
   lines.push(
     r.ok
-      ? "下一步：wemind agent probe ... --draft 产草稿；补领域字段后用 wemind agent check <文件> 验握手。"
+      ? `下一步：${cli} agent probe ... --draft 产草稿；补领域字段后用 ${cli} agent check <文件> 验握手。`
       : "先修上面的失败项；没有真实 prompt 的结果不能当作完整适配。",
   );
   return lines;
@@ -698,12 +750,13 @@ async function cmdProbe(pos: string[], opts: AgentOpts): Promise<string> {
     return JSON.stringify(validation.value, null, 2);
   }
   if (opts.json) return JSON.stringify(result, null, 2);
-  return probeSummary(result).join("\n");
+  return probeSummary(result, cliCommand()).join("\n");
 }
 
 export async function cmdAgent(rest: string[]): Promise<string> {
   const sub = (rest.shift() ?? "list").toLowerCase();
   if (sub === "help" || sub === "--help" || sub === "-h") return AGENT_USAGE;
+  if (sub === "guide") return cmdGuide(rest);
   const { opts, pos } = parseOpts(rest);
   if (sub === "list") {
     if (pos.length) throw new Error(`list 不接受位置参数：${pos.join(" ")}`);
@@ -712,7 +765,9 @@ export async function cmdAgent(rest: string[]): Promise<string> {
   if (sub === "show") return cmdShow(pos[0], opts);
   if (sub === "spec") {
     if (pos.length) throw new Error(`spec 不接受位置参数：${pos.join(" ")}`);
-    return opts.json ? JSON.stringify(agentSpecJson(), null, 2) : agentSpecMarkdown();
+    return opts.json
+      ? JSON.stringify(agentSpecJson(cliCommand()), null, 2)
+      : agentSpecMarkdown(cliCommand());
   }
   if (sub === "probe") return cmdProbe(pos, opts);
   if (sub === "check") {

@@ -174,6 +174,7 @@ export async function startUiApiServer(opts: UiApiOptions): Promise<UiApiHandle 
       });
     } catch (error) {
       if (error instanceof UiApiError) {
+        if (error.allow) res.setHeader("Allow", error.allow);
         fail(res, error.status, error.code, error.message);
         return;
       }

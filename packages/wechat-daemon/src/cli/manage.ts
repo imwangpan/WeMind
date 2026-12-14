@@ -12,7 +12,8 @@ import {
   readAllowFrom,
 } from "@wemind/wechat-ilink-core";
 import { cmdBrain } from "./subcommands/cli-brain.js";
-import { cmdAgent } from "./subcommands/cli-agent.js";
+import { cmdAgent, AGENT_USAGE } from "./subcommands/cli-agent.js";
+import { cmdAgentVerify } from "./subcommands/cli-agent-verify.js";
 import { cmdLogin, finalizeStaging } from "./subcommands/cli-login.js";
 import { cmdSession, cmdSessionCurrent } from "./subcommands/cli-session.js";
 import { cmdAutostart } from "./subcommands/autostart.js";
@@ -148,9 +149,12 @@ export async function runManage(argv: string[]): Promise<void> {
     case "brain":
       print(await cmdBrain(rest, { restartDaemon }));
       break;
-    case "agent":
-      print(await cmdAgent(rest));
+    case "agent": {
+      // verify 单独实现（会派真任务、读日志），但它复用 cli-agent 的 checkTarget。
+      const sub = (rest[0] ?? "list").toLowerCase();
+      print(sub === "verify" ? await cmdAgentVerify(rest.slice(1)) : await cmdAgent(rest));
       break;
+    }
     case "config":
       print(await cmdConfig(rest));
       break;
@@ -518,8 +522,9 @@ export function helpText(): string {
   brain set <agent 名|auto> [--bin X] [--args "…"] [--extra-args "…"] [--shell|--no-shell] [--model X|auto] [--restart] [<key|label>]
                                  改账号大脑**配置**（写 brain.json；只给 agent 名且 daemon 认桥时当场应用；带 --bin/--args/--extra-args/--shell/--model 只写盘——除 --shell 外可用同名 brain switch 当场应用；--extra-args 追加在预设参数后，不会漏掉 ACP 子命令）
   brain unset|check|show [<key|label>]   清除配置 / 真机 ACP 自检 / 查看配置与生效情况
-  agent list|show|spec|probe|check [...]
+  agent list|show|guide|spec|probe|check|verify [...]
                                  查看/校验/探测 agent 定义（本机定义放 ${WEMIND_ROOT}/.agents/<name>.json；probe --draft 产草稿）
+                                 guide 是本机接入步骤；verify 一条命令验到底（默认不切换大脑）
   config show|home-mode|reload [--key <key|label>]
                                  查看/设置 homeMode（direct/managed）与运行时路径
   config reply-style [concise|off] [--key <key|label>]
@@ -583,3 +588,26 @@ ${renderHelp("owner", "cli", { sections: ["brain", "session", "task", "misc"] })
 logout/delete 等破坏性命令仍必须显式指定账号。`;
 }
 // 入口由 cli.ts 调用 runManage(argv)；此处不再顶层自启。
+
+/** 从完整帮助里抽出某个命令的那一段（命令名精确匹配，避免 `task` 命中 `task-list`）。 */
+export function extractHelpSection(help: string, cmd: string): string | undefined {
+  const lines = help.split("\n");
+  const head = new RegExp(`^ {2}${cmd.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(?![\\w-])`);
+  const start = lines.findIndex((line) => head.test(line));
+  if (start < 0) return undefined;
+  let end = start + 1;
+  while (end < lines.length) {
+    const line = lines[end]!;
+    if (/^ {2}\S/.test(line)) break;
+    end++;
+  }
+  while (end > start && lines[end - 1]!.trim() === "") end--;
+  return lines.slice(start, end).join("\n");
+}
+
+/** `wemind <cmd> --help`：给该命令的用法；没单独写就回完整帮助（不会报未知参数）。 */
+export function commandHelp(cmd: string): string {
+  if (cmd === "agent") return AGENT_USAGE;
+  if (cmd === "log") return LOG_USAGE;
+  return extractHelpSection(helpText(), cmd) ?? helpText();
+}

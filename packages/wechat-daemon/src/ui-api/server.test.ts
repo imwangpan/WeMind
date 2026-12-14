@@ -45,7 +45,7 @@ function request(
   port: number,
   urlPath: string,
   opts: { method?: string; token?: string; headers?: Record<string, string>; body?: string } = {},
-): Promise<{ status: number; body: string }> {
+): Promise<{ status: number; body: string; headers: http.IncomingHttpHeaders }> {
   return new Promise((resolve, reject) => {
     const headers: Record<string, string> = { host: `127.0.0.1:${port}`, ...opts.headers };
     if (opts.token) headers.authorization = `Bearer ${opts.token}`;
@@ -64,7 +64,7 @@ function request(
         res.on("data", (chunk: string) => {
           body += chunk;
         });
-        res.on("end", () => resolve({ status: res.statusCode ?? 0, body }));
+        res.on("end", () => resolve({ status: res.statusCode ?? 0, body, headers: res.headers }));
       },
     );
     req.on("error", reject);
@@ -228,6 +228,24 @@ describe("本地 UI API", () => {
 
     const retry = await request(started.port, "/api/v1/tasks/99/retry", auth);
     expect(retry.status).toBe(404);
+  });
+
+  it("提供接口目录，并对已知路径的错误方法回 405 + Allow", async () => {
+    const started = await start();
+    const token = started.runtime.token;
+    const directory = await request(started.port, "/api/v1", { token });
+    expect(directory.status).toBe(200);
+    const routes = json(directory.body).data.routes as Array<{ method: string; path: string }>;
+    expect(routes.map((r) => r.path)).toContain("/api/v1/tasks");
+    expect(routes.map((r) => r.path)).toContain("/api/v1/chat/export");
+
+    const wrongMethod = await request(started.port, "/api/v1/tasks", { method: "DELETE", token });
+    expect(wrongMethod.status).toBe(405);
+    expect(wrongMethod.headers.allow).toBe("GET");
+    expect(json(wrongMethod.body).error.code).toBe("METHOD_NOT_ALLOWED");
+
+    const unknown = await request(started.port, "/api/v1/nope", { token });
+    expect(unknown.status).toBe(404);
   });
 
   it("关闭时移除自己的 ui.json", async () => {

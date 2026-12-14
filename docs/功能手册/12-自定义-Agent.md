@@ -41,7 +41,7 @@
 
 - 探针默认**不发真实 prompt**；只有 `--deep` 才会花钱，并可能写进那个 Agent 自己的会话历史。
 - 装好后不要替别人自动切大脑；自己用就 `brain switch`。
-- 定义文件放好后，daemon 要 `wemind config reload` 或重启才认。
+- 定义文件放好后 **不用重启**：daemon 按定义目录指纹重读，下一次解析（新建/切换会话）就用新定义；`wemind config reload` 只在缓存异常或适配插件模块变了时用。
 
 **依据**：`packages/wechat-daemon/src/cli/subcommands/cli-agent.ts` 的 `AGENT_USAGE` 与 `spec` 输出。
 
@@ -179,15 +179,15 @@ wemind agent remove my-agent
 
 ## 12.7 常见错误
 
-| 现象                            | 原因                                                   | 怎么办                                       |
-| ------------------------------- | ------------------------------------------------------ | -------------------------------------------- |
-| `agent list` 里显示「定义损坏」 | JSON 语法错、字段名不认识、`schemaVersion` 不对        | 按提示的文件和第一条问题改；再 `agent check` |
-| 握手超时                        | 参数不对（没进 ACP 模式）、程序要交互登录              | 先手动跑一遍那个程序；确认 `args`            |
-| 启动报“找不到程序”              | `bin`/`binWin` 写错，或不在 PATH                       | `where.exe <名字>`；或用 `fallbackBinPaths`  |
-| Windows 上起不来                | `.cmd/.bat` 没设 `shell: true`，或 `binWin` 没写扩展名 | 补 `shell` 和完整文件名                      |
-| 收图后模型说看不见              | `images` 没写 `false`，WeMind 把图发过去了             | 定义里设 `images: false`，会提前友好拒绝     |
-| MCP 装上了但没生效              | `mcpDelivery` 选错，或格式不支持                       | 用 `acp` 或写对 `mcpFormat`/`mcpConfigFile`  |
-| 定义改了没反应                  | daemon 用旧配置                                        | `wemind config reload` 或重启                |
+| 现象                            | 原因                                                   | 怎么办                                                                                 |
+| ------------------------------- | ------------------------------------------------------ | -------------------------------------------------------------------------------------- |
+| `agent list` 里显示「定义损坏」 | JSON 语法错、字段名不认识、`schemaVersion` 不对        | 按提示的文件和第一条问题改；再 `agent check`                                           |
+| 握手超时                        | 参数不对（没进 ACP 模式）、程序要交互登录              | 先手动跑一遍那个程序；确认 `args`                                                      |
+| 启动报“找不到程序”              | `bin`/`binWin` 写错，或不在 PATH                       | `where.exe <名字>`；或用 `fallbackBinPaths`                                            |
+| Windows 上起不来                | `.cmd/.bat` 没设 `shell: true`，或 `binWin` 没写扩展名 | 补 `shell` 和完整文件名                                                                |
+| 收图后模型说看不见              | `images` 没写 `false`，WeMind 把图发过去了             | 定义里设 `images: false`，会提前友好拒绝                                               |
+| MCP 装上了但没生效              | `mcpDelivery` 选错，或格式不支持                       | 用 `acp` 或写对 `mcpFormat`/`mcpConfigFile`                                            |
+| 定义改了没反应                  | 运行中进程/会话用的是旧定义，或文件不在定义目录        | 确认定义在 `~/.wemind/.agents/` 且文件名 = `name`；新开会话/任务重试；`--key` 指定账号 |
 
 **依据**：`packages/wechat-daemon/src/agents/agent-definition.ts`、`packages/wechat-daemon/src/agents/agent-registry.ts`。
 

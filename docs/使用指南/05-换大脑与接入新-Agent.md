@@ -112,6 +112,15 @@ wemind brain set codex --bin /自定义路径           # 换可执行文件
 
 不用等 WeMind 发版。前提是它能以 ACP 模式启动，并且支持 `initialize`、`session/new`、`session/prompt` 三件事。
 
+**第 0 步：看本机指南**
+
+```bash
+wemind agent guide
+wemind agent guide --message   # 直接给出一段可以粘贴给 Agent 的话
+```
+
+指南里的命令按你**实际的调用方式**回显（源码运行会写成 `node …/cli.js`）；不想手做的话，把 `--message` 那段发给任意能执行命令的 Agent。
+
 **第 1 步：探测**
 
 ```bash
@@ -144,14 +153,22 @@ wemind agent check 我的agent.json
 
 这次会真起进程，确认能连上。
 
-**第 5 步：装上并切换**
+**第 5 步：装上**
 
 ```bash
 wemind agent add 我的agent.json
-wemind brain switch 我的agent
 ```
 
 也可以手工放到 `<根>/.agents/<name>.json`，文件名必须和 `name` 完全一致。
+
+**第 6 步：一条命令验到底**
+
+```bash
+wemind agent verify 我的agent          # 定义 → 握手 → 真实任务 → 日志四行；不会切换大脑
+wemind brain switch 我的agent
+```
+
+`verify` 会真的派一个「只回复 OK」的任务，并在 `daemon.log` 里核对 `spawn → initialized → session/new ok → prompt ok` 四行。`brain switch` 只代表握手成功，不代表第一句真话能过——所以先 verify 再切。
 
 ## 接入时的几个硬规则
 

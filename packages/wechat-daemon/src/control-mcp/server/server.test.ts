@@ -21,6 +21,10 @@ const TOOLS = [
   "wemind_task_dispatch",
   "wemind_task_inject",
   "wemind_task_stop",
+  "wemind_agent_guide",
+  "wemind_agent_spec",
+  "wemind_agent_list",
+  "wemind_agent_check",
 ];
 const FETCH_BAD_PORTS = new Set([
   1, 7, 9, 11, 13, 15, 17, 19, 20, 21, 22, 23, 25, 37, 42, 43, 53, 69, 77, 79, 87, 95, 101, 102,
@@ -348,6 +352,32 @@ describe("控制 MCP HTTP 端点", () => {
       body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/list" }),
     });
     expect(res.status).toBe(403);
+  });
+
+  it("agent 工具只读：返回指南与规格，校验不存在的定义报错", async () => {
+    const started = await start();
+    const client = await connect(started);
+    try {
+      const guide = await client.callTool({ name: "wemind_agent_guide", arguments: {} });
+      expect(guide.isError).not.toBe(true);
+      expect(textOf(guide)).toContain("agent verify");
+
+      const spec = await client.callTool({
+        name: "wemind_agent_spec",
+        arguments: { format: "json" },
+      });
+      const specData = JSON.parse(textOf(spec)) as { fields: unknown[] };
+      expect(specData.fields.length).toBeGreaterThan(0);
+
+      const missing = await client.callTool({
+        name: "wemind_agent_check",
+        arguments: { target: "definitely-not-an-agent" },
+      });
+      expect(missing.isError).toBe(true);
+      expect(textOf(missing)).toContain("definitely-not-an-agent");
+    } finally {
+      await client.close();
+    }
   });
 
   it("列出 7 个工具，并能读取 daemon/任务状态", async () => {

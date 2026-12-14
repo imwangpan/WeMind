@@ -320,7 +320,7 @@ $env:WEMIND_BRAIN_ARGS     = "serve --acp"
 $env:WEMIND_BRAIN_HOME_ENV = "ACME_HOME"
 ```
 
-**方式 B（加 agent）**：只给自己这台机器用 → `wemind agent spec` → `wemind agent probe <bin> ... --draft` → 补字段 → 先 `agent check <文件> --schema` 再 `agent check <文件>` → 写 `~/.wemind/.agents/<name>.json` → `wemind brain switch <name>`（无需构建/发版）。要随包发布 → 在 `agents/definitions/` 加一份 `<agent>.json`（或改现有定义）→ `npm run build` → `wemind brain set acme`。
+**方式 B（加 agent）**：只给自己这台机器用 → `wemind agent guide`（本机步骤与一句话模板，命令前缀按实际调用方式回显）→ `wemind agent spec` → `wemind agent probe <bin> ... --draft` → 补字段 → 先 `agent check <文件> --schema` 再 `agent check <文件>` → 写 `~/.wemind/.agents/<name>.json` → `wemind agent verify <name>` → `wemind brain switch <name>`（无需构建/发版）。要随包发布 → 在 `agents/definitions/` 加一份 `<agent>.json`（或改现有定义）→ `npm run build` → `wemind brain set acme`。
 
 ### 跨 agent 的限制
 
@@ -331,7 +331,7 @@ $env:WEMIND_BRAIN_HOME_ENV = "ACME_HOME"
 
 ### 验证接入
 
-启动 daemon 后给 bot 发消息，看 `~/.wemind/<key>/daemon.log` 应出现 `[wemind/wechat-daemon/acp] spawn ...` → `initialized` → `session/new` 或 `load`/`resume` → `session/prompt` → `prompt ok`。也可 `wemind brain` 看解析结果、`wemind brain check` 真起一个进程跑 ACP 握手（`initialize` + `session/new`；**预设声明了 `sessionMode` 时还会再发一次 `session/set_mode`**，失败不判失败，只在结论里附 `modeNote`「免审批模式可能不可用…」。验证 claude-code / codex 时这一步最关键；默认 60s，冷启动慢的 agent 仍可能误报）。
+启动 daemon 后给 bot 发消息，看 `~/.wemind/<key>/daemon.log` 应出现 `[wemind/wechat-daemon/acp] spawn ...` → `initialized` → `session/new` 或 `load`/`resume` → `session/prompt` → `prompt ok`。`wemind agent verify <name>` 会把这条链路走完并机械核对这四行（派一条「只回复 OK」的真实任务，默认不切换大脑；`--switch` 才切），`brain switch` 成功只代表握手成功，不代表第一句话能过。探针的 `contextKept` 是三态：`false` 表示恢复后两次提问都没保住上下文，`null` 表示第二次提问没成功、**不算失败**（回放未稳时宁可少报结论）。也可 `wemind brain` 看解析结果、`wemind brain check` 真起一个进程跑 ACP 握手（`initialize` + `session/new`；**预设声明了 `sessionMode` 时还会再发一次 `session/set_mode`**，失败不判失败，只在结论里附 `modeNote`「免审批模式可能不可用…」。验证 claude-code / codex 时这一步最关键；默认 60s，冷启动慢的 agent 仍可能误报）。
 
 ## 6.5 大脑 vs worker 的配置与工作区对比
 

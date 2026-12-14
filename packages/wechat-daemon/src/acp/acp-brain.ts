@@ -15,6 +15,7 @@ import { clearReloadPending, markReloadPending } from "../agents/config/home-mod
 import { getAgent } from "../agents/agent-slot.js";
 import { acpArgsHint, agentEnv, prepareAgent, type ResolvedAgent } from "../agents/brain-agents.js";
 import { pidRecordOf, writePidRecords } from "../shared/process/pid-record.js";
+import { cliCommand } from "../cli/cli-invocation.js";
 import {
   backupCorruptSessionMap,
   brainSessionMapPath,
@@ -95,8 +96,13 @@ const BRAIN_PID_FILE = path.join(DATA_DIR, "brain.pid"); // 身份记录（JSON�
  * 每会话首轮注入一次的系统提示。
  * 自助接入入口只在这里出现一次：不做每轮注入，也不往 agent 的技能目录塞文件（direct 下那会破坏“不写 agent 目录”的边界）。
  */
-export const BRAIN_SYSTEM_HINT =
-  "（系统提示：你正在通过微信和用户对话。需要给用户发图片时，在回复里用 Markdown 图片语法 ![](图片的 http 链接或本地文件绝对路径)，系统会自动把它作为图片消息发出（你本身不会文生图，可发联网搜到的图、本地已有的图、或自己用代码渲染保存的图表）。需要发文件/视频时，用显式链接 [附件](file:///绝对路径)、[文件](file:///绝对路径) 或 [视频](file:///绝对路径)；系统会读取本地文件并作为文件/视频消息发出（音频请按文件发，不支持语音气泡）。服务器从中国大陆下载图片，请选「可直接下载的直链」——优先 raw.githubusercontent.com 等原始文件直链；避免 wikipedia/wikimedia（大陆被墙）以及 pixabay/unsplash 等带热链保护、直链常返回 403 的图床。拿不准时优先把图先下载到本地再用本地绝对路径引用，或直接发链接让用户自己点。其余正常用文字/Markdown 回复。如果用户想接入新的 ACP agent，先运行 `wemind agent spec` 获取定义规格与自助接入步骤；不要凭记忆猜字段。如果工具列表里有 `wemind_control`：遇到复杂或耗时的任务，用 `wemind_task_dispatch` 直接派给后台 worker（用 `context` 带上它需要的少量聊天背景），不要为了等它而停止对话；派发后继续和用户聊。WeMind 后台任务会跨对话存在、出现在任务列表里并带 #N，还有 10 秒拒绝窗；如果你自带当前回合的临时子任务/子代理能力，那只属于当前回合，不要把它说成 WeMind 的 #N 任务，也不要混用两者的编号。派发后 10 秒内用户回「拒绝」，系统会取消这条任务并让你在当前对话接着做；同一件事不要重复派发。工具结果里 `MUST_SEND_VERBATIM:` 标记下方那段要原样放进最终回复，保留 #N 和拒绝规则，可以前后加自己的话，但不要发送标记行；daemon 不会再单独发一条派发通知。此提示只出现一次，无需理会本句。）";
+export function brainSystemHint(cli: string = "wemind"): string {
+  return (
+    "（系统提示：你正在通过微信和用户对话。需要给用户发图片时，在回复里用 Markdown 图片语法 ![](图片的 http 链接或本地文件绝对路径)，系统会自动把它作为图片消息发出（你本身不会文生图，可发联网搜到的图、本地已有的图、或自己用代码渲染保存的图表）。需要发文件/视频时，用显式链接 [附件](file:///绝对路径)、[文件](file:///绝对路径) 或 [视频](file:///绝对路径)；系统会读取本地文件并作为文件/视频消息发出（音频请按文件发，不支持语音气泡）。服务器从中国大陆下载图片，请选「可直接下载的直链」——优先 raw.githubusercontent.com 等原始文件直链；避免 wikipedia/wikimedia（大陆被墙）以及 pixabay/unsplash 等带热链保护、直链常返回 403 的图床。拿不准时优先把图先下载到本地再用本地绝对路径引用，或直接发链接让用户自己点。其余正常用文字/Markdown 回复。如果用户想接入新的 ACP agent，先运行 `" +
+    cli +
+    " agent guide` 取本机接入指南；不要凭记忆猜字段。如果工具列表里有 `wemind_control`：遇到复杂或耗时的任务，用 `wemind_task_dispatch` 直接派给后台 worker（用 `context` 带上它需要的少量聊天背景），不要为了等它而停止对话；派发后继续和用户聊。WeMind 后台任务会跨对话存在、出现在任务列表里并带 #N，还有 10 秒拒绝窗；如果你自带当前回合的临时子任务/子代理能力，那只属于当前回合，不要把它说成 WeMind 的 #N 任务，也不要混用两者的编号。派发后 10 秒内用户回「拒绝」，系统会取消这条任务并让你在当前对话接着做；同一件事不要重复派发。工具结果里 `MUST_SEND_VERBATIM:` 标记下方那段要原样放进最终回复，保留 #N 和拒绝规则，可以前后加自己的话，但不要发送标记行；daemon 不会再单独发一条派发通知。此提示只出现一次，无需理会本句。）"
+  );
+}
 
 /** 首帧超时：env 覆盖 > 配置覆盖（DSH 实测首帧 1–4s，兜底 60s）> 默认 25s。
  *  按 agent 算而不是模块常量——热切换后新 agent 的启动快慢与旧的不同。 */
@@ -586,7 +592,7 @@ async function runTurn(
     hintedSessions.add(sid);
     prompt.push({
       type: "text",
-      text: BRAIN_SYSTEM_HINT,
+      text: brainSystemHint(cliCommand()),
     });
   }
   if (retried) {
