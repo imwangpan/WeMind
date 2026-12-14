@@ -426,6 +426,288 @@ export interface paths {
     };
     trace?: never;
   };
+  "/chat/sessions": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /** 聊天会话列表（最近使用倒序） */
+    get: {
+      parameters: {
+        query?: {
+          limit?: number;
+          /** @description 上一页最后一条的 lastUsedAt（毫秒时间戳） */
+          cursor?: number;
+          agent?: string;
+        };
+        header?: never;
+        path?: never;
+        cookie?: never;
+      };
+      requestBody?: never;
+      responses: {
+        /** @description 会话列表 */
+        200: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            "application/json": components["schemas"]["Success"] & {
+              data: components["schemas"]["ChatSessionPage"];
+            };
+          };
+        };
+        400: components["responses"]["BadRequest"];
+        401: components["responses"]["Unauthorized"];
+      };
+    };
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/chat/turns": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /** 某场会话的回合列表（按时间倒序） */
+    get: {
+      parameters: {
+        query?: {
+          sessionId?: string;
+          /** @description 会话短编号，和 sessionId 二选一 */
+          shortId?: number;
+          limit?: number;
+          /** @description 上一页最后一条的回合 id */
+          cursor?: number;
+        };
+        header?: never;
+        path?: never;
+        cookie?: never;
+      };
+      requestBody?: never;
+      responses: {
+        /** @description 回合列表 */
+        200: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            "application/json": components["schemas"]["Success"] & {
+              data: components["schemas"]["ChatTurnPage"];
+            };
+          };
+        };
+        400: components["responses"]["BadRequest"];
+        401: components["responses"]["Unauthorized"];
+        404: components["responses"]["NotFound"];
+      };
+    };
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/chat/turns/{id}": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /** 单个回合的完整时间线 */
+    get: {
+      parameters: {
+        query?: never;
+        header?: never;
+        path: {
+          id: number;
+        };
+        cookie?: never;
+      };
+      requestBody?: never;
+      responses: {
+        /** @description 回合详情（事件上限 2000） */
+        200: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            "application/json": components["schemas"]["Success"] & {
+              data: components["schemas"]["ChatTurnDetail"];
+            };
+          };
+        };
+        401: components["responses"]["Unauthorized"];
+        404: components["responses"]["NotFound"];
+      };
+    };
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/chat/search": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /** 在聊天记录里搜关键词 */
+    get: {
+      parameters: {
+        query: {
+          q: string;
+          /** @description 1/true 时直接走 NEAR 模糊匹配 */
+          fuzzy?: boolean;
+          days?: number;
+          sessionId?: string;
+          limit?: number;
+        };
+        header?: never;
+        path?: never;
+        cookie?: never;
+      };
+      requestBody?: never;
+      responses: {
+        /** @description 命中列表 */
+        200: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            "application/json": components["schemas"]["Success"] & {
+              data: components["schemas"]["ChatSearchResult"];
+            };
+          };
+        };
+        400: components["responses"]["BadRequest"];
+        401: components["responses"]["Unauthorized"];
+      };
+    };
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/chat/stats": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /** 聊天记录库的体量与分布 */
+    get: {
+      parameters: {
+        query?: never;
+        header?: never;
+        path?: never;
+        cookie?: never;
+      };
+      requestBody?: never;
+      responses: {
+        /** @description 统计 */
+        200: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            "application/json": components["schemas"]["Success"] & {
+              data: components["schemas"]["ChatStats"];
+            };
+          };
+        };
+        401: components["responses"]["Unauthorized"];
+      };
+    };
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/chat/export": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /** 导出聊天记录（直接下载附件） */
+    get: {
+      parameters: {
+        query?: {
+          format?: "md" | "jsonl" | "csv";
+          sessionId?: string;
+          shortId?: number;
+          /** @description 只导出这个时间点（毫秒）之后的回合 */
+          since?: number;
+          limit?: number;
+        };
+        header?: never;
+        path?: never;
+        cookie?: never;
+      };
+      requestBody?: never;
+      responses: {
+        /**
+         * @description 附件内容。format=md 时是 text/markdown，jsonl 时是 application/x-ndjson，csv 时是 text/csv；
+         *     响应头带 Content-Disposition。
+         */
+        200: {
+          headers: {
+            "Content-Disposition"?: string;
+            [name: string]: unknown;
+          };
+          content: {
+            "text/markdown": string;
+            "application/x-ndjson": string;
+            "text/csv": string;
+          };
+        };
+        400: components["responses"]["BadRequest"];
+        401: components["responses"]["Unauthorized"];
+        404: components["responses"]["NotFound"];
+        /** @description 这批记录太大，请缩小范围 */
+        413: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            "application/json": components["schemas"]["ErrorResponse"];
+          };
+        };
+      };
+    };
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
 }
 export type webhooks = Record<string, never>;
 export interface components {
@@ -569,6 +851,156 @@ export interface components {
     };
     Action: {
       message: string;
+    };
+    ChatSession: {
+      sessionId: string;
+      shortId: number;
+      label?: string | null;
+      title?: string | null;
+      userId: string;
+      agent: string;
+      /** Format: int64 */
+      createdAt: number;
+      /** Format: int64 */
+      lastUsedAt: number;
+      turns: number;
+    };
+    ChatSessionPage: {
+      items: components["schemas"]["ChatSession"][];
+      nextCursor?: string | null;
+      total: number;
+    };
+    ChatUsage: {
+      /** Format: int64 */
+      used: number;
+      /** Format: int64 */
+      size: number;
+    };
+    ChatTurn: {
+      /** Format: int64 */
+      id: number;
+      sessionId: string;
+      shortId?: number | null;
+      sessionLabel?: string | null;
+      userId: string;
+      kind: string;
+      origin?: string | null;
+      taskId?: number | null;
+      agent: string;
+      model?: string | null;
+      /** @enum {string} */
+      status: "running" | "ok" | "failed" | "stopped" | "interrupted";
+      error?: string | null;
+      inputText: string;
+      sentText?: string | null;
+      /** @description 入站附件的元数据数组（不含二进制） */
+      attachments?: unknown;
+      /** @description 引用消息（原样保存） */
+      quote?: unknown;
+      /** Format: int64 */
+      startedAt: number;
+      /** Format: int64 */
+      endedAt?: number | null;
+      /** Format: int64 */
+      durationMs?: number | null;
+      answerChars?: number | null;
+      outMedia?: number | null;
+      usage?: components["schemas"]["ChatUsage"] | null;
+      eventCount: number;
+    };
+    ChatTurnPage: {
+      sessionId: string;
+      items: components["schemas"]["ChatTurn"][];
+      /** Format: int64 */
+      nextCursor?: number | null;
+    };
+    ChatEvent: {
+      seq: number;
+      /** Format: int64 */
+      at: number;
+      /** @enum {string} */
+      type: "in" | "out" | "thinking" | "answer" | "tool" | "activity" | "retry" | "error";
+      toolId?: string | null;
+      text?: string | null;
+      detail?: string | null;
+    };
+    ChatTurnDetail: {
+      /** Format: int64 */
+      id: number;
+      sessionId: string;
+      shortId?: number | null;
+      sessionLabel?: string | null;
+      userId: string;
+      kind: string;
+      origin?: string | null;
+      taskId?: number | null;
+      agent: string;
+      model?: string | null;
+      /** @enum {string} */
+      status: "running" | "ok" | "failed" | "stopped" | "interrupted";
+      error?: string | null;
+      inputText: string;
+      sentText?: string | null;
+      /** @description 入站附件的元数据数组（不含二进制） */
+      attachments?: unknown;
+      /** @description 引用消息（原样保存） */
+      quote?: unknown;
+      /** Format: int64 */
+      startedAt: number;
+      /** Format: int64 */
+      endedAt?: number | null;
+      /** Format: int64 */
+      durationMs?: number | null;
+      answerChars?: number | null;
+      outMedia?: number | null;
+      usage?: components["schemas"]["ChatUsage"];
+      eventCount: number;
+      sessionRef?: string | null;
+      injected?: string | null;
+      promptChars?: number | null;
+      attempts?: number | null;
+      events: components["schemas"]["ChatEvent"][];
+      truncated?: boolean;
+    };
+    ChatHit: {
+      /** Format: int64 */
+      turnId: number;
+      sessionId: string;
+      shortId?: number | null;
+      label?: string | null;
+      /** Format: int64 */
+      startedAt: number;
+      status: string;
+      agent: string;
+      snippet: string;
+    };
+    ChatSearchResult: {
+      /** @enum {string} */
+      mode: "phrase" | "near" | "like" | "none";
+      hits: components["schemas"]["ChatHit"][];
+      /** @enum {string} */
+      degraded?: "like";
+      scannedDays?: number;
+      note?: string;
+    };
+    ChatStats: {
+      sessions: number;
+      turns: number;
+      events: number;
+      /** Format: int64 */
+      dbBytes: number;
+      /** Format: int64 */
+      oldestAt?: number;
+      /** Format: int64 */
+      newestAt?: number;
+      byAgent: {
+        agent: string;
+        turns: number;
+      }[];
+      byStatus: {
+        status: string;
+        turns: number;
+      }[];
     };
   };
   responses: {

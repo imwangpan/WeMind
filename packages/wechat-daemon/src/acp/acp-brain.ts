@@ -317,7 +317,9 @@ async function ensureProcess(ag: ResolvedAgent): Promise<void> {
   const kept: string[] = [];
   const rt = ensureBrainHome(ag); // direct 不写文件；managed 才准备副本
   warnForbiddenNativeMcp(ag, rt); // 只告警：agent 自己配置里有微信 MCP 时提示回环风险
-  const env = agentEnv(ag, rt.home, kept, DATA_DIR, { direct: rt.mode === "direct" }); // 父进程 env → 副本目录 → 预设 env → 预设 envDefaults（父进程已设的不覆盖）
+  const env = agentEnv(ag, rt.home, kept, DATA_DIR, {
+    direct: rt.mode === "direct",
+  }); // 父进程 env → 副本目录 → 预设 env → 预设 envDefaults（父进程已设的不覆盖）
   if (kept.length) log.info(`env defaults kept from parent: ${kept.join(",")}`); // 部署方显式设置的审批类开关
   prepareAgent(ag); // 启动前落盘 agent 需要的派生配置（DSH 的 session-root patch）
   const fp = configFingerprint(ag, rt);
@@ -534,13 +536,24 @@ export async function askBrainTurn(
   onProgress?: (ev: ProgressEvent) => void,
   images?: Array<{ data: string; mimeType: string }>,
   opts: { deadline?: number } = {},
-): Promise<{ text: string; agent: string }> {
+): Promise<{
+  text: string;
+  agent: string;
+  sessionId: string;
+  usage?: AcpUsage | null;
+}> {
   await waitForBrainSwitch(); // 切换进行中就先在门口等（有界）：绝不在启动新大脑时双起进程
   return withBrainOp(async () => {
     if (expired(opts.deadline)) throw new Error(EXPIRED_MSG);
     const ag = getAgent("brain"); // 排队期间可能刚切过脑——轮到本操作时才取槽位
-    const text = await runTurn(ag, userId, message, onProgress, images);
-    return { text, agent: ag.name };
+    const r = await runTurn(ag, userId, message, onProgress, images);
+    // sessionId/usage 一并带出：聊天记录要用「能 resume 的那个会话」归档，不能靠猜。
+    return {
+      text: r.text,
+      agent: ag.name,
+      sessionId: r.sessionId,
+      usage: r.usage,
+    };
   });
 }
 
@@ -551,7 +564,11 @@ async function runTurn(
   onProgress?: (ev: ProgressEvent) => void,
   images?: Array<{ data: string; mimeType: string }>,
   retried = false,
-): Promise<string> {
+): Promise<{
+  text: string;
+  sessionId: string;
+  usage: AcpUsage | null | undefined;
+}> {
   let sid: string;
   try {
     await ensureProcess(ag);
@@ -578,7 +595,10 @@ async function runTurn(
       text: "（系统提示：上一轮因长时间没有任何响应被中断，你可能已经执行过部分步骤。先检查已完成的部分，不要重复，然后继续完成用户的要求。）",
     });
   }
-  prompt.push({ type: "text", text: message || "（用户发来一张图片，请查看并回应）" });
+  prompt.push({
+    type: "text",
+    text: message || "（用户发来一张图片，请查看并回应）",
+  });
   const stop = new AbortController();
   stopCtl = stop; // 「停止」指令通过它掐掉本回合（同一时刻只有一个回合在跑）
   activeTurnUser = userId;
@@ -610,7 +630,11 @@ async function runTurn(
       `prompt ok ${Date.now() - t0}ms chunks=${acpTurnChunks(turn, sid)} updateTypes=[${[...turn.seenUpdateTypes].join(",")}] ${formatMcpPerf(turnPerf)}`,
     );
     for (const warning of mcpPerfWarnings(turnPerf)) log.warn(warning);
-    return txt;
+    return {
+      text: txt,
+      sessionId: sid,
+      usage: turn.lastUsage ?? sessionUsage.get(sid),
+    };
   } catch (e) {
     // 用户主动中断：不重建、不重试（这就是它和超时的区别）。
     // 停止只是「叫停这一轮」：连接和进程都当好的留着，下一句直接接得上。

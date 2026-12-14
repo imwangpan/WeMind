@@ -8,6 +8,7 @@ import {
   defaultWechatSettings,
   ensureWechatSettings,
   normalizeDelegation,
+  normalizeHistory,
   normalizeReplyStyle,
   readWechatSettings,
   replyStyleHint,
@@ -65,7 +66,9 @@ describe("normalizeDelegation", () => {
 describe("readWechatSettings", () => {
   it("缺文件回落默认（不注入），不报错", () => {
     const dir = tmp();
-    expect(readWechatSettings(dir)).toEqual({ settings: defaultWechatSettings() });
+    expect(readWechatSettings(dir)).toEqual({
+      settings: defaultWechatSettings(),
+    });
   });
 
   it("坏 JSON / 非对象：回落到默认并带 problem", () => {
@@ -94,6 +97,7 @@ describe("readWechatSettings", () => {
       version: 1,
       replyStyle: "concise",
       delegation: "auto",
+      history: { enabled: true, days: 7, maxBytes: 250 * 1024 * 1024 },
     });
   });
 });
@@ -106,9 +110,18 @@ describe("账户骨架与写入", () => {
       version: 1,
       replyStyle: null,
       delegation: "auto",
+      history: { enabled: true, days: 7, maxBytes: 250 * 1024 * 1024 },
     });
 
-    saveWechatSettings({ version: 1, replyStyle: "concise", delegation: "auto" }, dir);
+    saveWechatSettings(
+      {
+        version: 1,
+        replyStyle: "concise",
+        delegation: "auto",
+        history: { enabled: true, days: 7, maxBytes: 250 * 1024 * 1024 },
+      },
+      dir,
+    );
     ensureWechatSettings(dir);
     ensureParityAccountDirs(dir);
     expect(readWechatSettings(dir).settings.replyStyle).toBe("concise");
@@ -116,8 +129,24 @@ describe("账户骨架与写入", () => {
 
   it("save 后可原样读回 off", () => {
     const dir = tmp();
-    saveWechatSettings({ version: 1, replyStyle: "concise", delegation: "auto" }, dir);
-    saveWechatSettings({ version: 1, replyStyle: null, delegation: "auto" }, dir);
+    saveWechatSettings(
+      {
+        version: 1,
+        replyStyle: "concise",
+        delegation: "auto",
+        history: { enabled: true, days: 7, maxBytes: 250 * 1024 * 1024 },
+      },
+      dir,
+    );
+    saveWechatSettings(
+      {
+        version: 1,
+        replyStyle: null,
+        delegation: "auto",
+        history: { enabled: true, days: 7, maxBytes: 250 * 1024 * 1024 },
+      },
+      dir,
+    );
     expect(readWechatSettings(dir).settings.replyStyle).toBeNull();
   });
 });
@@ -131,5 +160,32 @@ describe("replyStyleHint", () => {
     const hint = replyStyleHint("concise");
     expect(hint.length).toBeGreaterThan(0);
     expect(hint).toContain("精简");
+  });
+});
+
+describe("坏文件与非法 enabled", () => {
+  it("settings 不是合法 JSON 时拒绝覆盖，原文件保持原样", () => {
+    const dir = tmp();
+    const file = wechatSettingsPath(dir);
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    fs.writeFileSync(file, "{ 坏掉的 json", "utf-8");
+    expect(() =>
+      saveWechatSettings(
+        {
+          version: 1,
+          replyStyle: "concise",
+          delegation: "auto",
+          history: { enabled: true, days: 7, maxBytes: 1 },
+        },
+        dir,
+      ),
+    ).toThrow(/不是合法 JSON/);
+    expect(fs.readFileSync(file, "utf-8")).toBe("{ 坏掉的 json");
+  });
+
+  it("history.enabled 非布尔时按「开启」处理，而不是静默关掉", () => {
+    const r = normalizeHistory({ enabled: "no", days: 7 });
+    expect(r.value.enabled).toBe(true);
+    expect(r.problem).toContain("按开启处理");
   });
 });

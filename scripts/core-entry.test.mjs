@@ -60,7 +60,7 @@ describe("core 是 JIT 源码包（source-first）", () => {
     }
   });
 
-  it("CLI / daemon / MCP 的错误出口都走 describeError（日志自动带 .ts 行号）", () => {
+  it("daemon / MCP 的错误出口走 describeError（日志自动带 .ts 行号），CLI 默认只报一句", () => {
     const cli = readText("packages/wechat-daemon/src/cli.ts");
     expect(cli.match(/describeError\(/g)?.length).toBeGreaterThanOrEqual(1);
     // 管理命令的 fatal 出口用 log.child("cli")：前缀与级别由 logger 生成，调用点不再自带前缀，也不能退回裸 console.error。
@@ -68,7 +68,9 @@ describe("core 是 JIT 源码包（source-first）", () => {
     expect(cli).toContain(
       'const target = hook === "watchdog" ? watchdogLog : hook === "daemon" ? log : cliLog',
     );
-    expect(cli).toContain('target.error("fatal:", describeError(err, import.meta.url))');
+    // CLI 面向人：默认只报 err.message，只有 daemon/watchdog 或 WEMIND_DEBUG 才带堆栈。
+    expect(cli).toContain('const showStack = hook === "daemon" || hook === "watchdog"');
+    expect(cli).toContain("showStack ? describeError(err, import.meta.url)");
     expect(cli).not.toContain('console.error("error:"');
     expect(readText("packages/wechat-daemon/src/daemon/boot/instance.ts")).toContain(
       'process.on("unhandledRejection"',

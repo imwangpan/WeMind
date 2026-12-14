@@ -49,6 +49,7 @@ import {
 } from "../../agents/config/workspace.js";
 import { addMcp, catalogNames, loadActive, removeMcp } from "../../agents/managed/mcp-brain.js";
 import { bridgeReady, pickKey, viaBridge } from "../cli-context.js";
+import { describeRetention } from "../../history/retention.js";
 import { buildShellLine, shellEnv } from "../../shared/process/spawn-agent.js";
 
 type Opts = { key?: string; file?: string; role?: "brain" | "worker" };
@@ -129,6 +130,7 @@ function showConfig(dir: string, key: string): string {
     `brain MCP 激活集：${path.join(dir, "brain-mcps.json")}`,
     `微信回复风格：${wx.settings.replyStyle ?? "off（与终端一致）"}${wx.problem ? `（${wx.problem}）` : ""}（${wechatSettingsPath(dir)}）`,
     `brain 主动派活：${wx.settings.delegation}（auto＝允许，off＝关闭）`,
+    `聊天记录：${describeRetention(wx.settings.history)}（用 wemind chat config 改）`,
   ];
   return lines.join("\n");
 }
@@ -247,7 +249,7 @@ export async function cmdConfig(rest: string[]): Promise<string> {
     const delegation = normalizeDelegation(raw);
     if (delegation === undefined)
       throw new Error(`delegation 只能是 ${DELEGATION_VALUES.join(" / ")}`);
-    saveWechatSettings({ version: 1, replyStyle: cur.settings.replyStyle, delegation }, dir);
+    saveWechatSettings({ ...cur.settings, delegation }, dir);
     return `账号 ${key} 的 brain 主动派活已设为 ${delegation}；下一条消息即生效（不需要 reload / 新会话）。`;
   }
   if (sub === "reply-style") {
@@ -262,7 +264,7 @@ export async function cmdConfig(rest: string[]): Promise<string> {
     const style = normalizeReplyStyle(raw);
     if (style === undefined)
       throw new Error(`replyStyle 只能是 ${REPLY_STYLE_VALUES.join(" / ")} 或 off`);
-    saveWechatSettings({ version: 1, replyStyle: style, delegation: cur.settings.delegation }, dir);
+    saveWechatSettings({ ...cur.settings, replyStyle: style }, dir);
     return `账号 ${key} 的微信回复风格已设为 ${style ?? "off"}；下一条消息即生效（不需要 reload / 新会话）。`;
   }
   throw new Error("用法：config show|home-mode|reload|agent|wechat|reply-style|delegation|mcp");

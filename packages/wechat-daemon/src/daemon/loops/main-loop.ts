@@ -135,6 +135,7 @@ export async function mainLoop(deps: MainLoopDeps): Promise<void> {
           heartbeatDefaultMs: limits.heartbeatDefaultMs,
         },
         delegation,
+        item.quote,
       );
       // 答成才清除：失败/被图片挡下就留着，下次还能用。
       // 切回来答话（回滚到来源大脑，或切换目标就是它）也不清除——那是它自己写的摘要，留着下次切走时用。

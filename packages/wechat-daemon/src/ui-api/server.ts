@@ -52,8 +52,30 @@ function writeJson(res: http.ServerResponse, status: number, payload: unknown): 
   res.end(body);
 }
 
+function writeRaw(
+  res: http.ServerResponse,
+  status: number,
+  raw: { contentType: string; body: string; filename?: string },
+): void {
+  const headers: Record<string, string | number> = {
+    "content-type": raw.contentType,
+    "content-length": Buffer.byteLength(raw.body),
+    "cache-control": "no-store",
+    "x-content-type-options": "nosniff",
+  };
+  if (raw.filename)
+    headers["content-disposition"] =
+      `attachment; filename*=UTF-8''${encodeURIComponent(raw.filename)}`;
+  res.writeHead(status, headers);
+  res.end(raw.body);
+}
+
 function fail(res: http.ServerResponse, status: number, code: string, message: string): void {
-  writeJson(res, status, { ok: false, error: { code, message }, version: UI_API_VERSION });
+  writeJson(res, status, {
+    ok: false,
+    error: { code, message },
+    version: UI_API_VERSION,
+  });
 }
 
 function readBody(req: http.IncomingMessage): Promise<string> {
@@ -141,7 +163,15 @@ export async function startUiApiServer(opts: UiApiOptions): Promise<UiApiHandle 
         query: url.searchParams,
         body,
       });
-      writeJson(res, result.status, { ok: true, data: result.data, version: UI_API_VERSION });
+      if ("raw" in result) {
+        writeRaw(res, result.status, result.raw);
+        return;
+      }
+      writeJson(res, result.status, {
+        ok: true,
+        data: result.data,
+        version: UI_API_VERSION,
+      });
     } catch (error) {
       if (error instanceof UiApiError) {
         fail(res, error.status, error.code, error.message);

@@ -453,6 +453,7 @@ const CLI_GROUPS = [
       "task-show",
       "task-stop",
       "task-end",
+      "chat",
     ],
   ],
 ];

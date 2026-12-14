@@ -16,6 +16,7 @@ import {
   type WorkerProgressEvent,
 } from "./worker-acp.js";
 import { isUserStop } from "../acp/protocol/acp-connection.js";
+import { beginTurn, type TurnRecorder } from "../history/recorder.js";
 import { LONG_REPLY_THRESHOLD } from "../daemon/messaging/md-reply.js";
 import {
   emptyTaskStore,
@@ -635,7 +636,12 @@ export function cancelPendingTask(id: number): boolean {
 
 /** 给 brain 的短摘要：只读，按 pending → waiting → running → interrupted 排，最多 3 条/总 500 字。 */
 export function taskDigest(userId: string, now = Date.now(), maxChars = 500): string {
-  const rank: Record<TaskStatus, number> = { pending: 0, waiting: 1, running: 2, interrupted: 3 };
+  const rank: Record<TaskStatus, number> = {
+    pending: 0,
+    waiting: 1,
+    running: 2,
+    interrupted: 3,
+  };
   const picked = listTasks(userId)
     .sort((a, b) => rank[a.status] - rank[b.status] || a.id - b.id)
     .slice(0, 3);
@@ -806,7 +812,10 @@ async function runTask(
   task.ackId = undefined;
   log.info(`task ${task.id} start agent=${ag.name} conn=${conn.id} cwd=${conn.effectiveCwd()}`);
 
-  let payload: InjectPayload | null = { text: firstInstruction, images: firstImages };
+  let payload: InjectPayload | null = {
+    text: firstInstruction,
+    images: firstImages,
+  };
   while (tasks.get(task.id) === task && payload) {
     // 等用户回话时连接已经 release，续跑前重新取一条；取不到就如实转「已中断」。
     if (!task.conn) {
@@ -843,21 +852,62 @@ async function runTask(
       push(task.userId, alarmText(task, level, alarmMs));
     }, 5000);
     let wasResume = false;
+    let rec: TurnRecorder | undefined; // 收尾要能跨 try/catch 访问
     try {
-      const onProgress = PROGRESS
-        ? (ev: WorkerProgressEvent) => {
-            if (ev.type === "tool" && ev.phase !== "end")
-              push(task.userId, `🔧 ${labelOf(task)} 正在调用工具…`);
-          }
-        : undefined;
       wasResume = task.strictResume === true;
       task.strictResume = false;
       /** 本轮发起时刻：用来确认「停止」是在这一轮发起的（拿它与 `stoppedAt` 比）。 */
       const turnStartedAt = Date.now();
       task.turnStartedAt = turnStartedAt;
-      const out = await conn.ask(instruction, task.key, onProgress, {
-        strictResume: wasResume,
-        images,
+      // 任务回合也进聊天记录：kind=task，origin 标明从哪来，sessionRef 存任务会话键（排障时能对上 worker-sessions.json）。
+      rec = beginTurn({
+        userId: task.userId,
+        kind: "task",
+        agent: ag.name,
+        inputText: instruction,
+        origin: task.origin,
+        taskId: task.id,
+        sessionRef: task.key,
+        attachments: images?.length ? images.map(() => ({ kind: "image" as const })) : undefined,
+        startedAt: turnStartedAt,
+      });
+      // 记账挂在进度回调上：推送开关只决定「要不要发微信」，不该决定「要不要记下来」。
+      const record = (ev: WorkerProgressEvent) => {
+        if (!rec) return;
+        if (ev.type === "tool") {
+          rec.event({
+            type: "tool",
+            at: Date.now(),
+            phase: ev.phase,
+            toolId: ev.toolCallId,
+            status: ev.status,
+            kind: ev.kind,
+            purpose: ev.purpose,
+            title: ev.title,
+            detail: ev.detail,
+          });
+        } else if (ev.type === "answer" || ev.type === "thinking") {
+          rec.event({ type: ev.type, at: Date.now(), text: ev.text });
+        }
+      };
+      const out = await conn.ask(
+        instruction,
+        task.key,
+        (ev: WorkerProgressEvent) => {
+          record(ev);
+          if (PROGRESS && ev.type === "tool" && ev.phase !== "end")
+            push(task.userId, `🔧 ${labelOf(task)} 正在调用工具…`);
+        },
+        { strictResume: wasResume, images },
+      );
+      const outUsage = conn.usageOf(task.key);
+      rec.finalize({
+        status: "ok",
+        sessionId: conn.sessionIdOf(task.key),
+        agent: ag.name,
+        sentText: out || "（本轮无输出）",
+        usage: outUsage ? { used: outUsage.used, size: outUsage.size } : undefined,
+        endedAt: Date.now(),
       });
       if (tasks.get(task.id) !== task) break; // 期间被 stop
       const label = `任务 #${task.id}`;
@@ -875,12 +925,19 @@ async function runTask(
       task.lastOutput = `🤖【${label}】\n${body}`;
       pushTaskText(task, task.lastOutput, "result");
     } catch (e) {
-      if (tasks.get(task.id) !== task) break; // 被 stop 导致的 reject，不算中断
       // 用户叫停：`cancelTurn` 的中止信号让 `ask` 抛 `TurnStoppedError`——这不是失败，不重建、不当出错报。
-      // 停下时已流出来的正文照发，然后回到「等你回复」（本轮已结束，用户要接着说就直接说）。
+      // 先于「任务已被替换」判断：取消可能顺带把任务从表里拿掉，但已经流出来的正文仍要先落 stoppen 收尾。
       if (isUserStop(e)) {
+        // 停下时已流出来的正文照发，然后回到「等你回复」（本轮已结束，用户要接着说就直接说）。
         const label = labelOf(task);
         const raw = stripWorkerContextEcho(e.partial || "");
+        rec?.finalize({
+          status: "stopped",
+          sessionId: conn.sessionIdOf(task.key),
+          agent: ag.name,
+          sentText: raw,
+          endedAt: Date.now(),
+        });
         task.stopping = false;
         task.stoppedAt = undefined;
         task.lastOutput = `⏸【${label}】已按你的要求停下。${raw ? `\n\n${raw}` : ""}`;
@@ -890,8 +947,16 @@ async function runTask(
         log.info(`task ${task.id} 用户叫停（不重建进程）`);
         break;
       }
+      if (tasks.get(task.id) !== task) break; // 被 stop 导致的 reject，不算中断
       task.stopping = false; // 这一轮没跑成，标记不能留给下一轮
       task.stoppedAt = undefined;
+      rec?.finalize({
+        status: "failed",
+        sessionId: conn.sessionIdOf(task.key),
+        agent: ag.name,
+        error: String(e instanceof Error ? e.message : e),
+        endedAt: Date.now(),
+      });
       const why = String(e instanceof Error ? e.message : e);
       if (wasResume && why.includes("接不上")) {
         // 续跑失败（原会话接不上）：回到「已中断」并把话说清楚，而不是静默换一个空会话假装续上了。
@@ -1055,7 +1120,10 @@ function resumeTask(
       `（daemon 重启过，会话已从磁盘接回；接着处理下面这条消息。）\n${instruction}`,
       images,
     );
-    return { ok: true, text: `⏳ 正在接回 #${task.id} 号任务的会话（${got.ag.name}）。` };
+    return {
+      ok: true,
+      text: `⏳ 正在接回 #${task.id} 号任务的会话（${got.ag.name}）。`,
+    };
   }
   // 会话恢复只带回历史，不一定带「最后那轮到底说了什么」；把最近结果一并给过去，省得它从头猜。
   const recap = recapForResume(task.lastOutput);

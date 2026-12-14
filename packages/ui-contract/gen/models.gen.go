@@ -41,6 +41,38 @@ const (
 	N1 SuccessVersion = 1
 )
 
+// Defines values for ChatEventType.
+const (
+	Answer     ChatEventType = "answer"
+	EventError ChatEventType = "error"
+	In         ChatEventType = "in"
+	Out        ChatEventType = "out"
+	Retry      ChatEventType = "retry"
+	Thinking   ChatEventType = "thinking"
+	Tool       ChatEventType = "tool"
+)
+
+// Defines values for ChatSearchResultMode.
+const (
+	Like   ChatSearchResultMode = "like"
+	Near   ChatSearchResultMode = "near"
+	None   ChatSearchResultMode = "none"
+	Phrase ChatSearchResultMode = "phrase"
+)
+
+// Defines values for ChatSearchResultDegraded.
+const (
+	ChatSearchResultDegradedLike ChatSearchResultDegraded = "like"
+)
+
+// Defines values for ChatTurnStatus.
+const (
+	ChatTurnStatusFailed  ChatTurnStatus = "failed"
+	ChatTurnStatusOk      ChatTurnStatus = "ok"
+	ChatTurnStatusRunning ChatTurnStatus = "running"
+	ChatTurnStatusStopped ChatTurnStatus = "stopped"
+)
+
 // Defines values for TaskStatus.
 const (
 	Interrupted TaskStatus = "interrupted"
@@ -126,6 +158,160 @@ type ConfigUpdate struct {
 type ConfigWeChat struct {
 	Delegation string  `json:"delegation"`
 	ReplyStyle *string `json:"replyStyle"`
+}
+
+// ChatEvent defines model for ChatEvent.
+type ChatEvent struct {
+	At     int64         `json:"at"`
+	Detail *string       `json:"detail"`
+	Seq    int           `json:"seq"`
+	Text   *string       `json:"text"`
+	ToolId *string       `json:"toolId"`
+	Type   ChatEventType `json:"type"`
+}
+
+// ChatEventType defines model for ChatEvent.Type.
+type ChatEventType string
+
+// ChatHit defines model for ChatHit.
+type ChatHit struct {
+	Agent     string  `json:"agent"`
+	Label     *string `json:"label"`
+	SessionId string  `json:"sessionId"`
+	ShortId   *int    `json:"shortId"`
+	Snippet   string  `json:"snippet"`
+	StartedAt int64   `json:"startedAt"`
+	Status    string  `json:"status"`
+	TurnId    int64   `json:"turnId"`
+}
+
+// ChatSearchResult defines model for ChatSearchResult.
+type ChatSearchResult struct {
+	Degraded    *ChatSearchResultDegraded `json:"degraded,omitempty"`
+	Hits        []ChatHit                 `json:"hits"`
+	Mode        ChatSearchResultMode      `json:"mode"`
+	Note        *string                   `json:"note,omitempty"`
+	ScannedDays *int                      `json:"scannedDays,omitempty"`
+}
+
+// ChatSearchResultDegraded defines model for ChatSearchResult.Degraded.
+type ChatSearchResultDegraded string
+
+// ChatSearchResultMode defines model for ChatSearchResult.Mode.
+type ChatSearchResultMode string
+
+// ChatSession defines model for ChatSession.
+type ChatSession struct {
+	Agent      string  `json:"agent"`
+	CreatedAt  int64   `json:"createdAt"`
+	Label      *string `json:"label"`
+	LastUsedAt int64   `json:"lastUsedAt"`
+	SessionId  string  `json:"sessionId"`
+	ShortId    int     `json:"shortId"`
+	Title      *string `json:"title"`
+	Turns      int     `json:"turns"`
+	UserId     string  `json:"userId"`
+}
+
+// ChatSessionPage defines model for ChatSessionPage.
+type ChatSessionPage struct {
+	Items      []ChatSession `json:"items"`
+	NextCursor *int64        `json:"nextCursor"`
+	Total      int           `json:"total"`
+}
+
+// ChatStats defines model for ChatStats.
+type ChatStats struct {
+	ByAgent []struct {
+		Agent string `json:"agent"`
+		Turns int `json:"turns"`
+	} `json:"byAgent"`
+	ByStatus []struct {
+		Status string `json:"status"`
+		Turns  int `json:"turns"`
+	} `json:"byStatus"`
+	DbBytes  int64  `json:"dbBytes"`
+	Events   int    `json:"events"`
+	NewestAt *int64 `json:"newestAt,omitempty"`
+	OldestAt *int64 `json:"oldestAt,omitempty"`
+	Sessions int    `json:"sessions"`
+	Turns    int    `json:"turns"`
+}
+
+// ChatTurn defines model for ChatTurn.
+type ChatTurn struct {
+	Agent        string         `json:"agent"`
+	AnswerChars  *int           `json:"answerChars"`
+	Attachments  interface{}    `json:"attachments,omitempty"`
+	DurationMs   *int64         `json:"durationMs"`
+	EndedAt      *int64         `json:"endedAt"`
+	Error        *string        `json:"error"`
+	EventCount   int            `json:"eventCount"`
+	Id           int64          `json:"id"`
+	InputText    string         `json:"inputText"`
+	Kind         string         `json:"kind"`
+	Model        *string        `json:"model"`
+	Origin       *string        `json:"origin"`
+	OutMedia     *int           `json:"outMedia"`
+	Quote        interface{}    `json:"quote,omitempty"`
+	SentText     *string        `json:"sentText"`
+	SessionId    string         `json:"sessionId"`
+	SessionLabel *string        `json:"sessionLabel"`
+	ShortId      *int           `json:"shortId"`
+	StartedAt    int64          `json:"startedAt"`
+	Status       ChatTurnStatus `json:"status"`
+	TaskId       *int           `json:"taskId"`
+	Usage        *ChatUsage     `json:"usage"`
+	UserId       string         `json:"userId"`
+}
+
+// ChatTurnDetail defines model for ChatTurnDetail.
+type ChatTurnDetail struct {
+	Agent        string         `json:"agent"`
+	AnswerChars  *int           `json:"answerChars"`
+	Attempts     *int           `json:"attempts"`
+	Attachments  interface{}    `json:"attachments,omitempty"`
+	DurationMs   *int64         `json:"durationMs"`
+	EndedAt      *int64         `json:"endedAt"`
+	Error        *string        `json:"error"`
+	EventCount   int            `json:"eventCount"`
+	Events       []ChatEvent    `json:"events"`
+	Id           int64          `json:"id"`
+	Injected     *string        `json:"injected"`
+	InputText    string         `json:"inputText"`
+	Kind         string         `json:"kind"`
+	Model        *string        `json:"model"`
+	Origin       *string        `json:"origin"`
+	OutMedia     *int           `json:"outMedia"`
+	PromptChars  *int           `json:"promptChars"`
+	Quote        interface{}    `json:"quote,omitempty"`
+	SentText     *string        `json:"sentText"`
+	SessionId    string         `json:"sessionId"`
+	SessionLabel *string        `json:"sessionLabel"`
+	SessionRef   *string        `json:"sessionRef"`
+	ShortId      *int           `json:"shortId"`
+	StartedAt    int64          `json:"startedAt"`
+	Status       ChatTurnStatus `json:"status"`
+	TaskId       *int           `json:"taskId"`
+	Truncated    *bool          `json:"truncated,omitempty"`
+	Usage        *ChatUsage     `json:"usage"`
+	UserId       string         `json:"userId"`
+}
+
+// ChatTurnPage defines model for ChatTurnPage.
+type ChatTurnPage struct {
+	Items      []ChatTurn `json:"items"`
+	NextCursor *int64     `json:"nextCursor"`
+	SessionId  string     `json:"sessionId"`
+}
+
+// ChatTurnStatus defines model for ChatTurn.Status.
+type ChatTurnStatus string
+
+// ChatUsage defines model for ChatUsage.
+type ChatUsage struct {
+	Size int64 `json:"size"`
+	Used int64 `json:"used"`
 }
 
 // ErrorResponse defines model for ErrorResponse.
@@ -281,6 +467,39 @@ type NotFound = ErrorResponse
 
 // Unauthorized defines model for Unauthorized.
 type Unauthorized = ErrorResponse
+
+// GetChatExportParams defines parameters for GetChatExport.
+type GetChatExportParams struct {
+	Format    *string `form:"format,omitempty" json:"format,omitempty"`
+	SessionId *string `form:"sessionId,omitempty" json:"sessionId,omitempty"`
+	ShortId   *int    `form:"shortId,omitempty" json:"shortId,omitempty"`
+	Since     *int64  `form:"since,omitempty" json:"since,omitempty"`
+	Limit     *int    `form:"limit,omitempty" json:"limit,omitempty"`
+}
+
+// GetChatSearchParams defines parameters for GetChatSearch.
+type GetChatSearchParams struct {
+	Q         string  `form:"q" json:"q"`
+	Fuzzy     *bool   `form:"fuzzy,omitempty" json:"fuzzy,omitempty"`
+	Days      *int    `form:"days,omitempty" json:"days,omitempty"`
+	SessionId *string `form:"sessionId,omitempty" json:"sessionId,omitempty"`
+	Limit     *int    `form:"limit,omitempty" json:"limit,omitempty"`
+}
+
+// GetChatSessionsParams defines parameters for GetChatSessions.
+type GetChatSessionsParams struct {
+	Limit  *int    `form:"limit,omitempty" json:"limit,omitempty"`
+	Cursor *int64  `form:"cursor,omitempty" json:"cursor,omitempty"`
+	Agent  *string `form:"agent,omitempty" json:"agent,omitempty"`
+}
+
+// GetChatTurnsParams defines parameters for GetChatTurns.
+type GetChatTurnsParams struct {
+	SessionId *string `form:"sessionId,omitempty" json:"sessionId,omitempty"`
+	ShortId   *int    `form:"shortId,omitempty" json:"shortId,omitempty"`
+	Limit     *int    `form:"limit,omitempty" json:"limit,omitempty"`
+	Cursor    *int64  `form:"cursor,omitempty" json:"cursor,omitempty"`
+}
 
 // GetLogsParams defines parameters for GetLogs.
 type GetLogsParams struct {

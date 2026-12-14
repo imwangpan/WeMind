@@ -173,6 +173,10 @@ graph TD
 
 每个会话**首轮会注入一次**系统提示（`acp-brain.ts` 的 `SYSTEM_PROMPT`；不每轮重复）：除告知大脑「你正在通过微信和用户对话」外，还说明：需要发图时用 Markdown `![](图片链接或本地绝对路径)`；需要发文件/视频时用显式链接 `[附件](file:///绝对路径)` / `[文件](...)` / `[视频](...)`（音频按文件发）；服务器从中国大陆下载图片，优先选可直接下载的直链，避开被墙或带热链保护的图床；以及「用户想接入新的 ACP agent 时先运行 `wemind agent spec`，不要凭记忆猜字段」。该提示只影响「发图/发文件/自助接入」；「收图」取决于 agent 的 `image` 能力。
 
+## 6.2.1 进度事件带片段原文
+
+`acp-connection.ts` 的 `onProgress` 现在除了 `type`（answer / thinking / tool / activity）还带 `text?: string`：正文与思考**每个片段都发一次**，而不是一回合只报一次。老消费方只读 `type`，行为不变；聊天记录器（`history/recorder.ts`）靠这个原文把连续片段合并成一条事件，UI 才能还原「agent 当时写了什么」。改这块时注意：`text` 是片段而非完整答复，合并逻辑在记录器一侧，别在连接层做拼接。
+
 ## 6.3 brain 的工作模式与 MCP（runtime.ts / mcp-brain.ts / mcp-adapters.ts）
 
 默认 `homeMode=direct`：`agentRuntime("brain", ag)` 直接返回 Agent 的真实配置目录，WeMind 在 daemon 启动/运行期不自动写配置、不注入 `homeEnvVar`/预设 env（用户显式执行 `wemind config agent ...` 时写并备份）。技能、记忆、模型、权限、MCP、会话库都与终端共用；真实配置里的微信 MCP 只告警、不阻止启动（`warnForbiddenNativeMcp`）。
