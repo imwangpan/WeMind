@@ -35,6 +35,9 @@ beforeAll(async () => {
     }),
     "utf-8",
   );
+  // 仓库的 vitest.setup.ts 把 WEMIND_AGENTS_DIR 指到空临时目录隔离真实 ~/.wemind/.agents；
+  // 这里要测「定义已安装 → 四步全过」，所以显式把定义目录也指到本用例的 home。
+  process.env.WEMIND_AGENTS_DIR = path.join(home, ".agents");
   fs.mkdirSync(path.join(home, ".agents"), { recursive: true });
   fs.writeFileSync(
     path.join(home, ".agents", "fake.json"),
@@ -48,6 +51,7 @@ beforeAll(async () => {
 afterAll(() => {
   if (prevHome === undefined) delete process.env.WEMIND_HOME;
   else process.env.WEMIND_HOME = prevHome;
+  delete process.env.WEMIND_AGENTS_DIR;
   delete process.env.WECHAT_DATA_DIR;
   process.exitCode = 0;
   fs.rmSync(home, { recursive: true, force: true });

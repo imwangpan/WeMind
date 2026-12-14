@@ -50,7 +50,7 @@ iLink-App-Id:            bot          （ILINK_APP_ID，env 可覆盖）
 iLink-App-ClientVersion: <uint32>     （由客户端版本字符串编码）
 ```
 
-客户端版本默认 `2.4.3`（模仿官方 openclaw-weixin，避免因版本过低被拒/二维码秒过期），可用 `ILINK_CLIENT_VERSION` 覆盖。版本字符串按 `0x00MMNNPP`（`major<<16 | minor<<8 | patch`）编码成 uint32 放进头里。这个编码方式借鉴自官方实现。
+客户端版本默认 `2.4.10`（模仿官方 openclaw-weixin，避免因版本过低被拒/二维码秒过期），可用 `ILINK_CLIENT_VERSION` 覆盖。版本字符串按 `0x00MMNNPP`（`major<<16 | minor<<8 | patch`）编码成 uint32 放进头里。这个编码方式借鉴自官方实现。
 
 POST 请求还会带：`Content-Type: application/json`、`AuthorizationType: ilink_bot_token`、随机 `X-WECHAT-UIN`，以及登录后 `Authorization: Bearer <token>`。
 

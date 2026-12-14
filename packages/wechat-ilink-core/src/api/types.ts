@@ -13,7 +13,7 @@
 
 /** 每个 CGI 请求都附带的公共元信息（proto: BaseInfo）。 */
 export interface BaseInfo {
-  /** 客户端版本号字符串（如 "2.4.3"）；另在请求头以 uint32 编码携带，见 client.ts。 */
+  /** 客户端版本号字符串（如 "2.4.10"）；另在请求头以 uint32 编码携带，见 client.ts。 */
   channel_version?: string;
   /**
    * 自声明的上游 bot/app 身份，类似 HTTP `User-Agent`（官方默认 "OpenClaw"）。
