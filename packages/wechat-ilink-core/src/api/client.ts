@@ -225,7 +225,7 @@ export async function sendMessage(params: {
   const result = resp ?? {};
   if (params.requireMessageId && !result.message_id) {
     // 判断是否是结构化 item（工具进度/工具结果）
-    const itemType = params.body.msg.item_list?.[0]?.type;
+    const itemType = params.body.msg?.item_list?.[0]?.type;
     throw new EmptyMessageIdError("sendMessage", itemType);
   }
   return result;

@@ -26,6 +26,7 @@ const log = createLogger("wechat-daemon");
 const leveledLog = bindLogger(log);
 
 /** typing_ticket 缓存：TTL 内随机刷新（官方同款），失败指数退避到最长 1 小时。按 userId 存。 */
+const typingTickets = new Map<string, TypingTicketEntry>();
 const TYPING_TICKET_TTL_MS = 24 * 60 * 60 * 1000;
 const TYPING_TICKET_RETRY_INITIAL_MS = 2_000;
 const TYPING_TICKET_RETRY_MAX_MS = 60 * 60 * 1000;
@@ -220,7 +221,7 @@ export function createSendPipeline(account: AccountData, config: TurnReplyConfig
         kind,
         contextToken: ctx,
       }),
-    sendItem: async (to, ctx, item, state, runId, requireMessageId) => {
+    sendItem: async (to, ctx, item, state, runId, _requireMessageId) => {
       await sendMessageItem({
         baseUrl: account.baseUrl,
         token: account.botToken,
