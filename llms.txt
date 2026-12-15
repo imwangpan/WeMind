@@ -69,6 +69,7 @@
 - [docs/设计文档/远程任务（Worker）human-in-the-loop 设计与实现.md](<docs/设计文档/远程任务（Worker）human-in-the-loop 设计与实现.md>): 远程任务的路由、状态机、进程池、会话恢复
 - [docs/设计文档/远程任务（Worker）接收、发送非文本消息设计与实现.md](<docs/设计文档/远程任务（Worker）接收、发送非文本消息设计与实现.md>): 收件人模式与出站媒体
 - [docs/设计文档/Agent-接入配置化与插件化设计与实现.md](docs/设计文档/Agent-接入配置化与插件化设计与实现.md): agent 定义、adapter 边界、自助接入
+- [docs/设计文档/Agent-自助接入-guide与verify设计.md](docs/设计文档/Agent-自助接入-guide与verify设计.md): guide/verify、命令前缀、只读接入工具
 - [docs/设计文档/TUI-与本地管理界面设计方案.md](docs/设计文档/TUI-与本地管理界面设计方案.md): 本地 TUI 运维面板、对话面板预留、本地 API、原生按需分发
 - [docs/设计稿/tui-redesign/TUI 仪表盘视觉设计稿.html](<docs/设计稿/tui-redesign/TUI 仪表盘视觉设计稿.html>): TUI/Web 视觉源稿
 - [docs/设计稿/tui-redesign/设计规范 v1.0：TUI + Web，深浅双主题.md](<docs/设计稿/tui-redesign/设计规范 v1.0：TUI + Web，深浅双主题.md>): TUI/Web 的颜色、布局、状态与交互规范

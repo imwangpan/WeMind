@@ -31,7 +31,7 @@ const { switchBrain, preflightSwitch, switchInFlightTarget } = await import("./b
 const {
   askBrain,
   askBrainTurn,
-  BRAIN_SYSTEM_HINT,
+  brainSystemHint,
   beginSwitch,
   endSwitch,
   newSession,
@@ -235,9 +235,9 @@ describe("switchBrain", () => {
       const prompts = methods()
         .filter((line) => line.startsWith("session/prompt "))
         .map((line) => JSON.parse(line.slice("session/prompt ".length)));
-      expect(JSON.stringify(prompts[0])).toContain("wemind agent spec");
-      expect(JSON.stringify(prompts[1])).not.toContain("wemind agent spec");
-      expect(BRAIN_SYSTEM_HINT).toContain("只出现一次");
+      expect(JSON.stringify(prompts[0])).toContain("agent guide");
+      expect(JSON.stringify(prompts[1])).not.toContain("agent guide");
+      expect(brainSystemHint()).toContain("只出现一次");
     } finally {
       delete process.env.FAKE_ACP_SESSION_ID;
     }

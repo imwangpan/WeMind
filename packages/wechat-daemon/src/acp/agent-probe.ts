@@ -100,7 +100,8 @@ export type AgentProbeResult = {
       answer: string;
     };
     prompt2?: ProbePromptResult;
-    contextKept?: boolean;
+    /** true=保留，false=两次都答错，null=没测成（不算失败）。 */
+    contextKept?: boolean | null;
   };
   setModel?: unknown;
   setReasoning?: unknown;
@@ -677,12 +678,23 @@ export async function probeAgent(rawOpts: AgentProbeOptions): Promise<AgentProbe
 
     if (opts.deep && second.sid) {
       const deep = result.deep ?? (result.deep = {});
-      await sleep(400);
+      // 恢复后先等回放稳住，再问第二遍：固定 400ms 在回放帧多的 agent 上会过早算出「上下文没保持」
+      await settleReplay(second);
       result.restore.replayFrames = second.messageFrameSeq - replayBefore;
-      deep.prompt2 = await second.prompt([
-        { type: "text", text: opts.secondPrompt || DEFAULT_SECOND_PROMPT },
-      ]);
-      deep.contextKept = /PINEAPPLE/i.test(deep.prompt2.answer);
+      const ask = () =>
+        second!.prompt([{ type: "text", text: opts.secondPrompt || DEFAULT_SECOND_PROMPT }]);
+      deep.prompt2 = await ask();
+      let kept = /PINEAPPLE/i.test(deep.prompt2.answer);
+      if (!kept) {
+        // 一次假否的成本很高（用户会当接入失败去查）：再问一次，仍否才记 false。
+        await sleep(1_000);
+        const again = await ask();
+        if (again.ok && /PINEAPPLE/i.test(again.answer)) {
+          kept = true;
+          deep.prompt2 = again;
+        }
+      }
+      deep.contextKept = deep.prompt2.ok ? kept : null;
       log(
         `prompt2 ok=${deep.prompt2.ok} contextKept=${deep.contextKept} replayFrames=${result.restore.replayFrames}`,
       );
@@ -696,7 +708,7 @@ export async function probeAgent(rawOpts: AgentProbeOptions): Promise<AgentProbe
       (result.deep?.prompt1?.ok === true &&
         result.restore.used !== undefined &&
         result.deep?.prompt2?.ok === true &&
-        result.deep?.contextKept === true &&
+        result.deep?.contextKept !== false &&
         (!opts.image || result.deep?.image?.ok === true) &&
         (!opts.tool || result.deep?.tool?.ok === true));
     result.ok = deepOk;
@@ -708,6 +720,22 @@ export async function probeAgent(rawOpts: AgentProbeOptions): Promise<AgentProbe
     cleanup();
   }
   return result;
+}
+
+/** 等回放稳下来：连续 quietMs 没有新帧、或到 maxMs 上限；不拿固定 sleep 赌顺序。 */
+async function settleReplay(c: { messageFrameSeq: number }, quietMs = 800, maxMs = 5_000) {
+  const started = Date.now();
+  let last = c.messageFrameSeq;
+  let quietSince = started;
+  while (Date.now() - started < maxMs) {
+    await sleep(100);
+    if (c.messageFrameSeq !== last) {
+      last = c.messageFrameSeq;
+      quietSince = Date.now();
+      continue;
+    }
+    if (Date.now() - quietSince >= quietMs) return;
+  }
 }
 
 /** 从二进制名推断一个合法的定义名；用户可用 --name 覆盖。 */
@@ -776,7 +804,11 @@ export function draftFromProbe(
     );
   }
   if (probe.deep?.contextKept === false) {
-    notes.push("恢复后上下文未保留（contextKept=false）；不要把会话恢复当成已适配。");
+    notes.push(
+      "恢复后上下文未保留（contextKept=false，两次提问都没对上）；不要把会话恢复当成已适配。",
+    );
+  } else if (probe.deep?.contextKept === null) {
+    notes.push("上下文保持未确认（第二次提问没成功）：不代表失败，但不能当作已验证。");
   }
   const draft: AgentDefinition = {
     schemaVersion: AGENT_DEFINITION_SCHEMA_VERSION,

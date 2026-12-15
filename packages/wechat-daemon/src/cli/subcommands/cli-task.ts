@@ -62,9 +62,11 @@ async function taskOutcome(
   ackId: string,
   fallback: string,
   timeoutMs = TASK_ACK_TIMEOUT_MS,
+  /** false 时不动 process.exitCode：调用方（如 agent verify --json）自己按整体结果设退出码。 */
+  exitCode = true,
 ): Promise<string> {
   const o = taskAckOutcome(await awaitTaskAck(accountDir(key), ackId, timeoutMs), fallback);
-  if (o.failed) process.exitCode = 1; // daemon 明确拒绝/失败（达上限、没有 #9 号任务）：文案照打，退出码非 0
+  if (o.failed && exitCode) process.exitCode = 1; // daemon 明确拒绝/失败（达上限、没有 #9 号任务）：文案照打，退出码非 0
   return o.text;
 }
 
@@ -85,6 +87,8 @@ export async function cmdTask(
   cwd: string | undefined,
   sel?: string,
   agentKey?: string,
+  /** false 时不动 process.exitCode（调用方按整体结果自己设）。 */
+  setExit = true,
 ): Promise<string> {
   if (!text) throw new Error('用法: task "<任务描述>" [--cwd 目录] [--agent <名字>] [<key|label>]');
   const key = pickKey(sel);
@@ -110,6 +114,7 @@ export async function cmdTask(
     `已发送任务（cwd=${useCwd ?? "账号默认 worker 工作区"}）。看进展用 task-list。`,
     // 派发的答复要等「起进程有结果」：冷启动一个 agent 可能要几十秒，等得久一点好过说假话
     TASK_DISPATCH_ACK_TIMEOUT_MS,
+    setExit,
   );
 }
 

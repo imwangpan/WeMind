@@ -438,8 +438,8 @@ export interface paths {
       parameters: {
         query?: {
           limit?: number;
-          /** @description 上一页最后一条的 lastUsedAt（毫秒时间戳） */
-          cursor?: number;
+          /** @description 上一页最后一条的 `lastUsedAt:shortId`（同毫秒会话用短编号兜底） */
+          cursor?: string;
           agent?: string;
         };
         header?: never;

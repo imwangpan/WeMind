@@ -1,4 +1,4 @@
-import { accountDir } from "@wemind/wechat-ilink-core";
+import { accountDir, getDefaultKey, listAccounts } from "@wemind/wechat-ilink-core";
 import {
   ACP_AGENT_PRESETS,
   AUTO_PROBE_ORDER,
@@ -349,7 +349,11 @@ export async function cmdBrain(rest: string[], deps: BrainCliDeps): Promise<stri
  * daemon 没在跑就只写 brain.json（下次启动生效）。
  * `--worker` 设默认任务大脑：那是 daemon 进程内才有的状态（不写入磁盘），没有 daemon 就没有意义，必须先启动。
  */
-async function cmdBrainSwitch(agentName: string, key: string, worker: boolean): Promise<string> {
+export async function cmdBrainSwitch(
+  agentName: string,
+  key: string,
+  worker: boolean,
+): Promise<string> {
   const agent = agentName.trim().toLowerCase();
   if (agent !== "auto" && !ACP_AGENT_PRESETS[agent]) {
     const broken = findBrokenAgentDefinition(agent);
@@ -361,11 +365,32 @@ async function cmdBrainSwitch(agentName: string, key: string, worker: boolean): 
   const dir = accountDir(key);
   if (worker) {
     requireDaemonAlive(key); // 「默认任务大脑」是进程内状态，不写入磁盘
-    return await viaBridge(key, { kind: "brain.worker", target: agent });
+    return withAccountLine(await viaBridge(key, { kind: "brain.worker", target: agent }), key);
   }
-  if (daemonAlive(key)) return await viaBridge(key, { kind: "brain.switch", target: agent });
+  if (daemonAlive(key)) {
+    return withAccountLine(await viaBridge(key, { kind: "brain.switch", target: agent }), key);
+  }
   updateBrainConfig({ agent }, dir);
-  return `daemon 未在运行：已把 ${key} 的大脑写进 brain.json（agent=${agent}，下次启动生效）。\n运行中换大脑：先 wemind start ${key}`;
+  return withAccountLine(
+    `daemon 未在运行：已把 ${key} 的大脑写进 brain.json（agent=${agent}，下次启动生效）。\n运行中换大脑：先 wemind start ${key}`,
+    key,
+  );
+}
+
+/**
+ * 切换结果后面补一句「动的是哪个账号」：多账号时旧输出只有 `pi → oi`，
+ * 用户还要再跑一次 `brain show` 才知道是哪个号被换了。
+ */
+function withAccountLine(text: string, key: string): string {
+  const accounts = listAccounts();
+  const def = getDefaultKey();
+  const label = (k: string | undefined) =>
+    k ? (accounts.find((a) => a.key === k)?.label ?? k) : "无";
+  const others = accounts.filter((a) => a.key !== key).map((a) => a.key);
+  return [
+    text,
+    `账号：${key}（${label(key)}）· 默认账号：${def ?? "无"}（${label(def)}）· ${others.length ? `其它账号未改动：${others.join("、")}` : "没有其它账号"}`,
+  ].join("\n");
 }
 
 /** `wemind brain handoff`：让当前大脑写一份交接摘要（与微信「交接」同一段实现）。 */

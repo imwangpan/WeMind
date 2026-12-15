@@ -68,6 +68,13 @@ describe("matchesMarkers（纯逻辑，无系统调用）", () => {
     expect(matchesMarkers("node ./packages/wechat-daemon/dist/cli.js brain", CLI_PID_MARKERS)).toBe(
       true,
     );
+    // 源码直跑（`npm run dev` / tools/ilink-sandbox）：入口是 src/cli.ts，不是 dist/cli.js
+    expect(
+      matchesMarkers(
+        "node --import tsx D:\\repo\\WeMind\\packages\\wechat-daemon\\src\\cli.ts daemon",
+        CLI_PID_MARKERS,
+      ),
+    ).toBe(true);
   });
 
   it("组合内 token 必须全部出现（AND），不同组合任一命中即可（OR）", () => {
@@ -77,6 +84,9 @@ describe("matchesMarkers（纯逻辑，无系统调用）", () => {
       false,
     );
     expect(matchesMarkers("node /other/proj/wechat-daemon/cli.js", CLI_PID_MARKERS)).toBe(false);
+    expect(matchesMarkers("node /other/proj/wechat-daemon/src/cli.js", CLI_PID_MARKERS)).toBe(
+      false,
+    );
     expect(matchesMarkers("opencode", [["opencode", "acp"]])).toBe(false); // 缺 acp
     expect(matchesMarkers("opencode acp", [["nope"], ["opencode", "acp"]])).toBe(true); // 第二组命中
   });

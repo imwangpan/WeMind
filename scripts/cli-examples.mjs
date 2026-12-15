@@ -22,7 +22,7 @@ export const CLI_EXAMPLES = {
   'brain set <agent 名|auto> [--bin X] [--args "…"] [--extra-args "…"] [--shell|--no-shell] [--model X|auto] [--restart] [<key|label>]':
     "wemind brain set claude-code --model auto --restart 工作号",
   "brain unset|check|show [<key|label>]": "wemind brain check 工作号",
-  "agent list|show|spec|probe|check [...]": "wemind agent show claude-code --explain",
+  "agent list|show|guide|spec|probe|check|verify [...]": "wemind agent guide --message",
   "config show|home-mode|reload [--key <key|label>]": "wemind config reload",
   "chat list|show|turn|search|stats [--limit N] [--agent 名字] [--days N] [--fuzzy] [--key <key|label>]":
     "wemind chat search 报错 --days 7 --fuzzy",

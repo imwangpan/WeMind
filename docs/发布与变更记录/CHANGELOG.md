@@ -8,6 +8,8 @@
 
 ### Added
 
+- **UI 契约生成物守卫 + 本机 Go 说明（2026-12-15）**：`check:ui-contract` 不再因本机没装 Go 就静默跳过——碰了 `packages/ui-contract/**`（契约/生成物/脚本）或 CI/`--strict` 时会报红并提示安装 Go 1.23+（`WEMIND_UI_CONTRACT_SKIP=1` 可显式跳过）；同时开始校验 `src/schema.d.ts` 与 `openapi.yaml` 同步（openapi-typescript），两份生成物任一过期都点名。`packages/ui-contract/src/schema.d.ts` 补上上一提交漏掉的 `cursor` 描述与类型（string），开发指南同步说明。
+
 - **聊天记录落库、可搜可导出（2026-12-14）**：每轮对话（微信 / 远程任务）的输入、思考、工具调用、输出、用量、耗时按「会话 → 回合 → 事件」三层写进 `<账号>/chat-history/chat.db`（SQLite，WAL），默认保留 7 天、上限 250MB，`wemind chat config` 可改档位或关掉记录（`packages/wechat-daemon/src/history/*`）。中文搜索用「按字切分 + FTS5 短语/NEAR」，双字词也能中（trigram 需 ≥3 字符，实测不可用）；LIKE 兜底只在 7 天窗口内跑。CLI `wemind chat list|show|turn|search|stats|export|clear` 能翻、搜、导（md / jsonl / csv，支持增量与单会话）、清；UI 侧走 `/api/chat/*` 只读接口。设计见 [`设计文档/聊天记录存储与查看设计.md`](../设计文档/聊天记录存储与查看设计.md)。
 
 - **微信里可以看某条任务的完整最近结果（2026-12-11）**：新增指令 `最近结果 3` / `结果 #3` / `任务结果 3` / `/latest 3`（`chat-command-specs.ts` 的 `task.result`），回显那条任务的完整 `lastOutput`，不再像任务列表那样压成 80 字单行摘要。超过 `WECHAT_REPLY_FILE_THRESHOLD`（默认 7500 字节）就落成 .md 文件发（`task-manager.ts` 的 `setTaskPushFile()` / `pushTaskText()`，`daemon/boot/index.ts` 注册）；连发额度将满时宁可按文本发、让位给最终答案。`/task 5` 这类纯数字不再被当成「派一条叫 5 的任务」。
@@ -15,6 +17,8 @@
 - **回合中追加的消息可以插进正在跑的回合（2026-12-09）**：agent 在 `initialize` 里自报 `_meta.steering.supported` 时，回合进行中的纯文字消息走 `_session/steering` 直接补给 agent，不再等这一轮结束（见 `acp/acp-brain.ts` 的 `steeringCapableOf()` / `steerBrain()`、`daemon/loops/poller.ts` 的 `canSteer()` / `PollerDeps.trySteer`、`daemon/boot/index.ts` 的注入）。没自报、发送失败、回合刚好结束（`promptRequired`）都回落排队，原有行为不变；带附件的消息不插话。当前 pi-acp 0.0.34 不自报（日志 `steering=off`），实际仍排队。
 
 ### Changed
+
+- **iLink 客户端版本默认升到 2.4.10（2026-12-15）**：`packages/wechat-ilink-core/src/api/client.ts:31` 的 `ILINK_CLIENT_VERSION` 默认值由 `2.4.3` 改为 `2.4.10`，与代码早已在用的工具进度 item、`run_id` 能力对齐（2026-11-29 审查遗留 § 1.1）。请求头 `iLink-App-ClientVersion` 按 `0x00MMNNPP` 编码成 `0x2040A`（132106），请求体 `base_info.channel_version` 为 `2.4.10`；`ILINK_CLIENT_VERSION` 仍可显式覆盖。**真机待验**：登录、发文本、发图片、工具进度 item 要各跑一次。
 
 - **任务推送末尾的「怎么回它」按当前收件人改写（2026-12-12）**：`taskHints()` 不再固定拼「回这条任务发「#N 正文」」。三种状态分开写：没设收件人时保持编号写法；本任务是临时收件人时写清「（#N 现在是收件人，闲置 N 秒会超时）」及到期回落；本任务是默认收件人（或临时档到期仍是它）时改成「回这条任务直接发正文就行」，不再写档位和超时。直接发正文的两种情况末尾都补去大脑的两条路：「问大脑：…」临时问一句、「回到大脑」一直发给大脑。生效档位与 `mediaRoute.recipient()` 一致（临时档优先），由 boot 注入 `setTaskRecipient()`；秒数读 `WEMIND_MEDIA_RECIPIENT_TTL_MS`。任务中断提示里的「补充」也按同一规则改写。
 

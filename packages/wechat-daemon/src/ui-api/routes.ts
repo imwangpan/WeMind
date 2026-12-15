@@ -92,11 +92,67 @@ function parseStatus(raw: string | null): string | undefined {
   return raw;
 }
 
+/**
+ * 路径按 `/` 切段后逐段解码。非法百分号编码（`%E0%A4%A` 这类）别让 `decodeURIComponent` 的 URIError
+ * 溢成 500：那是客户端发错了请求，回 400。
+ */
 function segments(pathname: string): string[] {
   return pathname
     .split("/")
     .filter(Boolean)
-    .map((part) => decodeURIComponent(part));
+    .map((part) => {
+      try {
+        return decodeURIComponent(part);
+      } catch {
+        throw new UiApiError(400, "BAD_PATH", "路径里有非法的百分号编码；接口目录：GET /api/v1。");
+      }
+    });
+}
+
+/** 路由目录：与被实现的接口共用一份，避免「目录里写有、实际不存在」。路径里 `:参数` 只作展示。 */
+export const UI_API_ROUTES: ReadonlyArray<{
+  method: string;
+  path: string;
+  description: string;
+}> = [
+  { method: "GET", path: "/api/v1", description: "接口目录（本响应）" },
+  { method: "GET", path: "/api/v1/health", description: "daemon 存活、版本、pid、uptime" },
+  { method: "GET", path: "/api/v1/overview", description: "总览：账号、大脑、任务计数" },
+  { method: "GET", path: "/api/v1/tasks", description: "任务列表（status、limit 可选）" },
+  { method: "GET", path: "/api/v1/tasks/:id", description: "单个任务详情" },
+  { method: "POST", path: "/api/v1/tasks/:id/stop", description: "停止任务" },
+  { method: "POST", path: "/api/v1/tasks/:id/retry", description: "重试任务" },
+  { method: "GET", path: "/api/v1/logs", description: "daemon 日志尾部（tail、errors 可选）" },
+  { method: "GET", path: "/api/v1/tui-theme", description: "读 TUI 主题" },
+  { method: "PATCH", path: "/api/v1/tui-theme", description: "改 TUI 主题" },
+  { method: "GET", path: "/api/v1/config", description: "读配置摘要" },
+  { method: "PATCH", path: "/api/v1/config", description: "改配置" },
+  { method: "GET", path: "/api/v1/chat/sessions", description: "会话列表" },
+  { method: "GET", path: "/api/v1/chat/turns", description: "回合列表" },
+  { method: "GET", path: "/api/v1/chat/turns/:id", description: "单个回合" },
+  { method: "GET", path: "/api/v1/chat/search", description: "搜聊天记录" },
+  { method: "GET", path: "/api/v1/chat/stats", description: "聊天记录统计" },
+  { method: "GET", path: "/api/v1/chat/export", description: "导出聊天记录（md/jsonl/csv）" },
+];
+
+function templateMatches(template: string, pathname: string): boolean {
+  const t = segments(template);
+  const p = segments(pathname);
+  if (t.length !== p.length) return false;
+  return t.every((part, i) => part.startsWith(":") || part === p[i]);
+}
+
+/** 路径存在但方法不对时，回 405 + Allow，而不是一律 404。 */
+function methodNotAllowed(pathname: string, method: string): UiApiError | null {
+  const known = UI_API_ROUTES.filter((r) => templateMatches(r.path, pathname));
+  if (!known.length) return null;
+  const allow = [...new Set(known.map((r) => r.method))].join(", ");
+  return new UiApiError(
+    405,
+    "METHOD_NOT_ALLOWED",
+    `${method} 不支持；这个路径只接受 ${allow}。完整目录：GET /api/v1`,
+    allow,
+  );
 }
 
 export function routeApi(ctx: ApiContext, req: RouteRequest): RouteResult {
@@ -105,6 +161,17 @@ export function routeApi(ctx: ApiContext, req: RouteRequest): RouteResult {
     throw new UiApiError(404, "NOT_FOUND", "没有这个接口。");
   }
   const [, , resource, id, action] = parts;
+
+  if (!resource && parts.length === 2 && req.method === "GET") {
+    return {
+      status: 200,
+      data: {
+        apiVersion: UI_API_VERSION,
+        version: ctx.version,
+        routes: UI_API_ROUTES,
+      },
+    };
+  }
 
   if (resource === "health" && parts.length === 3 && req.method === "GET") {
     return {
@@ -253,5 +320,7 @@ export function routeApi(ctx: ApiContext, req: RouteRequest): RouteResult {
     return { status: 200, raw: out };
   }
 
-  throw new UiApiError(404, "NOT_FOUND", "没有这个接口。");
+  const methodError = methodNotAllowed(req.pathname, req.method);
+  if (methodError) throw methodError;
+  throw new UiApiError(404, "NOT_FOUND", "没有这个接口；完整目录：GET /api/v1。");
 }

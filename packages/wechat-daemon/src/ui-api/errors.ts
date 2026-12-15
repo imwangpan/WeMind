@@ -4,6 +4,8 @@ export class UiApiError extends Error {
     readonly status: number,
     readonly code: string,
     message: string,
+    /** 405 时回给客户端的 Allow 头；其它状态忽略。 */
+    readonly allow?: string,
   ) {
     super(message);
     this.name = "UiApiError";

@@ -11,6 +11,49 @@ const (
 	BearerAuthScopes = "bearerAuth.Scopes"
 )
 
+// Defines values for ChatEventType.
+const (
+	Activity ChatEventType = "activity"
+	Answer   ChatEventType = "answer"
+	Error    ChatEventType = "error"
+	In       ChatEventType = "in"
+	Out      ChatEventType = "out"
+	Retry    ChatEventType = "retry"
+	Thinking ChatEventType = "thinking"
+	Tool     ChatEventType = "tool"
+)
+
+// Defines values for ChatSearchResultDegraded.
+const (
+	ChatSearchResultDegradedLike ChatSearchResultDegraded = "like"
+)
+
+// Defines values for ChatSearchResultMode.
+const (
+	ChatSearchResultModeLike   ChatSearchResultMode = "like"
+	ChatSearchResultModeNear   ChatSearchResultMode = "near"
+	ChatSearchResultModeNone   ChatSearchResultMode = "none"
+	ChatSearchResultModePhrase ChatSearchResultMode = "phrase"
+)
+
+// Defines values for ChatTurnStatus.
+const (
+	ChatTurnStatusFailed      ChatTurnStatus = "failed"
+	ChatTurnStatusInterrupted ChatTurnStatus = "interrupted"
+	ChatTurnStatusOk          ChatTurnStatus = "ok"
+	ChatTurnStatusRunning     ChatTurnStatus = "running"
+	ChatTurnStatusStopped     ChatTurnStatus = "stopped"
+)
+
+// Defines values for ChatTurnDetailStatus.
+const (
+	ChatTurnDetailStatusFailed      ChatTurnDetailStatus = "failed"
+	ChatTurnDetailStatusInterrupted ChatTurnDetailStatus = "interrupted"
+	ChatTurnDetailStatusOk          ChatTurnDetailStatus = "ok"
+	ChatTurnDetailStatusRunning     ChatTurnDetailStatus = "running"
+	ChatTurnDetailStatusStopped     ChatTurnDetailStatus = "stopped"
+)
+
 // Defines values for ErrorResponseOk.
 const (
 	False ErrorResponseOk = false
@@ -41,38 +84,6 @@ const (
 	N1 SuccessVersion = 1
 )
 
-// Defines values for ChatEventType.
-const (
-	Answer     ChatEventType = "answer"
-	EventError ChatEventType = "error"
-	In         ChatEventType = "in"
-	Out        ChatEventType = "out"
-	Retry      ChatEventType = "retry"
-	Thinking   ChatEventType = "thinking"
-	Tool       ChatEventType = "tool"
-)
-
-// Defines values for ChatSearchResultMode.
-const (
-	Like   ChatSearchResultMode = "like"
-	Near   ChatSearchResultMode = "near"
-	None   ChatSearchResultMode = "none"
-	Phrase ChatSearchResultMode = "phrase"
-)
-
-// Defines values for ChatSearchResultDegraded.
-const (
-	ChatSearchResultDegradedLike ChatSearchResultDegraded = "like"
-)
-
-// Defines values for ChatTurnStatus.
-const (
-	ChatTurnStatusFailed  ChatTurnStatus = "failed"
-	ChatTurnStatusOk      ChatTurnStatus = "ok"
-	ChatTurnStatusRunning ChatTurnStatus = "running"
-	ChatTurnStatusStopped ChatTurnStatus = "stopped"
-)
-
 // Defines values for TaskStatus.
 const (
 	Interrupted TaskStatus = "interrupted"
@@ -95,6 +106,13 @@ const (
 	ThemeResultThemeLight ThemeResultTheme = "light"
 )
 
+// Defines values for GetChatExportParamsFormat.
+const (
+	Csv   GetChatExportParamsFormat = "csv"
+	Jsonl GetChatExportParamsFormat = "jsonl"
+	Md    GetChatExportParamsFormat = "md"
+)
+
 // Action defines model for Action.
 type Action struct {
 	Message string `json:"message"`
@@ -104,60 +122,6 @@ type Action struct {
 type ApiError struct {
 	Code    string `json:"code"`
 	Message string `json:"message"`
-}
-
-// Config defines model for Config.
-type Config struct {
-	Agents     []string         `json:"agents"`
-	Brain      ConfigBrain      `json:"brain"`
-	ControlMcp ConfigControlMcp `json:"controlMcp"`
-	DataDir    string           `json:"dataDir"`
-	Files      ConfigFiles      `json:"files"`
-	HomeMode   string           `json:"homeMode"`
-	Wechat     ConfigWeChat     `json:"wechat"`
-}
-
-// ConfigBrain defines model for ConfigBrain.
-type ConfigBrain struct {
-	Agent       *string `json:"agent"`
-	Model       *string `json:"model"`
-	WorkerAgent *string `json:"workerAgent"`
-	WorkerModel *string `json:"workerModel"`
-}
-
-// ConfigControlMcp defines model for ConfigControlMcp.
-type ConfigControlMcp struct {
-	Port    *int `json:"port"`
-	Running bool `json:"running"`
-}
-
-// ConfigFiles defines model for ConfigFiles.
-type ConfigFiles struct {
-	Brain    string `json:"brain"`
-	HomeMode string `json:"homeMode"`
-	Wechat   string `json:"wechat"`
-}
-
-// ConfigPatch defines model for ConfigPatch.
-type ConfigPatch struct {
-	Agent       *string `json:"agent,omitempty"`
-	Delegation  *string `json:"delegation,omitempty"`
-	HomeMode    *string `json:"homeMode,omitempty"`
-	Model       *string `json:"model"`
-	ReplyStyle  *string `json:"replyStyle"`
-	WorkerAgent *string `json:"workerAgent"`
-}
-
-// ConfigUpdate defines model for ConfigUpdate.
-type ConfigUpdate struct {
-	Config          Config `json:"config"`
-	RestartRequired bool   `json:"restartRequired"`
-}
-
-// ConfigWeChat defines model for ConfigWeChat.
-type ConfigWeChat struct {
-	Delegation string  `json:"delegation"`
-	ReplyStyle *string `json:"replyStyle"`
 }
 
 // ChatEvent defines model for ChatEvent.
@@ -216,7 +180,7 @@ type ChatSession struct {
 // ChatSessionPage defines model for ChatSessionPage.
 type ChatSessionPage struct {
 	Items      []ChatSession `json:"items"`
-	NextCursor *int64        `json:"nextCursor"`
+	NextCursor *string       `json:"nextCursor"`
 	Total      int           `json:"total"`
 }
 
@@ -224,11 +188,11 @@ type ChatSessionPage struct {
 type ChatStats struct {
 	ByAgent []struct {
 		Agent string `json:"agent"`
-		Turns int `json:"turns"`
+		Turns int    `json:"turns"`
 	} `json:"byAgent"`
 	ByStatus []struct {
 		Status string `json:"status"`
-		Turns  int `json:"turns"`
+		Turns  int    `json:"turns"`
 	} `json:"byStatus"`
 	DbBytes  int64  `json:"dbBytes"`
 	Events   int    `json:"events"`
@@ -240,20 +204,24 @@ type ChatStats struct {
 
 // ChatTurn defines model for ChatTurn.
 type ChatTurn struct {
-	Agent        string         `json:"agent"`
-	AnswerChars  *int           `json:"answerChars"`
-	Attachments  interface{}    `json:"attachments,omitempty"`
-	DurationMs   *int64         `json:"durationMs"`
-	EndedAt      *int64         `json:"endedAt"`
-	Error        *string        `json:"error"`
-	EventCount   int            `json:"eventCount"`
-	Id           int64          `json:"id"`
-	InputText    string         `json:"inputText"`
-	Kind         string         `json:"kind"`
-	Model        *string        `json:"model"`
-	Origin       *string        `json:"origin"`
-	OutMedia     *int           `json:"outMedia"`
-	Quote        interface{}    `json:"quote,omitempty"`
+	Agent       string `json:"agent"`
+	AnswerChars *int   `json:"answerChars"`
+
+	// Attachments 入站附件的元数据数组（不含二进制）
+	Attachments *interface{} `json:"attachments"`
+	DurationMs  *int64       `json:"durationMs"`
+	EndedAt     *int64       `json:"endedAt"`
+	Error       *string      `json:"error"`
+	EventCount  int          `json:"eventCount"`
+	Id          int64        `json:"id"`
+	InputText   string       `json:"inputText"`
+	Kind        string       `json:"kind"`
+	Model       *string      `json:"model"`
+	Origin      *string      `json:"origin"`
+	OutMedia    *int         `json:"outMedia"`
+
+	// Quote 引用消息（原样保存）
+	Quote        *interface{}   `json:"quote"`
 	SentText     *string        `json:"sentText"`
 	SessionId    string         `json:"sessionId"`
 	SessionLabel *string        `json:"sessionLabel"`
@@ -265,38 +233,48 @@ type ChatTurn struct {
 	UserId       string         `json:"userId"`
 }
 
+// ChatTurnStatus defines model for ChatTurn.Status.
+type ChatTurnStatus string
+
 // ChatTurnDetail defines model for ChatTurnDetail.
 type ChatTurnDetail struct {
-	Agent        string         `json:"agent"`
-	AnswerChars  *int           `json:"answerChars"`
-	Attempts     *int           `json:"attempts"`
-	Attachments  interface{}    `json:"attachments,omitempty"`
-	DurationMs   *int64         `json:"durationMs"`
-	EndedAt      *int64         `json:"endedAt"`
-	Error        *string        `json:"error"`
-	EventCount   int            `json:"eventCount"`
-	Events       []ChatEvent    `json:"events"`
-	Id           int64          `json:"id"`
-	Injected     *string        `json:"injected"`
-	InputText    string         `json:"inputText"`
-	Kind         string         `json:"kind"`
-	Model        *string        `json:"model"`
-	Origin       *string        `json:"origin"`
-	OutMedia     *int           `json:"outMedia"`
-	PromptChars  *int           `json:"promptChars"`
-	Quote        interface{}    `json:"quote,omitempty"`
-	SentText     *string        `json:"sentText"`
-	SessionId    string         `json:"sessionId"`
-	SessionLabel *string        `json:"sessionLabel"`
-	SessionRef   *string        `json:"sessionRef"`
-	ShortId      *int           `json:"shortId"`
-	StartedAt    int64          `json:"startedAt"`
-	Status       ChatTurnStatus `json:"status"`
-	TaskId       *int           `json:"taskId"`
-	Truncated    *bool          `json:"truncated,omitempty"`
-	Usage        *ChatUsage     `json:"usage"`
-	UserId       string         `json:"userId"`
+	Agent       string `json:"agent"`
+	AnswerChars *int   `json:"answerChars"`
+
+	// Attachments 入站附件的元数据数组（不含二进制）
+	Attachments *interface{} `json:"attachments"`
+	Attempts    *int         `json:"attempts"`
+	DurationMs  *int64       `json:"durationMs"`
+	EndedAt     *int64       `json:"endedAt"`
+	Error       *string      `json:"error"`
+	EventCount  int          `json:"eventCount"`
+	Events      []ChatEvent  `json:"events"`
+	Id          int64        `json:"id"`
+	Injected    *string      `json:"injected"`
+	InputText   string       `json:"inputText"`
+	Kind        string       `json:"kind"`
+	Model       *string      `json:"model"`
+	Origin      *string      `json:"origin"`
+	OutMedia    *int         `json:"outMedia"`
+	PromptChars *int         `json:"promptChars"`
+
+	// Quote 引用消息（原样保存）
+	Quote        *interface{}         `json:"quote"`
+	SentText     *string              `json:"sentText"`
+	SessionId    string               `json:"sessionId"`
+	SessionLabel *string              `json:"sessionLabel"`
+	SessionRef   *string              `json:"sessionRef"`
+	ShortId      *int                 `json:"shortId"`
+	StartedAt    int64                `json:"startedAt"`
+	Status       ChatTurnDetailStatus `json:"status"`
+	TaskId       *int                 `json:"taskId"`
+	Truncated    *bool                `json:"truncated,omitempty"`
+	Usage        *ChatUsage           `json:"usage,omitempty"`
+	UserId       string               `json:"userId"`
 }
+
+// ChatTurnDetailStatus defines model for ChatTurnDetail.Status.
+type ChatTurnDetailStatus string
 
 // ChatTurnPage defines model for ChatTurnPage.
 type ChatTurnPage struct {
@@ -305,13 +283,64 @@ type ChatTurnPage struct {
 	SessionId  string     `json:"sessionId"`
 }
 
-// ChatTurnStatus defines model for ChatTurn.Status.
-type ChatTurnStatus string
-
 // ChatUsage defines model for ChatUsage.
 type ChatUsage struct {
 	Size int64 `json:"size"`
 	Used int64 `json:"used"`
+}
+
+// Config defines model for Config.
+type Config struct {
+	Agents     []string         `json:"agents"`
+	Brain      ConfigBrain      `json:"brain"`
+	ControlMcp ConfigControlMcp `json:"controlMcp"`
+	DataDir    string           `json:"dataDir"`
+	Files      ConfigFiles      `json:"files"`
+	HomeMode   string           `json:"homeMode"`
+	Wechat     ConfigWeChat     `json:"wechat"`
+}
+
+// ConfigBrain defines model for ConfigBrain.
+type ConfigBrain struct {
+	Agent       *string `json:"agent"`
+	Model       *string `json:"model"`
+	WorkerAgent *string `json:"workerAgent"`
+	WorkerModel *string `json:"workerModel"`
+}
+
+// ConfigControlMcp defines model for ConfigControlMcp.
+type ConfigControlMcp struct {
+	Port    *int `json:"port"`
+	Running bool `json:"running"`
+}
+
+// ConfigFiles defines model for ConfigFiles.
+type ConfigFiles struct {
+	Brain    string `json:"brain"`
+	HomeMode string `json:"homeMode"`
+	Wechat   string `json:"wechat"`
+}
+
+// ConfigPatch defines model for ConfigPatch.
+type ConfigPatch struct {
+	Agent       *string `json:"agent,omitempty"`
+	Delegation  *string `json:"delegation,omitempty"`
+	HomeMode    *string `json:"homeMode,omitempty"`
+	Model       *string `json:"model"`
+	ReplyStyle  *string `json:"replyStyle"`
+	WorkerAgent *string `json:"workerAgent"`
+}
+
+// ConfigUpdate defines model for ConfigUpdate.
+type ConfigUpdate struct {
+	Config          Config `json:"config"`
+	RestartRequired bool   `json:"restartRequired"`
+}
+
+// ConfigWeChat defines model for ConfigWeChat.
+type ConfigWeChat struct {
+	Delegation string  `json:"delegation"`
+	ReplyStyle *string `json:"replyStyle"`
 }
 
 // ErrorResponse defines model for ErrorResponse.
@@ -470,16 +499,23 @@ type Unauthorized = ErrorResponse
 
 // GetChatExportParams defines parameters for GetChatExport.
 type GetChatExportParams struct {
-	Format    *string `form:"format,omitempty" json:"format,omitempty"`
-	SessionId *string `form:"sessionId,omitempty" json:"sessionId,omitempty"`
-	ShortId   *int    `form:"shortId,omitempty" json:"shortId,omitempty"`
-	Since     *int64  `form:"since,omitempty" json:"since,omitempty"`
-	Limit     *int    `form:"limit,omitempty" json:"limit,omitempty"`
+	Format    *GetChatExportParamsFormat `form:"format,omitempty" json:"format,omitempty"`
+	SessionId *string                    `form:"sessionId,omitempty" json:"sessionId,omitempty"`
+	ShortId   *int                       `form:"shortId,omitempty" json:"shortId,omitempty"`
+
+	// Since 只导出这个时间点（毫秒）之后的回合
+	Since *int64 `form:"since,omitempty" json:"since,omitempty"`
+	Limit *int   `form:"limit,omitempty" json:"limit,omitempty"`
 }
+
+// GetChatExportParamsFormat defines parameters for GetChatExport.
+type GetChatExportParamsFormat string
 
 // GetChatSearchParams defines parameters for GetChatSearch.
 type GetChatSearchParams struct {
-	Q         string  `form:"q" json:"q"`
+	Q string `form:"q" json:"q"`
+
+	// Fuzzy 1/true 时直接走 NEAR 模糊匹配
 	Fuzzy     *bool   `form:"fuzzy,omitempty" json:"fuzzy,omitempty"`
 	Days      *int    `form:"days,omitempty" json:"days,omitempty"`
 	SessionId *string `form:"sessionId,omitempty" json:"sessionId,omitempty"`
@@ -488,17 +524,23 @@ type GetChatSearchParams struct {
 
 // GetChatSessionsParams defines parameters for GetChatSessions.
 type GetChatSessionsParams struct {
-	Limit  *int    `form:"limit,omitempty" json:"limit,omitempty"`
-	Cursor *int64  `form:"cursor,omitempty" json:"cursor,omitempty"`
+	Limit *int `form:"limit,omitempty" json:"limit,omitempty"`
+
+	// Cursor 上一页最后一条的 `lastUsedAt:shortId`（同毫秒会话用短编号兜底）
+	Cursor *string `form:"cursor,omitempty" json:"cursor,omitempty"`
 	Agent  *string `form:"agent,omitempty" json:"agent,omitempty"`
 }
 
 // GetChatTurnsParams defines parameters for GetChatTurns.
 type GetChatTurnsParams struct {
 	SessionId *string `form:"sessionId,omitempty" json:"sessionId,omitempty"`
-	ShortId   *int    `form:"shortId,omitempty" json:"shortId,omitempty"`
-	Limit     *int    `form:"limit,omitempty" json:"limit,omitempty"`
-	Cursor    *int64  `form:"cursor,omitempty" json:"cursor,omitempty"`
+
+	// ShortId 会话短编号，和 sessionId 二选一
+	ShortId *int `form:"shortId,omitempty" json:"shortId,omitempty"`
+	Limit   *int `form:"limit,omitempty" json:"limit,omitempty"`
+
+	// Cursor 上一页最后一条的回合 id
+	Cursor *int64 `form:"cursor,omitempty" json:"cursor,omitempty"`
 }
 
 // GetLogsParams defines parameters for GetLogs.

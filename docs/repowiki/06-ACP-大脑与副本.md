@@ -203,7 +203,7 @@ MCP **文件格式**知识集中在 `agents/managed/mcp-adapters.ts` 的 `McpAda
 `direct`（默认）下 MCP 完全由 Agent 自己的真实配置决定：
 
 - 文件式 Agent（kiro / opencode / qoder / cline / gemini / pi / Copilot）由 Agent 启动时读自己的配置文件，WeMind 不自动写、不删、不注入；需要把 `wemind_control` 给 `pi`/Copilot 时，用用户显式执行的 `wemind control-mcp install --agent <name>`（备份 + 原子写，`remove/status` 配套）。
-- `acpMcpServers` 的 Agent（DSH / Claude Code / Codex）同样由自己读真实配置：DSH 读 profile YAML、Claude Code 读 `~/.claude.json`、Codex 读 `config.toml`（同名时原生优先）。WeMind **不重发 catalog**，只把微信侧 overlay 的 `mcp.extra` 补进会话、减去 `mcp.disable`；brain 默认还会额外注入 `wemind_control` 这个本地控制 MCP 的 stdio proxy（`WEMIND_CONTROL_BRAIN=0` 关）。这个 proxy 背后是 daemon 在 `127.0.0.1` 上自开的 HTTP 端点（`control-mcp.json` 记录 url/token），共 7 个工具，完整参数与调用时机见[接入-控制-MCP](../接入方案/接入-控制-MCP.md)，运维手段见 [10.8 运维速查](10-部署与运维.md#108-运维速查)。**派发通知由 brain 的最终回复发出**：`wemind_task_dispatch` 返回 `MUST_SEND_VERBATIM` 标记下方那段，brain 原样作为最终回复；最终回复发出后 daemon 才启动 10 秒拒绝窗，daemon 在派发时不另发通知。任务结果头部固定 `🤖【任务 #N】` 并另起一行。Copilot 归文件式不是因为「只支持 http/sse」，而是 1.0.108 实测 `session/new.mcpServers` 的 stdio 条目根本不加载（两种写法都 `toolCalls: 0`）；预设据此设 `acpMcpServers: false` + `mcpDelivery: "config"`，`managed` 下写副本 `mcp-config.json`，direct 用 `wemind control-mcp install --agent <name>` 显式写。
+- `acpMcpServers` 的 Agent（DSH / Claude Code / Codex）同样由自己读真实配置：DSH 读 profile YAML、Claude Code 读 `~/.claude.json`、Codex 读 `config.toml`（同名时原生优先）。WeMind **不重发 catalog**，只把微信侧 overlay 的 `mcp.extra` 补进会话、减去 `mcp.disable`；brain 默认还会额外注入 `wemind_control` 这个本地控制 MCP 的 stdio proxy（`WEMIND_CONTROL_BRAIN=0` 关）。这个 proxy 背后是 daemon 在 `127.0.0.1` 上自开的 HTTP 端点（`control-mcp.json` 记录 url/token），共 11 个工具（7 个任务/状态工具 + 4 个只读的 `wemind_agent_guide/spec/list/check`），完整参数与调用时机见[接入-控制-MCP](../接入方案/接入-控制-MCP.md)，运维手段见 [10.8 运维速查](10-部署与运维.md#108-运维速查)。**派发通知由 brain 的最终回复发出**：`wemind_task_dispatch` 返回 `MUST_SEND_VERBATIM` 标记下方那段，brain 原样作为最终回复；最终回复发出后 daemon 才启动 10 秒拒绝窗，daemon 在派发时不另发通知。任务结果头部固定 `🤖【任务 #N】` 并另起一行。Copilot 归文件式不是因为「只支持 http/sse」，而是 1.0.108 实测 `session/new.mcpServers` 的 stdio 条目根本不加载（两种写法都 `toolCalls: 0`）；预设据此设 `acpMcpServers: false` + `mcpDelivery: "config"`，`managed` 下写副本 `mcp-config.json`，direct 用 `wemind control-mcp install --agent <name>` 显式写。
 - 微信里的 `加载 / 卸载 MCP` 在 direct 下**原样转给 Agent**（按普通消息进大脑），由 Agent 自己决定是否/如何改配置。WeMind 不维护 direct 的激活集。
 - Agent 真实配置里出现微信 MCP 时**只告警、不阻止启动**（`warnForbiddenNativeMcp`）：WeMind 不替用户剥离，风险由用户判断。WeMind 自己生成的集合（managed / ACP 下发）仍永久排除 `wechat`。
 
@@ -320,7 +320,7 @@ $env:WEMIND_BRAIN_ARGS     = "serve --acp"
 $env:WEMIND_BRAIN_HOME_ENV = "ACME_HOME"
 ```
 
-**方式 B（加 agent）**：只给自己这台机器用 → `wemind agent spec` → `wemind agent probe <bin> ... --draft` → 补字段 → 先 `agent check <文件> --schema` 再 `agent check <文件>` → 写 `~/.wemind/.agents/<name>.json` → `wemind brain switch <name>`（无需构建/发版）。要随包发布 → 在 `agents/definitions/` 加一份 `<agent>.json`（或改现有定义）→ `npm run build` → `wemind brain set acme`。
+**方式 B（加 agent）**：只给自己这台机器用 → `wemind agent guide`（本机步骤与一句话模板，命令前缀按实际调用方式回显）→ `wemind agent spec` → `wemind agent probe <bin> ... --draft` → 补字段 → 先 `agent check <文件> --schema` 再 `agent check <文件>` → 写 `~/.wemind/.agents/<name>.json` → `wemind agent verify <name>` → `wemind brain switch <name>`（无需构建/发版）。要随包发布 → 在 `agents/definitions/` 加一份 `<agent>.json`（或改现有定义）→ `npm run build` → `wemind brain set acme`。
 
 ### 跨 agent 的限制
 
@@ -331,7 +331,7 @@ $env:WEMIND_BRAIN_HOME_ENV = "ACME_HOME"
 
 ### 验证接入
 
-启动 daemon 后给 bot 发消息，看 `~/.wemind/<key>/daemon.log` 应出现 `[wemind/wechat-daemon/acp] spawn ...` → `initialized` → `session/new` 或 `load`/`resume` → `session/prompt` → `prompt ok`。也可 `wemind brain` 看解析结果、`wemind brain check` 真起一个进程跑 ACP 握手（`initialize` + `session/new`；**预设声明了 `sessionMode` 时还会再发一次 `session/set_mode`**，失败不判失败，只在结论里附 `modeNote`「免审批模式可能不可用…」。验证 claude-code / codex 时这一步最关键；默认 60s，冷启动慢的 agent 仍可能误报）。
+启动 daemon 后给 bot 发消息，看 `~/.wemind/<key>/daemon.log` 应出现 `[wemind/wechat-daemon/acp] spawn ...` → `initialized` → `session/new` 或 `load`/`resume` → `session/prompt` → `prompt ok`。`wemind agent verify <name>` 会把这条链路走完并机械核对这四行（派一条「只回复 OK」的真实任务，默认不切换大脑；`--switch` 才切），`brain switch` 成功只代表握手成功，不代表第一句话能过。探针的 `contextKept` 是三态：`false` 表示恢复后两次提问都没保住上下文，`null` 表示第二次提问没成功、**不算失败**（回放未稳时宁可少报结论）。也可 `wemind brain` 看解析结果、`wemind brain check` 真起一个进程跑 ACP 握手（`initialize` + `session/new`；**预设声明了 `sessionMode` 时还会再发一次 `session/set_mode`**，失败不判失败，只在结论里附 `modeNote`「免审批模式可能不可用…」。验证 claude-code / codex 时这一步最关键；默认 60s，冷启动慢的 agent 仍可能误报）。
 
 ## 6.5 大脑 vs worker 的配置与工作区对比
 

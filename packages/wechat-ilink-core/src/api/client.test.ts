@@ -86,12 +86,14 @@ describe("apiFetch（经 sendMessage 间接验证）", () => {
     const [{ url, headers, body }] = seen;
     expect(url).toBe("/ilink/bot/sendmessage");
     expect(headers["ilink-app-id"]).toBeTruthy();
-    expect(headers["ilink-app-clientversion"]).toMatch(/^\d+$/);
+    expect(headers["ilink-app-clientversion"]).toBe(String((2 << 16) | (4 << 8) | 10));
     expect(headers["x-wechat-uin"]).toBeTruthy();
     expect(headers.authorizationtype).toBe("ilink_bot_token");
     expect(headers.authorization).toBe("Bearer tk"); // token 两端空白被裁掉
     // base_info 会被注入到每个请求体
     expect(JSON.parse(body).base_info.channel_version).toMatch(/^\d+\.\d+\.\d+/);
+    // 默认声明 2.4.10：与代码实际用到的工具进度 item / run_id 能力对齐（见待办 1.1）
+    expect(JSON.parse(body).base_info.channel_version).toBe("2.4.10");
   });
 
   it("HTTP 非 2xx → 抛错，消息含状态码与（截断的）响应体", async () => {

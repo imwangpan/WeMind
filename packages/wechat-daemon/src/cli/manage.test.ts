@@ -370,6 +370,52 @@ describe("pickKey（省略账号 = 默认账号）", () => {
       else process.env.WECHAT_ACCOUNT = prev;
     }
   });
+  it("WECHAT_DATA_DIR 指向未登记目录（演练台账号）→ 用目录名，不回落到默认账号；指向已登记目录照旧", () => {
+    writeRegistry({
+      default: "bbb",
+      accounts: {
+        aaa: {
+          key: "aaa",
+          botId: "a",
+          userId: "u",
+          baseUrl: "https://x",
+          label: "副号",
+          addedAt: 1,
+        },
+        bbb: {
+          key: "bbb",
+          botId: "b",
+          userId: "u",
+          baseUrl: "https://x",
+          label: "main",
+          addedAt: 2,
+        },
+      },
+    });
+    const prev = process.env.WECHAT_DATA_DIR;
+    try {
+      process.env.WECHAT_DATA_DIR = path.join(home, "sandbox");
+      expect(pickKey()).toBe("sandbox");
+      process.env.WECHAT_DATA_DIR = path.join(home, "aaa");
+      expect(pickKey()).toBe("aaa");
+    } finally {
+      if (prev === undefined) delete process.env.WECHAT_DATA_DIR;
+      else process.env.WECHAT_DATA_DIR = prev;
+    }
+  });
+
+  it("显式 key 等于 WECHAT_DATA_DIR 目录名（未登记）→ resolveKey 接受", async () => {
+    const { resolveKey } = await import("./cli-context.js");
+    const prev = process.env.WECHAT_DATA_DIR;
+    try {
+      process.env.WECHAT_DATA_DIR = path.join(home, "sandbox");
+      expect(resolveKey("sandbox")).toBe("sandbox");
+      expect(() => resolveKey("other")).toThrow(/未找到账号/);
+    } finally {
+      if (prev === undefined) delete process.env.WECHAT_DATA_DIR;
+      else process.env.WECHAT_DATA_DIR = prev;
+    }
+  });
 });
 
 /*
