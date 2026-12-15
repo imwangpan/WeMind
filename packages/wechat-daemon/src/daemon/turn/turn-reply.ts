@@ -25,6 +25,66 @@ import { bindLogger } from "../../shared/io/leveled-log.js";
 const log = createLogger("wechat-daemon");
 const leveledLog = bindLogger(log);
 
+/** typing_ticket 缓存：TTL 内随机刷新（官方同款），失败指数退避到最长 1 小时。按 userId 存。 */
+const TYPING_TICKET_TTL_MS = 24 * 60 * 60 * 1000;
+const TYPING_TICKET_RETRY_INITIAL_MS = 2_000;
+const TYPING_TICKET_RETRY_MAX_MS = 60 * 60 * 1000;
+type TypingTicketEntry = {
+  ticket: string;
+  nextFetchAt: number;
+  retryDelayMs: number;
+};
+const TYPING_TICKET_MAX_ENTRIES = 1000;
+function pruneTypingTicketsIfNeeded() {
+  if (typingTickets.size <= TYPING_TICKET_MAX_ENTRIES) return;
+  // LRU 淘汰：按 nextFetchAt 排序，删除最早的 20%
+  const entries = Array.from(typingTickets.entries()).sort(
+    (a, b) => a[1].nextFetchAt - b[1].nextFetchAt,
+  );
+  const toRemove = Math.floor(entries.length * 0.2);
+  for (let i = 0; i < toRemove; i++) {
+    typingTickets.delete(entries[i][0]);
+  }
+}
+
+function cachedTypingTicket(
+  account: AccountData,
+  to: string,
+  ctx: string | undefined,
+): Promise<string | undefined> {
+  const now = Date.now();
+  const entry = typingTickets.get(to);
+  if (entry && now < entry.nextFetchAt) return Promise.resolve(entry.ticket || undefined);
+  return getConfig({
+    baseUrl: account.baseUrl,
+    token: account.botToken,
+    ilinkUserId: to,
+    contextToken: ctx,
+  })
+    .then((cfg) => {
+      const ticket = cfg.typing_ticket ?? "";
+      typingTickets.set(to, {
+        ticket,
+        nextFetchAt: now + Math.random() * TYPING_TICKET_TTL_MS,
+        retryDelayMs: TYPING_TICKET_RETRY_INITIAL_MS,
+      });
+      pruneTypingTicketsIfNeeded();
+      return ticket || undefined;
+    })
+    .catch(() => {
+      const prevDelay = entry?.retryDelayMs ?? TYPING_TICKET_RETRY_INITIAL_MS;
+      const nextDelay = Math.min(prevDelay * 2, TYPING_TICKET_RETRY_MAX_MS);
+      typingTickets.set(to, {
+        ticket: entry?.ticket ?? "",
+        nextFetchAt: now + nextDelay,
+        retryDelayMs: nextDelay,
+      });
+      pruneTypingTicketsIfNeeded();
+      // 拿不到新票：有旧票先顶着，没有就返回 undefined（本轮不发 typing，不影响主线换）
+      return entry?.ticket || undefined;
+    });
+}
+
 export async function setTyping(
   account: AccountData,
   to: string,
@@ -33,16 +93,12 @@ export async function setTyping(
 ): Promise<void> {
   if (!ctx) return;
   try {
-    const cfg = await getConfig({
-      baseUrl: account.baseUrl,
-      token: account.botToken,
-      ilinkUserId: to,
-      contextToken: ctx,
-    });
+    const ticket = await cachedTypingTicket(account, to, ctx);
+    if (!ticket) return;
     await sendTyping({
       baseUrl: account.baseUrl,
       token: account.botToken,
-      body: { ilink_user_id: to, typing_ticket: cfg.typing_ticket, status },
+      body: { ilink_user_id: to, typing_ticket: ticket, status },
     });
   } catch (e) {
     // typing 是体验增强（best-effort 不阻断），但失败要留痕：区分「偶发网络失败」与「ticket 拿不到」
@@ -58,8 +114,8 @@ export async function reply(
   state: number = MessageState.FINISH,
   fallbackToken?: string,
   runId?: string,
-): Promise<void> {
-  const send = (token: string | undefined) => {
+): Promise<string | undefined> {
+  const send = async (token: string | undefined) => {
     const req: SendMessageReq = {
       msg: {
         from_user_id: "",
@@ -73,10 +129,16 @@ export async function reply(
         run_id: runId,
       },
     };
-    return sendMessage({ baseUrl: account.baseUrl, token: account.botToken, body: req });
+    const resp = await sendMessage({
+      baseUrl: account.baseUrl,
+      token: account.botToken,
+      body: req,
+    });
+    return resp.message_id;
   };
   try {
-    await send(ctx);
+    const msgId = await send(ctx);
+    return msgId;
   } catch (e) {
     // ret=-2 实测只有两种原因：连续发送超限（每回合第 11 条起），或 context_token 完全不认识。
     // 超限**不会随时间恢复**（等 5 分钟仍是 -2），原地退避重试必然再失败一次，只白白多占一个名额。
@@ -88,8 +150,7 @@ export async function reply(
         throw e;
       }
       log.warn("send -2 → 换用最新缓存的 token 重试一次");
-      await send(alt);
-      return;
+      return send(alt);
     }
     // 传输层错误（网络抖动 fetch failed/ECONNRESET/超时等）：可重试类退避 1.5s 后重试一次
     if (!(e instanceof ILinkError)) {
@@ -97,8 +158,7 @@ export async function reply(
       if (t.retryable) {
         log.warn(`send 传输错误(${t.kind}) → 退避 1.5s 后重试`);
         await new Promise((r) => setTimeout(r, 1500));
-        await send(ctx);
-        return;
+        return send(ctx);
       }
     }
     throw e;
@@ -139,8 +199,9 @@ export type TurnReplyConfig = {
  */
 export function createSendPipeline(account: AccountData, config: TurnReplyConfig): SendPipeline {
   return new SendPipeline({
-    sendText: (to, ctx, text, state, fallbackToken, runId) =>
-      reply(account, to, ctx, text, state, fallbackToken, runId),
+    sendText: async (to, ctx, text, state, fallbackToken, runId) => {
+      return await reply(account, to, ctx, text, state, fallbackToken, runId);
+    },
     sendImage: (to, ctx, image) =>
       sendImage({
         baseUrl: account.baseUrl,
@@ -159,7 +220,7 @@ export function createSendPipeline(account: AccountData, config: TurnReplyConfig
         kind,
         contextToken: ctx,
       }),
-    sendItem: async (to, ctx, item, state, runId) => {
+    sendItem: async (to, ctx, item, state, runId, requireMessageId) => {
       await sendMessageItem({
         baseUrl: account.baseUrl,
         token: account.botToken,

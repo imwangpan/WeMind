@@ -111,7 +111,9 @@ export type TurnInput = {
   injected?: string;
   attachments?: unknown;
   quote?: unknown;
-  /** 任务回合的 ACP 会话标识（`task.key`），会写进 session_ref。 */
+  /** 触发本回合的入站消息 ID（`WeixinMessage.message_id`）：引用反查用。 */
+  messageId?: string;
+  /** 任务回合的 messages 引用（`task.key`），会写进 session_ref。 */
   sessionRef?: string;
   startedAt?: number;
 };
@@ -217,9 +219,33 @@ export class TurnRecorder {
               clip(typeof input.quote === "string" ? input.quote : JSON.stringify(input.quote)) ??
                 "",
             ),
+      messageId: input.messageId,
       startedAt: this.startedAt,
       promptChars: input.promptText?.length,
     });
+    // 入站消息的引用行：id → 原文（纯文本也有；附件则记媒体占位）。按 user 隔离的查询在查询层做。
+    if (input.messageId && this.turnId !== undefined) {
+      const store = w.storeOrUndefined();
+      if (store) {
+        const turnId = this.turnId;
+        try {
+          store.upsertMessageRefs([
+            {
+              messageId: input.messageId,
+              direction: "in",
+              turnId,
+              userId: input.userId,
+              body: redactSecrets(clip(input.inputText) ?? ""),
+              media:
+                input.attachments === undefined ? undefined : JSON.stringify(input.attachments),
+              createdAt: this.startedAt,
+            },
+          ]);
+        } catch {
+          /* 引用索引失败不影响回合 */
+        }
+      }
+    }
   }
 
   /** 过程事件：工具调用/思考/回答片段。超出上限后静默丢弃（不是错误）。 */
@@ -283,6 +309,27 @@ export class TurnRecorder {
         text: redactSecrets(clipEvent(p.text) ?? ""),
       },
     ]);
+  }
+
+  /** 出站消息（我们的回复）登记引用行：服务端分配了 message_id 才有。 */
+  recordOutbound(messageId: string, sentText: string): void {
+    if (!messageId || this.turnId === undefined || !this.w) return;
+    const store = this.w.storeOrUndefined();
+    if (!store) return;
+    try {
+      store.upsertMessageRefs([
+        {
+          messageId,
+          direction: "out",
+          turnId: this.turnId,
+          userId: this.input.userId,
+          body: redactSecrets(clip(sentText) ?? ""),
+          createdAt: Date.now(),
+        },
+      ]);
+    } catch {
+      /* 引用索引失败不影响回合 */
+    }
   }
 
   /** 收尾：补输出、状态、用量，再把这一轮写进检索表。幂等——重复调用只取第一次。 */

@@ -16,7 +16,7 @@ export type SendPipelineDeps = {
     state: number,
     fallbackToken?: string,
     runId?: string,
-  ) => Promise<void>;
+  ) => Promise<string | undefined>;
   /** 发一张图；失败直接抛错（图片无法挂起补发）。 */
   sendImage: (to: string, ctx: string | undefined, image: Buffer) => Promise<void>;
   /** 发一个文件/视频；失败直接抛错（媒体无法挂起补发）。 */
@@ -34,6 +34,7 @@ export type SendPipelineDeps = {
     item: MessageItem,
     state?: number,
     runId?: string,
+    requireMessageId?: boolean,
   ) => Promise<void>;
   /** 把长回复作为 .md 文件发出；失败直接抛错（本类会回退为文本）。 */
   sendFileMd: (to: string, ctx: string | undefined, text: string) => Promise<void>;
@@ -135,6 +136,7 @@ export class SendPipeline {
     fallbackToken?: string,
     onError?: (e: unknown) => void,
     runId?: string,
+    onSentMessageId?: (messageId: string, text: string) => void,
   ): Promise<void> {
     this.trackInflight(to, 1);
     this.replyChain = this.replyChain
@@ -161,10 +163,16 @@ export class SendPipeline {
             onError?.(e);
           });
         } else {
-          await this.deps.sendText(to, ctx, text, state, fallbackToken, runId).catch((e) => {
-            this.deps.onSendError(e);
-            onError?.(e);
-          });
+          await this.deps
+            .sendText(to, ctx, text, state, fallbackToken, runId)
+            .then((msgId) => {
+              // 出站消息 ID：记到引用索引，用户下次引用我们这条回复时能查到原文。
+              if (msgId) onSentMessageId?.(msgId, text);
+            })
+            .catch((e) => {
+              this.deps.onSendError(e);
+              onError?.(e);
+            });
         }
         this.lastSendAt = this.deps.now();
       })
@@ -243,7 +251,8 @@ export class SendPipeline {
         try {
           // 真机（2026-11-09）客户端不显示用 GENERATING 发送的工具 item；官方 2.4.10 示例与实现都用 FINISH，这里对齐。
           // 文本进度仍用 GENERATING（FINISH 会结束当前发送窗口），只有结构化 item 用 FINISH。
-          await this.deps.sendItem(to, ctx, item, MessageState.FINISH, runId);
+          // 工具进度 item 必须要求服务端分配 message_id，否则客户端不渲染。
+          await this.deps.sendItem(to, ctx, item, MessageState.FINISH, runId, true);
         } catch (e) {
           // 回退成功就不算投递失败；真正失败由 sendMediaOrdered 统一交给 onSendError。
           if (!fallbackText) throw e;

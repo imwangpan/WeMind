@@ -2,6 +2,7 @@ import type {
   FileItem,
   ImageItem,
   MessageItem,
+  PartialText,
   RefMessage,
   VideoItem,
   VoiceItem,
@@ -17,6 +18,7 @@ import {
   type TaskCommand,
 } from "../ipc/chat-commands.js";
 import { providerIssue } from "../tasks/task-manager.js";
+import { resolvePartialQuote } from "./partial-quote.js";
 
 /**
  * 三档进度（按最终答案到达时间）：
@@ -111,12 +113,25 @@ export type InboundAttachment =
   | { kind: "file"; item: FileItem }
   | { kind: "video"; item: VideoItem };
 
-/** 引用消息的轻量上下文（当前只取服务端下发的内联内容，不查本地缓存；引用缓存尚未实现）。 */
+/** 入站引用解析：查本地聊天记录反查被引用原消息。返回 undefined = 没查到（仍按原占位文案走）。 */
+export type QuoteResolver = (
+  userId: string,
+  svrId: string,
+) => QuoteResolverResult | string | undefined;
+
+export type QuoteResolverResult = {
+  /** 原消息正文（或媒体占位）。 */
+  body?: string;
+  /** 原文被引用片段的 partial_text：给了就由调用方用 resolvePartialQuote 切。 */
+  partial?: PartialText;
+};
 export type QuoteContext = {
   /** 被引用消息的正文摘要（text/voice 转写/文件名/媒体占位）。 */
   body?: string;
   /** 服务端消息 ID；没有正文时用于提示「未缓存」。 */
   svrId?: string;
+  /** 只引用了原文一段时的片段元数据（协议 PartialText）；有值时按它从 body 切。 */
+  partial?: PartialText;
 };
 
 export type InboundParts = {
@@ -155,6 +170,7 @@ function quoteFrom(ref: RefMessage | undefined): QuoteContext | undefined {
   return {
     body: parts.length ? parts.join(" | ") : undefined,
     svrId: ref.svr_id?.trim() || ref.message_item?.msg_id?.trim() || undefined,
+    partial: ref.partial_text,
   };
 }
 
@@ -213,10 +229,37 @@ export function extractText(msg: WeixinMessage): string {
   return extractInbound(msg).text;
 }
 
-/** 把引用上下文拼成 prompt 前缀；没有引用时返回空串。 */
-export function formatQuote(quote: QuoteContext | undefined): string {
+/**
+ * 把引用上下文拼成 prompt 前缀；没有引用时返回空串。
+ *
+ * 正文优先用服务端下发的；没有但带了 svrId 时查本地聊天记录（resolveQuote）。
+ * 带 partial_text 时只取被引用的那一段：服务端/本地拿到的都是原文全文，切出片段才是用户引用的话。
+ */
+export function formatQuote(
+  quote: QuoteContext | undefined,
+  resolveQuote?: QuoteResolver,
+  userId?: string,
+): string {
   if (!quote) return "";
-  if (quote.body) return `[引用消息] ${quote.body}`;
+  let body = quote.body;
+  let resolved: QuoteResolverResult | undefined;
+  if (!body && quote.svrId && resolveQuote && userId) {
+    try {
+      const r = resolveQuote(userId, quote.svrId);
+      if (typeof r === "string") resolved = { body: r };
+      else resolved = r;
+    } catch {
+      resolved = undefined;
+    }
+    body = resolved?.body;
+  }
+  const partial = quote.partial ?? resolved?.partial;
+  if (body && partial) {
+    const r = resolvePartialQuote(body, partial);
+    if (r.resolved) body = r.resolved;
+    // 索引对不上：仍给全文（总比「未缓存」有用），由模型自己找。
+  }
+  if (body) return `[引用消息] ${body}`;
   if (quote.svrId) return "[引用消息内容未缓存]";
   return "";
 }

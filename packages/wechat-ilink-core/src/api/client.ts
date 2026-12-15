@@ -112,6 +112,19 @@ async function apiFetch(params: {
 }
 
 /** 防御性解析 API JSON 响应：parseJsonWithLosslessIds 自己抛带 label 与响应片段的清晰错误（畸形/代理 HTML/截断响应不致以晦涩错误打断调用方），这里不再重复包一层。 */
+/** 成功响应但 message_id 缺失的情况：历史 iLink 可能空响应，但某些 item 类型（TOOL_CALL）的空响应表示服务端不支持。 */
+export class EmptyMessageIdError extends ILinkError {
+  constructor(label: string, itemType?: number) {
+    super(
+      label,
+      -100, // 自定义错误码，不在官方 -1~-15 范围内
+      itemType
+        ? `服务端对 item type=${itemType} 返回了空响应（不支持该类型）`
+        : "服务端返回了成功但未分配 message_id",
+    );
+  }
+}
+
 function parseJsonResp<T>(raw: string, label: string): T {
   return parseJsonWithLosslessIds<T>(raw, label);
 }
@@ -191,6 +204,12 @@ export async function sendMessage(params: {
   token?: string;
   body: SendMessageReq;
   timeoutMs?: number;
+  /**
+   * 是否需要 message_id；设为 true 时，空响应或 message_id 缺失会抛 EmptyMessageIdError。
+   * 主要用于工具进度 item (TOOL_PROGRESS, TOOL_RESULT) 确保服务端支持并分配 ID，
+   * 以便后续更新/撤回。旧版本 iLink 可能返回空响应，但在这些类型下空响应表示服务端不支持该类型。
+   */
+  requireMessageId?: boolean;
 }): Promise<SendMessageResp> {
   const raw = await apiFetch({
     baseUrl: params.baseUrl,
@@ -203,7 +222,13 @@ export async function sendMessage(params: {
   // 空/非 JSON 响应视为成功（历史上 iLink 成功时可能无响应体）；只有明确拿到非 0 错误码才抛。
   const resp = tryParseJsonResp<SendMessageResp>(raw, "sendMessage");
   throwIfErrorCode("sendMessage", resp);
-  return resp ?? {};
+  const result = resp ?? {};
+  if (params.requireMessageId && !result.message_id) {
+    // 判断是否是结构化 item（工具进度/工具结果）
+    const itemType = params.body.msg.item_list?.[0]?.type;
+    throw new EmptyMessageIdError("sendMessage", itemType);
+  }
+  return result;
 }
 
 /** 取 CDN 上传地址（发图/发文件用）。返回 upload_full_url 或 upload_param。 */
