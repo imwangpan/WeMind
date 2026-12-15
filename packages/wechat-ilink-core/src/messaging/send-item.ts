@@ -14,6 +14,8 @@ export async function sendItem(params: {
   state?: number;
   /** 本轮运行 ID（官方 2.4.10）：同一回合的所有外发消息共用，客户端据此把工具 item 归到当前回复。 */
   runId?: string;
+  /** 是否需要 message_id；设为 true 时，空响应或 message_id 缺失会抛 EmptyMessageIdError（用于工具进度 item）。 */
+  requireMessageId?: boolean;
 }): Promise<SendMessageResp> {
   return sendMessage({
     baseUrl: params.baseUrl,
@@ -30,5 +32,6 @@ export async function sendItem(params: {
         run_id: params.runId,
       },
     },
+    requireMessageId: params.requireMessageId,
   });
 }

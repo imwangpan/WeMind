@@ -14,7 +14,7 @@ import { DatabaseSync, StatementSync } from "node:sqlite";
 import type { SQLInputValue } from "node:sqlite";
 
 /** 当前 schema 版本；升版必须在 `migrate()` 里补一条 from→to 的迁移。 */
-export const HISTORY_SCHEMA_VERSION = 1;
+export const HISTORY_SCHEMA_VERSION = 2;
 
 /** 会话短编号的起点：4 位数字好读好敲，8000 起留出视觉区分度（不像时间戳也不像任务号）。 */
 export const SHORT_ID_BASE = 8000;
@@ -51,8 +51,12 @@ export type TurnRow = {
   injected?: string;
   attachments?: unknown;
   quote?: unknown;
+  /** 触发本回合的入站消息 ID（`WeixinMessage.message_id`，uint64 字符串）：引用查原消息用。 */
+  messageId?: string;
   startedAt: number;
   promptChars?: number;
+  /** 本回合一共有几条入站消息（目前恒为 1；批量合并若开启会 >1）。 */
+  inboundMsgs?: number;
 };
 
 export type TurnFinalize = {
@@ -74,6 +78,23 @@ export type TurnFinalize = {
   attempts?: number;
 };
 
+export type MessageRefDirection = "in" | "out";
+
+/** 一条可被引用到的消息（引用反查用）。 */
+export type MessageRef = {
+  messageId: string;
+  direction: MessageRefDirection;
+  turnId: number;
+  /** 引用反查时必须能按用户隔离：不与 turn 表 join，直接冗余存一份。 */
+  userId?: string;
+  /** 消息正文（出站只存我们发出去的文字）。 */
+  body?: string;
+  /** 媒体占位（如 `[图片]`、`[文件: a.pdf]`）。 */
+  media?: string;
+  createdAt: number;
+};
+
+/** 媒体引用行：消息 ID 是自压后分配的，附件消息单独占一行。 */
 export type EventRow = {
   seq: number;
   at: number;
@@ -153,6 +174,24 @@ CREATE TABLE IF NOT EXISTS chat_history_meta (
 );
 `;
 
+/** v2：消息 ID 索引。引用消息时服务端可能只给 svr_id，靠这张表反查原消息（入站/出站同表，direction 区分）。 */
+const SCHEMA_V2 = `
+CREATE TABLE IF NOT EXISTS chat_message_refs (
+  message_id TEXT NOT NULL,
+  direction TEXT NOT NULL,
+  turn_id INTEGER NOT NULL REFERENCES chat_turns(id) ON DELETE CASCADE,
+  user_id TEXT,
+  body TEXT,
+  media TEXT,
+  created_at INTEGER NOT NULL,
+  PRIMARY KEY (message_id, direction, turn_id)
+);
+CREATE INDEX IF NOT EXISTS idx_chat_message_refs_turn ON chat_message_refs(turn_id);
+CREATE INDEX IF NOT EXISTS idx_chat_message_refs_created ON chat_message_refs(created_at);
+CREATE INDEX IF NOT EXISTS idx_chat_message_refs_user ON chat_message_refs(user_id);
+CREATE INDEX IF NOT EXISTS idx_chat_turns_message_id ON chat_turns(message_id);
+`;
+
 /** 一期 schema 全量建表；后续升版在这里按 `from → to` 追加。 */
 function migrate(db: DatabaseSync, now: number): { version: number; problem?: string } {
   const row = db.prepare("PRAGMA user_version").get() as { user_version?: number } | undefined;
@@ -169,6 +208,20 @@ function migrate(db: DatabaseSync, now: number): { version: number; problem?: st
     db.prepare("INSERT OR IGNORE INTO chat_history_meta(key, value) VALUES('created_at', ?)").run(
       String(now),
     );
+  }
+  if (from < 2) {
+    // v2：chat_turns 加 message_id（入站消息 ID，引用反查）；inbound_msgs 给合并批次用（目前恒 1）。
+    const cols = db.prepare("PRAGMA table_info(chat_turns)").all() as Array<{ name: string }>;
+    const has = (name: string) => cols.some((c) => c.name === name);
+    if (!has("message_id")) db.exec("ALTER TABLE chat_turns ADD COLUMN message_id TEXT");
+    if (!has("inbound_msgs")) db.exec("ALTER TABLE chat_turns ADD COLUMN inbound_msgs INTEGER");
+    // 旧库（v1）没有 chat_message_refs 表，先建表再补列。
+    db.exec(SCHEMA_V2);
+    const refCols = db.prepare("PRAGMA table_info(chat_message_refs)").all() as Array<{
+      name: string;
+    }>;
+    if (!refCols.some((c) => c.name === "user_id"))
+      db.exec("ALTER TABLE chat_message_refs ADD COLUMN user_id TEXT");
   }
   if (from !== HISTORY_SCHEMA_VERSION) db.exec(`PRAGMA user_version = ${HISTORY_SCHEMA_VERSION}`);
   return { version: HISTORY_SCHEMA_VERSION };
@@ -332,8 +385,8 @@ export class HistoryStore {
   insertTurn(row: TurnRow): number {
     const res = this.stmt(
       `INSERT INTO chat_turns(session_id, user_id, kind, origin, agent, model, session_ref, task_id, status, error,
-        input_text, injected, attachments, quote, started_at, prompt_chars)
-       VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        input_text, injected, attachments, quote, message_id, started_at, prompt_chars, inbound_msgs)
+       VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     ).run(
       row.sessionId,
       row.userId,
@@ -349,13 +402,89 @@ export class HistoryStore {
       row.injected ?? null,
       row.attachments === undefined ? null : JSON.stringify(row.attachments),
       row.quote === undefined ? null : JSON.stringify(row.quote),
+      row.messageId ?? null,
       row.startedAt,
       row.promptChars ?? null,
+      row.inboundMsgs ?? null,
     );
     return Number(res.lastInsertRowid);
   }
 
+  // ---- 引用反查 ------------------------------------------------------------
+
+  /** 登记一条可被引用的消息（同一 turn 重复登记只算一次）。事务只包一组，不跨回合。 */
+  upsertMessageRefs(rows: MessageRef[]): void {
+    if (rows.length === 0) return;
+    const st = this.stmt(
+      `INSERT INTO chat_message_refs(message_id, direction, turn_id, user_id, body, media, created_at)
+       VALUES(?, ?, ?, ?, ?, ?, ?)
+       ON CONFLICT(message_id, direction, turn_id) DO UPDATE SET
+         user_id = COALESCE(excluded.user_id, chat_message_refs.user_id),
+         body = COALESCE(excluded.body, chat_message_refs.body),
+         media = COALESCE(excluded.media, chat_message_refs.media)`,
+    );
+    this.tx(() => {
+      for (const r of rows)
+        st.run(
+          r.messageId,
+          r.direction,
+          r.turnId,
+          r.userId ?? null,
+          r.body ?? null,
+          r.media ?? null,
+          r.createdAt,
+        );
+    });
+  }
+
+  /**
+   * 按消息 ID 反查一条引用正文。
+   *
+   * 为什么先查 `chat_turns.message_id`：它是「整条消息」的权威记录（入站原文/出站正文），
+   * 而 `chat_message_refs` 只是补充（附件占位、出站分片文字）。带 partial 片段时调用方拿到全文后自行切。
+   * 同一 ID 可能有多行（重试重发），取最新一条。
+   */
+  findMessageById(messageId: string, userId?: string): MessageRef | undefined {
+    const row = (
+      userId
+        ? this.stmt(
+            `SELECT message_id, direction, turn_id, user_id, body, media, created_at FROM chat_message_refs
+             WHERE message_id = ? AND user_id = ? ORDER BY created_at DESC LIMIT 1`,
+          ).get(messageId, userId)
+        : this.stmt(
+            `SELECT message_id, direction, turn_id, user_id, body, media, created_at FROM chat_message_refs
+             WHERE message_id = ? ORDER BY created_at DESC LIMIT 1`,
+          ).get(messageId)
+    ) as
+      | {
+          message_id: string;
+          direction: string;
+          turn_id: number;
+          user_id?: string | null;
+          body?: string | null;
+          media?: string | null;
+          created_at: number;
+        }
+      | undefined;
+    if (!row) return undefined;
+    const out: MessageRef = {
+      messageId: row.message_id,
+      direction: row.direction === "out" ? "out" : "in",
+      turnId: Number(row.turn_id),
+      createdAt: Number(row.created_at),
+    };
+    if (row.user_id) out.userId = row.user_id;
+    if (row.body) out.body = row.body;
+    if (row.media) out.media = row.media;
+    return out;
+  }
+
   /** 回合收尾：一次 UPDATE 补齐输出侧字段，避免「先写后跑」留下半行需要再扫表。 */
+  /** 收尾时补一条可引用消息（出站正文/入站附件占位）：单独一句，不跟 INSERT 抢事务。 */
+  addMessageRef(turnId: number, ref: Omit<MessageRef, "turnId">): void {
+    this.upsertMessageRefs([{ ...ref, turnId }]);
+  }
+
   finalizeTurn(id: number, patch: TurnFinalize): void {
     this.stmt(
       `UPDATE chat_turns SET
@@ -431,12 +560,14 @@ export class HistoryStore {
       ).all(cutoffMs) as Array<{ id: number }>;
       if (ids.length === 0) return { turns: 0, events: 0 };
       const delFts = this.stmt("DELETE FROM chat_fts WHERE turn_id = ?");
+      const delRefs = this.stmt("DELETE FROM chat_message_refs WHERE turn_id = ?");
       const delTurn = this.stmt("DELETE FROM chat_turns WHERE id = ?");
       const countEvents = this.stmt("SELECT COUNT(*) AS n FROM chat_events WHERE turn_id = ?");
       let events = 0;
       for (const { id } of ids) {
         events += Number((countEvents.get(id) as { n: number } | undefined)?.n ?? 0);
         delFts.run(id);
+        delRefs.run(id);
         delTurn.run(id);
       }
       this.stmt(
@@ -458,6 +589,7 @@ export class HistoryStore {
       ).all(limit) as Array<{ id: number }>;
       if (ids.length === 0) return { turns: 0, events: 0 };
       const delFts = this.stmt("DELETE FROM chat_fts WHERE turn_id = ?");
+      const delRefs = this.stmt("DELETE FROM chat_message_refs WHERE turn_id = ?");
       const delTurn = this.stmt("DELETE FROM chat_turns WHERE id = ?");
       const countEvents = this.stmt("SELECT COUNT(*) AS n FROM chat_events WHERE turn_id = ?");
       let events = 0;
@@ -465,6 +597,7 @@ export class HistoryStore {
         // 级联删除不计入 changes()，事件数只能先数再删。
         events += Number((countEvents.get(id) as { n: number } | undefined)?.n ?? 0);
         delFts.run(id);
+        delRefs.run(id);
         delTurn.run(id);
       }
       this.stmt(

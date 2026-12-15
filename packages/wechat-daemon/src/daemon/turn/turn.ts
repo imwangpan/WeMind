@@ -87,6 +87,23 @@ export async function handleMessage(
   /** 被引用消息的上下文（可选）：只记服务端下发的摘要，不存整条引用消息。 */
   quote?: QuoteContext,
 ): Promise<boolean> {
+  // 工具进度发送熔断：同一回合连续 3 次进度发送失败就不再发后续进度（答案照发不误）。
+  // 服务端持续报错时每步都重试只会白白占用连发额度、刷日志，还会把留给最终答案的条数吃掉。
+  const MAX_CONSECUTIVE_PROGRESS_FAILURES = 3;
+  let consecutiveProgressFailures = 0;
+  let progressDisabled = false;
+  const noteProgressFailure = () => {
+    consecutiveProgressFailures += 1;
+    if (consecutiveProgressFailures >= MAX_CONSECUTIVE_PROGRESS_FAILURES && !progressDisabled) {
+      progressDisabled = true;
+      log.warn(
+        `progress disabled for this turn after ${consecutiveProgressFailures} consecutive failures`,
+      );
+    }
+  };
+  const noteProgressSuccess = () => {
+    consecutiveProgressFailures = 0;
+  };
   const msgAge = () => (createTimeMs ? `${Math.round((Date.now() - createTimeMs) / 1000)}s` : "?"); // 这条消息已存在多久（诊断用）
   // state.activeTurn 只存当前回合的 from/token；连续发送计数用按用户、跨回合的 budgetOf(to)（不在回合开始清零）。
   const turn = { from: to, token: ctx, runId: randomUUID() };
@@ -119,6 +136,7 @@ export async function handleMessage(
     inputText: text,
     attachments: attachmentMeta(attachments, messageId),
     quote,
+    messageId,
     startedAt: turnStartedAt,
   });
   try {
@@ -152,6 +170,7 @@ export async function handleMessage(
       send: () => Promise<unknown>,
       opts?: { ackOnly?: boolean; countBudget?: boolean; visible?: boolean },
     ): boolean => {
+      if (progressDisabled) return false; // 工具进度连续失败熔断后不再发任何进度
       const visible = opts?.visible !== false;
       if (visible) cancelAck(); // 可见进度顶替待发的即时确认；不可见 item 不能取消它
       lastProgressAt = Date.now(); // 任意帧（含不渲染的 item）都刷新心跳基线
@@ -170,8 +189,14 @@ export async function handleMessage(
       // 发出一条进度会把客户端刚显示的「正在输入」顶掉 → 消息送达后立刻补发一次 typing，否则接下来的等待窗口看不到指示。
       const sendWithTyping = (run: () => Promise<unknown>) => {
         void run()
-          .then(() => setTyping(account, to, cx(), 1))
-          .catch(() => {});
+          .then(() => {
+            noteProgressSuccess();
+            return setTyping(account, to, cx(), 1);
+          })
+          .catch((e) => {
+            noteProgressFailure();
+            log.warn("progress send failed:", String(e));
+          });
       };
       if (plan.kind === "pause") {
         b.count += 1;
@@ -571,7 +596,16 @@ export async function handleMessage(
         finalSendFailed = true;
         sends.holdUndelivered(to, finalText, e, true);
       };
-      await sends.sendOrdered(to, cx(), finalText, MessageState.FINISH, ft, onError, turn.runId);
+      await sends.sendOrdered(
+        to,
+        cx(),
+        finalText,
+        MessageState.FINISH,
+        ft,
+        onError,
+        turn.runId,
+        (id, sent) => rec.recordOutbound(id, sent),
+      );
     }
     log.info(`replied to ${to} (msgAge=${msgAge()}): ${(answer || "").slice(0, 60)}`);
     // 聊天记录收尾：把真正发出去的文字也存一份（清洗/去尾后的版本），并归位到可 resume 的会话。

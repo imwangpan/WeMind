@@ -19,6 +19,7 @@ import {
 import { handleMessage, type TurnState } from "../turn/turn.js";
 import { clearTurnMarker, writeTurnMarker } from "../turn/turn-marker.js";
 import { contentlessNotice, formatQuote, parseBrainEscape } from "../daemon-routing.js";
+import { lookupQuotedMessage } from "../../history/quote-lookup.js";
 import type { QueuedMsg } from "../daemon-context.js";
 import type { MediaRoute, PendingBatch } from "../media-route.js";
 import type { WorkQueue } from "../queues.js";
@@ -88,7 +89,7 @@ export async function mainLoop(deps: MainLoopDeps): Promise<void> {
     // 2) 无前缀消息**一律给大脑**（2026-12-09 起）：裸「继续」不再自动续跑任务，
     //    任务侧一律显式寻址——`#<编号> 正文` / `> 正文` / `任务 …`，续跑用 `#<编号> 继续` 或「全部继续」。
 
-    const brainText = [formatQuote(item.quote), brainEscape ?? item.text]
+    const brainText = [formatQuote(item.quote, lookupQuotedMessage, from), brainEscape ?? item.text]
       .filter(Boolean)
       .join("\n");
     // 没有正文、没有媒体时（只引用，或只有不认识的 item 类型）：直接回一条明确提示，别静默丢，也别拿空 prompt /「用户发来一张图片」的兜底去问大脑。

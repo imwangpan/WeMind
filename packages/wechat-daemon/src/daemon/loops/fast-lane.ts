@@ -37,6 +37,7 @@ import {
   parseControl,
   parseTaskControl,
 } from "../daemon-routing.js";
+import { lookupQuotedMessage } from "../../history/quote-lookup.js";
 import type { QueuedMsg } from "../daemon-context.js";
 import type { WorkQueue } from "../queues.js";
 import type { SendPipeline } from "../messaging/send-pipeline.js";
@@ -233,7 +234,9 @@ export async function handleFastItem(deps: FastLaneDeps, item: QueuedMsg): Promi
     }
     const head = flushOnly
       ? ""
-      : [formatQuote(item.quote), item.text.trim()].filter(Boolean).join("\n");
+      : [formatQuote(item.quote, lookupQuotedMessage, from), item.text.trim()]
+          .filter(Boolean)
+          .join("\n");
     let r: string;
     if (batch.items.length) {
       r = await deliverPending({
