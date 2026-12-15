@@ -15,7 +15,15 @@ export type PartialQuoteResult = {
 };
 
 function nthIndexOf(text: string, value: string, occurrence: number, fromIndex = 0): number {
-  if (!value || !Number.isInteger(occurrence) || occurrence < 0) return -1;
+  if (
+    !value ||
+    !Number.isInteger(occurrence) ||
+    occurrence < 0 ||
+    !Number.isInteger(fromIndex) ||
+    fromIndex < 0 ||
+    fromIndex > text.length
+  )
+    return -1;
   let position = fromIndex;
   for (let current = 0; current <= occurrence; current++) {
     position = text.indexOf(value, position);
@@ -26,6 +34,8 @@ function nthIndexOf(text: string, value: string, occurrence: number, fromIndex =
 }
 
 function hashQuote(text: string): string {
+  // 使用 MD5 是为了与 ilink 服务端的 quotemd5 字段保持一致（协议兼容性）。
+  // 仅用于内容匹配，不涉及安全加密。
   return crypto.createHash("md5").update(text, "utf8").digest("hex");
 }
 
@@ -40,8 +50,10 @@ function candidate(
     endSearchMode === "global"
       ? nthIndexOf(fullText, partial.end, partial.endindex)
       : nthIndexOf(fullText, partial.end, partial.endindex, start + partial.start.length);
-  if (end < start) return null;
-  return fullText.slice(start, end + partial.end.length);
+  if (end < start || end > fullText.length) return null;
+  const slice = fullText.slice(start, end + partial.end.length);
+  if (slice.length === 0) return null;
+  return slice;
 }
 
 export function resolvePartialQuote(fullText: string, partial: PartialText): PartialQuoteResult {

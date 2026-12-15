@@ -204,7 +204,11 @@ export async function sendMessage(params: {
   token?: string;
   body: SendMessageReq;
   timeoutMs?: number;
-  /** 是否需要 message_id；设为 true 时，空响应或 message_id 缺失会抛 EmptyMessageIdError。 */
+  /**
+   * 是否需要 message_id；设为 true 时，空响应或 message_id 缺失会抛 EmptyMessageIdError。
+   * 主要用于工具进度 item (TOOL_PROGRESS, TOOL_RESULT) 确保服务端支持并分配 ID，
+   * 以便后续更新/撤回。旧版本 iLink 可能返回空响应，但在这些类型下空响应表示服务端不支持该类型。
+   */
   requireMessageId?: boolean;
 }): Promise<SendMessageResp> {
   const raw = await apiFetch({

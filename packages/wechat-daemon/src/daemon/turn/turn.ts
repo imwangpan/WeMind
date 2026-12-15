@@ -89,6 +89,7 @@ export async function handleMessage(
 ): Promise<boolean> {
   // 工具进度发送熔断：同一回合连续 3 次进度发送失败就不再发后续进度（答案照发不误）。
   // 服务端持续报错时每步都重试只会白白占用连发额度、刷日志，还会把留给最终答案的条数吃掉。
+  // 计数器重置条件：任何进度 item 发送成功（包括工具进度、心跳、附件提示等）后清零。
   const MAX_CONSECUTIVE_PROGRESS_FAILURES = 3;
   let consecutiveProgressFailures = 0;
   let progressDisabled = false;

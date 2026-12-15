@@ -34,7 +34,18 @@ type TypingTicketEntry = {
   nextFetchAt: number;
   retryDelayMs: number;
 };
-const typingTickets = new Map<string, TypingTicketEntry>();
+const TYPING_TICKET_MAX_ENTRIES = 1000;
+function pruneTypingTicketsIfNeeded() {
+  if (typingTickets.size <= TYPING_TICKET_MAX_ENTRIES) return;
+  // LRU 淘汰：按 nextFetchAt 排序，删除最早的 20%
+  const entries = Array.from(typingTickets.entries()).sort(
+    (a, b) => a[1].nextFetchAt - b[1].nextFetchAt,
+  );
+  const toRemove = Math.floor(entries.length * 0.2);
+  for (let i = 0; i < toRemove; i++) {
+    typingTickets.delete(entries[i][0]);
+  }
+}
 
 function cachedTypingTicket(
   account: AccountData,
@@ -57,6 +68,7 @@ function cachedTypingTicket(
         nextFetchAt: now + Math.random() * TYPING_TICKET_TTL_MS,
         retryDelayMs: TYPING_TICKET_RETRY_INITIAL_MS,
       });
+      pruneTypingTicketsIfNeeded();
       return ticket || undefined;
     })
     .catch(() => {
@@ -67,6 +79,7 @@ function cachedTypingTicket(
         nextFetchAt: now + nextDelay,
         retryDelayMs: nextDelay,
       });
+      pruneTypingTicketsIfNeeded();
       // 拿不到新票：有旧票先顶着，没有就返回 undefined（本轮不发 typing，不影响主线换）
       return entry?.ticket || undefined;
     });
@@ -187,7 +200,7 @@ export type TurnReplyConfig = {
 export function createSendPipeline(account: AccountData, config: TurnReplyConfig): SendPipeline {
   return new SendPipeline({
     sendText: async (to, ctx, text, state, fallbackToken, runId) => {
-      await reply(account, to, ctx, text, state, fallbackToken, runId);
+      return await reply(account, to, ctx, text, state, fallbackToken, runId);
     },
     sendImage: (to, ctx, image) =>
       sendImage({

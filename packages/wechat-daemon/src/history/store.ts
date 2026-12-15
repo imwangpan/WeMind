@@ -180,7 +180,6 @@ CREATE TABLE IF NOT EXISTS chat_message_refs (
   message_id TEXT NOT NULL,
   direction TEXT NOT NULL,
   turn_id INTEGER NOT NULL REFERENCES chat_turns(id) ON DELETE CASCADE,
-  user_id TEXT,
   body TEXT,
   media TEXT,
   created_at INTEGER NOT NULL,
@@ -188,8 +187,13 @@ CREATE TABLE IF NOT EXISTS chat_message_refs (
 );
 CREATE INDEX IF NOT EXISTS idx_chat_message_refs_turn ON chat_message_refs(turn_id);
 CREATE INDEX IF NOT EXISTS idx_chat_message_refs_created ON chat_message_refs(created_at);
+CREATE INDEX IF NOT EXISTS idx_chat_turns_message_id ON chat_turns(message_id);;
+`;
+
+/** v2.1：添加 user_id 列并建索引（必须分开，因为旧库可能已有同名索引但无此列）。 */
+const SCHEMA_V2_USER_ID = `
+ALTER TABLE chat_message_refs ADD COLUMN user_id TEXT;
 CREATE INDEX IF NOT EXISTS idx_chat_message_refs_user ON chat_message_refs(user_id);
-CREATE INDEX IF NOT EXISTS idx_chat_turns_message_id ON chat_turns(message_id);
 `;
 
 /** 一期 schema 全量建表；后续升版在这里按 `from → to` 追加。 */
@@ -220,8 +224,7 @@ function migrate(db: DatabaseSync, now: number): { version: number; problem?: st
     const refCols = db.prepare("PRAGMA table_info(chat_message_refs)").all() as Array<{
       name: string;
     }>;
-    if (!refCols.some((c) => c.name === "user_id"))
-      db.exec("ALTER TABLE chat_message_refs ADD COLUMN user_id TEXT");
+    if (!refCols.some((c) => c.name === "user_id")) db.exec(SCHEMA_V2_USER_ID);
   }
   if (from !== HISTORY_SCHEMA_VERSION) db.exec(`PRAGMA user_version = ${HISTORY_SCHEMA_VERSION}`);
   return { version: HISTORY_SCHEMA_VERSION };
@@ -383,36 +386,56 @@ export class HistoryStore {
   // ---- 回合 ----------------------------------------------------------------
 
   insertTurn(row: TurnRow): number {
+    // 使用命名参数映射，避免位置参数顺序错误
+    const params = {
+      sessionId: row.sessionId,
+      userId: row.userId,
+      kind: row.kind,
+      origin: row.origin ?? null,
+      agent: row.agent,
+      model: row.model ?? null,
+      sessionRef: row.sessionRef ?? null,
+      taskId: row.taskId ?? null,
+      status: row.status,
+      error: row.error ?? null,
+      inputText: row.inputText,
+      injected: row.injected ?? null,
+      attachments: row.attachments === undefined ? null : JSON.stringify(row.attachments),
+      quote: row.quote === undefined ? null : JSON.stringify(row.quote),
+      messageId: row.messageId ?? null,
+      startedAt: row.startedAt,
+      promptChars: row.promptChars ?? null,
+      inboundMsgs: row.inboundMsgs ?? null,
+    };
+
     const res = this.stmt(
       `INSERT INTO chat_turns(session_id, user_id, kind, origin, agent, model, session_ref, task_id, status, error,
         input_text, injected, attachments, quote, message_id, started_at, prompt_chars, inbound_msgs)
        VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     ).run(
-      row.sessionId,
-      row.userId,
-      row.kind,
-      row.origin ?? null,
-      row.agent,
-      row.model ?? null,
-      row.sessionRef ?? null,
-      row.taskId ?? null,
-      row.status,
-      row.error ?? null,
-      row.inputText,
-      row.injected ?? null,
-      row.attachments === undefined ? null : JSON.stringify(row.attachments),
-      row.quote === undefined ? null : JSON.stringify(row.quote),
-      row.messageId ?? null,
-      row.startedAt,
-      row.promptChars ?? null,
-      row.inboundMsgs ?? null,
+      params.sessionId,
+      params.userId,
+      params.kind,
+      params.origin,
+      params.agent,
+      params.model,
+      params.sessionRef,
+      params.taskId,
+      params.status,
+      params.error,
+      params.inputText,
+      params.injected,
+      params.attachments,
+      params.quote,
+      params.messageId,
+      params.startedAt,
+      params.promptChars,
+      params.inboundMsgs,
     );
     return Number(res.lastInsertRowid);
   }
 
-  // ---- 引用反查 ------------------------------------------------------------
-
-  /** 登记一条可被引用的消息（同一 turn 重复登记只算一次）。事务只包一组，不跨回合。 */
+  /** 登记一条可被引用的消息（同一 turn 重复登记只算一次）。事务包一组，若 rows 超过 200 条则内部分批（防批量导入拖长事务）。 */
   upsertMessageRefs(rows: MessageRef[]): void {
     if (rows.length === 0) return;
     const st = this.stmt(
@@ -423,18 +446,24 @@ export class HistoryStore {
          body = COALESCE(excluded.body, chat_message_refs.body),
          media = COALESCE(excluded.media, chat_message_refs.media)`,
     );
-    this.tx(() => {
-      for (const r of rows)
-        st.run(
-          r.messageId,
-          r.direction,
-          r.turnId,
-          r.userId ?? null,
-          r.body ?? null,
-          r.media ?? null,
-          r.createdAt,
-        );
-    });
+    const BATCH_SIZE = 200;
+    const batchCount = Math.ceil(rows.length / BATCH_SIZE);
+    for (let b = 0; b < batchCount; b++) {
+      const start = b * BATCH_SIZE;
+      const batch = rows.slice(start, start + BATCH_SIZE);
+      this.tx(() => {
+        for (const r of batch)
+          st.run(
+            r.messageId,
+            r.direction,
+            r.turnId,
+            r.userId ?? null,
+            r.body ?? null,
+            r.media ?? null,
+            r.createdAt,
+          );
+      });
+    }
   }
 
   /**
@@ -449,11 +478,11 @@ export class HistoryStore {
       userId
         ? this.stmt(
             `SELECT message_id, direction, turn_id, user_id, body, media, created_at FROM chat_message_refs
-             WHERE message_id = ? AND user_id = ? ORDER BY created_at DESC LIMIT 1`,
+             WHERE message_id = ? AND user_id = ? AND direction IN ('in', 'out') ORDER BY created_at DESC LIMIT 1`,
           ).get(messageId, userId)
         : this.stmt(
             `SELECT message_id, direction, turn_id, user_id, body, media, created_at FROM chat_message_refs
-             WHERE message_id = ? ORDER BY created_at DESC LIMIT 1`,
+             WHERE message_id = ? AND direction IN ('in', 'out') ORDER BY created_at DESC LIMIT 1`,
           ).get(messageId)
     ) as
       | {
@@ -466,10 +495,10 @@ export class HistoryStore {
           created_at: number;
         }
       | undefined;
-    if (!row) return undefined;
+    if (!row || (row.direction !== "in" && row.direction !== "out")) return undefined;
     const out: MessageRef = {
       messageId: row.message_id,
-      direction: row.direction === "out" ? "out" : "in",
+      direction: row.direction,
       turnId: Number(row.turn_id),
       createdAt: Number(row.created_at),
     };
