@@ -1,5 +1,6 @@
 import * as path from "node:path";
 import { print, listAccounts, type AccountMeta } from "@wemind/wechat-ilink-core";
+import { resolveCliEntryPath } from "../../shared/cli-entry.js";
 import { stableExecPath } from "../../shared/launcher-env.js";
 import { pm2Start } from "../pm2-runner.js";
 import { stopDaemon } from "../process-lifecycle.js";
@@ -261,9 +262,8 @@ async function status(): Promise<void> {
 }
 
 /** 当前正在执行的 cli.js 绝对路径：发布版是全局 bin，源码版是仓库 dist/cli.js。 */
-function currentCliPath(): string {
-  const argv1 = process.argv[1];
+export function currentCliPath(argv1: string | undefined = process.argv[1]): string {
   if (!argv1)
     throw new Error("无法确定 cli.js 路径（process.argv[1] 为空），请在命令行中运行本命令。");
-  return path.resolve(argv1);
+  return resolveCliEntryPath(path.resolve(argv1));
 }

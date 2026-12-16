@@ -4,6 +4,7 @@ import path from "node:path";
 import { accountDir, listAccounts, WEMIND_ROOT } from "@wemind/wechat-ilink-core";
 
 import { writeApplyNotice } from "../shared/apply-notice.js";
+import { stableExecPath } from "../shared/launcher-env.js";
 import {
   CLI_PID_MARKERS,
   commandLines,
@@ -596,7 +597,7 @@ function verifyCli(cliPath: string, root: string, expectedVersion?: string): Npm
   if (expectedVersion && installed !== expectedVersion)
     return { ok: false, out: `已安装版本 ${installed} 与期望 ${expectedVersion} 不一致` };
   try {
-    const out = execFileSync(process.execPath, [cliPath, "version"], {
+    const out = execFileSync(stableExecPath(process.execPath), [cliPath, "version"], {
       stdio: ["ignore", "pipe", "pipe"],
       windowsHide: true,
       timeout: 20000,

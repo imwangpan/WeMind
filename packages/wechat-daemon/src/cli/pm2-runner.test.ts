@@ -65,6 +65,12 @@ describe("pm2 app 声明", () => {
     expect(decl().cwd).toBe(os.homedir());
   });
 
+  it("源码入口写成构建后的 dist/cli.js，避免 pm2 用 node 直接跑 .ts", () => {
+    const dist = path.resolve("repo", "packages", "wechat-daemon", "dist", "cli.js");
+    const src = path.resolve("repo", "packages", "wechat-daemon", "src", "cli.ts");
+    expect(buildAppDeclaration("acc1", src, "/tmp/d.log").script).toBe(dist);
+  });
+
   it("写入磁盘：<账号目录>/pm2.app.json，是 { apps: [ ... ] } 的合法 JSON", () => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), "wemind-pm2-"));
     tmpDirs.push(dir);

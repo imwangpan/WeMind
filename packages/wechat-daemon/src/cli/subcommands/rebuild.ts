@@ -10,6 +10,8 @@ import {
 } from "../apply-tasks.js";
 import { existingDaemon } from "../process-lifecycle.js";
 import { scheduleApply } from "../apply-scheduler.js";
+import { resolveCliEntryPath } from "../../shared/cli-entry.js";
+import { stableExecPath } from "../../shared/launcher-env.js";
 import { recoverStaleApply } from "../apply-orchestrator.js";
 import {
   acquireApplyLock,
@@ -296,8 +298,8 @@ export async function cmdRebuild(rest: string[]): Promise<string> {
       delaySec: opts.delaySec,
       force: opts.force,
       runner: effectiveRunner(opts.runner),
-      nodePath: process.execPath,
-      cliPath: path.resolve(process.argv[1] ?? path.join(root, "cli.js")),
+      nodePath: stableExecPath(process.execPath),
+      cliPath: resolveCliEntryPath(path.resolve(process.argv[1] ?? path.join(root, "cli.js"))),
       restart: opts.restart,
       runningHint: running,
       ...(excludeTask ? { excludeTask } : {}),

@@ -25,4 +25,9 @@ describe("cliCommand", () => {
     const bin = path.resolve("/opt/wemind/bin/wemind");
     expect(cliCommand("/opt/wemind/bin/wemind")).toBe(bin.includes(" ") ? `"${bin}"` : bin);
   });
+
+  it("源码 .ts 入口提示成构建后的 dist/cli.js", () => {
+    const dist = path.resolve("/repo/packages/wechat-daemon/dist/cli.js");
+    expect(cliCommand("/repo/packages/wechat-daemon/src/cli.ts")).toBe(`node ${dist}`);
+  });
 });

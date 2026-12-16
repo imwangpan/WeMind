@@ -1,4 +1,5 @@
 import path from "node:path";
+import { resolveCliEntryPath } from "../shared/cli-entry.js";
 
 /**
  * 把「当前 CLI 该怎么被调用」拼成一段前缀，供指南/提示里回显示例命令。
@@ -13,7 +14,7 @@ import path from "node:path";
  */
 export function cliCommand(argv1: string = process.argv[1] ?? ""): string {
   if (!argv1) return "wemind";
-  const abs = path.resolve(argv1);
+  const abs = path.resolve(resolveCliEntryPath(argv1));
   if (!/\.(?:js|mjs|cjs)$/i.test(abs)) return quote(abs);
   if (/(^|[\\/])node_modules[\\/]/i.test(abs)) return "wemind";
   return `node ${quote(abs)}`;

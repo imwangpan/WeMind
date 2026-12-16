@@ -4,6 +4,8 @@ import path from "node:path";
 import { WEMIND_ROOT } from "@wemind/wechat-ilink-core";
 
 import { applyDir, type ApplyPlan } from "./apply-plan.js";
+import { resolveCliEntryPath } from "../shared/cli-entry.js";
+import { stableExecPath } from "../shared/launcher-env.js";
 
 export type ScheduleApplyResult = { ok: boolean; taskName?: string; msg: string; warning?: string };
 
@@ -273,8 +275,8 @@ function removeRunnerConfigs(...files: Array<string | undefined>): void {
 export function scheduleApply(
   plan: ApplyPlan,
   opts: { nodePath: string; cliPath: string; root?: string; cwd?: string; execArgv?: string[] } = {
-    nodePath: process.execPath,
-    cliPath: process.argv[1] ?? "",
+    nodePath: stableExecPath(process.execPath),
+    cliPath: resolveCliEntryPath(process.argv[1] ?? ""),
   },
   deps: ScheduleDeps = {},
 ): ScheduleApplyResult {

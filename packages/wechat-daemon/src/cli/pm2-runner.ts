@@ -9,6 +9,7 @@ import { accountDir } from "@wemind/wechat-ilink-core"; // 与 daemon 自身用�
 
 import { BRAIN_CONFIG_EXIT_CODE } from "../agents/brain-agents.js";
 import { DAEMON_ALREADY_RUNNING_EXIT_CODE } from "./watchdog-runner.js";
+import { resolveCliEntryPath } from "../shared/cli-entry.js";
 import { launcherEnv, stableExecPath } from "../shared/launcher-env.js";
 
 /*
@@ -59,7 +60,7 @@ export function buildAppDeclaration(
 ): Record<string, unknown> {
   return {
     name: `wemind-${key}`,
-    script: cliPath,
+    script: stableExecPath(resolveCliEntryPath(cliPath)),
     args: "daemon", // 等价于 `cli.js daemon`；不必再依赖 `-- daemon` 分隔符
     // 解释器跟当前进程同一个可执行文件（Node 下就是 node）：写死 "node" 会把从别的运行时启动的 daemon 悄悄换回去。
     interpreter: stableExecPath(process.execPath),
@@ -106,7 +107,7 @@ export function pm2Start(key: string, cliPath: string): { ok: boolean; msg: stri
   // 已存在同名进程则先删，确保按最新声明重启
   pm2Run(`delete ${name}`, { quiet: true });
   // pm2 会长期保存这个脚本路径；fnm 的临时 shell 联接不能写进声明。
-  const decl = writeAppDeclaration(key, stableExecPath(cliPath), log);
+  const decl = writeAppDeclaration(key, stableExecPath(resolveCliEntryPath(cliPath)), log);
 
   // 应用 launcherEnv()：丢弃 WECHAT_DATA_DIR 污染，强制按 key 寻址（P0 Bug Fix）
   const cleanEnv = launcherEnv(key);

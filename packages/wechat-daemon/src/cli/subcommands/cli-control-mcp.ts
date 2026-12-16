@@ -12,6 +12,7 @@ import type { ControlRuntime } from "../../control-mcp/shared/protocol.js";
 import { CONTROL_MCP_GUIDE } from "../../control-mcp/shared/instructions.js";
 import { readControlRuntimeFile } from "../../control-mcp/shared/runtime.js";
 import { pickKey } from "../cli-context.js";
+import { resolveCliEntryPath } from "../../shared/cli-entry.js";
 import { stableExecPath } from "../../shared/launcher-env.js";
 
 const USAGE = `用法: wemind control-mcp <print-config|proxy|instructions|install|remove|status> [...]
@@ -53,7 +54,7 @@ export function renderControlConfig(
 ): string {
   if (transport === "stdio") {
     const nodePath = stableExecPath(opts.nodePath ?? process.execPath);
-    const cliEntry = opts.cliEntry ?? process.argv[1];
+    const cliEntry = resolveCliEntryPath(opts.cliEntry ?? process.argv[1]);
     const runnable = cliEntry && /\.[cm]?js$/i.test(cliEntry);
     const proxyArgs = [
       "control-mcp",

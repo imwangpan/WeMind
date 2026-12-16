@@ -1,6 +1,7 @@
 import { describe, it, expect } from "vitest";
+import path from "node:path";
 import type { AccountMeta } from "@wemind/wechat-ilink-core";
-import { autostartHelpRequested, resolveAutostartKeys } from "./autostart.js";
+import { autostartHelpRequested, currentCliPath, resolveAutostartKeys } from "./autostart.js";
 
 /**
  * resolveAutostartKeys 是 `wemind autostart install` 选择目标账号的唯一入口：
@@ -105,6 +106,22 @@ describe("resolveAutostartKeys", () => {
     const r = resolveAutostartKeys(["aaa111"], accounts);
     expect("error" in r && r.error).toContain("未知参数");
     expect("error" in r && r.error).toContain("--key");
+  });
+});
+
+describe("currentCliPath（自启任务必须指向可直接执行的入口）", () => {
+  it("源码 cli.ts 映射到仓库 dist/cli.js", () => {
+    const dist = path.resolve("repo", "packages", "wechat-daemon", "dist", "cli.js");
+    expect(currentCliPath(path.resolve("repo", "packages", "wechat-daemon", "src", "cli.ts"))).toBe(
+      dist,
+    );
+  });
+
+  it("源码仓库根的 cli.ts 也映射到 dist/cli.js", () => {
+    const root = path.resolve("tmp", "wemind");
+    expect(currentCliPath(path.join(root, "src", "cli.ts"))).toBe(
+      path.join(root, "dist", "cli.js"),
+    );
   });
 });
 

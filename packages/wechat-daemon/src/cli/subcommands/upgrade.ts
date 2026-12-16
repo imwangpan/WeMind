@@ -5,6 +5,7 @@ import { listAccounts, WEMIND_ROOT } from "@wemind/wechat-ilink-core";
 
 import { CLI_VERSION } from "../../shared/version.js";
 import { spawnAgent } from "../../shared/process/spawn-agent.js";
+import { stableExecPath } from "../../shared/launcher-env.js";
 import { npmGlobalRoot, npmViewVersion, readInstalled } from "../../tui/install.js";
 import { daemonAlive } from "../cli-context.js";
 import {
@@ -236,7 +237,7 @@ export async function cmdUpgrade(rest: string[]): Promise<string> {
       delaySec: opts.delaySec,
       force: opts.yes,
       runner: effectiveRunner(opts.runner),
-      nodePath: process.execPath,
+      nodePath: stableExecPath(process.execPath),
       cliPath: self,
       restart: opts.restart,
       runningHint: running,

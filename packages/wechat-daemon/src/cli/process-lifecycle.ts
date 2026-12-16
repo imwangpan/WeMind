@@ -2,6 +2,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { print, accountDir } from "@wemind/wechat-ilink-core";
+import { resolveCliEntryPath } from "../shared/cli-entry.js";
 import { pm2Start, pm2Stop } from "./pm2-runner.js";
 import { watchdogStart } from "./watchdog-runner.js";
 import {
@@ -71,9 +72,7 @@ export function existingDaemon(key: string): { pid: number; unknown: boolean } |
  */
 export function resolveDaemonCliPath(argv1: string | undefined = process.argv[1]): string {
   const raw = argv1 || path.join(path.dirname(fileURLToPath(import.meta.url)), "cli.js");
-  if (!/\.(?:[cm]?ts|tsx)$/i.test(raw)) return raw;
-  const resolved = path.resolve(raw);
-  return path.resolve(path.dirname(resolved), "..", "dist", "cli.js");
+  return resolveCliEntryPath(raw);
 }
 
 /**

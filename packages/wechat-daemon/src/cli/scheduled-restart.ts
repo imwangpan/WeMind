@@ -2,6 +2,8 @@ import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import { accountDir } from "@wemind/wechat-ilink-core";
+import { resolveCliEntryPath } from "../shared/cli-entry.js";
+import { stableExecPath } from "../shared/launcher-env.js";
 
 /**
  * 让「系统」去执行这次重启（`wemind restart --detach`）。
@@ -65,7 +67,7 @@ export function writeTaskScript(
     env: NodeJS.ProcessEnv;
   },
 ): void {
-  const lines = ["@echo off", `timeout /t ${opts.delaySec} /nobreak >nul`];
+  const lines = ["@echo off", "chcp 65001 >nul", `timeout /t ${opts.delaySec} /nobreak >nul`];
   for (const name of ["WEMIND_HOME", "WEMIND_RUNNER", "NODE_OPTIONS"]) {
     const v = opts.env[name];
     if (v) lines.push(`set "${name}=${v}"`);
@@ -86,8 +88,8 @@ export function scheduleRestart(
   const platform = deps.platform ?? process.platform;
   const run = deps.run ?? defaultRun;
   const delaySec = Math.max(0, Math.round(options.delaySec ?? DEFAULT_DELAY_SEC));
-  const nodePath = deps.nodePath ?? process.execPath;
-  const cliPath = deps.cliPath ?? process.argv[1] ?? "";
+  const nodePath = deps.nodePath ?? stableExecPath(process.execPath);
+  const cliPath = deps.cliPath ?? resolveCliEntryPath(process.argv[1] ?? "");
   const dirOf = deps.dir ?? ((key: string) => accountDir(key));
   if (!cliPath)
     return {

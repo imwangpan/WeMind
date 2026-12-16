@@ -119,9 +119,22 @@ describe("control-mcp print-config", () => {
     expect(controlProxyEnv({})).toBeUndefined();
   });
 
-  it("拿不到 JS 入口时回落到 wemind 命令", () => {
+  it("源码 .ts 入口映射到同包的 dist/cli.js，而不是退回全局 wemind", () => {
+    const dist = path.resolve("C:/wemind/packages/wechat-daemon/dist/cli.js");
     const cfg = JSON.parse(
-      renderControlConfig(runtime, "stdio", { cliEntry: "C:/wemind/src/cli.ts" }),
+      renderControlConfig(runtime, "stdio", {
+        cliEntry: "C:/wemind/packages/wechat-daemon/src/cli.ts",
+      }),
+    );
+    expect(cfg.mcpServers.wemind_control).toEqual({
+      command: stableExecPath(process.execPath),
+      args: [dist, "control-mcp", "proxy"],
+    });
+  });
+
+  it("入口不是 JS 且无法映射时仍回落到 wemind 命令", () => {
+    const cfg = JSON.parse(
+      renderControlConfig(runtime, "stdio", { cliEntry: "/opt/wemind/bin/wemind" }),
     );
     expect(cfg.mcpServers.wemind_control).toEqual({
       command: "wemind",

@@ -46,6 +46,7 @@ describe("scheduleRestart（交给系统执行，避免自己杀自己）", () =
     expect(create).toContain(taskName("abc123"));
     expect(create).toContain("/sc once");
     const script = fs.readFileSync(path.join(dir, "restart-task.cmd"), "utf-8");
+    expect(script).toContain("chcp 65001 >nul");
     expect(script).toContain("timeout /t 45 /nobreak");
     expect(script).toContain("restart abc123");
   });
