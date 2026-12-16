@@ -6,6 +6,12 @@
 
 ## [Unreleased]
 
+## [2.4.2] — 2026-12-16
+
+### Fixed
+
+- **安全更新（`wemind rebuild` / `wemind upgrade`）稳定性修复（2026-12-16）**：修复更新失败或中断时锁与状态不一致、备份清理与回滚判断错误、`--no-restart` 失败未恢复服务等问题；任务检查改为只统计真正未完成的任务（排除 `waiting`），避免被历史任务永久阻塞；修复子代理任务未计入运行中任务的问题，并补齐相关测试与发布文档。
+
 ### Added
 
 - **安全更新：`wemind rebuild` / 排期执行 `wemind upgrade`（2026-12-16）**：源码运行先用 `wemind rebuild` 隔离构建到 `.dist.next`，登记独立于 daemon 进程树的后台任务，延迟到点后再停旧服务、替换 `dist`、启动并校验 daemon/UI/控制桥，失败自动回滚旧产物并恢复服务；`wemind upgrade` 同样先排期再停服务、安装并校验，失败回滚旧版；新增 `wemind update-status` 查看状态与日志。构建脚本检测到运行中 daemon 时拒绝直接写 `dist`，更新成功/失败通过微信通知。
