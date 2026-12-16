@@ -24,58 +24,132 @@ const RUNNER_SCRIPT = [
   'const configFile = path.join(dir, "run.json");',
   "let cfg;",
   'try { cfg = JSON.parse(fs.readFileSync(configFile, "utf8")); } catch (error) {',
+  "  try { fs.rmSync(configFile, { force: true }); } catch {}",
+  '  try { fs.rmSync(path.join(dir, "run.cmd"), { force: true }); } catch {}',
+  '  try { fs.rmSync(path.join(dir, "run.mjs"), { force: true }); } catch {}',
   '  process.stderr.write("WeMind apply runner: 无法读取 run.json: " + String(error) + "\\n");',
   "  process.exit(1);",
   "}",
   "try { fs.rmSync(configFile, { force: true }); } catch {}",
+  'try { fs.rmSync(path.join(dir, "run.mjs"), { force: true }); } catch {}',
+  'try { fs.rmSync(path.join(dir, "run.cmd"), { force: true }); } catch {}',
+  "const root = cfg.root;",
   'const statusFile = path.join(dir, "status.json");',
   'const planFile = path.join(dir, "plan.json");',
-  "const root = cfg.root;",
   'const lockFile = path.join(root, "apply.lock");',
-  "function writeFailure(message) {",
-  "  let status = null;",
-  "  let plan = null;",
-  '  try { status = JSON.parse(fs.readFileSync(statusFile, "utf8")); } catch {}',
-  '  if (status && (status.finishedAt || status.state === "success" || status.state === "failed")) return;',
-  '  try { plan = JSON.parse(fs.readFileSync(planFile, "utf8")); } catch {}',
-  "  const now = Date.now();",
-  "  const out = {",
-  "    id: cfg.id,",
-  '    kind: plan?.kind ?? cfg.kind ?? "rebuild",',
-  '    state: "failed",',
-  "    createdAt: status?.createdAt ?? now,",
-  "    updatedAt: now,",
-  "    finishedAt: now,",
-  '    message: "更新编排器启动失败：" + message,',
-  "    errors: [message],",
-  "  };",
-  '  try { fs.writeFileSync(statusFile, JSON.stringify(out, null, 2) + "\\n", "utf8"); } catch {}',
+  'const logFile = path.join(dir, "apply.log");',
+  "function log(line) {",
+  '  try { fs.appendFileSync(logFile, `[${new Date().toISOString()}] ${line}\\n`, "utf8"); } catch {}',
+  "}",
+  "function readStatus() {",
+  "  for (const f of [statusFile, statusFile + '.bak']) {",
+  "    try { return JSON.parse(fs.readFileSync(f, 'utf8')); } catch {}",
+  "  }",
+  "  return null;",
+  "}",
+  "  function writeStatusAtomic(value) {",
+  '    const tmp = statusFile + "." + process.pid + ".tmp";',
+  '    fs.writeFileSync(tmp, JSON.stringify(value, null, 2) + "\\n", { encoding: "utf8", mode: 0o600 });',
+  '    try { fs.renameSync(tmp, statusFile); try { fs.rmSync(statusFile + ".bak", { force: true }); } catch {} return; } catch {}',
+  '    const backup = statusFile + ".bak";',
+  "    let moved = false;",
+  "    try {",
+  "      try { fs.rmSync(backup, { force: true }); } catch {}",
+  "      if (fs.existsSync(statusFile)) { fs.renameSync(statusFile, backup); moved = true; }",
+  "      fs.renameSync(tmp, statusFile);",
+  "      if (moved) fs.rmSync(backup, { force: true });",
+  "    } catch (error) {",
+  "      if (moved && !fs.existsSync(statusFile)) { try { fs.renameSync(backup, statusFile); } catch {} }",
+  "      try { fs.rmSync(tmp, { force: true }); } catch {}",
+  "      throw error;",
+  "    }",
+  "  }",
+  "  function writeStartupFailure(message) {",
+  "    let status = readStatus();",
+  '    if (status && typeof status === "object" && (status.finishedAt || status.state === "success" || status.state === "failed")) return;',
+  "    if (status && status.recoveryRequired) return;",
+  '    if (!status || typeof status !== "object" || typeof status.state !== "string" || status.id !== cfg.id) {',
+  '      log("编排器启动失败且 status.json 缺失或损坏，保留更新锁等待恢复：" + message);',
+  "      return;",
+  "    }",
+  '    const destructive = ["stopping", "swapping", "installing", "starting"].includes(status.state);',
+  "    if (destructive) {",
+  '      log("编排器启动失败但已进入破坏性阶段，保留更新锁等待恢复：" + message);',
+  "      return;",
+  "    }",
+  "    const now = Date.now();",
+  "    const out = {",
+  "      id: cfg.id,",
+  '      kind: cfg.kind ?? "rebuild",',
+  '      state: "failed",',
+  "      createdAt: typeof status.createdAt === 'number' ? status.createdAt : now,",
+  "      updatedAt: now,",
+  "      finishedAt: now,",
+  '      message: "更新编排器启动失败：" + message,',
+  "      errors: [message],",
+  "    };",
+  "    try { writeStatusAtomic(out); } catch (error) {",
+  '      log("写入启动失败状态失败，保留更新锁等待恢复：" + String(error?.message ?? error));',
+  "      return;",
+  "    }",
+  "    try {",
+  '      const lock = JSON.parse(fs.readFileSync(lockFile, "utf8"));',
+  "      if (lock && lock.id === cfg.id) fs.rmSync(lockFile, { force: true });",
+  "    } catch {}",
+  "  }",
+  "function spawnRecovery() {",
+  '  log("编排器异常退出，启动一次恢复执行");',
+  '  const args = [...(cfg.execArgv ?? []), cfg.cliPath, "_apply", cfg.id];',
+  "  let recovery;",
   "  try {",
-  '    const lock = JSON.parse(fs.readFileSync(lockFile, "utf8"));',
-  "    if (lock && lock.id === cfg.id) fs.rmSync(lockFile, { force: true });",
-  "  } catch {}",
+  '    recovery = spawn(cfg.nodePath, args, { cwd: cfg.root, env: { ...cfg.env, WEMIND_APPLY_RECOVERY: "1" }, stdio: "ignore", windowsHide: true });',
+  "  } catch (error) {",
+  '    log("无法启动恢复执行，保留更新锁等待下次恢复：" + String(error?.message ?? error));',
+  "    process.exit(1);",
+  "  }",
+  '  recovery.on("error", (error) => {',
+  '    log("恢复执行启动失败，保留更新锁等待下次恢复：" + String(error?.message ?? error));',
+  "    process.exit(1);",
+  "  });",
+  '  recovery.on("exit", (rc, sig) => {',
+  '    log("恢复执行退出 code=" + String(rc) + " signal=" + String(sig ?? ""));',
+  "    process.exit(rc === 0 ? 0 : (rc ?? 1));",
+  "  });",
   "}",
   'const args = [...(cfg.execArgv ?? []), cfg.cliPath, "_apply", cfg.id];',
   "let child;",
   "try {",
   '  child = spawn(cfg.nodePath, args, { cwd: cfg.root, env: cfg.env, stdio: "ignore", windowsHide: true });',
   "} catch (error) {",
-  '  writeFailure("无法启动 " + cfg.nodePath + "：" + String(error?.message ?? error));',
+  '  writeStartupFailure("无法启动 " + cfg.nodePath + "：" + String(error?.message ?? error));',
   "  process.exit(1);",
   "}",
+  "let settled = false;",
   'child.on("error", (error) => {',
-  '  writeFailure("无法启动 " + cfg.nodePath + "：" + String(error?.message ?? error));',
+  "  if (settled) return;",
+  "  settled = true;",
+  '  writeStartupFailure("无法启动 " + cfg.nodePath + "：" + String(error?.message ?? error));',
   "  process.exit(1);",
   "});",
   'for (const sig of ["SIGINT", "SIGTERM"]) {',
   "  process.once(sig, () => { try { child?.kill(sig); } catch {} });",
   "}",
   'child.on("exit", (code, signal) => {',
+  "  if (settled) return;",
+  "  settled = true;",
   "  if (code === 0) process.exit(0);",
-  "  if (code === null || code !== 1) {",
-  '    writeFailure("编排器异常退出（code=" + String(code) + (signal ? ", signal=" + signal : "") + "）");',
+  "  let st = null;",
+  "  st = readStatus();",
+  "  const terminal = Boolean(st && st.id === cfg.id && st.finishedAt && (st.state === 'failed' || st.state === 'success'));",
+  "  if (terminal) {",
+  "    if (st.recoveryRequired || st.rolledBack === false) process.exit(code ?? 1);",
+  "    let lockMatches = false;",
+  "    try { const lk = JSON.parse(fs.readFileSync(lockFile, 'utf8')); lockMatches = Boolean(lk && lk.id === cfg.id); } catch {}",
+  "    if (!lockMatches) process.exit(code ?? 1);",
   "  }",
-  "  process.exit(code ?? 1);",
+  "  // 编排器异常退出（含被杀/未写入终态/锁仍在）：不写 failed、不删 apply.lock；交给一次独立恢复执行，失败时保留锁等待下次。",
+  "  spawnRecovery();",
+  "  return;",
   "});",
   "",
 ].join("\n");
@@ -101,8 +175,55 @@ function cmdQuote(value: string): string {
   return `"${value.replace(/%/g, "%%")}"`;
 }
 
+const RUNNER_ENV_KEYS = new Set([
+  "PATH",
+  "PATHEXT",
+  "SystemRoot",
+  "SYSTEMROOT",
+  "windir",
+  "WINDIR",
+  "ComSpec",
+  "COMSPEC",
+  "HOME",
+  "USERPROFILE",
+  "HOMEDRIVE",
+  "HOMEPATH",
+  "APPDATA",
+  "LOCALAPPDATA",
+  "TEMP",
+  "TMP",
+  "LANG",
+  "LC_ALL",
+  "TERM",
+  "NODE_OPTIONS",
+  "NODE_EXTRA_CA_CERTS",
+  "SSL_CERT_FILE",
+  "HTTP_PROXY",
+  "HTTPS_PROXY",
+  "NO_PROXY",
+  "http_proxy",
+  "https_proxy",
+  "no_proxy",
+]);
+
+/** run.json 只需传递运行 WeMind/Node 必需的环境；避免把用户全量密钥环境写进 7 天保留的调度文件。 */
 function runnerEnv(root: string): NodeJS.ProcessEnv {
-  return { ...process.env, WEMIND_HOME: root };
+  const env: NodeJS.ProcessEnv = {};
+  for (const [key, value] of Object.entries(process.env)) {
+    if (value === undefined) continue;
+    if (
+      RUNNER_ENV_KEYS.has(key) ||
+      key.startsWith("WEMIND_") ||
+      key.startsWith("WECHAT_") ||
+      key.startsWith("ILINK_") ||
+      key === "CLINE_PROVIDER" ||
+      key === "CLINE_API_KEY"
+    ) {
+      env[key] = value;
+    }
+  }
+  env.WEMIND_HOME = root;
+  return env;
 }
 
 function writeRunnerFiles(
@@ -123,8 +244,24 @@ function writeRunnerFiles(
     execArgv: opts.execArgv ?? process.execArgv,
     env: runnerEnv(opts.root),
   };
-  fs.writeFileSync(config, `${JSON.stringify(data)}\n`, { encoding: "utf8", mode: 0o600 });
+  try {
+    fs.writeFileSync(config, `${JSON.stringify(data)}\n`, { encoding: "utf8", mode: 0o600 });
+  } catch (error) {
+    removeRunnerConfigs(config, script);
+    throw error;
+  }
   return { script, config };
+}
+
+function removeRunnerConfigs(...files: Array<string | undefined>): void {
+  for (const file of files) {
+    if (!file) continue;
+    try {
+      fs.rmSync(file, { force: true });
+    } catch {
+      /* ignore */
+    }
+  }
 }
 
 /**
@@ -157,12 +294,17 @@ export function scheduleApply(
     try {
       const script = [
         "@echo off",
-        `cd /d ${cmdQuote(root)}`,
-        `${cmdQuote(opts.nodePath)} ${cmdQuote(files.script)}`,
+        "chcp 65001 >nul",
+        'cd /d "%~dp0"',
+        `${cmdQuote(opts.nodePath)} "%~dp0run.mjs"`,
+        "set WEMIND_RC=%ERRORLEVEL%",
+        'del "%~f0" >nul 2>&1',
+        "exit /b %WEMIND_RC%",
         "",
       ].join("\r\n");
       fs.writeFileSync(file, script, "utf8");
     } catch (error) {
+      removeRunnerConfigs(files.config, files.script, file);
       return { ok: false, msg: `写计划任务脚本失败：${(error as Error).message}` };
     }
     const created = run("schtasks", [
@@ -177,11 +319,14 @@ export function scheduleApply(
       "23:59",
       "/f",
     ]);
-    if (!created.ok)
+    if (!created.ok) {
+      removeRunnerConfigs(files.config, files.script, file);
       return { ok: false, msg: `登记计划任务失败：${created.out || "schtasks 无输出"}` };
+    }
     const started = run("schtasks", ["/run", "/tn", name]);
     if (!started.ok) {
       run("schtasks", ["/delete", "/tn", name, "/f"]);
+      removeRunnerConfigs(files.config, files.script, file);
       return { ok: false, msg: `触发计划任务失败：${started.out || "schtasks 无输出"}` };
     }
     // 与 scheduled-restart 相同：/run 后即可删除任务定义，已启动的实例继续执行。
@@ -212,6 +357,7 @@ export function scheduleApply(
         warning: `systemd-run 失败：${r.out || "无输出"}`,
       };
     }
+    removeRunnerConfigs(files.config, files.script);
     return { ok: false, msg: `systemd-run 失败且无法创建独立进程：${r.out || "无输出"}` };
   }
 
@@ -220,6 +366,7 @@ export function scheduleApply(
   if (detached(opts.nodePath, files.script, root)) {
     return { ok: true, msg: "已创建脱离父进程的后台任务" };
   }
+  removeRunnerConfigs(files.config, files.script);
   return {
     ok: false,
     msg: `${platform} 上无法创建独立后台进程，请手动执行 wemind _apply ${plan.id}`,
@@ -234,9 +381,22 @@ function defaultSpawnDetached(nodePath: string, scriptPath: string, root: string
       detached: true,
       stdio: "ignore",
       windowsHide: true,
-      env: { ...process.env, WEMIND_HOME: root },
+      env: runnerEnv(root),
     });
-    child.on("error", () => undefined);
+    child.on("error", () => {
+      try {
+        const dir = path.dirname(scriptPath);
+        for (const name of ["run.json", "run.mjs", "run.cmd"]) {
+          try {
+            fs.rmSync(path.join(dir, name), { force: true });
+          } catch {
+            /* ignore */
+          }
+        }
+      } catch {
+        /* ignore */
+      }
+    });
     child.unref();
     return Boolean(child.pid);
   } catch {

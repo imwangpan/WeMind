@@ -1,6 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { WEMIND_ROOT } from "@wemind/wechat-ilink-core";
+import { CLI_PID_MARKERS, commandLines, identifyProcess } from "../shared/process/proc-identity.js";
 
 export type ApplyKind = "rebuild" | "upgrade";
 
@@ -70,6 +71,8 @@ export type ApplyStatus = {
   message: string;
   errors: string[];
   rolledBack?: boolean;
+  /** 回滚不完整或无法确认时保留更新锁，阻止下一次更新覆盖现场。 */
+  recoveryRequired?: boolean;
   details?: Record<string, unknown>;
 };
 
@@ -90,16 +93,40 @@ const KEEP_MS = 7 * 24 * 60 * 60 * 1000;
 
 function writeJsonAtomic(file: string, value: unknown, mode?: number): void {
   fs.mkdirSync(path.dirname(file), { recursive: true });
-  const tmp = `${file}.${process.pid}.${Date.now()}.tmp`;
+  const tmp = `${file}.${process.pid}.${Date.now()}.${Math.random().toString(36).slice(2)}.tmp`;
   fs.writeFileSync(tmp, `${JSON.stringify(value, null, 2)}\n`, mode ? { mode } : "utf8");
   try {
     fs.renameSync(tmp, file);
-  } catch (error) {
-    // Windows 上目标存在时 rename 可能失败；先移走再换。
     try {
-      fs.rmSync(file, { force: true });
+      fs.rmSync(`${file}.bak`, { force: true });
+    } catch {
+      /* ignore */
+    }
+  } catch (error) {
+    // Windows 上目标存在时 rename 可能失败：先把原文件移到固定备份（读取端会回退读取它），
+    // 换入成功后才删备份；失败则恢复原文件。崩溃在中间时仍能读到旧的有效内容。
+    const backup = `${file}.bak`;
+    let movedOriginal = false;
+    try {
+      try {
+        fs.rmSync(backup, { force: true });
+      } catch {
+        /* ignore */
+      }
+      if (fs.existsSync(file)) {
+        fs.renameSync(file, backup);
+        movedOriginal = true;
+      }
       fs.renameSync(tmp, file);
+      if (movedOriginal) fs.rmSync(backup, { force: true });
     } catch (retryError) {
+      if (movedOriginal && !fs.existsSync(file)) {
+        try {
+          fs.renameSync(backup, file);
+        } catch {
+          /* 保留备份文件，不能丢原内容 */
+        }
+      }
       try {
         fs.rmSync(tmp, { force: true });
       } catch {
@@ -110,12 +137,54 @@ function writeJsonAtomic(file: string, value: unknown, mode?: number): void {
   }
 }
 
-function readJson<T>(file: string): T | null {
+/** 原子创建内容完整的目标文件：先写临时文件，再 hardlink 到目标；不存在的目标同一时刻只会成功一个。 */
+function createExclusiveJson(file: string, value: unknown, mode: number = 0o600): boolean {
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  const tmp = `${file}.${process.pid}.${Date.now()}.${Math.random().toString(36).slice(2)}.tmp`;
+  try {
+    fs.writeFileSync(tmp, `${JSON.stringify(value, null, 2)}\n`, { mode });
+    try {
+      fs.linkSync(tmp, file);
+      return true;
+    } catch (error) {
+      const code = (error as NodeJS.ErrnoException).code;
+      if (code === "EEXIST") return false;
+      // 少数文件系统不支持硬链接：退回独占复制（保留 COPYFILE_EXCL 的不覆盖语义）。
+      try {
+        fs.copyFileSync(tmp, file, fs.constants.COPYFILE_EXCL);
+        try {
+          fs.chmodSync(file, mode);
+        } catch {
+          /* Windows 上 chmod 无效，尽力而为 */
+        }
+        return true;
+      } catch (copyError) {
+        if ((copyError as NodeJS.ErrnoException).code === "EEXIST") return false;
+        throw copyError;
+      }
+    }
+  } finally {
+    try {
+      fs.rmSync(tmp, { force: true });
+    } catch {
+      /* ignore */
+    }
+  }
+}
+
+function readJsonFromFile<T>(file: string): T | null {
   try {
     return JSON.parse(fs.readFileSync(file, "utf8")) as T;
   } catch {
     return null;
   }
+}
+
+function readJson<T>(file: string): T | null {
+  const main = readJsonFromFile<T>(file);
+  if (main !== null) return main;
+  // 写入回退时原文件暂存到 .bak；主文件缺失/损坏时回退读取旧内容，避免误判为空锁/无状态。
+  return fs.existsSync(file) ? null : readJsonFromFile<T>(`${file}.bak`);
 }
 
 export function isPidAlive(pid: number): boolean {
@@ -149,17 +218,32 @@ function acquireMigrateGuard(file: string): MigrateGuard | null {
   const guard = `${file}.guard`;
   const deadline = Date.now() + 5000;
   while (Date.now() < deadline) {
+    let opened: number | null = null;
     try {
-      const fd = fs.openSync(guard, "wx", 0o600);
-      fs.writeFileSync(fd, JSON.stringify({ pid: process.pid, at: Date.now() }), "utf8");
-      return { fd, file: guard };
+      opened = fs.openSync(guard, "wx", 0o600);
+      fs.writeFileSync(opened, JSON.stringify({ pid: process.pid, at: Date.now() }), "utf8");
+      return { fd: opened, file: guard };
     } catch (error) {
+      if (opened !== null) {
+        try {
+          fs.closeSync(opened);
+        } catch {
+          /* ignore */
+        }
+        try {
+          fs.rmSync(guard, { force: true });
+        } catch {
+          /* ignore */
+        }
+      }
       if ((error as NodeJS.ErrnoException).code !== "EEXIST") return null;
       let stale = false;
       try {
         const data = readJson<{ pid?: number; at?: number }>(guard);
         if (data && data.pid) {
-          stale = !isPidAlive(data.pid) || Date.now() - (data.at ?? 0) > 10000;
+          // 持有 guard 的进程还活着就不能按时间抢：它可能只是被系统暂停；PID 被复用（other）才算陈旧。
+          const owner = lockOwnerState(data.pid);
+          stale = owner === "dead" || owner === "other";
         } else {
           const stat = fs.statSync(guard);
           stale = Date.now() - stat.mtimeMs > 10000;
@@ -194,6 +278,28 @@ function releaseMigrateGuard(guard: MigrateGuard | null): void {
   }
 }
 
+export type LockOwnerState = "live" | "dead" | "other" | "unknown";
+
+/** 锁持有者状态；活着但命令行已不是 WeMind CLI 视为 PID 复用。查询不到命令行时保守为 unknown。 */
+export function lockOwnerState(pid: number): LockOwnerState {
+  if (!isPidAlive(pid)) return "dead";
+  if (pid === process.pid) return "live";
+  const identity = identifyProcess(pid, CLI_PID_MARKERS, commandLines([pid]));
+  if (identity === "ours") return "live";
+  if (identity === "unknown") return "unknown";
+  return "other";
+}
+
+function runnerClaimIsLive(claim: RunnerClaim): boolean {
+  const state = lockOwnerState(claim.pid);
+  return state === "live" || state === "unknown";
+}
+
+function createRunnerClaim(file: string, id: string, pid: number): boolean {
+  const claim: RunnerClaim = { id, pid, startedAt: Date.now() };
+  return createExclusiveJson(file, claim, 0o600);
+}
+
 /** 原子占坑：同一计划 id 只允许一个编排进程（_apply）运行。 */
 export function tryClaimRunner(
   id: string,
@@ -207,44 +313,35 @@ export function tryClaimRunner(
     return false;
   }
   for (let attempt = 0; attempt < 4; attempt += 1) {
-    try {
-      const fd = fs.openSync(file, "wx", 0o600);
-      fs.writeFileSync(
-        fd,
-        `${JSON.stringify({ id, pid, startedAt: Date.now() } satisfies RunnerClaim)}\n`,
-        "utf8",
-      );
-      fs.closeSync(fd);
-      return true;
-    } catch (error) {
-      if ((error as NodeJS.ErrnoException).code !== "EEXIST") return false;
-      const current = readJson<RunnerClaim>(file);
-      if (current && isPidAlive(current.pid)) return false;
-      const guard = acquireMigrateGuard(file);
-      if (!guard) continue;
+    if (createRunnerClaim(file, id, pid)) {
       try {
-        const recheck = readJson<RunnerClaim>(file);
-        if (recheck && isPidAlive(recheck.pid)) return false;
+        fs.rmSync(`${file}.bak`, { force: true });
+      } catch {
+        /* ignore */
+      }
+      return true;
+    }
+    const current = readJson<RunnerClaim>(file);
+    if (!current) return false; // 空文件/损坏：保留现场，不抢锁
+    if (runnerClaimIsLive(current)) return false;
+    const guard = acquireMigrateGuard(file);
+    if (!guard) continue;
+    try {
+      const recheck = readJson<RunnerClaim>(file);
+      if (!recheck) {
+        if (fs.existsSync(file)) return false;
+      } else if (runnerClaimIsLive(recheck)) {
+        return false;
+      } else {
         try {
           fs.rmSync(file, { force: true });
         } catch {
           /* ignore */
         }
-        try {
-          const fd = fs.openSync(file, "wx", 0o600);
-          fs.writeFileSync(
-            fd,
-            `${JSON.stringify({ id, pid, startedAt: Date.now() } satisfies RunnerClaim)}\n`,
-            "utf8",
-          );
-          fs.closeSync(fd);
-          return true;
-        } catch {
-          /* 另一个进程已创建，重试循环会检查 */
-        }
-      } finally {
-        releaseMigrateGuard(guard);
       }
+      if (createRunnerClaim(file, id, pid)) return true;
+    } finally {
+      releaseMigrateGuard(guard);
     }
   }
   return false;
@@ -253,9 +350,11 @@ export function tryClaimRunner(
 export function releaseRunnerClaim(id: string, root: string = WEMIND_ROOT): void {
   const file = runnerClaimPath(id, root);
   const current = readJson<RunnerClaim>(file);
-  if (current && current.pid !== process.pid) return;
+  // 读不到（缺失或损坏）或不是自己：不删除，避免误删别人的认领。
+  if (!current || current.pid !== process.pid) return;
   try {
     fs.rmSync(file, { force: true });
+    fs.rmSync(`${file}.bak`, { force: true });
   } catch {
     /* ignore */
   }
@@ -282,84 +381,122 @@ export function applyLockPath(root: string = WEMIND_ROOT): string {
   return path.join(root, LOCK_FILE);
 }
 
+const APPLY_STATES = new Set<ApplyStatus["state"]>([
+  "building",
+  "scheduled",
+  "waiting",
+  "stopping",
+  "swapping",
+  "installing",
+  "starting",
+  "success",
+  "failed",
+]);
+
 function readStatusFile(id: string, root: string): ApplyStatus | null {
   try {
-    return readJson<ApplyStatus>(path.join(applyDir(id, root), STATUS_FILE));
+    const value = readJson<Partial<ApplyStatus>>(path.join(applyDir(id, root), STATUS_FILE));
+    if (!value || typeof value !== "object") return null;
+    if (value.id !== id) return null;
+    if (value.kind !== "rebuild" && value.kind !== "upgrade") return null;
+    if (typeof value.state !== "string" || !APPLY_STATES.has(value.state as ApplyStatus["state"]))
+      return null;
+    if (typeof value.message !== "string" || !Array.isArray(value.errors)) return null;
+    return value as ApplyStatus;
   } catch {
     return null;
   }
 }
 
 export function readApplyLock(root: string = WEMIND_ROOT): ApplyLock | null {
-  return readJson<ApplyLock>(applyLockPath(root));
+  const value = readJson<Partial<ApplyLock>>(applyLockPath(root));
+  if (!value || typeof value !== "object") return null;
+  if (typeof value.id !== "string" || !/^[a-z0-9][a-z0-9-]{2,80}$/i.test(value.id)) return null;
+  if (!Number.isInteger(value.pid) || (value.pid as number) <= 0) return null;
+  if (value.kind !== "rebuild" && value.kind !== "upgrade") return null;
+  if (typeof value.createdAt !== "number") return null;
+  return value as ApplyLock;
+}
+
+function statusFileIsPresent(id: string, root: string): boolean {
+  try {
+    return fs.existsSync(statusPath(id, root));
+  } catch {
+    return false;
+  }
 }
 
 function lockIsLive(lock: ApplyLock, root: string): boolean {
+  const statusPresent = statusFileIsPresent(lock.id, root);
   const status = readStatusFile(lock.id, root);
+  // 状态文件存在却读不出来：保守视为活跃锁，交给人工/恢复流程，不自动接管覆盖现场。
+  if (statusPresent && !status) return true;
+  if (status?.recoveryRequired || status?.rolledBack === false) return true;
+  // 先看锁持有进程是否仍活着：终态写入后到 finally 释放锁之间，持有者仍可能在清理备份。
+  const owner = lockOwnerState(lock.pid);
+  if (owner === "live" || owner === "unknown") return true;
   if (status?.finishedAt || status?.state === "success" || status?.state === "failed") return false;
-  if (isPidAlive(lock.pid)) {
-    if (!status) return Date.now() - lock.createdAt < SCHEDULE_GRACE_MS;
-    // PID 可能被复用：持有锁超过 3 小时仍未完成视为异常陈旧锁（最长 delay 1h + 构建/安装）。
-    return Date.now() - status.updatedAt < 3 * 60 * 60 * 1000;
-  }
-  // 发起/接管进程已退出：等待调度交接的短暂窗口仍视为持有锁。
   if (!status) return Date.now() - lock.createdAt < SCHEDULE_GRACE_MS;
   if (status.state === "scheduled" || status.state === "waiting" || status.state === "building") {
+    // 发起/接管进程已退出：等待调度交接的短暂窗口仍视为持有锁。
     return Date.now() - status.updatedAt < SCHEDULE_GRACE_MS;
   }
-  // 已进入停服/换文件/装包阶段：即使进程死了也保持锁，等恢复流程处理完再释放。
+  // 已进入停服/换文件/装包/重启阶段：无论旧 pid 已死还是被复用，都保持锁到恢复流程处理完。
   return true;
 }
 
 export function applyLockIsActive(root: string = WEMIND_ROOT): boolean {
+  const file = applyLockPath(root);
+  if (!fs.existsSync(file)) return false;
   const lock = readApplyLock(root);
-  return Boolean(lock && lockIsLive(lock, root));
+  // 锁文件存在却读不出来：保守视为活跃，避免覆盖现场；update-status 会提示损坏。
+  if (!lock) return true;
+  return lockIsLive(lock, root);
 }
 
-/** 原子创建/接管 apply 锁（wx + 陈旧锁原子迁移，避免 TOCTOU 与 PID 复用永久锁）。 */
+/** 原子创建/接管 apply 锁（不覆盖、不删除损坏锁，避免 TOCTOU 与 PID 复用永久锁）。 */
 export function acquireApplyLock(kind: ApplyKind, id: string, root: string = WEMIND_ROOT): string {
   const file = applyLockPath(root);
   fs.mkdirSync(root, { recursive: true });
   const lock: ApplyLock = { id, pid: process.pid, kind, createdAt: Date.now() };
+  const create = () => createExclusiveJson(file, lock, 0o600);
   for (let attempt = 0; attempt < 4; attempt += 1) {
+    if (create()) return file;
+    const current = readApplyLock(root);
+    if (!current) {
+      throw new Error(
+        `更新锁文件损坏或为空（${file}），无法安全判断是否另有更新；请检查 wemind update-status 与锁文件后重试。`,
+      );
+    }
+    if (lockIsLive(current, root)) {
+      throw new Error(
+        `另一个更新正在进行（${current.kind || "未知"}，pid ${current.pid || "?"}）。等它结束，或先看 wemind update-status。`,
+      );
+    }
+    const guard = acquireMigrateGuard(file);
+    if (!guard) continue;
     try {
-      const fd = fs.openSync(file, "wx", 0o600);
-      fs.writeFileSync(fd, `${JSON.stringify(lock, null, 2)}\n`, "utf8");
-      fs.closeSync(fd);
-      return file;
-    } catch (error) {
-      if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
-      const current = readApplyLock(root);
-      if (current && lockIsLive(current, root)) {
-        throw new Error(
-          `另一个更新正在进行（${current.kind || "未知"}，pid ${current.pid || "?"}）。等它结束，或先看 wemind update-status。`,
-        );
-      }
-      const guard = acquireMigrateGuard(file);
-      if (!guard) continue;
-      try {
-        const recheck = readApplyLock(root);
-        if (recheck && lockIsLive(recheck, root)) {
+      const recheck = readApplyLock(root);
+      if (!recheck) {
+        if (fs.existsSync(file)) {
           throw new Error(
-            `另一个更新正在进行（${recheck.kind || "未知"}，pid ${recheck.pid || "?"}）。等它结束，或先看 wemind update-status。`,
+            `更新锁文件损坏或为空（${file}），已保留现场；请检查 wemind update-status。`,
           );
         }
+      } else if (lockIsLive(recheck, root)) {
+        throw new Error(
+          `另一个更新正在进行（${recheck.kind || "未知"}，pid ${recheck.pid || "?"}）。等它结束，或先看 wemind update-status。`,
+        );
+      } else {
         try {
           fs.rmSync(file, { force: true });
         } catch {
           /* ignore */
         }
-        try {
-          const fd = fs.openSync(file, "wx", 0o600);
-          fs.writeFileSync(fd, `${JSON.stringify(lock, null, 2)}\n`, "utf8");
-          fs.closeSync(fd);
-          return file;
-        } catch {
-          /* 另一个进程已创建，重试循环会检查 */
-        }
-      } finally {
-        releaseMigrateGuard(guard);
       }
+      if (create()) return file;
+    } finally {
+      releaseMigrateGuard(guard);
     }
   }
   throw new Error("无法获取更新锁（多个更新同时启动），请稍后重试并查看 wemind update-status。");
@@ -367,24 +504,28 @@ export function acquireApplyLock(kind: ApplyKind, id: string, root: string = WEM
 
 /** 系统任务进程接管：只接受 plan id 与锁一致的接管，不抢占别人的锁。 */
 export function adoptApplyLock(id: string, kind: ApplyKind, root: string = WEMIND_ROOT): void {
-  const lock = readApplyLock(root);
-  if (!lock || lock.id !== id) {
-    throw new Error(
-      `更新锁不属于本次计划（期望 ${id}，实际 ${lock?.id ?? "无"}），为避免并发改动已退出。`,
-    );
+  const file = applyLockPath(root);
+  const guard = acquireMigrateGuard(file);
+  if (!guard) throw new Error("更新锁正在被其他进程调整，请稍后重试并查看 wemind update-status。");
+  try {
+    const lock = readApplyLock(root);
+    if (!lock || lock.id !== id) {
+      throw new Error(
+        `更新锁不属于本次计划（期望 ${id}，实际 ${lock?.id ?? "无"}），为避免并发改动已退出。`,
+      );
+    }
+    writeJsonAtomic(file, { ...lock, pid: process.pid, kind } satisfies ApplyLock, 0o600);
+  } finally {
+    releaseMigrateGuard(guard);
   }
-  writeJsonAtomic(
-    applyLockPath(root),
-    { ...lock, pid: process.pid, kind } satisfies ApplyLock,
-    0o600,
-  );
 }
 
 export function releaseApplyLock(id: string, root: string = WEMIND_ROOT): void {
   const lock = readApplyLock(root);
-  if (lock && lock.id !== id) return; // 不释放别人的锁
+  if (!lock || lock.id !== id) return; // 读不到/损坏或不是自己的锁：不删
   try {
     fs.rmSync(applyLockPath(root), { force: true });
+    fs.rmSync(`${applyLockPath(root)}.bak`, { force: true });
   } catch {
     /* ignore */
   }
@@ -499,26 +640,54 @@ const STATE_LABELS: Record<ApplyState, string> = {
 };
 
 export function formatApplyStatus(root: string = WEMIND_ROOT): string {
+  const lockFilePresent = fs.existsSync(applyLockPath(root));
   const lock = readApplyLock(root);
   const active = applyLockIsActive(root);
   const latest = latestApplyStatus(root);
-  if (!latest && !lock) return "还没有更新记录。";
+  if (!latest && !lock && !lockFilePresent) return "还没有更新记录。";
+  if (!lock && lockFilePresent && !latest) {
+    return [
+      `更新锁文件损坏或为空：${applyLockPath(root)}`,
+      "已保守阻止下一次更新；请检查锁文件内容后手动处理。",
+    ].join("\n");
+  }
   const target =
     latest && (!lock || lock.id === latest.id)
       ? latest
       : lock
         ? readApplyStatus(lock.id, root)
         : latest;
-  if (!target) return "还没有更新记录。";
+  if (!target) {
+    if (lock) {
+      const detail = statusFileIsPresent(lock.id, root)
+        ? "锁对应的状态文件损坏，无法确认更新进度"
+        : "还没有状态记录，可能仍在调度启动或计划文件缺失";
+      return [
+        `保留着更新锁：${lock.kind === "rebuild" ? "源码重建" : "npm 升级"}（${lock.id}，pid ${lock.pid}）`,
+        `状态：${detail}；已保守保留锁，请检查日志：${path.join(applyDir(lock.id, root), LOG_FILE)}`,
+      ].join("\n");
+    }
+    return "还没有更新记录。";
+  }
   const kind = target.kind === "rebuild" ? "源码重建" : "npm 升级";
+  const needsRecovery = target.recoveryRequired === true || target.rolledBack === false;
+  const lockNote = active
+    ? needsRecovery
+      ? "（更新锁保留：需要人工检查恢复）"
+      : "（锁持有中，进程仍在执行或等待）"
+    : "";
   const lines = [
     `最近一次更新：${kind}（${target.id}）`,
-    `状态：${STATE_LABELS[target.state]}${active ? "（锁持有中，进程仍在执行或等待）" : ""}`,
+    `状态：${STATE_LABELS[target.state]}${lockNote}`,
     `开始：${new Date(target.createdAt).toLocaleString()}`,
     `更新：${new Date(target.updatedAt).toLocaleString()}`,
     `说明：${target.message}`,
   ];
-  if (target.rolledBack) lines.push("回滚：已回滚");
+  if (!lock && lockFilePresent) {
+    lines.push(`锁定：更新锁文件损坏或为空（${applyLockPath(root)}），已保守阻止下一次更新`);
+  }
+  if (target.rolledBack) lines.push("回滚：已回滚/未改动，受影响服务已恢复");
+  if (needsRecovery) lines.push("恢复：自动回滚/恢复未完成，现场已保留，请先人工检查再继续更新");
   for (const error of target.errors.slice(-5)) lines.push(`错误：${error}`);
   lines.push(`日志：${path.join(applyDir(target.id, root), LOG_FILE)}`);
   return lines.join("\n");

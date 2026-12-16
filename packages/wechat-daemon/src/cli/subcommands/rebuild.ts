@@ -1,9 +1,9 @@
 import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
-import { accountDir, listAccounts, WEMIND_ROOT } from "@wemind/wechat-ilink-core";
+import { listAccounts, WEMIND_ROOT } from "@wemind/wechat-ilink-core";
 
-import { loadTaskStore } from "../../tasks/task-store.js";
+import { checkActiveApplyTasks } from "../apply-tasks.js";
 import { existingDaemon } from "../process-lifecycle.js";
 import { scheduleApply } from "../apply-scheduler.js";
 import { recoverStaleApply } from "../apply-orchestrator.js";
@@ -49,13 +49,11 @@ export function parseRebuildArgs(rest: string[]): RebuildOptions {
     if (arg === "--force" || arg === "--yes" || arg === "-y") opts.force = true;
     else if (arg === "--no-restart") opts.restart = false;
     else if (arg === "--dry-run") opts.dryRun = true;
-    else if (arg === "--delay") {
+    else if (arg === "--delay" || arg.startsWith("--delay=")) {
       const raw = arg.startsWith("--delay=") ? arg.slice("--delay=".length) : rest[++i];
+      if (raw === undefined || !/^\d+$/.test(raw.trim()))
+        throw new Error("--delay 需要 0~3600 的整数秒数");
       const n = Number(raw);
-      if (!Number.isFinite(n) || n < 0 || n > 3600) throw new Error("--delay 需要 0~3600 的秒数");
-      opts.delaySec = Math.floor(n);
-    } else if (arg.startsWith("--delay=")) {
-      const n = Number(arg.slice("--delay=".length));
       if (!Number.isFinite(n) || n < 0 || n > 3600) throw new Error("--delay 需要 0~3600 的秒数");
       opts.delaySec = Math.floor(n);
     } else if (arg === "--runner") {
@@ -127,20 +125,8 @@ function runningKeys(): string[] {
     });
 }
 
-function activeTaskCount(): number {
-  let total = 0;
-  for (const account of listAccounts()) {
-    try {
-      const store = loadTaskStore(accountDir(account.key));
-      total += store.tasks.filter(
-        (task) =>
-          task.status === "pending" || task.status === "running" || task.status === "waiting",
-      ).length;
-    } catch {
-      /* 单账号读数失败不影响检查 */
-    }
-  }
-  return total;
+function activeTaskSummary(): { count: number; errors: string[] } {
+  return checkActiveApplyTasks();
 }
 
 function effectiveRunner(runner?: "builtin" | "pm2"): "builtin" | "pm2" {
@@ -202,7 +188,8 @@ export async function cmdRebuild(rest: string[]): Promise<string> {
     );
   }
   let running = runningKeys();
-  let active = activeTaskCount();
+  let taskCheck = activeTaskSummary();
+  let active = taskCheck.count;
   const packages = buildPackages(repoRoot);
 
   if (opts.dryRun) {
@@ -210,7 +197,7 @@ export async function cmdRebuild(rest: string[]): Promise<string> {
       `源码仓库：${repoRoot}`,
       `将构建包：${packages.map((p) => p.name).join(", ")}`,
       `运行中的账号：${running.length ? running.join(", ") : "无"}`,
-      `未完成任务：${active}`,
+      `未完成任务：${active}${taskCheck.errors.length ? `（读取任务失败 ${taskCheck.errors.length} 个账号，执行时将默认阻断，除非 --force）` : ""}`,
       `构建完成后延迟：${opts.delaySec} 秒再替换`,
       opts.restart ? "替换后重启之前运行的账号" : "替换后不启动账号",
       "（dry-run，未构建、未排期）",
@@ -221,7 +208,8 @@ export async function cmdRebuild(rest: string[]): Promise<string> {
   if (recovered) {
     process.stderr.write(`${recovered}\n`);
     running = runningKeys();
-    active = activeTaskCount();
+    taskCheck = activeTaskSummary();
+    active = taskCheck.count;
   }
 
   if (applyLockIsActive(root)) {
@@ -341,7 +329,9 @@ export async function cmdRebuild(rest: string[]): Promise<string> {
       "此命令没有停止任何服务；现在可以先把回复发完。",
       active > 0 && !opts.force
         ? `注意还有 ${active} 个未完成任务：到点时仍未结束会自动取消（不打断它们）；确定继续可加 --force。`
-        : "",
+        : taskCheck.errors.length > 0 && !opts.force
+          ? `注意有 ${taskCheck.errors.length} 个账号任务状态读取失败：到点时无法确认是否有未完成任务，默认会取消；确定继续可加 --force。`
+          : "",
       `查看进度：wemind update-status`,
       `日志：${path.join(dir, "apply.log")}`,
       scheduled.warning ? `警告：${scheduled.warning}` : "",

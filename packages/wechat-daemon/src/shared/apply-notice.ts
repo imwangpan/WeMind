@@ -16,7 +16,7 @@ export function applyNoticePath(dir: string): string {
   return path.join(dir, APPLY_NOTICE_FILE);
 }
 
-/** 原子写入。同账号由 apply 锁串行，覆盖旧通知前先移走，避免 Windows rename 覆盖失败。 */
+/** 原子写入：临时文件 rename 替换；Windows rename 失败时先把旧文件挪成备份，失败可还原，避免先删旧通知留下空窗/丢内容。 */
 export function writeApplyNotice(
   dir: string,
   text: string,
@@ -34,11 +34,40 @@ export function writeApplyNotice(
     createdAt: Date.now(),
     ...(attempts > 0 ? { attempts } : {}),
   };
-  fs.writeFileSync(tmp, `${JSON.stringify(notice)}\n`, "utf8");
+  fs.writeFileSync(tmp, `${JSON.stringify(notice)}\n`, { encoding: "utf8", mode: 0o600 });
   try {
-    fs.rmSync(file, { force: true });
     fs.renameSync(tmp, file);
+    try {
+      fs.rmSync(`${file}.bak`, { force: true });
+    } catch {
+      /* ignore */
+    }
+    return;
+  } catch {
+    // Windows 目标存在时可能无法直接覆盖：先移旧文件到备份，换入新文件后再删。
+  }
+  const backup = `${file}.bak`;
+  let movedOriginal = false;
+  try {
+    try {
+      fs.rmSync(backup, { force: true });
+    } catch {
+      /* ignore */
+    }
+    if (fs.existsSync(file)) {
+      fs.renameSync(file, backup);
+      movedOriginal = true;
+    }
+    fs.renameSync(tmp, file);
+    if (movedOriginal) fs.rmSync(backup, { force: true });
   } catch (error) {
+    if (movedOriginal && !fs.existsSync(file)) {
+      try {
+        fs.renameSync(backup, file);
+      } catch {
+        /* 保留备份，不能丢旧通知 */
+      }
+    }
     try {
       fs.rmSync(tmp, { force: true });
     } catch {
@@ -51,13 +80,19 @@ export function writeApplyNotice(
 /** 把待发通知原子认领成 processing 文件；daemon 启动/轮询时调用。 */
 export function claimApplyNotice(dir: string): ApplyNotice | null {
   const file = applyNoticePath(dir);
-  if (!fs.existsSync(file)) return null;
   const claimed = `${file}.${process.pid}.processing`;
-  try {
-    fs.renameSync(file, claimed);
-  } catch {
-    return null; // 可能已被自己上一轮取走，或文件刚被清理
+  let claimedFrom: string | null = null;
+  for (const candidate of [file, `${file}.bak`]) {
+    if (!fs.existsSync(candidate)) continue;
+    try {
+      fs.renameSync(candidate, claimed);
+      claimedFrom = candidate;
+      break;
+    } catch {
+      // 竞争失败或文件刚被清理，继续尝试备份候选
+    }
   }
+  if (!claimedFrom) return null;
   try {
     const parsed = JSON.parse(fs.readFileSync(claimed, "utf8")) as Partial<ApplyNotice>;
     if (typeof parsed.text !== "string" || !parsed.text.trim()) return null;

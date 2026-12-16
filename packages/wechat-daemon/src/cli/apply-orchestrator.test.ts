@@ -130,4 +130,128 @@ describe("stale apply recovery", () => {
     expect(after?.state).toBe("failed");
     expect(after?.rolledBack).toBe(true);
   });
+
+  it("restores real swapped files from a swapping status and clears the lock", async () => {
+    const root = tempDir();
+    const id = "rebuild-20260101-000000-rec456";
+    const pkg = packageTree(root, "wechat-daemon", "cli.js");
+    swapRebuildPackages([pkg], id);
+    expect(fs.readFileSync(path.join(pkg.distDir, "cli.js"), "utf8")).toBe("new");
+    const now = Date.now();
+    const plan: ApplyPlan = {
+      version: 1,
+      id,
+      kind: "rebuild",
+      createdAt: now,
+      delaySec: 0,
+      force: false,
+      nodePath: process.execPath,
+      cliPath: "cli.js",
+      restart: true,
+      runningHint: [],
+      packages: [pkg],
+    };
+    writeApplyPlan(plan, root);
+    writeApplyStatus(
+      {
+        id,
+        kind: "rebuild",
+        state: "swapping",
+        createdAt: now,
+        updatedAt: now,
+        message: "swapping",
+        errors: [],
+        details: { running: [], stopped: [] },
+      },
+      root,
+    );
+    fs.writeFileSync(
+      applyLockPath(root),
+      JSON.stringify({ id, pid: 999999, kind: "rebuild", createdAt: now }),
+    );
+
+    const msg = await recoverStaleApply(root);
+    expect(msg).toContain("已自动恢复");
+    expect(fs.readFileSync(path.join(pkg.distDir, "cli.js"), "utf8")).toBe("old");
+    expect(readApplyStatus(id, root)?.rolledBack).toBe(true);
+    expect(readApplyLock(root)).toBeNull();
+  });
+
+  it("keeps the lock and marks recoveryRequired when file restore fails", async () => {
+    const root = tempDir();
+    const id = "rebuild-20260101-000000-rec789";
+    const pkg = packageTree(root, "wechat-daemon", "cli.js");
+    // 模拟外部工具替换了文件但没有本轮归属标记：保守恢复必须拒绝覆盖并保留锁。
+    fs.renameSync(pkg.distDir, pkg.backupDir);
+    fs.renameSync(pkg.stagedDir, pkg.distDir);
+    const now = Date.now();
+    writeApplyPlan(
+      {
+        version: 1,
+        id,
+        kind: "rebuild",
+        createdAt: now,
+        delaySec: 0,
+        force: false,
+        nodePath: process.execPath,
+        cliPath: "cli.js",
+        restart: true,
+        runningHint: [],
+        packages: [pkg],
+      },
+      root,
+    );
+    writeApplyStatus(
+      {
+        id,
+        kind: "rebuild",
+        state: "swapping",
+        createdAt: now,
+        updatedAt: now,
+        message: "swapping",
+        errors: [],
+        details: { running: [], stopped: [] },
+      },
+      root,
+    );
+    fs.writeFileSync(
+      applyLockPath(root),
+      JSON.stringify({ id, pid: 999999, kind: "rebuild", createdAt: now }),
+    );
+
+    const msg = await recoverStaleApply(root);
+    expect(msg).toContain("恢复不完整");
+    expect(fs.readFileSync(path.join(pkg.distDir, "cli.js"), "utf8")).toBe("new");
+    const after = readApplyStatus(id, root);
+    expect(after?.rolledBack).toBe(false);
+    expect(after?.recoveryRequired).toBe(true);
+    expect(readApplyLock(root)?.id).toBe(id);
+  });
+
+  it("does not release a lock when terminal status says rollback is incomplete", async () => {
+    const root = tempDir();
+    const id = "rebuild-20260101-000000-rec000";
+    const now = Date.now();
+    writeApplyStatus(
+      {
+        id,
+        kind: "rebuild",
+        state: "failed",
+        createdAt: now,
+        updatedAt: now,
+        finishedAt: now,
+        message: "failed",
+        errors: ["x"],
+        rolledBack: false,
+      },
+      root,
+    );
+    fs.writeFileSync(
+      applyLockPath(root),
+      JSON.stringify({ id, pid: 999999, kind: "rebuild", createdAt: now }),
+    );
+    const msg = await recoverStaleApply(root);
+    expect(msg).toContain("恢复未完成");
+    expect(readApplyLock(root)?.id).toBe(id);
+  });
 });

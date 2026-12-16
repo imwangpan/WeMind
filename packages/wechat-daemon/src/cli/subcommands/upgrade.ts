@@ -1,13 +1,13 @@
 import fs from "node:fs";
 import path from "node:path";
 
-import { accountDir, listAccounts, WEMIND_ROOT } from "@wemind/wechat-ilink-core";
+import { listAccounts, WEMIND_ROOT } from "@wemind/wechat-ilink-core";
 
 import { CLI_VERSION } from "../../shared/version.js";
 import { spawnAgent } from "../../shared/process/spawn-agent.js";
-import { loadTaskStore } from "../../tasks/task-store.js";
 import { npmGlobalRoot, npmViewVersion, readInstalled } from "../../tui/install.js";
 import { daemonAlive } from "../cli-context.js";
+import { checkActiveApplyTasks } from "../apply-tasks.js";
 import { scheduleApply } from "../apply-scheduler.js";
 import { recoverStaleApply } from "../apply-orchestrator.js";
 import {
@@ -59,19 +59,21 @@ export function parseUpgradeArgs(rest: string[]): UpgradeOptions {
     if (arg === "--yes" || arg === "-y" || arg === "--force") opts.yes = true;
     else if (arg === "--no-restart") opts.restart = false;
     else if (arg === "--dry-run") opts.dryRun = true;
-    else if (arg === "--tag" || arg === "--runner") {
-      const value = rest[++i];
-      if (!value || value.startsWith("--")) throw new Error(`${arg} 缺少参数值`);
-      if (arg === "--tag") {
-        if (!/^[A-Za-z0-9][A-Za-z0-9._-]*$/.test(value)) throw new Error(`--tag 不合法：${value}`);
-        opts.tag = value;
-      } else {
-        if (value !== "builtin" && value !== "pm2")
-          throw new Error("--runner 只支持 builtin 或 pm2");
-        opts.runner = value;
-      }
+    else if (arg === "--tag" || arg.startsWith("--tag=")) {
+      const raw = arg.startsWith("--tag=") ? arg.slice("--tag=".length) : rest[++i];
+      if (raw === undefined || !raw.trim() || raw.startsWith("--"))
+        throw new Error("--tag 缺少参数值");
+      if (!/^[A-Za-z0-9][A-Za-z0-9._-]*$/.test(raw)) throw new Error(`--tag 不合法：${raw}`);
+      opts.tag = raw;
+    } else if (arg === "--runner" || arg.startsWith("--runner=")) {
+      const value = arg.startsWith("--runner=") ? arg.slice("--runner=".length) : rest[++i];
+      if (!value || value.startsWith("--")) throw new Error("--runner 缺少参数值");
+      if (value !== "builtin" && value !== "pm2") throw new Error("--runner 只支持 builtin 或 pm2");
+      opts.runner = value;
     } else if (arg === "--delay" || arg.startsWith("--delay=")) {
       const raw = arg.startsWith("--delay=") ? arg.slice("--delay=".length) : rest[++i];
+      if (raw === undefined || !/^\d+$/.test(raw.trim()))
+        throw new Error("--delay 需要 0~3600 的整数秒数");
       const n = Number(raw);
       if (!Number.isFinite(n) || n < 0 || n > 3600) throw new Error("--delay 需要 0~3600 的秒数");
       opts.delaySec = Math.floor(n);
@@ -111,20 +113,8 @@ function effectiveRunner(runner?: "builtin" | "pm2"): "builtin" | "pm2" {
   return (process.env.WEMIND_RUNNER ?? "").trim().toLowerCase() === "pm2" ? "pm2" : "builtin";
 }
 
-function activeTaskCount(): number {
-  let total = 0;
-  for (const account of listAccounts()) {
-    try {
-      const store = loadTaskStore(accountDir(account.key));
-      total += store.tasks.filter(
-        (task) =>
-          task.status === "pending" || task.status === "running" || task.status === "waiting",
-      ).length;
-    } catch {
-      /* 单账号读数失败不影响检查 */
-    }
-  }
-  return total;
+function activeTaskSummary(): { count: number; errors: string[] } {
+  return checkActiveApplyTasks();
 }
 
 function failUpgrade(id: string, root: string, message: string, errors: string[]): never {
@@ -175,7 +165,8 @@ export async function cmdUpgrade(rest: string[]): Promise<string> {
     if (recovered) process.stderr.write(`${recovered}\n`);
   }
   const running = runningAccounts();
-  const active = activeTaskCount();
+  const taskCheck = activeTaskSummary();
+  const active = taskCheck.count;
 
   let targetCli = "";
   try {
@@ -201,7 +192,7 @@ export async function cmdUpgrade(rest: string[]): Promise<string> {
         ? `已安装 TUI：${tuiUsable.version}；目标 ${targetTui || "（无法查询）"}`
         : "未安装 TUI，跳过",
       `运行中的账号：${running.length ? running.join(", ") : "无"}`,
-      `未完成任务：${active}`,
+      `未完成任务：${active}${taskCheck.errors.length ? `（读取任务失败 ${taskCheck.errors.length} 个账号，执行时将默认阻断，除非 --force）` : ""}`,
       `排期后延迟：${opts.delaySec} 秒`,
       opts.restart ? "升级后重启之前运行的账号" : "升级后不重启",
       "（dry-run，未停止服务、未安装、未排期）",
@@ -289,12 +280,14 @@ export async function cmdUpgrade(rest: string[]): Promise<string> {
       root,
     );
     return [
-      `已排期升级（${id}）：@wemind/cli@${opts.tag}${targetCli ? `（${targetCli}）` : ""}。`,
+      `已排期升级（${id}）：@wemind/cli@${targetCli ?? opts.tag}${targetCli ? `（tag ${opts.tag}）` : `（tag ${opts.tag}，registry 查询失败，执行时按 tag 安装）`}。`,
       `约 ${opts.delaySec} 秒后执行：升级 CLI${tuiUsable ? " 与 TUI" : ""}，并重启${running.length ? ` ${running.join(", ")}` : "（无运行中账号）"}。`,
       "此命令没有停止任何服务；现在可以先把回复发完。",
       active > 0 && !opts.yes
         ? `注意还有 ${active} 个未完成任务：到点时仍未结束会自动取消（不打断它们）；确定继续可加 --force。`
-        : "",
+        : taskCheck.errors.length > 0 && !opts.yes
+          ? `注意有 ${taskCheck.errors.length} 个账号任务状态读取失败：到点时无法确认是否有未完成任务，默认会取消；确定继续可加 --force。`
+          : "",
       "查看进度：wemind update-status",
       `日志：${path.join(dir, "apply.log")}`,
       scheduled.warning ? `警告：${scheduled.warning}` : "",

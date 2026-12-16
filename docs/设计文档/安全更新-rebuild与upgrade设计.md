@@ -85,7 +85,7 @@ WeMind 通常跑在用户电脑上，用户通过微信指挥本机 Agent 改代
 
 ### 3.1 隔离构建
 
-`wemind rebuild` 在源码仓库内找到三轮构建包（`wechat-daemon`、`wechat-ilink-core`、`wechat-mcp`），先把上次残留的 `.dist.next` 清掉，再以 `WEMIND_TSDOWN_OUT_DIR=.dist.next` 跑 `scripts/build.mjs`。构建完成后检查入口文件存在，把 `.dist.next` 记录到 `plan.packages`，之后才排期替换。
+`wemind rebuild` 在源码仓库内找到需要发布构建的两个包（`wechat-daemon`、`wechat-mcp`；`wechat-ilink-core` 是 JIT 源码包、无独立 dist，构建时内联），先把上次残留的 `.dist.next` 清掉，再以 `WEMIND_TSDOWN_OUT_DIR=.dist.next` 跑 `scripts/build.mjs`。构建完成后检查入口文件存在，把 `.dist.next` 记录到 `plan.packages`，之后才排期替换。
 
 因此：
 

@@ -86,29 +86,93 @@ function commandLines(pids) {
       }
     }
   } catch {
-    /* 查不到命令行时由调用方决定保守策略 */
+    /* 查不到命令行时由调用方按未知进程保守拦截 */
   }
   return out;
 }
 
-function samePathInCommand(command, distDir) {
-  const candidates = [distDir];
-  try {
-    candidates.push(fs.realpathSync.native(distDir));
-  } catch {
-    /* 目录可能还没创建 */
+function commandTokens(command) {
+  const tokens = [];
+  let current = "";
+  let quote = null;
+  for (const ch of command) {
+    if (quote) {
+      if (ch === quote) quote = null;
+      else current += ch;
+      continue;
+    }
+    if (ch === '"' || ch === "'") {
+      quote = ch;
+      continue;
+    }
+    if (/\s/.test(ch)) {
+      if (current) {
+        tokens.push(current);
+        current = "";
+      }
+      continue;
+    }
+    current += ch;
   }
-  const cmd = command.replace(/\\/g, "/");
+  if (current) tokens.push(current);
+  return tokens;
+}
+
+function normalizeComparePath(value, win) {
+  const normalized = path.resolve(value).replace(/\\/g, "/").replace(/\/+$/, "");
+  return win ? normalized.toLowerCase() : normalized;
+}
+
+function pathForms(value, win) {
+  const forms = new Set([normalizeComparePath(value, win)]);
+  try {
+    forms.add(normalizeComparePath(fs.realpathSync.native(value), win));
+  } catch {
+    /* 文件/目录可能已删除，保留字面路径 */
+  }
+  return forms;
+}
+
+function pathWithin(candidate, base) {
+  return candidate === base || candidate.startsWith(base.endsWith("/") ? `${base}/` : `${base}/`);
+}
+
+function distRoots(distDirs) {
+  const roots = new Set([process.cwd()]);
+  for (const dir of distDirs) {
+    const abs = path.resolve(dir);
+    // 只保留“相对路径可能的起点”；不要把 dist 自身当 cwd，否则任意相对路径都会误判为落在 dist 内。
+    roots.add(path.dirname(abs)); // 包目录（命令写 dist/cli.js）
+    roots.add(path.dirname(path.dirname(abs))); // packages 目录
+    roots.add(path.resolve(abs, "../../..")); // 仓库根（命令写 packages/xxx/dist/cli.js）
+  }
+  return [...roots];
+}
+
+/** 命令行是否指向指定 dist 目录内（按路径边界、大小写/斜杠/软链接/相对路径归一化后比较）。 */
+export function commandMatchesDist(command, distDirs) {
+  if (!command) return false;
   const win = process.platform === "win32";
-  return candidates.some((candidate) => {
-    const dir = candidate.replace(/\\/g, "/").replace(/\/+$/, "");
-    return win ? cmd.toLowerCase().includes(dir.toLowerCase()) : cmd.includes(dir);
-  });
+  const bases = distDirs.flatMap((dir) => [...pathForms(dir, win)]);
+  if (!bases.length) return false;
+  const roots = distRoots(distDirs);
+  for (const rawToken of commandTokens(command)) {
+    const token = rawToken.replace(/^--?[^=]+=/, "");
+    if (!token || token.startsWith("-") || token === "node" || token === "node.exe") continue;
+    const looksAbsolute = path.isAbsolute(token) || /^[a-zA-Z]:[\\/]/.test(token);
+    const candidates = looksAbsolute ? [token] : roots.map((root) => path.resolve(root, token));
+    for (const candidate of candidates) {
+      for (const form of pathForms(candidate, win)) {
+        if (bases.some((base) => pathWithin(form, base))) return true;
+      }
+    }
+  }
+  return false;
 }
 
 /**
- * 查看默认 ~/.wemind 下各账号的 daemon.pid / 控制桥 .bridge 是否有存活进程。
- * 传 `distDir`/`distDirs` 时只返回确实从该仓库产物运行的 daemon（避免在其它 worktree 构建时误报）。
+ * 查看默认 ~/.wemind 下各账号的 daemon.pid / wrapper.pid / 控制桥 .bridge 是否有存活进程。
+ * 传 `distDir`/`distDirs` 时只返回确实从该仓库产物运行的 daemon/watchdog（无法确认命令行时保守保留）。
  */
 export function findRunningDaemons(
   root = process.env.WEMIND_HOME?.trim() || path.join(os.homedir(), ".wemind"),
@@ -124,19 +188,23 @@ export function findRunningDaemons(
   for (const entry of entries) {
     if (!entry.isDirectory() || entry.name.startsWith(".")) continue;
     const dir = path.join(root, entry.name);
-    let pid = readPid(path.join(dir, "daemon.pid"));
-    if (!pid) {
-      try {
-        const marker = JSON.parse(
-          fs.readFileSync(path.join(dir, "control-out", ".bridge"), "utf8"),
-        );
-        if (typeof marker?.pid === "number") pid = marker.pid;
-      } catch {
-        /* ignore */
+    const pids = [];
+    const daemonPid = readPid(path.join(dir, "daemon.pid"));
+    if (daemonPid) pids.push({ pid: daemonPid, role: "daemon" });
+    const wrapperPid = readPid(path.join(dir, "wrapper.pid"));
+    if (wrapperPid) pids.push({ pid: wrapperPid, role: "watchdog" });
+    try {
+      const marker = JSON.parse(fs.readFileSync(path.join(dir, "control-out", ".bridge"), "utf8"));
+      if (Number.isInteger(marker?.pid) && marker.pid > 0) {
+        pids.push({ pid: marker.pid, role: "bridge" });
       }
+    } catch {
+      /* ignore */
     }
-    if (pid && pidAlive(pid) && !found.some((one) => one.pid === pid)) {
-      found.push({ account: entry.name, pid });
+    for (const candidate of pids) {
+      if (!pidAlive(candidate.pid)) continue;
+      if (found.some((one) => one.pid === candidate.pid)) continue;
+      found.push({ account: entry.name, pid: candidate.pid, role: candidate.role });
     }
   }
   const distDirs = opts.distDirs ?? (opts.distDir ? [opts.distDir] : []);
@@ -144,9 +212,8 @@ export function findRunningDaemons(
 
   const commands = commandLines(found.map((one) => one.pid));
   for (const one of found) one.command = commands.get(one.pid) ?? "";
-  const known = found.filter((one) => one.command);
-  if (!known.length) return found; // 无法识别命令行时保守拦截
-  return known.filter((one) => distDirs.some((dir) => samePathInCommand(one.command, dir)));
+  // 命令行查不到/为空无法确认来源，保守保留；确认是其它进程（如在别处 worktree 运行）才排除。
+  return found.filter((one) => !one.command || commandMatchesDist(one.command, distDirs));
 }
 
 export function assertSafeOutput(
@@ -154,8 +221,10 @@ export function assertSafeOutput(
   env = process.env,
   distDir = path.resolve(process.cwd(), outDir),
 ) {
-  // 只有直接写发布产物 `dist` 才危险；隔离目录（rebuild 的 .dist.next）不检查也不清 dist。
-  if (outDir !== "dist") return;
+  // 只有写发布产物目录 dist 才危险；隔离目录（rebuild 的 .dist.next）不检查也不清 dist。
+  // 归一化后按目录名判断，./dist、绝对路径、带尾斜杠等写法同样拦截。
+  const resolvedOut = path.basename(path.resolve(process.cwd(), distDir || outDir));
+  if (resolvedOut.toLowerCase() !== "dist") return;
   if (env.WEMIND_ALLOW_LIVE_BUILD === "1") return;
   const distDirs = [distDir];
   const packagesDir = path.dirname(path.dirname(distDir));
@@ -169,7 +238,10 @@ export function assertSafeOutput(
   const running = findRunningDaemons(env.WEMIND_HOME?.trim() || undefined, { distDirs });
   if (!running.length) return;
   const list = running
-    .map((one) => `${one.account}（pid ${one.pid}${one.command ? `：${one.command}` : ""}）`)
+    .map(
+      (one) =>
+        `${one.account}${one.role ? `/${one.role}` : ""}（pid ${one.pid}${one.command ? `：${one.command}` : "，命令行未知"}）`,
+    )
     .join("、");
   throw new Error(
     `拒绝直接构建到 dist：检测到 WeMind 仍在从该目录运行（${list}）。` +
