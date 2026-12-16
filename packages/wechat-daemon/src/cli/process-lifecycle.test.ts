@@ -94,6 +94,24 @@ describe("existingDaemon（start 的「已在运行」判定）", () => {
   });
 });
 
+describe("resolveDaemonCliPath（源码 tsx 调用更新时启动构建产物）", () => {
+  it("src/cli.ts 映射到同包的 dist/cli.js", async () => {
+    const { resolveDaemonCliPath } = await load();
+    const src = path.resolve("repo", "packages", "wechat-daemon", "src", "cli.ts");
+    const dist = path.resolve("repo", "packages", "wechat-daemon", "dist", "cli.js");
+    expect(resolveDaemonCliPath(src)).toBe(dist);
+    expect(
+      resolveDaemonCliPath(path.resolve("repo", "packages", "wechat-daemon", "src", "cli.mts")),
+    ).toBe(dist);
+  });
+
+  it("dist/cli.js 保持原路径不变", async () => {
+    const { resolveDaemonCliPath } = await load();
+    const dist = path.resolve("repo", "packages", "wechat-daemon", "dist", "cli.js");
+    expect(resolveDaemonCliPath(dist)).toBe(dist);
+  });
+});
+
 describe("startDaemon 早退分支（都在 spawn 之前返回）", () => {
   it("已在运行：不重复启动，提示用 restart/stop", async () => {
     writePid("daemon.pid", 4242);

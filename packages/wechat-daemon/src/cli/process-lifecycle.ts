@@ -65,6 +65,18 @@ export function existingDaemon(key: string): { pid: number; unknown: boolean } |
 }
 
 /**
+ * 解析 startDaemon 应交给 wrapper 的 CLI 入口。
+ * 正常路径是构建后的 dist/cli.js。通过 tsx 从源码执行 CLI（如源码仓库内 `node --import tsx src/cli.ts rebuild`）时，
+ * 更新/恢复阶段必须启动刚交换后的 dist/cli.js：wrapper 与 daemon 子进程不会继承 tsx loader，直接把 .ts 交给它们会立刻退出。
+ */
+export function resolveDaemonCliPath(argv1: string | undefined = process.argv[1]): string {
+  const raw = argv1 || path.join(path.dirname(fileURLToPath(import.meta.url)), "cli.js");
+  if (!/\.(?:[cm]?ts|tsx)$/i.test(raw)) return raw;
+  const resolved = path.resolve(raw);
+  return path.resolve(path.dirname(resolved), "..", "dist", "cli.js");
+}
+
+/**
  * 启动某账号的 daemon（方案 a：委托 pm2 常驻，跑 `wemind daemon`，注入 WECHAT_ACCOUNT）。
  * **只启动**：已经在跑就只提示，不动旧进程（要替换用 `wemind restart`，要停用 `wemind stop`）。
  */
@@ -74,8 +86,7 @@ export function startDaemon(
 ): { ok: boolean; msg: string; already?: boolean } {
   // 用 process.argv[1]（即正在执行的 cli.js 绝对路径），而不是 dirname(import.meta.url)：
   // 发布后 tsdown 把 manage.ts 内联进 dist/cli.js，两者恰好相同；但若将来拆成多 chunk，argv[1] 才是「用户装的那个 bin」，dirname(import.meta.url) 可能是 dist/chunks/ 下。
-  const cliPath =
-    process.argv[1] || path.join(path.dirname(fileURLToPath(import.meta.url)), "cli.js");
+  const cliPath = resolveDaemonCliPath();
   const existing = existingDaemon(key);
   if (existing?.unknown) {
     // pid 活着但查不到命令行：不能当「没在跑」处理——两个 daemon 抢同一个 bot token 会互相吞消息。
@@ -88,6 +99,12 @@ export function startDaemon(
     // 不打印：由调用方决定怎么呈现（start/start --all/login --start 的措辞不同）。
     const msg = `账号 ${key} 已经在运行（pid ${existing.pid}），本次没有重复启动。要换新进程用 \`wemind restart ${key}\`；要停用 \`wemind stop ${key}\`。`;
     return { ok: true, msg, already: true };
+  }
+  if (!fs.existsSync(cliPath)) {
+    const msg = `找不到 daemon 的构建入口 ${cliPath}。请先完成构建后再启动，或确认安装未损坏。`;
+    process.exitCode = 1;
+    print(msg);
+    return { ok: false, msg };
   }
   const useRunner = (runner || process.env.WEMIND_RUNNER || "builtin").toLowerCase();
   const r = useRunner === "pm2" ? pm2Start(key, cliPath) : watchdogStart(key, cliPath);
