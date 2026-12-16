@@ -7,7 +7,11 @@ import { CLI_VERSION } from "../../shared/version.js";
 import { spawnAgent } from "../../shared/process/spawn-agent.js";
 import { npmGlobalRoot, npmViewVersion, readInstalled } from "../../tui/install.js";
 import { daemonAlive } from "../cli-context.js";
-import { checkActiveApplyTasks } from "../apply-tasks.js";
+import {
+  checkActiveApplyTasks,
+  detectCurrentApplyTask,
+  type ApplyTaskIdentity,
+} from "../apply-tasks.js";
 import { scheduleApply } from "../apply-scheduler.js";
 import { recoverStaleApply } from "../apply-orchestrator.js";
 import {
@@ -113,8 +117,8 @@ function effectiveRunner(runner?: "builtin" | "pm2"): "builtin" | "pm2" {
   return (process.env.WEMIND_RUNNER ?? "").trim().toLowerCase() === "pm2" ? "pm2" : "builtin";
 }
 
-function activeTaskSummary(): { count: number; errors: string[] } {
-  return checkActiveApplyTasks();
+function activeTaskSummary(exclude?: ApplyTaskIdentity): { count: number; errors: string[] } {
+  return checkActiveApplyTasks(exclude);
 }
 
 function failUpgrade(id: string, root: string, message: string, errors: string[]): never {
@@ -164,8 +168,9 @@ export async function cmdUpgrade(rest: string[]): Promise<string> {
     const recovered = await recoverStaleApply(root);
     if (recovered) process.stderr.write(`${recovered}\n`);
   }
+  const excludeTask = detectCurrentApplyTask();
   const running = runningAccounts();
-  const taskCheck = activeTaskSummary();
+  const taskCheck = activeTaskSummary(excludeTask);
   const active = taskCheck.count;
 
   let targetCli = "";
@@ -235,6 +240,7 @@ export async function cmdUpgrade(rest: string[]): Promise<string> {
       cliPath: self,
       restart: opts.restart,
       runningHint: running,
+      ...(excludeTask ? { excludeTask } : {}),
       npm: {
         root: npmRoot,
         prefix: npmPrefixFromRoot(npmRoot),

@@ -75,7 +75,7 @@ WeMind 通常跑在用户电脑上，用户通过微信指挥本机 Agent 改代
       _apply <id>（apply-orchestrator）
             ├─ 认领 runner.lock
             ├─ 等 delaySec
-            ├─ 再次检查未完成任务（除非 --force）
+            ├─ 再次检查未完成任务（排除执行者自身；除非 --force）
             ├─ 停正在运行的账号，逐步记录 stopped
             ├─ rebuild：交换 dist；upgrade：npm install 新版本
             ├─ 启动并校验（pid / 控制桥 / UI health / 版本）
@@ -96,9 +96,9 @@ WeMind 通常跑在用户电脑上，用户通过微信指挥本机 Agent 改代
 
 延迟执行不能依赖发起命令的 shell 还活着，也不能靠外部调度器替我们保留环境。`scheduleApply` 先写 `run.json`（权限 `0600`），里面固定：
 
-- `id` / `kind` / `root`
+- `id` / `kind` / `root` / `cwd`（子进程工作目录；`rebuild` 固定为源码仓库根，保证 `--import tsx` 能解析仓库依赖）
 - `nodePath` / `cliPath` / `execArgv`（沿用发起命令的 Node 与加载参数）
-- 完整 `process.env` 和 `WEMIND_HOME=root`（含 PATH、代理、provider key 等，不截断）
+- 筛选后的运行环境（PATH、代理、`WEMIND_*` / `WECHAT_*` / `ILINK_*` 等）和 `WEMIND_HOME=root`，不落入无关的密钥变量
 
 然后写通用 `run.mjs`：读取 `run.json` 后立刻删除它，`spawn(nodePath, [...execArgv, cliPath, "_apply", id])`，子进程退出码异常或启动报错时写 `failed` 并清锁。`run.mjs` 不依赖发起进程存活。
 
@@ -220,7 +220,7 @@ npm run build
 
 - 发起 `rebuild`/`upgrade` 的命令不会立刻停服务，此时回复仍能正常发出；真正停服由独立编排器在延迟后执行。
 - `wemind rebuild` 只能在源码仓库内执行，或通过 `WEMIND_REPO_ROOT` 指定源码仓库；npm 全局安装版请用 `wemind upgrade`。
-- 有未完成任务时默认在真正停服前取消更新并通知，不打断任务；确需更新加 `--force`（`upgrade` 也可用 `--yes`）。
+- 有未完成任务时默认在真正停服前取消更新并通知，不打断任务；发起更新的执行者自己的任务会自动排除，不会被自己阻塞。确需更新加 `--force`（`upgrade` 也可用 `--yes`）。
 - 服务停服/替换失败后不要手工继续 `npm run build` 或反复 `start`：先 `wemind update-status` 看状态和日志，再按提示处理。
 
 ## 9. 边界与已知限制

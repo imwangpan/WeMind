@@ -2,6 +2,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { WEMIND_ROOT } from "@wemind/wechat-ilink-core";
 import { CLI_PID_MARKERS, commandLines, identifyProcess } from "../shared/process/proc-identity.js";
+import type { ApplyTaskIdentity } from "./apply-tasks.js";
 
 export type ApplyKind = "rebuild" | "upgrade";
 
@@ -38,6 +39,8 @@ export type ApplyPlan = {
   cliPath: string;
   restart: boolean;
   runningHint: string[];
+  /** 发起更新的执行者任务：到点检查未完成任务时跳过它，避免把自己当阻塞项。 */
+  excludeTask?: ApplyTaskIdentity;
   packages?: ApplyPackage[];
   npm?: ApplyNpmPlan;
 };

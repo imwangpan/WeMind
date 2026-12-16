@@ -34,6 +34,7 @@ const RUNNER_SCRIPT = [
   'try { fs.rmSync(path.join(dir, "run.mjs"), { force: true }); } catch {}',
   'try { fs.rmSync(path.join(dir, "run.cmd"), { force: true }); } catch {}',
   "const root = cfg.root;",
+  'const runCwd = typeof cfg.cwd === "string" && cfg.cwd ? cfg.cwd : cfg.root;',
   'const statusFile = path.join(dir, "status.json");',
   'const planFile = path.join(dir, "plan.json");',
   'const lockFile = path.join(root, "apply.lock");',
@@ -102,7 +103,7 @@ const RUNNER_SCRIPT = [
   '  const args = [...(cfg.execArgv ?? []), cfg.cliPath, "_apply", cfg.id];',
   "  let recovery;",
   "  try {",
-  '    recovery = spawn(cfg.nodePath, args, { cwd: cfg.root, env: { ...cfg.env, WEMIND_APPLY_RECOVERY: "1" }, stdio: "ignore", windowsHide: true });',
+  '    recovery = spawn(cfg.nodePath, args, { cwd: runCwd, env: { ...cfg.env, WEMIND_APPLY_RECOVERY: "1" }, stdio: "ignore", windowsHide: true });',
   "  } catch (error) {",
   '    log("无法启动恢复执行，保留更新锁等待下次恢复：" + String(error?.message ?? error));',
   "    process.exit(1);",
@@ -119,7 +120,7 @@ const RUNNER_SCRIPT = [
   'const args = [...(cfg.execArgv ?? []), cfg.cliPath, "_apply", cfg.id];',
   "let child;",
   "try {",
-  '  child = spawn(cfg.nodePath, args, { cwd: cfg.root, env: cfg.env, stdio: "ignore", windowsHide: true });',
+  '  child = spawn(cfg.nodePath, args, { cwd: runCwd, env: cfg.env, stdio: "ignore", windowsHide: true });',
   "} catch (error) {",
   '  writeStartupFailure("无法启动 " + cfg.nodePath + "：" + String(error?.message ?? error));',
   "  process.exit(1);",
@@ -229,7 +230,7 @@ function runnerEnv(root: string): NodeJS.ProcessEnv {
 function writeRunnerFiles(
   dir: string,
   plan: ApplyPlan,
-  opts: { nodePath: string; cliPath: string; root: string; execArgv?: string[] },
+  opts: { nodePath: string; cliPath: string; root: string; cwd?: string; execArgv?: string[] },
 ): { script: string; config: string } {
   const script = path.join(dir, "run.mjs");
   const config = path.join(dir, "run.json");
@@ -239,6 +240,7 @@ function writeRunnerFiles(
     id: plan.id,
     kind: plan.kind,
     root: opts.root,
+    cwd: opts.cwd ?? opts.root,
     nodePath: opts.nodePath,
     cliPath: opts.cliPath,
     execArgv: opts.execArgv ?? process.execArgv,
@@ -270,7 +272,7 @@ function removeRunnerConfigs(...files: Array<string | undefined>): void {
  */
 export function scheduleApply(
   plan: ApplyPlan,
-  opts: { nodePath: string; cliPath: string; root?: string; execArgv?: string[] } = {
+  opts: { nodePath: string; cliPath: string; root?: string; cwd?: string; execArgv?: string[] } = {
     nodePath: process.execPath,
     cliPath: process.argv[1] ?? "",
   },

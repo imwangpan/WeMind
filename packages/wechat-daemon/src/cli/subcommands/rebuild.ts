@@ -3,7 +3,11 @@ import fs from "node:fs";
 import path from "node:path";
 import { listAccounts, WEMIND_ROOT } from "@wemind/wechat-ilink-core";
 
-import { checkActiveApplyTasks } from "../apply-tasks.js";
+import {
+  checkActiveApplyTasks,
+  detectCurrentApplyTask,
+  type ApplyTaskIdentity,
+} from "../apply-tasks.js";
 import { existingDaemon } from "../process-lifecycle.js";
 import { scheduleApply } from "../apply-scheduler.js";
 import { recoverStaleApply } from "../apply-orchestrator.js";
@@ -125,8 +129,8 @@ function runningKeys(): string[] {
     });
 }
 
-function activeTaskSummary(): { count: number; errors: string[] } {
-  return checkActiveApplyTasks();
+function activeTaskSummary(exclude?: ApplyTaskIdentity): { count: number; errors: string[] } {
+  return checkActiveApplyTasks(exclude);
 }
 
 function effectiveRunner(runner?: "builtin" | "pm2"): "builtin" | "pm2" {
@@ -187,8 +191,9 @@ export async function cmdRebuild(rest: string[]): Promise<string> {
         "npm 全局安装版请用 wemind upgrade --tag <tag>；或设置 WEMIND_REPO_ROOT 指向源码仓库。",
     );
   }
+  const excludeTask = detectCurrentApplyTask();
   let running = runningKeys();
-  let taskCheck = activeTaskSummary();
+  let taskCheck = activeTaskSummary(excludeTask);
   let active = taskCheck.count;
   const packages = buildPackages(repoRoot);
 
@@ -208,7 +213,7 @@ export async function cmdRebuild(rest: string[]): Promise<string> {
   if (recovered) {
     process.stderr.write(`${recovered}\n`);
     running = runningKeys();
-    taskCheck = activeTaskSummary();
+    taskCheck = activeTaskSummary(excludeTask);
     active = taskCheck.count;
   }
 
@@ -295,6 +300,7 @@ export async function cmdRebuild(rest: string[]): Promise<string> {
       cliPath: path.resolve(process.argv[1] ?? path.join(root, "cli.js")),
       restart: opts.restart,
       runningHint: running,
+      ...(excludeTask ? { excludeTask } : {}),
       packages,
     };
     writeApplyPlan(plan, root);
@@ -313,7 +319,7 @@ export async function cmdRebuild(rest: string[]): Promise<string> {
 
     const scheduled = scheduleApply(
       plan,
-      { nodePath: plan.nodePath, cliPath: plan.cliPath, root },
+      { nodePath: plan.nodePath, cliPath: plan.cliPath, root, cwd: repoRoot },
       { root },
     );
     if (!scheduled.ok) {

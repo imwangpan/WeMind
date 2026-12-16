@@ -647,7 +647,7 @@ async function runRebuild(
     return;
   }
 
-  const taskCheck = checkActiveApplyTasks();
+  const taskCheck = checkActiveApplyTasks(plan.excludeTask);
   const taskBlock = activeTaskBlockMessage(taskCheck, plan.force, "--force");
   if (taskBlock) {
     const running = runningKeys();
@@ -826,7 +826,7 @@ async function runUpgrade(
     setStatus("failed", "升级计划缺少 npm 信息");
     return;
   }
-  const taskCheck = checkActiveApplyTasks();
+  const taskCheck = checkActiveApplyTasks(plan.excludeTask);
   const taskBlock = activeTaskBlockMessage(taskCheck, plan.force, "--yes");
   if (taskBlock) {
     const running = runningKeys();

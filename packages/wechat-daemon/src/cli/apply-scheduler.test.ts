@@ -188,6 +188,35 @@ describe("scheduleApply", () => {
     expect(fs.existsSync(path.join(dir, "run.json"))).toBe(false);
   });
 
+  it("runs the orchestrator from the configured cwd", () => {
+    const root = tempDir();
+    const project = tempDir();
+    const cwdFile = path.join(root, "cwd.txt");
+    const fakeCli = path.join(root, "fake-cli.mjs");
+    fs.writeFileSync(
+      fakeCli,
+      `import fs from "node:fs";\nfs.writeFileSync(${JSON.stringify(cwdFile)}, process.cwd(), "utf8");\nprocess.exit(0);\n`,
+      "utf8",
+    );
+    const scheduled = scheduleApply(
+      plan(),
+      { nodePath: process.execPath, cliPath: fakeCli, root, cwd: project },
+      { platform: "linux", root, run: () => ({ ok: true, out: "" }) },
+    );
+    expect(scheduled.ok).toBe(true);
+    const dir = path.join(root, "apply", plan().id);
+    const config = JSON.parse(fs.readFileSync(path.join(dir, "run.json"), "utf8")) as {
+      cwd: string;
+    };
+    expect(config.cwd).toBe(project);
+    const run = spawnSync(process.execPath, [path.join(dir, "run.mjs")], {
+      encoding: "utf8",
+      timeout: 15000,
+    });
+    expect(run.status).toBe(0);
+    expect(fs.readFileSync(cwdFile, "utf8")).toBe(path.resolve(project));
+  });
+
   it("returns failure when no detached process can be created", () => {
     const root = tempDir();
     const result = scheduleApply(
