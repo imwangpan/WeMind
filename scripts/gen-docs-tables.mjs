@@ -436,6 +436,8 @@ const CLI_GROUPS = [
       "finalize",
       "tui",
       "upgrade",
+      "rebuild",
+      "update-status",
     ],
   ],
   ["AI 与工作区", ["brain", "agent", "workspace"]],

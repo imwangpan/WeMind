@@ -34,6 +34,8 @@ WeMind 把个人微信接到本机的 AI agent（Claude Code、Codex、Kiro、Op
 npm run build / test / lint / format:check
 npm run verify                                  # 提交前必跑，CI 同口径
 npx tsx packages/wechat-daemon/src/cli.ts <命令>  # 从源码跑 CLI
+wemind rebuild                                  # 源码运行中应用最新代码：隔离构建→延迟替换→启动校验/回滚
+wemind upgrade                                  # npm 全局安装版升级：先排期，再停服务、安装并校验/回滚
 wemind login|list|start|stop|log|brain|agent|task ...  # 常用子命令
 wemind control-mcp proxy|print-config|install|remove|status|instructions  # 本机控制 MCP
 ```

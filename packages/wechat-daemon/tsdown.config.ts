@@ -1,11 +1,22 @@
+import path from "node:path";
+import { fileURLToPath } from "node:url";
 import { defineConfig } from "tsdown";
+import { assertSafeOutput } from "../../scripts/ensure-safe-output.mjs";
+
+// 源码自更新用：先构建到隔离目录，确认成功后再由编排器替换 dist，避免边构建边被运行中的进程读取。
+const outDir = process.env.WEMIND_TSDOWN_OUT_DIR?.trim() || "dist";
+assertSafeOutput(
+  outDir,
+  process.env,
+  path.resolve(path.dirname(fileURLToPath(import.meta.url)), outDir),
+);
 
 export default defineConfig({
   entry: ["src/cli.ts"],
   format: ["esm"],
   platform: "node",
   target: "node24",
-  outDir: "dist",
+  outDir,
   clean: true,
   // 未解析依赖（例如 core 没被内联）默认只是 warning + exit 0，产物会带裸包名 import；升级为硬失败。
   failOnWarn: true,

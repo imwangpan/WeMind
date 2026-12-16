@@ -1,29 +1,40 @@
-import { spawn } from "node:child_process";
 import fs from "node:fs";
-import os from "node:os";
 import path from "node:path";
-import { createInterface } from "node:readline/promises";
 
 import { accountDir, listAccounts, WEMIND_ROOT } from "@wemind/wechat-ilink-core";
 
 import { CLI_VERSION } from "../../shared/version.js";
 import { spawnAgent } from "../../shared/process/spawn-agent.js";
 import { loadTaskStore } from "../../tasks/task-store.js";
-import {
-  npmGlobalRoot,
-  npmViewVersion,
-  readInstalled,
-  type TuiInstallation,
-} from "../../tui/install.js";
+import { npmGlobalRoot, npmViewVersion, readInstalled } from "../../tui/install.js";
 import { daemonAlive } from "../cli-context.js";
-import { startDaemon, stopDaemon } from "../process-lifecycle.js";
+import { scheduleApply } from "../apply-scheduler.js";
+import { recoverStaleApply } from "../apply-orchestrator.js";
+import {
+  acquireApplyLock,
+  appendApplyLog,
+  applyDir,
+  applyLockIsActive,
+  formatApplyStatus,
+  newApplyId,
+  npmPrefixFromRoot,
+  pruneApplyDirs,
+  readApplyLock,
+  releaseApplyLock,
+  writeApplyPlan,
+  writeApplyStatus,
+  type ApplyPlan,
+  type ApplyStatus,
+} from "../apply-plan.js";
 
 const USAGE = `用法:
-  wemind upgrade [--tag latest|beta] [--yes] [--no-restart] [--dry-run] [--runner builtin|pm2]
+  wemind upgrade [--tag latest|beta] [--force|--yes] [--delay <秒>] [--no-restart] [--dry-run] [--runner builtin|pm2]
                                      升级全局 CLI（以及已安装的 TUI）
-  --yes                              有未完成任务时也继续
+  --tag <tag>                        npm dist-tag（默认 latest）
+  --force / --yes                    执行时仍有未完成任务也继续（默认到点若仍未完成任务就取消失败、不动服务）
+  --delay <秒>                       排期后延迟多少秒执行（默认 30 秒，给当前回复/收尾留时间）
   --no-restart                       升级后不重启之前运行的 daemon
-  --dry-run                          只显示计划，不停止/安装
+  --dry-run                          只显示计划，不停止/安装/排期
   --runner <builtin|pm2>             重启时使用的 runner（默认沿用 WEMIND_RUNNER）`;
 
 export type UpgradeOptions = {
@@ -31,21 +42,27 @@ export type UpgradeOptions = {
   yes: boolean;
   restart: boolean;
   dryRun: boolean;
-  runner?: string;
+  delaySec: number;
+  runner?: "builtin" | "pm2";
 };
 
-function parseArgs(rest: string[]): UpgradeOptions {
-  const opts: UpgradeOptions = { tag: "latest", yes: false, restart: true, dryRun: false };
+export function parseUpgradeArgs(rest: string[]): UpgradeOptions {
+  const opts: UpgradeOptions = {
+    tag: "latest",
+    yes: false,
+    restart: true,
+    dryRun: false,
+    delaySec: 30,
+  };
   for (let i = 0; i < rest.length; i += 1) {
     const arg = rest[i];
-    if (arg === "--yes" || arg === "-y") opts.yes = true;
+    if (arg === "--yes" || arg === "-y" || arg === "--force") opts.yes = true;
     else if (arg === "--no-restart") opts.restart = false;
     else if (arg === "--dry-run") opts.dryRun = true;
     else if (arg === "--tag" || arg === "--runner") {
       const value = rest[++i];
       if (!value || value.startsWith("--")) throw new Error(`${arg} 缺少参数值`);
       if (arg === "--tag") {
-        // dist-tag 只允许安全字符；这个值会进 helper 的 shell 命令行。
         if (!/^[A-Za-z0-9][A-Za-z0-9._-]*$/.test(value)) throw new Error(`--tag 不合法：${value}`);
         opts.tag = value;
       } else {
@@ -53,6 +70,11 @@ function parseArgs(rest: string[]): UpgradeOptions {
           throw new Error("--runner 只支持 builtin 或 pm2");
         opts.runner = value;
       }
+    } else if (arg === "--delay" || arg.startsWith("--delay=")) {
+      const raw = arg.startsWith("--delay=") ? arg.slice("--delay=".length) : rest[++i];
+      const n = Number(raw);
+      if (!Number.isFinite(n) || n < 0 || n > 3600) throw new Error("--delay 需要 0~3600 的秒数");
+      opts.delaySec = Math.floor(n);
     } else throw new Error(`不认识的参数：${arg}\n${USAGE}`);
   }
   return opts;
@@ -84,136 +106,54 @@ function runningAccounts(): string[] {
     .filter((key) => daemonAlive(key));
 }
 
+function effectiveRunner(runner?: "builtin" | "pm2"): "builtin" | "pm2" {
+  if (runner) return runner;
+  return (process.env.WEMIND_RUNNER ?? "").trim().toLowerCase() === "pm2" ? "pm2" : "builtin";
+}
+
 function activeTaskCount(): number {
   let total = 0;
   for (const account of listAccounts()) {
-    const store = loadTaskStore(accountDir(account.key));
-    total += store.tasks.filter(
-      (task) => task.status === "pending" || task.status === "running" || task.status === "waiting",
-    ).length;
+    try {
+      const store = loadTaskStore(accountDir(account.key));
+      total += store.tasks.filter(
+        (task) =>
+          task.status === "pending" || task.status === "running" || task.status === "waiting",
+      ).length;
+    } catch {
+      /* 单账号读数失败不影响检查 */
+    }
   }
   return total;
 }
 
-async function confirmActiveTasks(count: number): Promise<void> {
-  if (!process.stdin.isTTY || !process.stdout.isTTY) {
-    throw new Error(`还有 ${count} 个未完成任务；非交互环境请加 --yes 再升级。`);
-  }
-  const rl = createInterface({ input: process.stdin, output: process.stdout });
+function failUpgrade(id: string, root: string, message: string, errors: string[]): never {
+  const now = Date.now();
+  const status: ApplyStatus = {
+    id,
+    kind: "upgrade",
+    state: "failed",
+    createdAt: now,
+    updatedAt: now,
+    finishedAt: now,
+    message,
+    errors,
+  };
   try {
-    const answer = await rl.question(`还有 ${count} 个未完成任务，升级会中断它们。继续？[y/N] `);
-    if (!/^y(es)?$/i.test(answer.trim())) throw new Error("已取消升级。");
-  } finally {
-    rl.close();
+    writeApplyStatus(status, root);
+  } catch {
+    /* ignore */
   }
-}
-
-/** 用绝对 CLI 路径重启，避免 helper 从当前目录/A PATH 里找 wemind.cmd。 */
-function restartStopped(keys: string[], runner?: string): void {
-  for (const key of keys) {
-    try {
-      startDaemon(key, runner);
-    } catch {
-      // 单个账号失败不影响其他账号；调用方会看到最终日志。
-    }
-  }
-}
-
-export function buildUpgradeHelperScript(
-  opts: UpgradeOptions,
-  running: string[],
-  tui: TuiInstallation | null,
-  logFile: string,
-  cliPath: string = process.argv[1] ?? "",
-): string {
-  const restarts = opts.restart ? running : [];
-  const npm = process.platform === "win32" ? "npm.cmd" : "npm";
-  return `import { execFileSync } from "node:child_process";
-import fs from "node:fs";
-import os from "node:os";
-import path from "node:path";
-const log = ${JSON.stringify(logFile)};
-const script = ${JSON.stringify(path.join(os.tmpdir(), `wemind-upgrade-${process.pid}.mjs`))};
-const npm = ${JSON.stringify(npm)};
-const cli = ${JSON.stringify(cliPath)};
-const tag = ${JSON.stringify(opts.tag)};
-const restarts = ${JSON.stringify(restarts)};
-const runner = ${JSON.stringify(opts.runner ?? process.env.WEMIND_RUNNER ?? "")};
-const write = (s) => { try {
-  try { if (fs.statSync(log).size > 5 * 1024 * 1024) fs.renameSync(log, log + ".1"); } catch {}
-  fs.appendFileSync(log, \`[\${new Date().toISOString()}] \${s}\\n\`);
-} catch {} };
-const run = (bin, args) => {
-  try {
-    execFileSync(bin, args, {
-      stdio: ["ignore", "pipe", "pipe"],
-      shell: process.platform === "win32",
-      windowsHide: true,
-      env: { ...process.env, NoDefaultCurrentDirectoryInExePath: "1" },
-    });
-    return true;
-  } catch (error) {
-    const detail = error?.stderr?.toString?.() || error?.stdout?.toString?.() || error?.message || String(error);
-    write(\`失败：\${bin} \${args.join(" ")}：\${detail}\`);
-    return false;
-  }
-};
-const restart = () => {
-  let failed = 0;
-  for (const key of restarts) {
-    const args = [cli, "start", key];
-    if (runner) args.push("--runner", runner);
-    if (!run(process.execPath, args)) { write(\`重启 \${key} 失败\`); failed += 1; }
-  }
-  return failed;
-};
-write("开始升级");
-await new Promise((resolve) => setTimeout(resolve, 1000));
-const cliOk = run(npm, ["install", "-g", \`@wemind/cli@\${tag}\`]);
-if (!cliOk) {
-  write("CLI 升级失败，尝试重启原 daemon");
-  const failed = restart();
-  write(failed ? "升级失败，部分账号未能恢复" : "升级失败，原 daemon 已恢复");
-  try { fs.unlinkSync(script); } catch {}
-  process.exit(1);
-}
-write("CLI 升级完成");
-if (${tui ? "true" : "false"}) {
-  const tuiOk = run(npm, ["install", "-g", \`@wemind/tui@\${tag}\`]);
-  if (!tuiOk) write("CLI 已升级，TUI 升级失败（不影响 CLI）");
-}
-const failed = restart();
-write(failed ? "升级完成，但有账号重启失败" : "全部完成");
-try { fs.unlinkSync(script); } catch {}
-process.exit(failed ? 1 : 0);
-`;
-}
-
-async function acquireLock(): Promise<string> {
-  const file = path.join(WEMIND_ROOT, "upgrade.lock");
-  try {
-    const old = Number(JSON.parse(fs.readFileSync(file, "utf8")).pid);
-    if (old && old !== process.pid) {
-      try {
-        process.kill(old, 0);
-        throw new Error(`另一个 wemind upgrade 正在运行（pid ${old}）`);
-      } catch (error) {
-        if ((error as NodeJS.ErrnoException).code !== "ESRCH") throw error;
-      }
-    }
-  } catch (error) {
-    if (error instanceof Error && error.message.includes("另一个")) throw error;
-  }
-  fs.writeFileSync(file, JSON.stringify({ pid: process.pid, at: new Date().toISOString() }), {
-    mode: 0o600,
-  });
-  return file;
+  appendApplyLog(id, `${message}${errors.length ? `：${errors.join(" | ")}` : ""}`, root);
+  releaseApplyLock(id, root);
+  throw new Error(message);
 }
 
 export async function cmdUpgrade(rest: string[]): Promise<string> {
   if (rest.includes("--help") || rest.includes("-h")) return USAGE;
-  const opts = parseArgs(rest);
-  const root = await npmGlobalRoot();
+  const opts = parseUpgradeArgs(rest);
+  const root = WEMIND_ROOT;
+  const npmRoot = await npmGlobalRoot();
   const rawSelf = path.resolve(process.argv[1] ?? "");
   let self = rawSelf;
   try {
@@ -221,46 +161,21 @@ export async function cmdUpgrade(rest: string[]): Promise<string> {
   } catch {
     // 保留原始路径，下面的错误信息会告诉用户手动命令。
   }
-  const cliDir = path.join(root, "@wemind", "cli");
+  const cliDir = path.join(npmRoot, "@wemind", "cli");
   const rel = path.relative(cliDir, self);
   if (rel.startsWith("..") || path.isAbsolute(rel)) {
     throw new Error(
-      `wemind upgrade 只支持全局安装。当前运行的是 ${self}；请手动运行 npm install -g @wemind/cli@${opts.tag}。`,
+      `wemind upgrade 只支持全局安装。当前运行的是 ${self}；源码运行请用 wemind rebuild，或手动运行 npm install -g @wemind/cli@${opts.tag}。`,
     );
   }
 
-  const tui = readInstalled(root);
+  const tui = readInstalled(npmRoot);
+  if (!opts.dryRun) {
+    const recovered = await recoverStaleApply(root);
+    if (recovered) process.stderr.write(`${recovered}\n`);
+  }
   const running = runningAccounts();
   const active = activeTaskCount();
-
-  // dry-run 只展示计划，不检查 TUI 是否开着，也不弹确认。
-  if (opts.dryRun) {
-    let target = "";
-    try {
-      target = await npmViewVersion("@wemind/cli", opts.tag);
-    } catch {
-      target = "（无法查询 registry）";
-    }
-    return [
-      `当前 CLI：${CLI_VERSION}`,
-      `目标 CLI：${target}`,
-      tui ? `已安装 TUI：${tui.version}；将按同一 tag 升级` : "未安装 TUI，跳过",
-      `运行中的账号：${running.length ? running.join(", ") : "无"}`,
-      `未完成任务：${active}`,
-      opts.restart ? "升级后重启之前运行的账号" : "升级后不重启",
-      "（dry-run，未停止服务、未安装）",
-    ].join("\n");
-  }
-
-  if (await isTuiRunning()) {
-    throw new Error("TUI 正在运行，请先退出 TUI 再升级（避免 Windows 占用可执行文件）。");
-  }
-
-  // TUI 是可选组件：平台包缺失/平台不支持时不阻塞 CLI 升级。
-  const tuiUsable = tui && tui.binary ? tui : null;
-  if (tui && !tuiUsable) {
-    process.stderr.write("TUI 已安装但平台包缺失，跳过 TUI 升级。\\n");
-  }
 
   let targetCli = "";
   try {
@@ -268,6 +183,7 @@ export async function cmdUpgrade(rest: string[]): Promise<string> {
   } catch {
     // 离线时仍允许升级，由 npm 自己报错并回滚。
   }
+  const tuiUsable = tui && tui.binary ? tui : null;
   let targetTui = "";
   if (tuiUsable) {
     try {
@@ -276,59 +192,121 @@ export async function cmdUpgrade(rest: string[]): Promise<string> {
       targetTui = "";
     }
   }
+
+  if (opts.dryRun) {
+    return [
+      `当前 CLI：${CLI_VERSION}`,
+      `目标 CLI：${targetCli || "（无法查询 registry）"}`,
+      tuiUsable
+        ? `已安装 TUI：${tuiUsable.version}；目标 ${targetTui || "（无法查询）"}`
+        : "未安装 TUI，跳过",
+      `运行中的账号：${running.length ? running.join(", ") : "无"}`,
+      `未完成任务：${active}`,
+      `排期后延迟：${opts.delaySec} 秒`,
+      opts.restart ? "升级后重启之前运行的账号" : "升级后不重启",
+      "（dry-run，未停止服务、未安装、未排期）",
+    ].join("\n");
+  }
+
   if (targetCli && targetCli === CLI_VERSION && (!tuiUsable || targetTui === tuiUsable.version)) {
     return `已经是最新版本：CLI ${CLI_VERSION}${tuiUsable ? `，TUI ${tuiUsable.version}` : ""}。`;
   }
 
-  if (active > 0 && !opts.yes) await confirmActiveTasks(active);
-
-  const lock = await acquireLock();
-  const stopped: string[] = [];
-  try {
-    for (const key of running) {
-      const result = stopDaemon(key);
-      if (!result.ok) {
-        restartStopped(stopped, opts.runner);
-        throw new Error(
-          `停止账号 ${key} 失败：${result.msg}\n请手动运行 wemind stop ${key}，再重新执行 wemind upgrade。`,
-        );
-      }
-      stopped.push(key);
-    }
-
-    const logFile = path.join(WEMIND_ROOT, "upgrade.log");
-    const scriptFile = path.join(os.tmpdir(), `wemind-upgrade-${process.pid}.mjs`);
-    try {
-      fs.writeFileSync(scriptFile, buildUpgradeHelperScript(opts, stopped, tuiUsable, logFile), {
-        mode: 0o600,
-      });
-      const child = spawn(process.execPath, [scriptFile], {
-        detached: true,
-        stdio: "ignore",
-        windowsHide: true,
-        env: { ...process.env, WEMIND_UPGRADE_LOCK: lock },
-      });
-      child.on("error", () => restartStopped(stopped, opts.runner));
-      child.unref();
-    } catch (error) {
-      restartStopped(stopped, opts.runner);
-      try {
-        fs.rmSync(lock, { force: true });
-      } catch {}
-      throw error;
-    }
-  } catch (error) {
-    try {
-      fs.rmSync(lock, { force: true });
-    } catch {}
-    throw error;
+  if (tuiUsable && (await isTuiRunning())) {
+    throw new Error("TUI 正在运行，请先退出 TUI 再升级（避免 Windows 占用可执行文件）。");
+  }
+  if (tui && !tuiUsable) {
+    process.stderr.write("TUI 已安装但平台包缺失，跳过 TUI 升级。\n");
   }
 
-  return [
-    `已停止 ${stopped.length} 个运行中的账号，升级在后台继续。`,
-    `日志：${path.join(WEMIND_ROOT, "upgrade.log")}`,
-    opts.restart ? "升级完成后会重启之前运行的账号。" : "按 --no-restart，升级后不重启。",
-  ].join("\n");
+  if (applyLockIsActive(root)) {
+    const lock = readApplyLock(root);
+    throw new Error(
+      `另一个更新正在执行（${lock?.kind ?? "未知"}，pid ${lock?.pid ?? "?"}）。等它结束，或运行 wemind update-status 查看。`,
+    );
+  }
+
+  const id = newApplyId("upgrade");
+  const createdAt = Date.now();
+  acquireApplyLock("upgrade", id, root);
+  try {
+    const dir = applyDir(id, root);
+    fs.mkdirSync(dir, { recursive: true });
+    const plan: ApplyPlan = {
+      version: 1,
+      id,
+      kind: "upgrade",
+      createdAt,
+      delaySec: opts.delaySec,
+      force: opts.yes,
+      runner: effectiveRunner(opts.runner),
+      nodePath: process.execPath,
+      cliPath: self,
+      restart: opts.restart,
+      runningHint: running,
+      npm: {
+        root: npmRoot,
+        prefix: npmPrefixFromRoot(npmRoot),
+        tag: opts.tag,
+        oldVersion: CLI_VERSION,
+        ...(targetCli ? { targetVersion: targetCli } : {}),
+        ...(tuiUsable
+          ? {
+              tui: {
+                oldVersion: tuiUsable.version,
+                ...(targetTui ? { targetVersion: targetTui } : {}),
+              },
+            }
+          : {}),
+      },
+    };
+    writeApplyPlan(plan, root);
+    writeApplyStatus(
+      {
+        id,
+        kind: "upgrade",
+        state: "scheduled",
+        createdAt,
+        updatedAt: Date.now(),
+        message: `已排期：约 ${opts.delaySec} 秒后升级 @wemind/cli@${opts.tag}`,
+        errors: [],
+      },
+      root,
+    );
+
+    const scheduled = scheduleApply(
+      plan,
+      { nodePath: plan.nodePath, cliPath: plan.cliPath, root },
+      { root },
+    );
+    if (!scheduled.ok) {
+      failUpgrade(id, root, `排期失败（服务未改动）：${scheduled.msg}`, [scheduled.msg]);
+    }
+    pruneApplyDirs(root, id);
+    appendApplyLog(
+      id,
+      `排期成功：${scheduled.msg}；running=[${running.join(",")}] activeTasks=${active}`,
+      root,
+    );
+    return [
+      `已排期升级（${id}）：@wemind/cli@${opts.tag}${targetCli ? `（${targetCli}）` : ""}。`,
+      `约 ${opts.delaySec} 秒后执行：升级 CLI${tuiUsable ? " 与 TUI" : ""}，并重启${running.length ? ` ${running.join(", ")}` : "（无运行中账号）"}。`,
+      "此命令没有停止任何服务；现在可以先把回复发完。",
+      active > 0 && !opts.yes
+        ? `注意还有 ${active} 个未完成任务：到点时仍未结束会自动取消（不打断它们）；确定继续可加 --force。`
+        : "",
+      "查看进度：wemind update-status",
+      `日志：${path.join(dir, "apply.log")}`,
+      scheduled.warning ? `警告：${scheduled.warning}` : "",
+      formatApplyStatus(root),
+    ]
+      .filter(Boolean)
+      .join("\n");
+  } catch (error) {
+    const lock = readApplyLock(root);
+    if (lock && lock.id === id) releaseApplyLock(id, root);
+    throw error;
+  }
 }
 
 export { USAGE as UPGRADE_USAGE };
