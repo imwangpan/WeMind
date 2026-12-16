@@ -8,6 +8,8 @@
 
 ### Added
 
+- **安全更新：`wemind rebuild` / 排期执行 `wemind upgrade`（2026-12-16）**：源码运行先用 `wemind rebuild` 隔离构建到 `.dist.next`，登记独立于 daemon 进程树的后台任务，延迟到点后再停旧服务、替换 `dist`、启动并校验 daemon/UI/控制桥，失败自动回滚旧产物并恢复服务；`wemind upgrade` 同样先排期再停服务、安装并校验，失败回滚旧版；新增 `wemind update-status` 查看状态与日志。构建脚本检测到运行中 daemon 时拒绝直接写 `dist`，更新成功/失败通过微信通知。
+
 - **UI 契约生成物守卫 + 本机 Go 说明（2026-12-15）**：`check:ui-contract` 不再因本机没装 Go 就静默跳过——碰了 `packages/ui-contract/**`（契约/生成物/脚本）或 CI/`--strict` 时会报红并提示安装 Go 1.23+（`WEMIND_UI_CONTRACT_SKIP=1` 可显式跳过）；同时开始校验 `src/schema.d.ts` 与 `openapi.yaml` 同步（openapi-typescript），两份生成物任一过期都点名。`packages/ui-contract/src/schema.d.ts` 补上上一提交漏掉的 `cursor` 描述与类型（string），开发指南同步说明。
 
 - **聊天记录落库、可搜可导出（2026-12-14）**：每轮对话（微信 / 远程任务）的输入、思考、工具调用、输出、用量、耗时按「会话 → 回合 → 事件」三层写进 `<账号>/chat-history/chat.db`（SQLite，WAL），默认保留 7 天、上限 250MB，`wemind chat config` 可改档位或关掉记录（`packages/wechat-daemon/src/history/*`）。中文搜索用「按字切分 + FTS5 短语/NEAR」，双字词也能中（trigram 需 ≥3 字符，实测不可用）；LIKE 兜底只在 7 天窗口内跑。CLI `wemind chat list|show|turn|search|stats|export|clear` 能翻、搜、导（md / jsonl / csv，支持增量与单会话）、清；UI 侧走 `/api/chat/*` 只读接口。设计见 [`设计文档/聊天记录存储与查看设计.md`](../设计文档/聊天记录存储与查看设计.md)。

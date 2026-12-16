@@ -1,6 +1,6 @@
 # AGENTS.md
 
-> **最后核对**：2026-11-30
+> **最后核对**：2026-12-16
 
 给 AI 协作者（也给人）的入口。文档与代码不一致时，以代码为准。
 
@@ -34,6 +34,8 @@ WeMind 把个人微信接到本机的 AI agent（Claude Code、Codex、Kiro、Op
 npm run build / test / lint / format:check
 npm run verify                                  # 提交前必跑，CI 同口径
 npx tsx packages/wechat-daemon/src/cli.ts <命令>  # 从源码跑 CLI
+wemind rebuild                                  # 源码运行中应用最新代码：隔离构建→延迟替换→启动校验/回滚
+wemind upgrade                                  # npm 全局安装版升级：先排期，再停服务、安装并校验/回滚
 wemind login|list|start|stop|log|brain|agent|task ...  # 常用子命令
 wemind control-mcp proxy|print-config|install|remove|status|instructions  # 本机控制 MCP
 ```
@@ -62,6 +64,7 @@ wemind control-mcp proxy|print-config|install|remove|status|instructions  # 本�
 16. **密钥不进代码和 agent 定义**：由 daemon 的进程环境提供。
 17. **运行时与发布**：只支持 Node ≥ 24.11；Bun 只验证过能启动，不对外承诺。判断运行时看 `process.versions.bun`。`@wemind/cli` 版本以 `packages/wechat-daemon/package.json` 为准，`package-lock.json` 同步；不要给 `@wemind/cli` 加第二个 bin。
 18. **重启用不在被停那条链上的进程**：`wemind restart` 杀 wrapper / daemon / brain / worker 整条链。重启**别的账号**可以；**不能用自己的子孙进程重启自己**——`taskkill /T` 覆盖整棵子树，Windows 的 `detached` 只换控制台不换父进程，能不能活看竞态。要重启自己所在的账号用 `wemind restart --detach [--delay 秒]`：它登记一条一次性计划任务（Linux 用 `systemd-run` 瞬时单元）由系统在 30 秒后执行 `wemind restart`，整条链（含 wrapper）都换掉，跑完自动删任务。**这一点 Agent 自己就能做，不必先问人**；唯一禁止的是在树内直接 `stop`/`start` 自己（会被 `/T` 连带杀掉、没人再拉起）。命令分工：`start` 只启动（已在跑只提示），`stop` 只停止，`restart` 先停整链再起；三条命令**不带参数都 = 全部账号**（多号分两次起会各跑一套旧代码）。
+19. **应用最新代码用安全更新，不直接覆盖运行中的 `dist`、不停自己**：源码运行中用 `wemind rebuild`（隔离构建到 `.dist.next`，由独立编排器延迟停服替换并启动校验，失败按阶段回滚）；npm 全局安装版升级用 `wemind upgrade`；不要直接跑 `npm run build` 或其它构建命令写 `dist`，也不要手工 `kill` / `stop` 当前账号来应用更新。`npm run build` 检测到 daemon 正从该仓库 `dist` 运行时会拒绝写 `dist`（只在确认安全的手工构建时才可设 `WEMIND_ALLOW_LIVE_BUILD=1`），这是兜底拦截，不是更新流程；状态和失败排查用 `wemind update-status`。
 
 ## 改代码的流程
 

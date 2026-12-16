@@ -109,6 +109,39 @@ export function loadTaskStore(dir: string = DATA_DIR): TaskStore {
   return { version: TASK_STORE_VERSION, tasks, nextId };
 }
 
+export type TaskStoreInspection = { ok: true; store: TaskStore } | { ok: false; error: string };
+
+/**
+ * 更新前检查任务表的严格读取：缺文件视为空表，但存在却读不了/坏 JSON/结构不对必须报错，
+ * 不能像 loadTaskStore 那样为保启动而静默降级为空表（否则更新会误判没有未完成任务）。
+ */
+export function inspectTaskStore(dir: string = DATA_DIR): TaskStoreInspection {
+  const file = taskStorePath(dir);
+  let raw: string;
+  try {
+    raw = fs.readFileSync(file, "utf-8");
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") {
+      return { ok: true, store: emptyTaskStore() };
+    }
+    return { ok: false, error: `读取任务表失败：${(error as Error).message}` };
+  }
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(raw);
+  } catch (error) {
+    return { ok: false, error: `任务表 JSON 损坏：${(error as Error).message}` };
+  }
+  if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+    return { ok: false, error: "任务表结构异常（根节点不是对象）" };
+  }
+  const root = parsed as Record<string, unknown>;
+  if (root.tasks !== undefined && !Array.isArray(root.tasks)) {
+    return { ok: false, error: "任务表结构异常（tasks 不是数组）" };
+  }
+  return { ok: true, store: loadTaskStore(dir) };
+}
+
 /** 原子写（临时文件 + rename）：daemon 可能随时被杀，别留半截表。 */
 export function saveTaskStore(store: TaskStore, dir: string = DATA_DIR): void {
   const file = taskStorePath(dir);

@@ -83,7 +83,7 @@ wemind list                          # 看账号和运行状态
 git clone https://github.com/imwangpan/WeMind.git
 cd WeMind
 npm install
-npm run build        # 三包类型检查并打包两个发布包
+npm run build        # 三包类型检查并打包两个发布包（运行中更新请用 wemind rebuild，勿直接覆盖 dist）
 npm test             # 单元测试
 npm run verify       # 提交前自检：打包、lint、格式、测试、文档守卫
 npx tsx packages/wechat-daemon/src/cli.ts <命令>   # 从源码跑 CLI

@@ -50,10 +50,11 @@ export const CLI_EXAMPLES = {
   "tui install [--from-file 包.tgz]": "wemind tui install",
   "tui status": "wemind tui status",
   "tui uninstall": "wemind tui uninstall",
-  "upgrade [--tag latest|beta] [--yes] [--no-restart] [--dry-run] [--runner builtin|pm2]":
-    "wemind upgrade --tag beta",
-  "upgrade [--tag latest|beta] [--yes] [--no-restart] [--dry-run]":
+  "upgrade [--tag latest|beta] [--force|--yes] [--delay <秒>] [--no-restart] [--dry-run] [--runner builtin|pm2]":
     "wemind upgrade --tag beta --yes",
+  "rebuild [--force] [--delay <秒>] [--runner builtin|pm2] [--no-restart] [--dry-run]":
+    "wemind rebuild",
+  "update-status": "wemind update-status",
   "workspace show|set <绝对路径>|reset [--role brain|worker]":
     "wemind workspace set D:\\work\\demo",
   "env capture|show|clear [--dry-run]": "wemind env show",

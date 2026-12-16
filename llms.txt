@@ -56,6 +56,7 @@
 - [docs/设计文档/聊天记录存储与查看设计.md](docs/设计文档/聊天记录存储与查看设计.md): 聊天记录怎么存、怎么搜、留多久、怎么导出
 - [docs/设计文档/文档守卫设计.md](docs/设计文档/文档守卫设计.md): 文档守卫做什么、不做什么
 - [docs/设计文档/daemon-index拆分设计.md](docs/设计文档/daemon-index拆分设计.md): index.ts 的职责边界、状态归属与迁移顺序
+- [docs/设计文档/安全更新-rebuild与upgrade设计.md](docs/设计文档/安全更新-rebuild与upgrade设计.md): rebuild/upgrade 的隔离构建、独立调度、锁、回滚与中断恢复
 - [docs/设计文档/acp连接层统一设计.md](docs/设计文档/acp连接层统一设计.md): ACP 进程层收敛、杀树统一、core 导出审计与迁移顺序
 - [docs/设计文档/文件通道统一设计.md](docs/设计文档/文件通道统一设计.md): 控制桥/任务收件箱的公共文件原语、过期与清理、异步文件锁
 - [docs/设计文档/agent定义字段整理设计.md](docs/设计文档/agent定义字段整理设计.md): agent 定义字段分组、最小示例与 adapter 冻结

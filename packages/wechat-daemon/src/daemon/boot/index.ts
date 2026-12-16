@@ -47,6 +47,7 @@ import { sweep as sweepWorkerPool } from "../../tasks/worker-pool.js";
 import { ensureWorkerHome } from "../../agents/managed/mcp-worker.js";
 import { bindLogger } from "../../shared/io/leveled-log.js";
 import { CLI_VERSION } from "../../shared/version.js";
+import { claimApplyNotice, writeApplyNotice } from "../../shared/apply-notice.js";
 import { prepareBoot, setDaemonBeforeExit } from "./instance.js";
 import { ensureBrainHome } from "../../agents/managed/mcp-brain.js";
 import { TaskDelegation } from "../task-delegation.js";
@@ -76,7 +77,7 @@ import {
 import { mainLoop, sweepMediaRecipients } from "../loops/main-loop.js";
 import { fastLoop, recipientNote } from "../loops/fast-lane.js";
 import { pollerLoop } from "../loops/poller.js";
-import { createSendPipeline, setTyping } from "../turn/turn-reply.js";
+import { createSendPipeline, isParamError, setTyping } from "../turn/turn-reply.js";
 import { PendingPushStore } from "../messaging/pending-push-store.js";
 import { sendReplyMedia } from "../turn/reply-media.js";
 import {} from "../daemon-routing.js";
@@ -173,6 +174,37 @@ export async function runDaemon(): Promise<void> {
     pendingDrop: () => pendingPushes.save(),
   });
   const tokenFor = (to: string) => state.contextTokens[`${account.botId}:${to}`];
+  // 更新结果通知：编排器写在账号目录的 apply-notice.json；由存活下来的 daemon 认领并发送。
+  // 无有效 token 时走 holdUndelivered，等下一条微信消息带来新 token 再补发。
+  const consumeApplyNotice = (): void => {
+    const notice = claimApplyNotice(DATA_DIR);
+    if (!notice) return;
+    const to = notice.to || owner;
+    const tok = tokenFor(to);
+    void sends
+      .sendOrdered(to, tok, notice.text, MessageState.FINISH, tok, (e) => {
+        if (isParamError(e)) {
+          // 旧 token/限流：交给持久化挂起队列，等用户下一条消息补发。
+          sends.holdUndelivered(to, notice.text, e, true);
+          return;
+        }
+        const attempts = (notice.attempts ?? 0) + 1;
+        if (attempts >= 3) {
+          log.warn(`更新结果通知发送失败 ${attempts} 次，放弃：`, String(e));
+          return;
+        }
+        try {
+          writeApplyNotice(DATA_DIR, notice.text, notice.id, notice.to, attempts);
+          log.warn(`更新结果通知发送失败（第 ${attempts} 次），稍后重试：`, String(e));
+        } catch (writeError) {
+          log.warn("更新结果通知重试入队失败:", String(writeError));
+        }
+      })
+      .catch((e) => log.warn("更新结果通知发送失败:", String(e)));
+  };
+  const applyNoticeTimer = setInterval(consumeApplyNotice, TASK_SCAN_MS);
+  applyNoticeTimer.unref?.();
+  setTimeout(consumeApplyNotice, 50).unref?.();
   // 上次是在回合中途断的（重启/崩溃）：标记还在，用户却在等一个永远不会到的结果。开机先补一句。
   const staleTurn = readTurnMarker(DATA_DIR);
   if (staleTurn) {

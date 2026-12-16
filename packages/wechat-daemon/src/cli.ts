@@ -9,6 +9,7 @@ import { cliHook } from "./cli/cli-dispatch.js";
 import { runDaemon } from "./index.js";
 import { runManage } from "./cli/manage.js";
 import { runWatchdog } from "./cli/watchdog-runner.js";
+import { runApplyOrchestrator } from "./cli/apply-orchestrator.js";
 import { preloadAgentAdapters } from "./agents/agent-adapter-loader.js";
 const log = createLogger("wechat-daemon");
 const watchdogLog = log.child("watchdog");
@@ -17,10 +18,16 @@ const cliLog = log.child("cli");
 const argv = process.argv.slice(2);
 const hook = cliHook(argv);
 
-async function main(): Promise<void> {
+async function main(): Promise<unknown> {
   // daemon 的单实例守卫必须先于第三方 adapter 顶层代码执行：重复启动不应先跑插件再退出。
   if (hook === "daemon") return runDaemon();
   if (hook === "watchdog") return runWatchdog();
+  // 独立更新编排进程（由系统计划任务/脱离进程启动）：不加载任何 adapter，升级后也不依赖旧进程继续跑。
+  if (argv[0] === "_apply") {
+    const id = argv[1];
+    if (!id) throw new Error("用法: wemind _apply <更新编号>");
+    return runApplyOrchestrator(id);
+  }
   // ESM adapter 只能异步 import；在同步解析器看到定义前先把它们放进缓存。
   const preloaded = await preloadAgentAdapters();
   for (const problem of preloaded.problems) log.warn(problem);

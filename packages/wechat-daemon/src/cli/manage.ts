@@ -23,6 +23,9 @@ import { cmdConfig, cmdEnv, cmdMcp, cmdWorkspace } from "./subcommands/cli-confi
 import { cmdControlMcp } from "./subcommands/cli-control-mcp.js";
 import { cmdTui } from "./subcommands/cli-tui.js";
 import { cmdUpgrade } from "./subcommands/upgrade.js";
+import { cmdRebuild } from "./subcommands/rebuild.js";
+import { formatApplyStatus } from "./apply-plan.js";
+import { isApplyRunning } from "./apply-orchestrator.js";
 import { pickKey, resolveKey } from "./cli-context.js";
 import {
   cmdTask,
@@ -122,6 +125,11 @@ export async function runManage(argv: string[]): Promise<void> {
     throw new Error(`未知 runner「${runner}」（可用：builtin / pm2）`);
   const agentKey = keepsSubAgent || !takesTaskFlags ? undefined : takeValue("--agent");
 
+  if ((cmd === "start" || cmd === "restart") && isApplyRunning(WEMIND_ROOT)) {
+    throw new Error(
+      "更新正在执行（apply 锁持有中），此时启动/重启会与新代码替换冲突。等更新结束并查看 wemind update-status。",
+    );
+  }
   switch (cmd) {
     case "autostart":
       await cmdAutostart(rest);
@@ -181,6 +189,12 @@ export async function runManage(argv: string[]): Promise<void> {
       if (out) print(out);
       break;
     }
+    case "rebuild":
+      print(await cmdRebuild(rest));
+      break;
+    case "update-status":
+      print(formatApplyStatus(WEMIND_ROOT));
+      break;
     case "workspace":
       print(cmdWorkspace(rest));
       break;
@@ -561,8 +575,11 @@ export function helpText(): string {
                                 全局安装最新 TUI（与 npm install -g @wemind/tui 等价）
   tui status                    查看全局 TUI 版本、路径与兼容性
   tui uninstall                 全局卸载 TUI
-  upgrade [--tag latest|beta] [--yes] [--no-restart] [--dry-run] [--runner builtin|pm2]
-                                升级全局 CLI 与已安装的 TUI
+  rebuild [--force] [--delay <秒>] [--runner builtin|pm2] [--no-restart] [--dry-run]
+                                源码仓库内安全重建：隔离构建后延迟替换并重启（不边跑边写 dist）
+  upgrade [--tag latest|beta] [--force|--yes] [--delay <秒>] [--no-restart] [--dry-run] [--runner builtin|pm2]
+                                升级全局 CLI 与已安装的 TUI（延迟到独立进程执行）
+  update-status                 查看最近一次 rebuild/upgrade 的状态与日志路径
   workspace show|set <绝对路径>|reset [--role brain|worker]
                                  查看/设置默认工作区；已有会话不变，新会话生效
   env capture|show|clear [--dry-run]   非敏感环境快照（PATH/代理/locale；不含密钥）
