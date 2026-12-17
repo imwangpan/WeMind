@@ -49,7 +49,7 @@
 - **字段**：`Task.summary?: string`、`StoredTask.summary?: string`。
 - **生成**：`dispatchTask()` 建 `Task` 时写 `summary: taskSummary(text, 80)`；只在派发时生成一次，后续 inject 不覆盖（任务身份就是派发时那句话）。`taskSummary()` 已折叠空白，够用。
 - **持久化**：`persist()` 写、`loadTaskStore()` 读（字符串、非空才收）。`TASK_STORE_VERSION` 不升：新增可选字段，旧版本读新文件会忽略，新版本读旧文件缺省。
-- **查询出口**：两份 `taskView()` 都加 `summary`（缺省不写该键）。CLI `task-show` 人类输出加一行 `摘要：…`（没有就整行省略）。MCP `wemind_task_list` / `wemind_task_status` 的 JSON 自动带上；`renderTaskList()` 的微信表格**不加列**（手机端列已多，用户知道自己派了什么）。
+- **查询出口**：两份 `taskView()` 都加 `summary`（缺省不写该键）。CLI `task-show` 人类输出加一行 `摘要：…`（没有就整行省略）。MCP `wemind_task_list` / `wemind_task_status` 的 JSON 自动带上；`renderTaskList()` 的微信表格**不加列**（已确认：先不加摘要，列已多，字段先留着以后要接再说）。
 - **边界**：存量任务没有摘要 → 所有展示省略括号部分，不显示「无摘要」；摘要来自任务说明，和 `lastOutput` 一样只留在本机 daemon 数据里。
 
 ### 3.2 B：入站协作消息头
@@ -67,7 +67,7 @@
 ```
 
 - 括注三段：摘要（`taskSummary(sender.summary, 32)`）、sender.agent、状态中文标签；发送方不存在或没有摘要时只保留 `#64`，与现在一致。
-- **回信指引**：不管是否 `expectsReply`，头部第二行都给最短回法（只给 CLI 一种，因为 CLI 在 managed 与配置型 worker 上都能用）：
+- **回信指引**：不管是否 `expectsReply`，头部第二行都给最短回法（已确认：只给 CLI 一种，因为 CLI 在 managed 与配置型 worker 上都能用，MCP 工具名放进 collabHint 和 help 就够）：
   - `回信：task-reply <发送方编号> "…" --from <本任务编号> --json`
   - `expectsReply` 时保留「需要回复」字样，文案与现有那句合并且不重复。
 - **不做自动解析**：正文里的 `#N` 可能是 PR、issue 或日志编号，自动认作任务会误判；身份信息只在真实协作消息的头上出现。
@@ -107,7 +107,7 @@
   3. 都找不到 → `task_id: null`，附一句「用派发消息里的编号；CLI 可加 `--task <编号>` 显式指定」。
 - **出口**：
   - CLI `wemind task-whoami [<key\|label>] [--json]`：JSON `{ ok, task_id, account, agent?, summary?, status? }`（能查到任务时带 agent/summary/status）。
-  - MCP `wemind_whoami`：返回 `from_task_id`（`ControlToolDeps.fromTaskId`）、`can_dispatch: false`，并附一句当前角色能用来干什么（复用 worker guide 的一句）。
+  - MCP `wemind_whoami`（已确认：与 CLI 一起上）：返回 `from_task_id`（`ControlToolDeps.fromTaskId`）、`can_dispatch: false`，并附一句当前角色能用来干什么（复用 worker guide 的一句）。
 - **边界**：看的是进程父子关系，不是 cwd；手工在终端跑返回 `null`，不猜。多账号时按 CLI 的账号选择（`key|label`）查对应账号的 pid 记录。
 
 ### 3.6 F：评估后不做的项
@@ -150,9 +150,9 @@
 - **文档守卫**：`npm run verify:docs`（新增命令查 `docs:tables`，新增文档查索引和链接）。
 - **验收**：§1.3 三幕各有一条自动化测试或实测记录。
 
-## 7. 待确认
+## 7. 已确认口径
 
-1. 摘要落盘长度取 80 字、消息头截 32 字，是否合适？（短了怕认不出，长了占上下文）
-2. 协作消息头只给 CLI 回信写法（两种情况都能用），还是同时给 MCP 写法？
-3. 微信「任务列表」是否也在编号后显示摘要？（推荐本期不显示）
-4. `task-whoami` 是否同时上 MCP 工具（`wemind_whoami`）？（推荐上，复用同一解析）
+1. 摘要落盘 80 字、消息头截 32 字；时机先用着看，嫌短再调。
+2. 协作消息头只给 CLI 回信写法；MCP 工具名写进 `collabHint` 和 `wemind_help`。
+3. 微信「任务列表」先不加摘要列；`summary` 字段保留，以后要显示直接接。
+4. `task-whoami` 同时上 CLI 和 MCP（`wemind_whoami`），复用同一解析。
