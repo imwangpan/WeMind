@@ -137,6 +137,8 @@ stateDiagram-v2
 
 `class WorkerConn`：每实例自己的 `child` / `sessionId` / `cwd` / `pid` 记录 / 进度回调，`createConn(ag, onSpawn)` 建一条连接。**模块级全局状态已全部下沉**。这是多任务并行的前提（在此之前 `child`/`taskSessions`/`pendingCwd` 都是模块级，物理上只能有一个 worker）。
 
+每个任务会话首轮注入一次系统提示：说明发图/发文件/发视频方式，以及 `shared/update-rule.ts` 生成的 WeMind 更新规则（源码用 `rebuild`、npm 全局安装用 `upgrade`，不要手工杀当前进程或直接构建覆盖 `dist`；CLI 前缀按实际运行方式显示）。之后同一会话轮次不重复；`pool-spawn.test.ts` 验证首轮有、次轮无。
+
 与 brain 侧的差异：
 
 | 项        | brain                                                                                                            | worker                                                                                                    |

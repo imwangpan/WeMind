@@ -68,7 +68,7 @@ process.stdin.on("data", (d) => {
       // 首条 prompt 故意把启动摘要和正文塞进同一个 chunk（真 pi-acp 常见的形态）：
       // worker 必须只丢前缀，不能把整条回答吞掉。
       const prefix = ++prompts === 1 ? STARTUP : "";
-      out({ jsonrpc: "2.0", method: "session/update", params: { sessionId: f.params.sessionId, update: { sessionUpdate: "agent_message_chunk", content: { type: "text", text: prefix + "pid=" + process.pid + " 收到:" + texts.at(-1).text + " texts=" + texts.length } } } });
+      out({ jsonrpc: "2.0", method: "session/update", params: { sessionId: f.params.sessionId, update: { sessionUpdate: "agent_message_chunk", content: { type: "text", text: prefix + "pid=" + process.pid + " 收到:" + texts.at(-1).text + " texts=" + texts.length + " rule=" + (texts.some((t) => t.text.includes("WeMind 更新规则")) ? "yes" : "no") } } } });
       out({ jsonrpc: "2.0", id: f.id, result: { stopReason: "end_turn" } });
     } else out({ jsonrpc: "2.0", id: f.id, error: { code: -32601, message: "unsupported" } });
   }
@@ -173,7 +173,7 @@ describe("worker 进程池（真进程）", () => {
     }
   });
 
-  it("首轮多带一次「可发图/发文件」约定提示，之后同一会话不再重复", async () => {
+  it("首轮多带一次「可发图/发文件」约定与 WeMind 更新规则提示，之后同一会话不再重复", async () => {
     const g = await acquire(agent("kiro"), 98);
     expect(g.ok).toBe(true);
     if (!g.ok) throw new Error(g.problem);
@@ -182,9 +182,11 @@ describe("worker 进程池（真进程）", () => {
       expect(first).toContain("收到:第一问");
       // 提示 + 指令：指令必须是最后一块（模型看的是最后那句）
       expect(first).toContain("texts=2");
+      expect(first).toContain("rule=yes");
       const second = await g.conn.ask("第二问", "task-98@u1");
       expect(second).toContain("收到:第二问");
       expect(second).toContain("texts=1");
+      expect(second).toContain("rule=no");
     } finally {
       release(g.conn);
     }

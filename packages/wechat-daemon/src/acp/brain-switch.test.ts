@@ -236,8 +236,14 @@ describe("switchBrain", () => {
         .filter((line) => line.startsWith("session/prompt "))
         .map((line) => JSON.parse(line.slice("session/prompt ".length)));
       expect(JSON.stringify(prompts[0])).toContain("agent guide");
+      expect(JSON.stringify(prompts[0])).toContain("WeMind 更新规则");
+      expect(JSON.stringify(prompts[0])).toContain("rebuild");
       expect(JSON.stringify(prompts[1])).not.toContain("agent guide");
+      expect(JSON.stringify(prompts[1])).not.toContain("WeMind 更新规则");
       expect(brainSystemHint()).toContain("只出现一次");
+      expect(brainSystemHint("node /repo/dist/cli.js")).toContain(
+        "`node /repo/dist/cli.js rebuild`",
+      );
     } finally {
       delete process.env.FAKE_ACP_SESSION_ID;
     }

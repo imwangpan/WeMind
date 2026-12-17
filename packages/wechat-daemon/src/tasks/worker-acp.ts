@@ -52,6 +52,8 @@ import {
 } from "../acp/protocol/acp-connection.js";
 import { AcpProcess } from "../acp/protocol/acp-process.js";
 import { StderrTailer } from "../acp/protocol/stderr-tail.js";
+import { cliCommand } from "../cli/cli-invocation.js";
+import { updateRuleHint } from "../shared/update-rule.js";
 const log = createLogger("wechat-daemon/worker");
 
 /**
@@ -335,7 +337,9 @@ export class WorkerConn {
       hintedSessions.add(hintKey);
       prompt.push({
         type: "text",
-        text: "（系统提示：你在后台任务里运行，结果会经微信发给用户。需要发图片时，在回复里用 Markdown 图片语法 ![](本地文件绝对路径 或可直接下载的 http 链接)；需要发文件/视频时，用 [附件](file:///绝对路径)、[文件](file:///绝对路径) 或 [视频](file:///绝对路径)，系统会读取本地文件并作为对应消息发出（不支持语音气泡，音频请按文件发）。其余正常用文字/Markdown 回复；别刷屏——每张图片/每个文件也占微信连发额度。此提示只出现一次，无需理会本句。）",
+        text:
+          "（系统提示：你在后台任务里运行，结果会经微信发给用户。需要发图片时，在回复里用 Markdown 图片语法 ![](本地文件绝对路径 或可直接下载的 http 链接)；需要发文件/视频时，用 [附件](file:///绝对路径)、[文件](file:///绝对路径) 或 [视频](file:///绝对路径)，系统会读取本地文件并作为对应消息发出（不支持语音气泡，音频请按文件发）。其余正常用文字/Markdown 回复；别刷屏——每张图片/每个文件也占微信连发额度。此提示只出现一次，无需理会本句。）\n\n" +
+          updateRuleHint(cliCommand()),
       });
     }
     if (retried) {
