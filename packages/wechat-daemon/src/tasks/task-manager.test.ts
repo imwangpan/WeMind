@@ -1118,7 +1118,9 @@ describe("续跑时的上下文回顾", () => {
     expect(hint).toContain("task-show <编号>");
     expect(hint).toContain("acc-1");
     expect(hint).toContain("--from 3 --json");
-    expect(hint.match(/--json/g)?.length).toBe(3);
+    expect(hint.match(/--json/g)?.length).toBe(4);
+    expect(hint).toContain("task-whoami");
+    expect(hint).toContain("wemind_task_list");
   });
 });
 
@@ -1536,7 +1538,7 @@ describe("本地命令的答复（daemon 说了才算）", () => {
     expect(await injectTask("u1", "继续", 9, "ack-5")).toContain("没有 #9 号任务");
     expect(acks[0]).toEqual({
       id: "ack-5",
-      text: "没有 #9 号任务。发「任务列表」看现有编号。",
+      text: "没有 #9 号任务。当前没有任务。",
     });
   });
 
@@ -1837,5 +1839,137 @@ describe("pending / grace / context（brain 主动派活）", () => {
     const cleaned = stripWorkerContextEcho(raw);
     expect(cleaned).toBe("**正文开始**\n这里是任务结果。");
     expect(stripWorkerContextEcho("普通结果")).toBe("普通结果");
+  });
+});
+
+describe("协作可发现性（摘要、消息头、错误提示）", () => {
+  it("派发时把任务摘要写入任务表（折叠空白，取前 80 字）", async () => {
+    const r = deferred();
+    acquire.mockImplementationOnce(async () => {
+      const c = fakeConn();
+      c.ask.mockReturnValueOnce(r.promise);
+      conns.push(c);
+      return { ok: true, conn: c };
+    });
+    dispatchTask("u1", "  修复   评审问题\n并给出清单  ");
+    expect(listTasks("u1")[0]?.summary).toBe("修复 评审问题 并给出清单");
+    r.resolve("完成");
+
+    const long = "甲".repeat(100);
+    const r2 = deferred();
+    acquire.mockImplementationOnce(async () => {
+      const c = fakeConn();
+      c.ask.mockReturnValueOnce(r2.promise);
+      conns.push(c);
+      return { ok: true, conn: c };
+    });
+    dispatchTask("u1", long);
+    const summary = listTasks("u1").find((t) => t.id === 2)?.summary;
+    expect(summary).toBe(`${"甲".repeat(80)}…`);
+    r2.resolve("完成");
+  });
+
+  async function twoTasksAndSend(expectsReply: boolean): Promise<string> {
+    const aTurn = deferred();
+    const bTurn = deferred();
+    const bSecond = deferred();
+    acquire
+      .mockImplementationOnce(async () => {
+        const c = fakeConn("kiro");
+        c.ask.mockReturnValueOnce(aTurn.promise);
+        conns.push(c);
+        return { ok: true, conn: c };
+      })
+      .mockImplementationOnce(async () => {
+        const c = fakeConn("opencode");
+        c.ask.mockReturnValueOnce(bTurn.promise).mockReturnValueOnce(bSecond.promise);
+        conns.push(c);
+        return { ok: true, conn: c };
+      });
+    dispatchTask("u1", "修复评审问题", { agentKey: "kiro" });
+    dispatchTask("u1", "处理别的", { agentKey: "opencode" });
+    await vi.waitFor(() => expect(conns.length).toBe(2));
+    injectTask("u1", "请看报告", 2, undefined, {
+      meta: {
+        messageId: "msg-1",
+        fromTaskId: 1,
+        fromRole: "worker",
+        expectsReply,
+        createdAt: 1,
+      },
+    });
+    bTurn.resolve("第一轮完成");
+    await vi.waitFor(() => expect(conns[1]!.ask.mock.calls.length).toBe(2));
+    const sent = String(conns[1]!.ask.mock.calls[1]![0]);
+    aTurn.resolve("完成");
+    bSecond.resolve("完成");
+    return sent;
+  }
+
+  it("消息头带发送方摘要、agent、状态和 CLI 回信指引（expectsReply=false）", async () => {
+    expect(await twoTasksAndSend(false)).toBe(
+      "[协作消息 msg-1 来自 #1（修复评审问题 · kiro · 运行中）]\n" +
+        '回信：task-reply 1 "…" --from 2 --json\n' +
+        "请看报告",
+    );
+  });
+
+  it("expectsReply=true 时第二行保留「需要回复」并可照抄执行", async () => {
+    expect(await twoTasksAndSend(true)).toBe(
+      "[协作消息 msg-1 来自 #1（修复评审问题 · kiro · 运行中）]\n" +
+        '需要回复，用 task-reply 1 "…" --from 2 --json\n' +
+        "请看报告",
+    );
+  });
+
+  it("发送方不存在 → 消息头只写 #编号", async () => {
+    const bTurn = deferred();
+    const bSecond = deferred();
+    acquire.mockImplementationOnce(async () => {
+      const c = fakeConn("kiro");
+      c.ask.mockReturnValueOnce(bTurn.promise).mockReturnValueOnce(bSecond.promise);
+      conns.push(c);
+      return { ok: true, conn: c };
+    });
+    dispatchTask("u1", "处理别的");
+    await vi.waitFor(() => expect(conns[0]?.ask).toHaveBeenCalled());
+    injectTask("u1", "你好", 1, undefined, {
+      meta: {
+        messageId: "m-x",
+        fromTaskId: 99,
+        fromRole: "worker",
+        expectsReply: false,
+        createdAt: 1,
+      },
+    });
+    bTurn.resolve("第一轮完成");
+    await vi.waitFor(() => expect(conns[0]!.ask.mock.calls.length).toBe(2));
+    expect(String(conns[0]!.ask.mock.calls[1]![0])).toBe(
+      '[协作消息 m-x 来自 #99]\n回信：task-reply 99 "…" --from 1 --json\n你好',
+    );
+    bSecond.resolve("完成");
+  });
+
+  it("编号不存在时列出已有编号（最多 5 条，超过提示看全部）", async () => {
+    const tasks = Array.from({ length: 6 }, (_, i) => ({
+      id: i + 1,
+      userId: "u1",
+      agent: "kiro",
+      key: `task-${i + 1}@u1`,
+      status: "waiting",
+      turns: 1,
+      startedAt: 1,
+      summary: `任务${i + 1}`,
+    }));
+    fs.writeFileSync(
+      path.join(tmpDir, "tasks.json"),
+      JSON.stringify({ version: 1, nextId: { u1: 7 }, tasks }),
+    );
+    initTasks(tmpDir);
+    const msg = await injectTask("u1", "继续", 99);
+    expect(msg).toContain(
+      "没有 #99 号任务。现有：#1（任务1）、#2（任务2）、#3（任务3）、#4（任务4）、#5（任务5）等 6 条，用 task-list 看全部。",
+    );
+    expect(msg).not.toContain("#6");
   });
 });

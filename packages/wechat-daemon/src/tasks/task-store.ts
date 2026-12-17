@@ -33,6 +33,8 @@ export type StoredTask = {
   turns: number;
   startedAt: number;
   lastOutput?: string;
+  /** 派发时从任务说明截出的一句话摘要；旧任务没有这个字段。 */
+  summary?: string;
   /** 任务工作目录（本地派发可指定；续跑要还原成同一个 cwd）。 */
   cwd?: string;
   /** 任务来源；旧数据缺省按 user。 */
@@ -86,6 +88,7 @@ export function loadTaskStore(dir: string = DATA_DIR): TaskStore {
         startedAt: Number(e.startedAt) || 0,
       };
       if (typeof e.lastOutput === "string") t.lastOutput = e.lastOutput;
+      if (typeof e.summary === "string" && e.summary.trim()) t.summary = e.summary;
       if (typeof e.cwd === "string" && e.cwd) t.cwd = e.cwd;
       if (e.origin === "brain" || e.origin === "user" || e.origin === "mcp" || e.origin === "cli")
         t.origin = e.origin;

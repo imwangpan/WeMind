@@ -21,6 +21,7 @@ const TOOLS = [
   "wemind_task_dispatch",
   "wemind_task_inject",
   "wemind_task_stop",
+  "wemind_whoami",
   "wemind_agent_guide",
   "wemind_agent_spec",
   "wemind_agent_list",
@@ -380,7 +381,7 @@ describe("控制 MCP HTTP 端点", () => {
     }
   });
 
-  it("列出 11 个工具，并能读取 daemon/任务状态", async () => {
+  it("列出 12 个工具，并能读取 daemon/任务状态", async () => {
     const started = await start();
     const client = await connect(started);
     const tools = await client.listTools();
@@ -408,6 +409,17 @@ describe("控制 MCP HTTP 端点", () => {
     const list = await client.callTool({ name: "wemind_task_list", arguments: {} });
     expect(list.isError).not.toBe(true);
     expect(textOf(list)).toContain("（没有任务）");
+
+    const whoami = await client.callTool({ name: "wemind_whoami", arguments: {} });
+    expect(whoami.isError).not.toBe(true);
+    const whoamiData = (whoami as { structuredContent?: { data?: Record<string, unknown> } })
+      .structuredContent?.data;
+    expect(whoamiData).toMatchObject({
+      from_task_id: null,
+      can_dispatch: true,
+      owner: "owner-1",
+      source: "external",
+    });
     await client.close();
   });
 
@@ -427,6 +439,16 @@ describe("控制 MCP HTTP 端点", () => {
       expect(names).not.toContain("wemind_task_stop");
       const help = await client.callTool({ name: "wemind_help", arguments: {} });
       expect(textOf(help)).toContain("Worker role");
+      const whoami = await client.callTool({ name: "wemind_whoami", arguments: {} });
+      expect(whoami.isError).not.toBe(true);
+      const whoamiData = (whoami as { structuredContent?: { data?: Record<string, unknown> } })
+        .structuredContent?.data;
+      expect(whoamiData).toMatchObject({
+        from_task_id: 9,
+        can_dispatch: false,
+        owner: "owner-1",
+        source: "worker",
+      });
     } finally {
       await client.close();
     }
@@ -469,6 +491,17 @@ describe("控制 MCP HTTP 端点", () => {
       (bad as { structuredContent?: { error?: { code?: string } } }).structuredContent?.error?.code,
     ).toBe("invalid_argument");
 
+    const longDispatch = await client.callTool({
+      name: "wemind_task_dispatch",
+      arguments: { instruction: "任".repeat(4_001) },
+    });
+    expect(longDispatch.isError).toBe(true);
+    expect(textOf(longDispatch)).toContain("任务说明 4001 字，超过上限 4000");
+    expect(
+      (longDispatch as { structuredContent?: { error?: { code?: string } } }).structuredContent
+        ?.error?.code,
+    ).toBe("invalid_argument");
+
     const missing = await client.callTool({
       name: "wemind_task_status",
       arguments: { task_id: 999 },
@@ -486,6 +519,20 @@ describe("控制 MCP HTTP 端点", () => {
     });
     expect(inject.isError).toBe(true);
     expect(textOf(inject)).toContain("没有 #999 号任务");
+
+    const longInject = await client.callTool({
+      name: "wemind_task_inject",
+      arguments: { task_id: 999, text: "字".repeat(16_001) },
+    });
+    expect(longInject.isError).toBe(true);
+    expect(textOf(longInject)).toContain("消息正文 16001 字，超过上限 16000");
+
+    const edgeInject = await client.callTool({
+      name: "wemind_task_inject",
+      arguments: { task_id: 999, text: "字".repeat(16_000) },
+    });
+    expect(edgeInject.isError).toBe(true);
+    expect(textOf(edgeInject)).toContain("没有 #999 号任务");
 
     const spoofFrom = await client.callTool({
       name: "wemind_task_inject",

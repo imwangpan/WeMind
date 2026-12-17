@@ -1,6 +1,6 @@
 # WeMind 文档总索引
 
-> **最后核对**：2026-12-06
+> **最后核对**：2026-12-18
 >
 > 按读者选入口；要找某个具体机制，看「按主题」；写新文档前先看「文档怎么放」。新增或移动文档后，同步本页与根目录的 [`llms.txt`](../llms.txt)。
 
@@ -99,6 +99,7 @@
 - [控制 MCP：本地控制面设计与实现](设计文档/控制MCP-本地控制面设计与实现.md) —— daemon 内 HTTP 端点、stdio bridge、config 型 Agent 注入、认证与 runtime
 - [brain 通过控制 MCP 主动派活设计与实现](设计文档/brain-控制MCP-主动派活设计与实现.md) —— 10 秒 pending 拒绝窗、任务 digest、通知唯一出口、delegation 开关
 - [worker 协作通道与任务指派设计](设计文档/worker协作通道与任务指派设计.md) —— worker 只读 + inject、daemon 任务 API、稳定 JSON CLI、平级任务与低延迟取舍
+- [worker 协作可发现性设计](设计文档/worker协作可发现性设计.md) —— 任务摘要落盘、协作消息头身份、失败提示、提示对齐与 `task-whoami`
 - [远程任务（Worker）human-in-the-loop 设计与实现](<设计文档/远程任务（Worker）human-in-the-loop 设计与实现.md>) —— 多任务 + 进程池、消息路由与状态机、会话恢复、重启续跑
 - [远程任务（Worker）接收、发送非文本消息设计与实现](设计文档/远程任务（Worker）接收、发送非文本消息设计与实现.md) —— 收件人模式、出站图片/文件/视频、安全闸
 - [Agent 接入：配置化与插件化设计与实现](设计文档/Agent-接入配置化与插件化设计与实现.md) —— agent 定义、adapter 边界、探针与自助接入、`agent add/remove`

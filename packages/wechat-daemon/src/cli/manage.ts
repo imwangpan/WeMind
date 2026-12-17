@@ -45,6 +45,7 @@ import {
   cmdTaskShow,
   cmdTaskShowJson,
   cmdTaskStopJson,
+  cmdTaskWhoami,
   parseTaskJsonArgs,
   taskJsonParseError,
   taskUsageError,
@@ -339,6 +340,16 @@ export async function runManage(argv: string[]): Promise<void> {
       else print(await cmdTaskShow(pickKey(parsed.args[1]), parsed.args[0], parsed.full));
       break;
     }
+    case "task-whoami": {
+      const parsed = parseTaskJsonArgs(rest);
+      const argError = taskJsonParseError(parsed);
+      if (argError) {
+        print(argError);
+        break;
+      }
+      print(cmdTaskWhoami(parsed.args[0], parsed.task, parsed.json));
+      break;
+    }
     case "task-status":
       print(cmdTaskStatus(rest[0]));
       break;
@@ -598,7 +609,9 @@ export function helpText(): string {
 
 ${renderHelp("owner", "cli", { sections: ["brain", "session", "task", "misc"] })}
   task-show <编号> [<key|label>] [--json] [--full]
-                                 查看单条任务：状态、agent、轮次、工作目录、排队消息、最近结果
+                                 查看单条任务：状态、agent、摘要、轮次、工作目录、排队消息、最近结果
+  task-whoami [<key|label>] [--task <编号>] [--json]
+                                 查看当前进程所属的任务编号（WEMIND_TASK_ID 或父进程 worker 记录），找不到返回 null
 
 说明：key = 由微信 botId 派生的唯一标识（目录名）；label = 人类可读别名。多数命令可用 key 或 label。
 省略账号的命令（start/stop/restart 不带参数 = **全部账号**）：每个号是独立进程，只动一个会让其余账号停在另一套代码上；只动一个要显式写 key/label。会话/任务类命令仍用**默认账号**：首个登记的账号自动成为默认，可用 set-default 改、list 里看 [默认]。

@@ -78,6 +78,52 @@ describe("task-store 往返", () => {
     expect(back.tasks[0].status).toBe("interrupted"); // 认不出的状态按「待继续」处理（保守：宁可让用户按继续）
     expect(back.tasks[0].key).toBe("task-2@u1"); // 缺 key 按约定补
   });
+
+  it("summary 可选字段：写→读往返；旧文件缺省；类型不对丢弃", () => {
+    const s = emptyTaskStore();
+    upsertTask(s, task({ summary: "修复评审问题" }));
+    saveTaskStore(s, dir);
+    expect(loadTaskStore(dir).tasks[0].summary).toBe("修复评审问题");
+
+    const legacy = emptyTaskStore();
+    upsertTask(legacy, task());
+    saveTaskStore(legacy, dir);
+    const old = loadTaskStore(dir);
+    expect(old.tasks[0]).not.toHaveProperty("summary");
+
+    fs.writeFileSync(
+      taskStorePath(dir),
+      JSON.stringify({
+        version: 1,
+        tasks: [
+          {
+            id: 1,
+            userId: "u1",
+            agent: "kiro",
+            key: "task-1@u1",
+            status: "running",
+            turns: 0,
+            startedAt: 0,
+            summary: 123,
+          },
+          {
+            id: 2,
+            userId: "u1",
+            agent: "kiro",
+            key: "task-2@u1",
+            status: "running",
+            turns: 0,
+            startedAt: 0,
+            summary: "   ",
+          },
+        ],
+        nextId: {},
+      }),
+    );
+    const bad = loadTaskStore(dir).tasks;
+    expect(bad[0]).not.toHaveProperty("summary");
+    expect(bad[1]).not.toHaveProperty("summary");
+  });
 });
 
 describe("重启语义", () => {

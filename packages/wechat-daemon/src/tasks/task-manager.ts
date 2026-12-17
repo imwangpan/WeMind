@@ -80,6 +80,8 @@ export type Task = {
   turns: number;
   startedAt: number;
   lastOutput?: string;
+  /** 派发时从任务说明截出的一句话摘要（最多 80 字）。 */
+  summary?: string;
   cwd?: string;
   /** 本次运行解析出的 agent（interrupted 任务在恢复前没有）。 */
   ag?: ResolvedAgent;
@@ -244,6 +246,7 @@ function persist(): void {
       startedAt: t.startedAt,
     };
     if (t.lastOutput !== undefined) s.lastOutput = t.lastOutput;
+    if (t.summary) s.summary = t.summary;
     if (t.cwd) s.cwd = t.cwd;
     if (t.origin) s.origin = t.origin;
     if (t.usage) s.usage = t.usage;
@@ -580,6 +583,8 @@ export function collabHint(taskId: number, key?: string): string {
     `${base} task-list${account} --json`,
     `${base} task-show <编号>${account} --json`,
     `${base} task-reply <编号> "内容"${account} --from ${taskId} --json`,
+    "已连控制 MCP 时：wemind_task_list / wemind_task_status / wemind_task_inject（from_task_id 填自己编号）；随时调 wemind_help 重看说明。",
+    `忘了编号或命令：${base} task-whoami${account} --json；命令用法看 ${base} help。`,
   ].join("\n");
 }
 
@@ -602,6 +607,18 @@ export function composeTaskPrompt(
 export function taskSummary(instruction: string, max = 40): string {
   const one = (instruction ?? "").replace(/\s+/g, " ").trim();
   return one.length > max ? `${one.slice(0, max)}…` : one;
+}
+
+/** 目标不存在时的统一提示：列出已有任务（最多 5 条），让调用方不用再猜编号。 */
+export function taskNotFoundMessage(userId: string, id: number): string {
+  const all = listTasks(userId);
+  if (!all.length) return `没有 #${id} 号任务。当前没有任务。`;
+  const shown = all.slice(0, 5).map((t) => {
+    const summary = t.summary?.replace(/…$/, "").trim();
+    return t.summary && summary ? `#${t.id}（${taskSummary(summary, 32)}）` : `#${t.id}`;
+  });
+  const more = all.length > 5 ? `等 ${all.length} 条，用 task-list 看全部` : "";
+  return `没有 #${id} 号任务。现有：${shown.join("、")}${more}。`;
 }
 
 function pendingAck(task: Task): string {
@@ -723,6 +740,7 @@ export function dispatchTask(
     startedAt: 0, // 真正起进程时再定（pending 还没开始，别伪造时长）
     ag: got.ag,
     origin: opts.origin ?? "user",
+    summary: taskSummary(text, 80),
   };
   if (opts.cwd) task.cwd = opts.cwd;
   if (opts.ackId) task.ackId = opts.ackId;
@@ -1192,8 +1210,7 @@ export async function injectTask(
   let target: Task | undefined;
   if (id !== undefined) {
     target = tasks.get(id);
-    if (!target || target.userId !== to)
-      return fail(`没有 #${id} 号任务。发「任务列表」看现有编号。`);
+    if (!target || target.userId !== to) return fail(taskNotFoundMessage(to, id));
   } else {
     const awaiting = live.filter((t) => t.status === "waiting");
     // 「谁在等就喂谁」优先于「只有一条就喂它」：一条 running + 一条 waiting 时，无前缀消息显然是回给在等的那条
@@ -1216,12 +1233,18 @@ export async function injectTask(
 
   const task = target!;
   opts.onTaskId?.(task.id);
+  const sender = meta?.fromTaskId ? tasks.get(meta.fromTaskId) : undefined;
+  const senderSummary = sender?.summary?.replace(/…$/, "").trim();
+  const senderLabel = meta?.fromTaskId
+    ? sender && sender.userId === task.userId && senderSummary
+      ? `#${meta.fromTaskId}（${taskSummary(senderSummary, 32)} · ${sender.agent} · ${STATUS_LABEL[sender.status]}）`
+      : `#${meta.fromTaskId}`
+    : "";
+  const replyLine = meta?.fromTaskId
+    ? `${meta.expectsReply ? "需要回复，用 " : "回信："}task-reply ${meta.fromTaskId} "…" --from ${task.id} --json`
+    : "";
   const messageText = meta?.fromTaskId
-    ? `[协作消息 ${meta.messageId} 来自 #${meta.fromTaskId}${
-        meta.expectsReply
-          ? `；需要回复，用 task-reply ${meta.fromTaskId} "结果" ${shellArg(task.userId)} --from ${task.id} --json`
-          : ""
-      }]\n${body}`
+    ? `[协作消息 ${meta.messageId} 来自 ${senderLabel}]\n${replyLine}\n${body}`
     : body;
   const resume = (mode?: "restart"): string => {
     const r = resumeTask(task, messageText, opts.images, mode);

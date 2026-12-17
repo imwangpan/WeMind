@@ -27,14 +27,23 @@ function positiveTaskId(raw: unknown): number | undefined {
  */
 export function detectCurrentApplyTask(
   env: NodeJS.ProcessEnv = process.env,
+  accountKey?: string,
 ): ApplyTaskIdentity | undefined {
+  const selectedAccount = accountKey?.trim() || undefined;
   const envTaskId = positiveTaskId(env.WEMIND_TASK_ID);
   const envAccount = env.WECHAT_ACCOUNT?.trim();
-  if (envTaskId && envAccount) return { account: envAccount, taskId: envTaskId };
+  if (
+    envTaskId &&
+    envAccount &&
+    (selectedAccount === undefined || envAccount === selectedAccount)
+  ) {
+    return { account: envAccount, taskId: envTaskId };
+  }
 
   const ancestors = new Set(ancestorPids());
   if (ancestors.size === 0) return undefined;
   for (const account of listAccounts()) {
+    if (selectedAccount !== undefined && account.key !== selectedAccount) continue;
     const records = readPidRecords(path.join(accountDir(account.key), "workers.pid.json"));
     for (const record of records) {
       if (record.state !== "busy" || record.taskId === undefined) continue;

@@ -202,6 +202,10 @@ const CLI_NOTES = {
     usage: "task-show <编号> [<key|label>] [--json] [--full]",
     desc: "查看单条任务的状态、agent、轮次、工作目录、排队消息与最近输出",
   },
+  "task-whoami": {
+    usage: "task-whoami [<key|label>] [--task <编号>] [--json]",
+    desc: "查询当前 CLI/MCP 进程所属的任务编号（WEMIND_TASK_ID 或父进程链），找不到返回 null",
+  },
   "task-stop": {
     usage: "task-stop <编号|all> [<key|label>] [--json]",
     desc: "只叫停这一轮（不杀进程、不删记录，会话保留）",
@@ -453,6 +457,7 @@ const CLI_GROUPS = [
       "task-reply",
       "task-resume-all",
       "task-show",
+      "task-whoami",
       "task-stop",
       "task-end",
       "chat",

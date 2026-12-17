@@ -112,6 +112,23 @@ describe("current apply task detection", () => {
     expect(
       detectCurrentApplyTask({ WEMIND_TASK_ID: "bad", WECHAT_ACCOUNT: "envacc" }),
     ).toBeUndefined();
+    expect(
+      detectCurrentApplyTask({ WEMIND_TASK_ID: "7", WECHAT_ACCOUNT: "envacc" }, "other"),
+    ).toBeUndefined();
+    expect(
+      detectCurrentApplyTask({ WEMIND_TASK_ID: "7", WECHAT_ACCOUNT: "envacc" }, "envacc"),
+    ).toEqual({ account: "envacc", taskId: 7 });
+  });
+
+  it("limits pid-record detection to the selected account", () => {
+    hoisted.accounts = [{ key: "acc" }, { key: "other" }];
+    hoisted.ancestors = [999];
+    writeWorkers("acc", [{ pid: 999, taskId: 5 }]);
+    writeWorkers("other", [{ pid: 999, taskId: 6 }]);
+
+    expect(detectCurrentApplyTask({}, "acc")).toEqual({ account: "acc", taskId: 5 });
+    expect(detectCurrentApplyTask({}, "other")).toEqual({ account: "other", taskId: 6 });
+    expect(detectCurrentApplyTask({}, "missing")).toBeUndefined();
   });
 });
 

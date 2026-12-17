@@ -290,7 +290,7 @@ stdout 只放 JSON；错误日志走 stderr。这样 Agent 可以直接 `JSON.pa
 - worker 不能派发、不能结束、不能给自己发消息；这些是防误用，不是强隔离。
 - 同一 OS 用户可以直接读 runtime token、伪造本地 HTTP；需要强隔离时使用独立 OS 用户/容器或任务级凭据，本期不承诺。
 - `direct` 模式里如果 Agent 自己配置了 HTTP 版 `wemind_control`，WeMind 不修改用户配置；worker 进程的 `WEMIND_CONTROL_ROLE=worker` 只能约束 stdio proxy，不能给 HTTP 条目降权。这是 v1 的已知限制。
-- 消息正文最多 4000 字；任务列表最多 50 条；大文件走工作区路径或附件通道，不塞进任务消息。
+- 消息正文最多 16000 字（任务说明 4000 字）；任务列表最多 50 条；大文件走工作区路径或附件通道，不塞进任务消息。
 
 ## 12. 验收
 

@@ -72,26 +72,27 @@ wemind control-mcp remove --agent pi         # 卸载
 
 **依据**：`packages/wechat-daemon/src/cli/subcommands/cli-control-mcp.ts:USAGE`、`packages/wechat-daemon/src/control-mcp/config-install.ts`。
 
-**worker 的自动注入**：daemon 给 ACP worker 建会话时，会额外下发一个带 `--source worker` 的 `wemind_control`；配置文件型 worker 在 `managed` 副本里也会拿到同样的条目。worker 只看得到 `wemind_help`、`wemind_daemon_status`、`wemind_task_list`、`wemind_task_status`、`wemind_task_inject`；派发/结束工具不会出现在工具列表里。`WEMIND_CONTROL_WORKER=0` 或 `WEMIND_CONTROL_MCP=0` 可以关掉这条注入，关闭后 worker 仍可用 JSON CLI 给已有任务发消息。
+**worker 的自动注入**：daemon 给 ACP worker 建会话时，会额外下发一个带 `--source worker` 的 `wemind_control`；配置文件型 worker 在 `managed` 副本里也会拿到同样的条目。worker 只看得到 `wemind_help`、`wemind_daemon_status`、`wemind_whoami`、`wemind_task_list`、`wemind_task_status`、`wemind_task_inject`；派发/结束工具不会出现在工具列表里。`WEMIND_CONTROL_WORKER=0` 或 `WEMIND_CONTROL_MCP=0` 可以关掉这条注入，关闭后 worker 仍可用 JSON CLI 给已有任务发消息。
 
 ## 10.3 工具（按角色）
 
-| 工具                   | 参数                                                 | 干什么                                                      | worker 可用 |
-| ---------------------- | ---------------------------------------------------- | ----------------------------------------------------------- | ----------- |
-| `wemind_help`          | 无                                                   | 打印使用说明（和 `wemind control-mcp instructions` 同一份） | 是          |
-| `wemind_daemon_status` | 无                                                   | 版本、pid、登录者、数据目录、各状态任务数                   | 是          |
-| `wemind_task_list`     | 无                                                   | 列出任务（表格 + JSON）                                     | 是          |
-| `wemind_task_status`   | `task_id`                                            | 看一条任务的详情                                            | 是          |
-| `wemind_task_dispatch` | `instruction`、`context?`、`agent?`、`cwd?`          | 派一条后台任务，返回 `#N`                                   | 否（隐藏）  |
-| `wemind_task_inject`   | `task_id`、`text`、`expects_reply?`、`from_task_id?` | 给任务补话：等你回复→立即交付；运行中→排队进下一轮          | 是          |
-| `wemind_task_stop`     | `task_id` 或 `"all"`                                 | 停一条或全部                                                | 否（隐藏）  |
+| 工具                   | 参数                                                                  | 干什么                                                      | worker 可用 |
+| ---------------------- | --------------------------------------------------------------------- | ----------------------------------------------------------- | ----------- |
+| `wemind_help`          | 无                                                                    | 打印使用说明（和 `wemind control-mcp instructions` 同一份） | 是          |
+| `wemind_daemon_status` | 无                                                                    | 版本、pid、登录者、数据目录、各状态任务数                   | 是          |
+| `wemind_whoami`        | 无                                                                    | 当前会话身份：`from_task_id`、`can_dispatch`、owner、source | 是          |
+| `wemind_task_list`     | 无                                                                    | 列出任务（表格 + JSON）                                     | 是          |
+| `wemind_task_status`   | `task_id`                                                             | 看一条任务的详情                                            | 是          |
+| `wemind_task_dispatch` | `instruction`、`context?`、`agent?`、`cwd?`                           | 派一条后台任务，返回 `#N`                                   | 否（隐藏）  |
+| `wemind_task_inject`   | `task_id`、`text`（上限 16000 字）、`expects_reply?`、`from_task_id?` | 给任务补话：等你回复→立即交付；运行中→排队进下一轮          | 是          |
+| `wemind_task_stop`     | `task_id` 或 `"all"`                                                  | 停一条或全部                                                | 否（隐藏）  |
 
 **边界**：
 
 - `wemind_task_dispatch` 的 `instruction` 要**写全**：worker 看不到你当前的对话；需要背景就放 `context`（有长度上限）。
 - `cwd` 必须是已存在的绝对路径，否则直接报错。
 - `wemind_task_inject` 对三种状态都有效：等你回复 → 立即交付；运行中 → 按序排队，当前这步做完后作为下一条 prompt 生效（回执「已记下…等当前这步做完就处理」）；已中断 → 按续跑处理。任务不存在会报“没有 #N 号任务”。
-- worker 调用 `wemind_task_inject` 时必须能证明自己是谁：ACP 会话由 WeMind 自动带当前任务编号；配置文件型 worker 复用 MCP 进程时，要显式传 `from_task_id`。worker 不能给自己发消息，也不能结束任务。
+- worker 调用 `wemind_task_inject` 时必须能证明自己是谁：ACP 会话由 WeMind 自动带当前任务编号；配置文件型 worker 复用 MCP 进程时，要显式传 `from_task_id`。配置文件型 worker 的 `wemind_whoami` 只读 MCP 进程 env，任务编号为 `null`；从首轮任务提示里的「你的任务编号是 #N」读编号，或跑 CLI `wemind task-whoami --json`（CLI 还会查父进程链）。worker 不能给自己发消息，也不能结束任务。
 - `expects_reply` 只是请对方在合适时用 `task-reply` 回一条，不是强制回执；发送方需要结果时，后续用 `wemind_task_status` 或 CLI `task-show` 查看。
 - `wemind_task_stop` 不传 `task_id` 时，只在“恰好一条在跑”时才停；多条会要求指明。
 

@@ -151,7 +151,7 @@ HTTP 直连仍然保留，适合明确支持 Streamable HTTP、且能接受 toke
 
 约束：
 
-- `instruction` / `text` 上限 4000 字。
+- `instruction` 上限 4000 字，`text` 上限 16000 字。
 - `cwd` 必须是存在的绝对目录；拒绝 UNC / 网络路径；realpath 后再校验。
 - 返回值是 `content: [{ type: "text", text }]`；以 `❌` 开头视为失败，工具结果带 `isError: true`。
 - 工具 description 用英文（给模型看），返回文案用中文（给用户看）。

@@ -4,6 +4,10 @@ import {
   taskApiExitCode,
   TaskApiClientError,
 } from "../../control-mcp/client/task-api.js";
+import { accountDir } from "@wemind/wechat-ilink-core";
+import { detectCurrentApplyTask } from "../apply-tasks.js";
+import { inspectTaskStore } from "../../tasks/task-store.js";
+import { statusLabel } from "../../tasks/task-table.js";
 import type {
   TaskApiReplyData,
   TaskApiRequest,
@@ -57,6 +61,7 @@ export type ParsedTaskJsonArgs = {
   expectsReply?: boolean;
   full?: boolean;
   limit?: number;
+  task?: number;
   error?: TaskApiClientError;
 };
 
@@ -67,6 +72,7 @@ export function parseTaskJsonArgs(rest: string[]): ParsedTaskJsonArgs {
   let expectsReply = false;
   let full = false;
   let limit: number | undefined;
+  let task: number | undefined;
   let error: TaskApiClientError | undefined;
   const args: string[] = [];
   for (let i = 0; i < rest.length; i++) {
@@ -108,6 +114,22 @@ export function parseTaskJsonArgs(rest: string[]): ParsedTaskJsonArgs {
       full = true;
       continue;
     }
+    if (arg === "--task") {
+      const raw = rest[++i];
+      if (!raw) {
+        error ??= new TaskApiClientError("invalid_argument", "--task 缺少任务编号", 2);
+        continue;
+      }
+      try {
+        task = parseId(raw, "--task");
+      } catch (e) {
+        error ??=
+          e instanceof TaskApiClientError
+            ? e
+            : new TaskApiClientError("invalid_argument", String(e), 2);
+      }
+      continue;
+    }
     if (arg === "--limit") {
       const raw = rest[++i];
       if (!raw) {
@@ -131,6 +153,7 @@ export function parseTaskJsonArgs(rest: string[]): ParsedTaskJsonArgs {
     ...(expectsReply ? { expectsReply: true } : {}),
     ...(full ? { full: true } : {}),
     ...(limit ? { limit } : {}),
+    ...(task ? { task } : {}),
     ...(error ? { error } : {}),
   };
 }
@@ -279,11 +302,78 @@ export async function cmdTaskShow(key: string, rawId: string, full = false): Pro
   return renderTask(res.data.task);
 }
 
+/** 当前 CLI/MCP 进程所属的 WeMind 任务编号；找不到时返回 null，不猜。 */
+export function cmdTaskWhoami(sel?: string, explicitTaskId?: number, json = false): string {
+  let account: string;
+  try {
+    account = pickKey(sel);
+  } catch (e) {
+    const err = new TaskApiClientError(
+      "invalid_argument",
+      e instanceof Error ? e.message : String(e),
+      2,
+    );
+    if (json) {
+      process.exitCode = taskApiExitCode(err);
+      return JSON.stringify(taskApiErrorJson(err));
+    }
+    throw err;
+  }
+
+  const envRaw = process.env.WEMIND_TASK_ID?.trim();
+  const envNumber = envRaw ? Number(envRaw) : NaN;
+  const envAccount = process.env.WECHAT_ACCOUNT?.trim();
+  const envTaskId =
+    Number.isInteger(envNumber) && envNumber > 0 && (!envAccount || envAccount === account)
+      ? envNumber
+      : undefined;
+  const detected = detectCurrentApplyTask(process.env, account);
+  const taskId = explicitTaskId ?? envTaskId ?? detected?.taskId ?? null;
+
+  let viewed: { agent: string; summary?: string; status: string } | undefined;
+  if (taskId !== null && account) {
+    const inspected = inspectTaskStore(accountDir(account));
+    if (inspected.ok) {
+      const found = inspected.store.tasks.find((t) => t.id === taskId);
+      if (found) {
+        viewed = {
+          agent: found.agent,
+          status: found.status,
+          ...(found.summary ? { summary: found.summary } : {}),
+        };
+      }
+    }
+  }
+
+  if (json) {
+    return JSON.stringify({
+      ok: true,
+      task_id: taskId,
+      account,
+      ...viewed,
+      ...(taskId === null ? { hint: "用派发消息里的编号；CLI 可加 --task <编号> 显式指定。" } : {}),
+    });
+  }
+  if (taskId === null) {
+    return (
+      `当前不在 WeMind 任务里（task_id: null）。\n` +
+      `用派发消息里的编号；CLI 可加 --task <编号> 显式指定。`
+    );
+  }
+  const lines = [`你是 WeMind 任务 #${taskId}${account ? `（账号 ${account}）` : ""}。`];
+  if (viewed) {
+    lines.push(`状态：${statusLabel(viewed.status)}`, `Agent：${viewed.agent}`);
+    if (viewed.summary) lines.push(`摘要：${viewed.summary}`);
+  }
+  return lines.join("\n");
+}
+
 function renderTask(t: TaskView): string {
   const lines = [
     `任务 #${t.taskId}`,
     `状态：${t.statusLabel}`,
     `Agent：${t.agent}`,
+    ...(t.summary ? [`摘要：${t.summary}`] : []),
     `轮次：${t.turns}`,
     `工作目录：${t.cwd ?? "账号默认"}`,
     `排队消息：${t.queuedMessages}`,
