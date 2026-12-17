@@ -206,6 +206,33 @@ describe("任务 API", () => {
     expect(res.error.code).toBe("invalid_argument");
   });
 
+  it("协作消息正文上限 16000 字，任务说明仍限制 4000 字", () => {
+    const ok = call("worker", 1, {
+      action: "reply",
+      taskId: 2,
+      text: "字".repeat(16_000),
+    });
+    expect(ok.ok).toBe(true);
+
+    const tooLong = call("worker", 1, {
+      action: "reply",
+      taskId: 2,
+      text: "字".repeat(16_001),
+    });
+    expect(tooLong.ok).toBe(false);
+    if (tooLong.ok) return;
+    expect(tooLong.error.code).toBe("invalid_argument");
+    expect(tooLong.error.message).toContain("消息正文 16001 字，超过上限 16000");
+
+    const instruction = call("brain", undefined, {
+      action: "dispatch",
+      instruction: "字".repeat(4_001),
+    });
+    expect(instruction.ok).toBe(false);
+    if (instruction.ok) return;
+    expect(instruction.error.message).toContain("任务说明 4001 字，超过上限 4000");
+  });
+
   it("stop 成功后调用 onTaskStopped 清理媒体/暂存", () => {
     const seen: Array<number | "all" | undefined> = [];
     const res = call("external", undefined, { action: "stop", taskId: 2 }, (id) => {

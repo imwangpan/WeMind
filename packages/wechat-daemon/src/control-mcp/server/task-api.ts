@@ -27,6 +27,7 @@ import type {
 import type { ControlSource } from "../shared/protocol.js";
 
 const MAX_INSTRUCTION = 4_000;
+const MAX_MESSAGE = 16_000;
 const MAX_LAST_OUTPUT = 2_000;
 const MAX_LIST = 50;
 const IDEMPOTENCY_TTL_MS = 10 * 60_000;
@@ -216,11 +217,11 @@ export function handleTaskApi(deps: TaskApiDeps, body: unknown): TaskApiResponse
     const text = typeof req.text === "string" ? req.text.trim() : "";
     if (!target) return failure(deps, "invalid_argument", "taskId 必须是正整数。");
     if (!text) return failure(deps, "invalid_argument", "消息正文不能为空。");
-    if (text.length > MAX_INSTRUCTION)
+    if (text.length > MAX_MESSAGE)
       return failure(
         deps,
         "invalid_argument",
-        `消息正文 ${text.length} 字，超过上限 ${MAX_INSTRUCTION}。拆成几条依次发，或把长内容写成文件只发路径。`,
+        `消息正文 ${text.length} 字，超过上限 ${MAX_MESSAGE}。拆成几条依次发，或把长内容写成文件只发路径。`,
       );
     const requestId = typeof req.requestId === "string" ? req.requestId.trim() : undefined;
     // 先把身份定下来再算幂等 key：配置文件型 worker 的 fromTaskId 只在 body 里，不能都落到 "-"。

@@ -59,6 +59,7 @@ export type ControlToolDeps = {
 };
 
 const INSTRUCTION_MAX = 4_000;
+const MESSAGE_MAX = 16_000;
 const LAST_OUTPUT_MAX = 2_000;
 
 function textResult(text: string, isError = false) {
@@ -505,7 +506,7 @@ export function registerControlTools(server: McpServer, deps: ControlToolDeps): 
         'Send text into an existing task. A task waiting for the user\'s reply gets it immediately; a task still running queues it in order and picks it up as the next prompt right after the current turn; an interrupted task resumes from it. Use this to continue a task without waiting for the user to type in WeChat. This is the same action as CLI `wemind task-reply <id> "…" --from <your id> --json`.',
       inputSchema: z.object({
         task_id: z.number().int().positive().describe("Task id shown by wemind_task_list."),
-        text: z.string().trim().min(1).describe("Reply text for the task (max 4000 characters)."),
+        text: z.string().trim().min(1).describe("Reply text for the task (max 16000 characters)."),
         expects_reply: z
           .boolean()
           .optional()
@@ -520,10 +521,10 @@ export function registerControlTools(server: McpServer, deps: ControlToolDeps): 
     },
     async ({ task_id, text, expects_reply, from_task_id }) => {
       try {
-        if (text.length > INSTRUCTION_MAX) {
+        if (text.length > MESSAGE_MAX) {
           return errorResult(
             "invalid_argument",
-            `消息正文 ${text.length} 字，超过上限 ${INSTRUCTION_MAX}。拆成几条依次发，或把长内容写成文件只发路径。`,
+            `消息正文 ${text.length} 字，超过上限 ${MESSAGE_MAX}。拆成几条依次发，或把长内容写成文件只发路径。`,
           );
         }
         if (isWorker && !deps.fromTaskId && !from_task_id) {

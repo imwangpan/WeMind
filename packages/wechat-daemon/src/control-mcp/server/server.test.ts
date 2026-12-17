@@ -488,6 +488,20 @@ describe("控制 MCP HTTP 端点", () => {
     expect(inject.isError).toBe(true);
     expect(textOf(inject)).toContain("没有 #999 号任务");
 
+    const longInject = await client.callTool({
+      name: "wemind_task_inject",
+      arguments: { task_id: 999, text: "字".repeat(16_001) },
+    });
+    expect(longInject.isError).toBe(true);
+    expect(textOf(longInject)).toContain("消息正文 16001 字，超过上限 16000");
+
+    const edgeInject = await client.callTool({
+      name: "wemind_task_inject",
+      arguments: { task_id: 999, text: "字".repeat(16_000) },
+    });
+    expect(edgeInject.isError).toBe(true);
+    expect(textOf(edgeInject)).toContain("没有 #999 号任务");
+
     const spoofFrom = await client.callTool({
       name: "wemind_task_inject",
       arguments: { task_id: 999, text: "继续", from_task_id: 123 },

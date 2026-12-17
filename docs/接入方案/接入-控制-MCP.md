@@ -165,7 +165,7 @@ wemind control-mcp remove --agent pi
 
 四个 `wemind_agent_*` 工具是只读的：写盘与换脑仍走 CLI（`agent add` / `brain switch`），MCP 不提供。
 
-`instruction` 上限 4000 字。worker **看不到当前对话**，所以指令要自包含：目标、输入、输出位置、验收标准；需要少量聊天背景时用 `context`（同样上限 4000 字），不要整段粘贴聊天记录。`cwd` 必须是已存在的绝对目录；UNC/网络路径会被拒绝。
+`instruction` 上限 4000 字，给已有任务补话的 `text` 上限 16000 字。worker **看不到当前对话**，所以指令要自包含：目标、输入、输出位置、验收标准；需要少量聊天背景时用 `context`（同样上限 4000 字），不要整段粘贴聊天记录。`cwd` 必须是已存在的绝对目录；UNC/网络路径会被拒绝。
 
 任务工具同时返回 `content`（中文文本）和 `structuredContent`（`{schemaVersion:1, ok, data|error}`）；当前 MCP SDK 没有 `outputSchema`，以 `structuredContent` 为准。worker 的协作消息返回的是投递回执（`immediate` / `queued` / `resumed`），不是目标任务的结果；要结果就让对方 `task-reply`，或稍后查 `wemind_task_status` / CLI `task-show`。
 

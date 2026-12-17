@@ -339,7 +339,7 @@ worker 之间不建立直连 socket，也不互相暴露 ACP stdin；**daemon �
 - `task-list --json` 默认取**最新** 50 条（不是最旧）；`task-show --full` 才返回不截断的排队消息与最近结果。每条任务带 `summary`（派发时从任务说明压成单行、最多 80 字并带 `…`；只落本机 `tasks.json`，旧记录缺省），列表/详情和 `wemind_task_list`/`wemind_task_status` 都带出它。
 - **可发现性（worker 协作）**：worker 首轮 prompt 的 `[协作命令]` 补 `task-whoami` 与 MCP 工具提醒；忘了编号跑 `wemind task-whoami --json`（或 MCP `wemind_whoami`）查当前身份，解析顺序 `--task` → `WEMIND_TASK_ID` → 父进程链，不在任务里返回 `task_id: null` 并给用法。
 - 协作消息头带发送方编号、摘要、agent、状态（如 `#7（修登录 bug · codex · 进行中）`），并单独给出可直接复制的回信命令 `task-reply <发送方编号> "…" --from <自己编号> --json`（`expectsReply` 注明「需要回复」）。
-- 失败提示可发现：目标编号不存在时列出本账号已有任务（最多 5 条，带摘要和剩余总数）；worker 缺身份提示末尾带 `CLI 用 --from <编号>（不知道编号跑 wemind task-whoami）`；超长正文（>4000 字）先给长度与上限，并提示拆条或写成文件只发路径（HTTP 与 MCP 同一文案）。
+- 失败提示可发现：目标编号不存在时列出本账号已有任务（最多 5 条，带摘要和剩余总数）；worker 缺身份提示末尾带 `CLI 用 --from <编号>（不知道编号跑 wemind task-whoami）`；超长正文（>16000 字）先给长度与上限，并提示拆条或写成文件只发路径（HTTP 与 MCP 同一文案）。
 - `task-end` 无论单条、数组、`all` 还是省略编号，都按实际结束的任务编号清理媒体指针与暂存；失败/未结束的编号不会被误清。`task-stop` 不清理（记录还留着）。
 - `WEMIND_CONTROL_ROLE=worker` 优先于存量配置里的 `--source brain`；`WEMIND_CONTROL_WORKER=0` 或 `WEMIND_CONTROL_MCP=0` 可关掉 worker 控制 MCP。关闭后仍可用 JSON CLI。
 
