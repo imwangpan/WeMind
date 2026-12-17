@@ -11,6 +11,7 @@ import {
   listTasks,
   renderTaskList,
   stopTask,
+  taskNotFoundMessage,
   type Task,
 } from "../../tasks/task-manager.js";
 import { statusLabel } from "../../tasks/task-table.js";
@@ -103,6 +104,7 @@ function taskView(t: Task) {
     cwd: t.cwd ?? null,
     origin: t.origin ?? null,
     last_output: clip(t.lastOutput),
+    ...(t.summary ? { summary: t.summary } : {}),
     queued_messages: t.pendingInjects?.length ?? 0,
     usage: t.usage ?? null,
     usage_label: t.usage ? formatUsage(t.usage) : null,
@@ -138,6 +140,33 @@ export function registerControlTools(server: McpServer, deps: ControlToolDeps): 
       inputSchema: z.object({}),
     },
     async () => textResult(isWorker ? WORKER_CONTROL_MCP_GUIDE : CONTROL_MCP_GUIDE),
+  );
+
+  server.registerTool(
+    "wemind_whoami",
+    {
+      title: "Know which WeMind task you are",
+      description:
+        "Return which WeMind task this MCP session belongs to: from_task_id (same as ControlToolDeps.fromTaskId), can_dispatch, owner and source. from_task_id is null outside a background worker task. Use it before replying to a collaboration message if you forgot your own id; CLI equivalent: wemind task-whoami --json.",
+      inputSchema: z.object({}),
+    },
+    async () => {
+      const taskId = deps.fromTaskId ?? null;
+      const data = {
+        from_task_id: taskId,
+        can_dispatch: !isWorker,
+        owner,
+        source: deps.source,
+      };
+      const role = isWorker
+        ? "Worker role: this MCP lets you read and message existing background tasks; you cannot dispatch or stop tasks."
+        : "You can read, dispatch, message and stop background tasks.";
+      const text =
+        taskId === null
+          ? `你在 WeMind 里没有任务编号（source: ${deps.source}）。${role}\n${jsonText(data)}`
+          : `你是 WeMind 任务 #${taskId}（owner ${owner}）。${role}\n${jsonText(data)}`;
+      return structuredResult(text, data);
+    },
   );
 
   server.registerTool(
@@ -329,8 +358,8 @@ export function registerControlTools(server: McpServer, deps: ControlToolDeps): 
     {
       title: "List WeMind tasks",
       description: isWorker
-        ? "List the tasks owned by this WeMind account. Shows task id, agent, status, turns, working directory, and the most recent output. Use it before sending a message to another task."
-        : "List the tasks owned by this WeMind account. Shows task id, agent, status, turns, working directory, and the most recent output. Use it before dispatching or stopping a task.",
+        ? "List the tasks owned by this WeMind account. Shows task id, goal summary, agent, status, turns, working directory, and the most recent output. Use it before sending a message to another task. CLI equivalent: wemind task-list --json."
+        : "List the tasks owned by this WeMind account. Shows task id, goal summary, agent, status, turns, working directory, and the most recent output. Use it before dispatching or stopping a task. CLI equivalent: wemind task-list --json.",
       inputSchema: z.object({}),
     },
     async () => {
@@ -346,19 +375,21 @@ export function registerControlTools(server: McpServer, deps: ControlToolDeps): 
     {
       title: "Get one WeMind task",
       description:
-        "Read one task by id. Returns its status, agent, turns, working directory, and recent output. Use it to check whether a task is still running, waiting for a reply, or interrupted.",
+        "Read one task by id. Returns its goal summary, status, agent, turns, working directory, and recent output. Use it to check whether a task is still running, waiting for a reply, or interrupted. CLI equivalent: wemind task-show <id> --json.",
       inputSchema: z.object({
         task_id: z.number().int().positive().describe("Task id shown by wemind_task_list."),
       }),
     },
     async ({ task_id }) => {
       const task = findRecipientTask(owner, task_id);
-      if (!task)
+      if (!task) {
+        const message = taskNotFoundMessage(owner, task_id);
         return structuredResult(
-          `没有 #${task_id} 号任务。`,
-          { code: "task_not_found", message: `没有 #${task_id} 号任务。`, retryable: false },
+          message,
+          { code: "task_not_found", message, retryable: false },
           true,
         );
+      }
       const data = { task: taskView(task) };
       return structuredResult(jsonText(data), data);
     },
@@ -370,14 +401,15 @@ export function registerControlTools(server: McpServer, deps: ControlToolDeps): 
       {
         title: "Dispatch a WeMind background task",
         description:
-          "Start a WeMind background task with the worker agent. Write a self-contained instruction: the worker does not see the current chat; pass context for the part it needs. This task survives the current turn, appears in wemind_task_list as #N, and has a 10-second reject window. It is different from a temporary subtask you may run inside the current turn (if your agent supports one): that temporary subtask does not create a WeMind #N task. In a brain turn, copy the block under the MUST_SEND_VERBATIM marker into your final reply; the daemon does not send a separate dispatch notification.",
+          'Start a WeMind background task with the worker agent. Write a self-contained instruction: the worker does not see the current chat; pass context for the part it needs. This task survives the current turn, appears in wemind_task_list as #N, and has a 10-second reject window. It is different from a temporary subtask you may run inside the current turn (if your agent supports one): that temporary subtask does not create a WeMind #N task. In a brain turn, copy the block under the MUST_SEND_VERBATIM marker into your final reply; the daemon does not send a separate dispatch notification. CLI equivalent: wemind task "…" --json.',
         inputSchema: z.object({
           instruction: z
             .string()
             .trim()
             .min(1)
-            .max(INSTRUCTION_MAX)
-            .describe("Self-contained task instruction for the worker agent."),
+            .describe(
+              "Self-contained task instruction for the worker agent (max 4000 characters).",
+            ),
           context: z
             .string()
             .trim()
@@ -399,6 +431,12 @@ export function registerControlTools(server: McpServer, deps: ControlToolDeps): 
         }),
       },
       async ({ instruction, context, agent, cwd }) => {
+        if (instruction.length > INSTRUCTION_MAX) {
+          return errorResult(
+            "invalid_argument",
+            `任务说明 ${instruction.length} 字，超过上限 ${INSTRUCTION_MAX}。拆成几条依次发，或把长内容写成文件只发路径。`,
+          );
+        }
         const badCwd = cwdProblem(cwd);
         if (badCwd) return errorResult("invalid_argument", badCwd);
         if (deps.delegation && deps.isBrainTurn?.() && deps.delegationEnabled?.() === false) {
@@ -464,10 +502,10 @@ export function registerControlTools(server: McpServer, deps: ControlToolDeps): 
     {
       title: "Send a reply into a WeMind task",
       description:
-        "Send text into an existing task. A task waiting for the user's reply gets it immediately; a task still running queues it in order and picks it up as the next prompt right after the current turn; an interrupted task resumes from it. Use this to continue a task without waiting for the user to type in WeChat.",
+        'Send text into an existing task. A task waiting for the user\'s reply gets it immediately; a task still running queues it in order and picks it up as the next prompt right after the current turn; an interrupted task resumes from it. Use this to continue a task without waiting for the user to type in WeChat. This is the same action as CLI `wemind task-reply <id> "…" --from <your id> --json`.',
       inputSchema: z.object({
         task_id: z.number().int().positive().describe("Task id shown by wemind_task_list."),
-        text: z.string().trim().min(1).max(INSTRUCTION_MAX).describe("Reply text for the task."),
+        text: z.string().trim().min(1).describe("Reply text for the task (max 4000 characters)."),
         expects_reply: z
           .boolean()
           .optional()
@@ -482,10 +520,16 @@ export function registerControlTools(server: McpServer, deps: ControlToolDeps): 
     },
     async ({ task_id, text, expects_reply, from_task_id }) => {
       try {
+        if (text.length > INSTRUCTION_MAX) {
+          return errorResult(
+            "invalid_argument",
+            `消息正文 ${text.length} 字，超过上限 ${INSTRUCTION_MAX}。拆成几条依次发，或把长内容写成文件只发路径。`,
+          );
+        }
         if (isWorker && !deps.fromTaskId && !from_task_id) {
           return errorResult(
             "worker_identity_required",
-            "worker 发消息缺少任务身份：设置 WEMIND_TASK_ID 或传 from_task_id。",
+            "worker 发消息缺少任务身份：设置 WEMIND_TASK_ID 或传 from_task_id；CLI 用 --from <编号>（不知道编号跑 wemind task-whoami）。",
           );
         }
         if (deps.fromTaskId && from_task_id && deps.fromTaskId !== from_task_id) {
@@ -544,7 +588,7 @@ export function registerControlTools(server: McpServer, deps: ControlToolDeps): 
         };
         if (ok && !result.trim())
           return structuredResult(`✅ 已交给 #${target ?? task_id} 号任务。`, data);
-        if (!ok) return errorResult(failureCode, result || `没有 #${task_id} 号任务。`);
+        if (!ok) return errorResult(failureCode, result || taskNotFoundMessage(owner, task_id));
         return structuredResult(result, data);
       } catch (e) {
         deps.log("warn", "control-mcp: inject failed:", String(e));
@@ -559,7 +603,7 @@ export function registerControlTools(server: McpServer, deps: ControlToolDeps): 
       {
         title: "Stop a WeMind task",
         description:
-          'Stop one task, or all running tasks with task_id="all". A running task is killed; a task waiting for a reply is kept for reuse by the pool. Omit task_id to stop the only running task.',
+          'Stop one task, or all running tasks with task_id="all". A running task is killed; a task waiting for a reply is kept for reuse by the pool. Omit task_id to stop the only running task. CLI equivalent: wemind task-stop <id> --json.',
         inputSchema: z.object({
           task_id: z
             .union([z.number().int().positive(), z.literal("all")])

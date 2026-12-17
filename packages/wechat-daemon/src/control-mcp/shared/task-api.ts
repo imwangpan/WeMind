@@ -19,6 +19,8 @@ export type TaskView = {
   cwd: string | null;
   origin: string | null;
   lastOutput?: string;
+  /** 派发时由任务说明截出的摘要；旧任务没有。 */
+  summary?: string;
   queuedMessages: number;
 };
 

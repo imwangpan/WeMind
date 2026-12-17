@@ -324,8 +324,8 @@ worker 之间不建立直连 socket，也不互相暴露 ACP stdin；**daemon �
 
 通道按延迟从低到高：
 
-1. **控制 MCP（首选）**：ACP 型 worker 在 `session/new|resume` 时拿到带 `--source worker` 的 `wemind_control`；配置文件型 worker 在 `managed` 副本里拿到同样的条目。worker 只看到 `wemind_help`、`wemind_daemon_status`、`wemind_task_list`、`wemind_task_status`、`wemind_task_inject`，看不到派发/结束工具。
-2. **JSON CLI（无 MCP 兜底）**：`node <dist/cli.js> task-list --json`、`task-show <id> --json`、`task-reply <id> "..." --from <自己的任务编号> --json` 直接调用 daemon 本地 `POST /api/tasks`，不经过 `task-inbox/` 的 1 秒扫描。
+1. **控制 MCP（首选）**：ACP 型 worker 在 `session/new|resume` 时拿到带 `--source worker` 的 `wemind_control`；配置文件型 worker 在 `managed` 副本里拿到同样的条目。worker 只看到 `wemind_help`、`wemind_daemon_status`、`wemind_whoami`、`wemind_task_list`、`wemind_task_status`、`wemind_task_inject`，看不到派发/结束工具。
+2. **JSON CLI（无 MCP 兜底）**：`node <dist/cli.js> task-list --json`、`task-show <id> --json`、`task-reply <id> "..." --from <自己的任务编号> --json`、`task-whoami [--task <id>] --json` 直接调用 daemon 本地 `POST /api/tasks`，不经过 `task-inbox/` 的 1 秒扫描。
 3. **`task-inbox/` 文件桥**：继续服务旧 CLI 和人类命令，但不再是 Agent 协作主路径。
 
 身份和权限：
@@ -336,7 +336,10 @@ worker 之间不建立直连 socket，也不互相暴露 ACP stdin；**daemon �
 - `from_task_id` / `--from` 必须是当前账号下**真实存在**的任务；不存在返回 `task_not_found`，和 header 不一致返回 `worker_identity_mismatch`。配置文件型 worker 没有 `WEMIND_TASK_ID` 时，body 里的 `from_task_id` 就是身份来源。
 - `expects_reply: true` 必须同时有 `from_task_id`，否则返回 `invalid_argument`；不要指望不声明身份还能收到回复。
 - 幂等键是「发送方身份 + requestId + 请求体指纹」：同一个 requestId 换了正文/目标会返回 `request_conflict`，不会把上一条的成功回执当成这一条。daemon 重启后去重表清空。
-- `task-list --json` 默认取**最新** 50 条（不是最旧）；`task-show --full` 才返回不截断的排队消息与最近结果。
+- `task-list --json` 默认取**最新** 50 条（不是最旧）；`task-show --full` 才返回不截断的排队消息与最近结果。每条任务带 `summary`（派发时从任务说明压成单行、最多 80 字并带 `…`；只落本机 `tasks.json`，旧记录缺省），列表/详情和 `wemind_task_list`/`wemind_task_status` 都带出它。
+- **可发现性（worker 协作）**：worker 首轮 prompt 的 `[协作命令]` 补 `task-whoami` 与 MCP 工具提醒；忘了编号跑 `wemind task-whoami --json`（或 MCP `wemind_whoami`）查当前身份，解析顺序 `--task` → `WEMIND_TASK_ID` → 父进程链，不在任务里返回 `task_id: null` 并给用法。
+- 协作消息头带发送方编号、摘要、agent、状态（如 `#7（修登录 bug · codex · 进行中）`），并单独给出可直接复制的回信命令 `task-reply <发送方编号> "…" --from <自己编号> --json`（`expectsReply` 注明「需要回复」）。
+- 失败提示可发现：目标编号不存在时列出本账号已有任务（最多 5 条，带摘要和剩余总数）；worker 缺身份提示末尾带 `CLI 用 --from <编号>（不知道编号跑 wemind task-whoami）`；超长正文（>4000 字）先给长度与上限，并提示拆条或写成文件只发路径（HTTP 与 MCP 同一文案）。
 - `task-end` 无论单条、数组、`all` 还是省略编号，都按实际结束的任务编号清理媒体指针与暂存；失败/未结束的编号不会被误清。`task-stop` 不清理（记录还留着）。
 - `WEMIND_CONTROL_ROLE=worker` 优先于存量配置里的 `--source brain`；`WEMIND_CONTROL_WORKER=0` 或 `WEMIND_CONTROL_MCP=0` 可关掉 worker 控制 MCP。关闭后仍可用 JSON CLI。
 
@@ -395,10 +398,11 @@ worker 指向真实目录 + 默认免审批（内置预设各用自己 agent 的
 
 ## 7.9 测试覆盖
 
-- `task-manager.test.ts`：任务表 —— 派发/waiting/回话续跑/stop、**进入 waiting 时 `release(conn)`（不占并发名额）**、**编号递增不复用**、`injectTask` 不指定编号时回一份编号清单、`任务 <agent 名>：正文` 解析与 agent 路由、指定 agent 不改默认任务大脑（回归护栏）、上限拒绝、stop 单条/全部、**provider 报错（余额不足）→ 转「待继续」、回 `#n 继续` 能续跑**、**裸「继续」不进任务（2026-12-09 收缩）**、**任务结果/中断推送末尾带 `#n 正文` 的回复提示**，以及 `providerIssue()` 的分类（余额/密钥/402/模型名 → 归类；429/超时/网络 → 不归类）。
+- `task-manager.test.ts`：任务表 —— 派发/waiting/回话续跑/stop、**进入 waiting 时 `release(conn)`（不占并发名额）**、**编号递增不复用**、`injectTask` 不指定编号时回一份编号清单、`任务 <agent 名>：正文` 解析与 agent 路由、指定 agent 不改默认任务大脑（回归护栏）、上限拒绝、stop 单条/全部、**provider 报错（余额不足）→ 转「待继续」、回 `#n 继续` 能续跑**、**裸「继续」不进任务（2026-12-09 收缩）**、**任务结果/中断推送末尾带 `#n 正文` 的回复提示**，**协作可发现性（摘要 80 字、消息头带发送方摘要/状态/回信命令、编号不存在列已有任务、缺少身份与超长提示）**，以及 `providerIssue()` 的分类（余额/密钥/402/模型名 → 归类；429/超时/网络 → 不归类）。
 - `worker-pool.test.ts`：纯策略（`planAcquire`/`planReap`）—— 复用同 agent + 同 cwd 的空闲、cwd 不同即不同身份、回收最旧腾位、上限判定、空闲阈值。
 - `pool-spawn.test.ts`：**真起进程**验池的行为——同 agent + 同 cwd 第二次任务复用同一条连接（只 spawn 一次）、换 cwd 起新进程、回收后进程消失。
-- `task-store.test.ts`：`tasks.json` 往返、损坏降级为空表、中断态标记、编号跨重启连续。
+- `task-store.test.ts`：`tasks.json` 往返、损坏降级为空表、中断态标记、编号跨重启连续、`summary` 落盘/旧记录缺省/坏类型丢弃。
+- `cli/subcommands/task-whoami.test.ts`：`WEMIND_TASK_ID`、父进程链、`--task` 显式编号命中，以及找不到任务时的 `null` 与用法提示。
 - `pid-record.test.ts`：`brain.pid`/`workers.pid.json` 的整数/JSON/数组三种形态兼容读。
 - `control-mcp/server/task-api.test.ts` / `cli/subcommands/cli-task-api.test.ts`：worker 权限、自消息、`requestId` 幂等、JSON 信封与参数错误。
 - `agents/managed/mcp-brain-control.test.ts`：worker 角色注入、开关、managed 副本替换 brain 控制条目。

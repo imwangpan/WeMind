@@ -9,6 +9,7 @@ import {
   injectTask,
   listTasks,
   stopTask,
+  taskNotFoundMessage,
   type Task,
   type TaskStatus,
 } from "../../tasks/task-manager.js";
@@ -63,6 +64,7 @@ export function taskView(t: Task, full = false): TaskView {
     cwd: t.cwd ?? null,
     origin: t.origin ?? null,
     ...(t.lastOutput ? { lastOutput: full ? t.lastOutput : clip(t.lastOutput) } : {}),
+    ...(t.summary ? { summary: t.summary } : {}),
     queuedMessages: t.pendingInjects?.length ?? 0,
   };
 }
@@ -203,7 +205,9 @@ export function handleTaskApi(deps: TaskApiDeps, body: unknown): TaskApiResponse
     if (!id) return failure(deps, "invalid_argument", "taskId 必须是正整数。");
     const task = findRecipientTask(deps.owner, id);
     if (!task)
-      return failure(deps, "task_not_found", `没有 #${id} 号任务。`, false, { taskId: id });
+      return failure(deps, "task_not_found", taskNotFoundMessage(deps.owner, id), false, {
+        taskId: id,
+      });
     return success<TaskApiShowData>({ task: taskView(task, req.full === true) });
   }
 
@@ -213,7 +217,11 @@ export function handleTaskApi(deps: TaskApiDeps, body: unknown): TaskApiResponse
     if (!target) return failure(deps, "invalid_argument", "taskId 必须是正整数。");
     if (!text) return failure(deps, "invalid_argument", "消息正文不能为空。");
     if (text.length > MAX_INSTRUCTION)
-      return failure(deps, "invalid_argument", `消息正文最多 ${MAX_INSTRUCTION} 字。`);
+      return failure(
+        deps,
+        "invalid_argument",
+        `消息正文 ${text.length} 字，超过上限 ${MAX_INSTRUCTION}。拆成几条依次发，或把长内容写成文件只发路径。`,
+      );
     const requestId = typeof req.requestId === "string" ? req.requestId.trim() : undefined;
     // 先把身份定下来再算幂等 key：配置文件型 worker 的 fromTaskId 只在 body 里，不能都落到 "-"。
     const fromTaskId =
@@ -233,7 +241,11 @@ export function handleTaskApi(deps: TaskApiDeps, body: unknown): TaskApiResponse
     if (hit?.response) return hit.response;
     if (deps.source === "worker") {
       if (!fromTaskId) {
-        return failure(deps, "worker_identity_required", "worker 发消息缺少任务身份。");
+        return failure(
+          deps,
+          "worker_identity_required",
+          "worker 发消息缺少任务身份：设置 WEMIND_TASK_ID 或传 from_task_id；CLI 用 --from <编号>（不知道编号跑 wemind task-whoami）。",
+        );
       }
       if (deps.fromTaskId && int(req.fromTaskId) && int(req.fromTaskId) !== deps.fromTaskId) {
         return failure(deps, "invalid_argument", "fromTaskId 与当前 worker 身份不一致。");
@@ -287,7 +299,7 @@ export function handleTaskApi(deps: TaskApiDeps, body: unknown): TaskApiResponse
       },
     });
     if (!ok || !actualTarget) {
-      return failure(deps, failureCode, textOut || `没有 #${target} 号任务。`, false, {
+      return failure(deps, failureCode, textOut || taskNotFoundMessage(deps.owner, target), false, {
         taskId: target,
       });
     }
@@ -308,7 +320,11 @@ export function handleTaskApi(deps: TaskApiDeps, body: unknown): TaskApiResponse
     const instruction = typeof req.instruction === "string" ? req.instruction.trim() : "";
     if (!instruction) return failure(deps, "invalid_argument", "任务说明不能为空。");
     if (instruction.length > MAX_INSTRUCTION)
-      return failure(deps, "invalid_argument", `任务说明最多 ${MAX_INSTRUCTION} 字。`);
+      return failure(
+        deps,
+        "invalid_argument",
+        `任务说明 ${instruction.length} 字，超过上限 ${MAX_INSTRUCTION}。拆成几条依次发，或把长内容写成文件只发路径。`,
+      );
     const requestId = typeof req.requestId === "string" ? req.requestId.trim() : undefined;
     const fingerprint = canonical(req);
     const key = idempotencyKey(deps, requestId);
