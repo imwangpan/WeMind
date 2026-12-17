@@ -249,7 +249,7 @@ export async function handleFastItem(deps: FastLaneDeps, item: QueuedMsg): Promi
         onHint: (t) => void notice(t),
       });
     } else {
-      r = injectTask(from, head || item.text.trim(), targetId, undefined, {});
+      r = await injectTask(from, head || item.text.trim(), targetId, undefined, {});
       if (r && !findRecipientTask(from, targetId)) {
         // 任务不在了：只清指着它的档位（回落常驻或回大脑），别把后来设的收件人一起清掉。
         mediaRoute.clearPointingTo(from, targetId);
@@ -440,7 +440,7 @@ export async function handleFastItem(deps: FastLaneDeps, item: QueuedMsg): Promi
         return;
       }
       case "resumeAll": {
-        const r = resumeAllInterrupted(from);
+        const r = await resumeAllInterrupted(from);
         log.info("task: resume-all ->", r.replace(/\n/g, " | "));
         await notice(r);
         return;
@@ -462,7 +462,7 @@ export async function handleFastItem(deps: FastLaneDeps, item: QueuedMsg): Promi
         return;
       }
       case "reply": {
-        const r = injectTask(from, tcmd.text, tcmd.id);
+        const r = await injectTask(from, tcmd.text, tcmd.id);
         log.info(`task: inject(#${tcmd.id}):`, tcmd.text.slice(0, 40));
         if (r) await notice(r);
         return;

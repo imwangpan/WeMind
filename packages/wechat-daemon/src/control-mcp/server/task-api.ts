@@ -169,7 +169,10 @@ function remember(
   }
 }
 
-export function handleTaskApi(deps: TaskApiDeps, body: unknown): TaskApiResponse<unknown> {
+export async function handleTaskApi(
+  deps: TaskApiDeps,
+  body: unknown,
+): Promise<TaskApiResponse<unknown>> {
   if (!body || typeof body !== "object" || Array.isArray(body)) {
     return failure(deps, "invalid_argument", "请求体必须是 JSON 对象。");
   }
@@ -259,7 +262,7 @@ export function handleTaskApi(deps: TaskApiDeps, body: unknown): TaskApiResponse
     let ok = false;
     let actualTarget: number | undefined;
     let failureCode: "task_not_found" | "internal_error" = "task_not_found";
-    const textOut = injectTask(deps.owner, text, target, undefined, {
+    const textOut = await injectTask(deps.owner, text, target, undefined, {
       ...(fromTaskId
         ? {
             meta: {

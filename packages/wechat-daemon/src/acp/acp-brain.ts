@@ -55,6 +55,13 @@ import {
 } from "./protocol/acp-connection.js";
 import { AcpProcess } from "./protocol/acp-process.js";
 import { StderrTailer } from "./protocol/stderr-tail.js";
+import {
+  steerAcpSession,
+  steeringCapableOf,
+  steerOutcomeOf,
+  type SteerOutcome,
+} from "./protocol/steering.js";
+export { steeringCapableOf, steerOutcomeOf, type SteerOutcome };
 const log = createLogger("wechat-daemon/acp");
 
 /**
@@ -470,28 +477,6 @@ async function ensureSession(ag: ResolvedAgent, userId: string): Promise<string>
 }
 
 /** 向大脑（配置的 ACP agent）提问（常驻 + 原生多轮）。失败即重建进程（下条用 session/load 恢复上下文）。 */
-/** agent 在 initialize 里自报的插话能力：`_meta.steering.supported`（ACP 扩展 `_session/steering`）。 */
-export function steeringCapableOf(init: unknown): boolean {
-  const meta = (init as { _meta?: { steering?: { supported?: unknown } } } | undefined)?._meta;
-  return meta?.steering?.supported === true;
-}
-
-/** `_session/steering` 的处置结果。 */
-export type SteerOutcome =
-  | "injected" // 已插进正在跑的回合
-  | "promptRequired" // 回合刚好结束：请调用方改走普通提问（入队）
-  | "failed" // 发了但 agent 拒了/报错：入队
-  | "unsupported" // 这个 agent 不支持（pi-acp 0.0.34）：入队
-  | "idle" // 当前没有回合在跑（或正在切脑）：入队
-  | "no-session"; // 这个用户还没有会话：入队
-
-export function steerOutcomeOf(res: unknown): "injected" | "promptRequired" | "failed" {
-  const outcome = (res as { outcome?: unknown } | undefined)?.outcome;
-  if (outcome === "injected") return "injected";
-  if (outcome === "promptRequired") return "promptRequired";
-  return "failed";
-}
-
 /**
  * 把一条新消息**插进正在跑的回合**（不排队）。
  * 只有 agent 在 initialize 里自报 `_meta.steering.supported` 才发；否则返回 `unsupported`，
@@ -504,17 +489,7 @@ export async function steerBrain(userId: string, text: string): Promise<SteerOut
   const sessionId = userSessions.get(userId);
   if (!sessionId) return "no-session";
   try {
-    const res = await requestAcp(
-      host,
-      "_session/steering",
-      {
-        sessionId,
-        prompt: [{ type: "text", text }],
-        _meta: { steering: { idleBehavior: "promptRequired" } },
-      },
-      REQ_TIMEOUT,
-    );
-    const outcome = steerOutcomeOf(res);
+    const outcome = await steerAcpSession(host, sessionId, text, REQ_TIMEOUT);
     log.info(`steering ${outcome} (${text.length} 字)`);
     return outcome;
   } catch (e) {

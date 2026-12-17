@@ -47,6 +47,7 @@ function fakeConn(name = "kiro") {
       this.sessions.push(k);
     },
     cancelled: [] as string[],
+    steer: vi.fn(async (_text: string, _key: string): Promise<string> => "unsupported"),
     cancelTurn(k: string) {
       this.cancelled.push(k);
       return true;
@@ -200,45 +201,45 @@ describe("推送末尾的「怎么回它」按收件人改写", () => {
     return taskHints(task, kind);
   };
 
-  it("没有收件人：保持编号写法", () => {
+  it("没有收件人：保持编号写法", async () => {
     expect(hints({})).toBe(
       "回这条任务发「#1 正文」，想连续发消息先发「#1」设为收件人，结束发「结束任务 1」。",
     );
   });
 
-  it("本任务是默认收件人：直接发正文，不再写档位", () => {
+  it("本任务是默认收件人：直接发正文，不再写档位", async () => {
     expect(hints({ sticky: 1 })).toBe("回这条任务直接发正文就行，结束发「结束任务 1」。");
   });
 
-  it("本任务是临时收件人、没有默认档：写清超时", () => {
+  it("本任务是临时收件人、没有默认档：写清超时", async () => {
     expect(hints({ temp: 1 })).toBe(
       "回这条任务直接发正文就行（#1 现在是收件人，闲置 180 秒会超时），结束发「结束任务 1」。",
     );
   });
 
-  it("本任务是临时收件人、默认档是别的任务：写清超时和回落", () => {
+  it("本任务是临时收件人、默认档是别的任务：写清超时和回落", async () => {
     expect(hints({ temp: 1, sticky: 7 })).toBe(
       "回这条任务直接发正文就行（#1 现在是收件人，闲置 180 秒会超时，到期后回落到 #7（默认收件人）），结束发「结束任务 1」。",
     );
   });
 
-  it("临时档和默认档都是本任务：到期仍是它，不再写档位", () => {
+  it("临时档和默认档都是本任务：到期仍是它，不再写档位", async () => {
     expect(hints({ temp: 1, sticky: 1 })).toBe("回这条任务直接发正文就行，结束发「结束任务 1」。");
   });
 
-  it("临时档是别的任务：即使默认档是本任务，也不能让人直接发正文", () => {
+  it("临时档是别的任务：即使默认档是本任务，也不能让人直接发正文", async () => {
     expect(hints({ temp: 7, sticky: 1 })).toBe(
       "回这条任务发「#1 正文」，想连续发消息先发「#1」设为收件人，结束发「结束任务 1」。",
     );
   });
 
-  it("中断提示按同一状态改写", () => {
+  it("中断提示按同一状态改写", async () => {
     expect(hints({ temp: 1 }, "interrupted")).toBe(
       "续跑发「#1 继续」，补充直接发正文就行（#1 现在是收件人，闲置 180 秒会超时），结束发「结束任务 1」。",
     );
   });
 
-  it("超时秒数按配置读", () => {
+  it("超时秒数按配置读", async () => {
     expect(hints({ temp: 1, ttlMs: 90_000 })).toContain("闲置 90 秒会超时");
   });
 });
@@ -331,7 +332,7 @@ describe("task-manager 状态机（单任务：行为与改造前一致）", () 
     expect(has(pushed, "不带前缀的消息发给大脑")).toBe(true);
     await vi.waitFor(() => expect(awaitingTasks("u1").length).toBe(1)); // 推送后进入 waiting
 
-    injectTask("u1", "选 A"); // waiting 态回话 → 第二轮
+    await injectTask("u1", "选 A"); // waiting 态回话 → 第二轮
     await vi.waitFor(() => expect(conn.ask).toHaveBeenCalledTimes(2));
     expect(conn.ask.mock.calls[1][0]).toBe("选 A");
 
@@ -475,7 +476,7 @@ describe("task-manager 状态机（单任务：行为与改造前一致）", () 
     expect(renderTaskList("u1")).toContain("待继续");
 
     // 显式「继续」→ 走续跑路径（strictResume），重新拉连接、带上「没跑完就中断了」的前缀
-    const r = injectTask("u1", "继续");
+    const r = await injectTask("u1", "继续");
     expect(r).toContain("正在按 #1 号任务续跑");
     await vi.waitFor(() => expect(conns[0].ask).toHaveBeenCalledTimes(2));
     expect(String(conns[0].ask.mock.calls[1][0])).toContain("上一轮没跑完就中断了");
@@ -483,7 +484,7 @@ describe("task-manager 状态机（单任务：行为与改造前一致）", () 
     await vi.waitFor(() => expect(hasActiveTask("u1")).toBe(true));
   });
 
-  it("providerIssue：认清账号类错误，限流与普通错误不认（宁可不误判）", () => {
+  it("providerIssue：认清账号类错误，限流与普通错误不认（宁可不误判）", async () => {
     expect(providerIssue("Insufficient Balance (request_id: x)")).toBe("额度/余额不足");
     expect(providerIssue("requires more credits, or use a smaller max_tokens")).toBe(
       "额度/余额不足",
@@ -537,13 +538,91 @@ describe("task-manager 状态机（单任务：行为与改造前一致）", () 
     dispatchTask("u1", "任务");
     await vi.waitFor(() => expect(conns[0]?.ask).toHaveBeenCalledTimes(1));
     expect(awaitingTasks("u1").length).toBe(0); // running 中不算 waiting
-    injectTask("u1", "顺便做Y");
-    injectTask("u1", "还有Z");
+    await injectTask("u1", "顺便做Y");
+    await injectTask("u1", "还有Z");
     expect(has(pushed, "已记下")).toBe(true);
 
     r1.resolve("第一轮完成");
     await vi.waitFor(() => expect(conns[0].ask).toHaveBeenCalledTimes(2));
     expect(conns[0].ask.mock.calls[1][0]).toBe("顺便做Y\n还有Z"); // 一条不丢
+    r2.resolve("done");
+    await vi.waitFor(() => expect(has(pushed, "done")).toBe(true));
+  });
+
+  it("running 时 agent 支持 steering：新消息直接插进当前回合，不入队", async () => {
+    const r1 = deferred();
+    acquire.mockImplementationOnce(async () => {
+      const c = fakeConn();
+      c.steer.mockResolvedValue("injected");
+      conns.push(c);
+      c.ask.mockReturnValueOnce(r1.promise);
+      return { ok: true, conn: c };
+    });
+    dispatchTask("u1", "任务");
+    await vi.waitFor(() => expect(conns[0]?.ask).toHaveBeenCalledTimes(1));
+    const deliveries: string[] = [];
+    const reply = await injectTask("u1", "中途补充", 1, undefined, {
+      onDelivery: (d) => deliveries.push(d),
+    });
+    expect(reply).toBe("");
+    expect(deliveries).toEqual(["steered"]);
+    expect(conns[0].steer).toHaveBeenCalledWith("中途补充", "task-1@u1");
+    expect(findRecipientTask("u1", 1)?.pendingInjects ?? []).toHaveLength(0);
+    expect(conns[0].ask).toHaveBeenCalledTimes(1);
+    expect(has(pushed, "已记下")).toBe(false);
+    r1.resolve("完成");
+    await vi.waitFor(() => expect(has(pushed, "完成")).toBe(true));
+  });
+
+  it("steering 未注入（如回合刚好结束）：照旧入队，消息不丢", async () => {
+    const r1 = deferred();
+    const r2 = deferred();
+    acquire.mockImplementationOnce(async () => {
+      const c = fakeConn();
+      c.steer.mockResolvedValue("promptRequired");
+      conns.push(c);
+      c.ask.mockReturnValueOnce(r1.promise).mockReturnValueOnce(r2.promise);
+      return { ok: true, conn: c };
+    });
+    dispatchTask("u1", "任务");
+    await vi.waitFor(() => expect(conns[0]?.ask).toHaveBeenCalledTimes(1));
+    const deliveries: string[] = [];
+    const reply = await injectTask("u1", "补一句", 1, undefined, {
+      onDelivery: (d) => deliveries.push(d),
+    });
+    expect(reply).toBe("");
+    expect(deliveries).toEqual(["queued"]);
+    expect(has(pushed, "已记下")).toBe(true);
+    expect(findRecipientTask("u1", 1)?.pendingInjects).toHaveLength(1);
+    r1.resolve("第一轮完成");
+    await vi.waitFor(() => expect(conns[0].ask).toHaveBeenCalledTimes(2));
+    expect(conns[0].ask.mock.calls[1][0]).toBe("补一句");
+    r2.resolve("done");
+    await vi.waitFor(() => expect(has(pushed, "done")).toBe(true));
+  });
+
+  it("带图片的消息不走 steering：仍按队列送达，避免附件被吞", async () => {
+    const r1 = deferred();
+    const r2 = deferred();
+    acquire.mockImplementationOnce(async () => {
+      const c = fakeConn();
+      c.steer.mockResolvedValue("injected");
+      conns.push(c);
+      c.ask.mockReturnValueOnce(r1.promise).mockReturnValueOnce(r2.promise);
+      return { ok: true, conn: c };
+    });
+    dispatchTask("u1", "任务");
+    await vi.waitFor(() => expect(conns[0]?.ask).toHaveBeenCalledTimes(1));
+    const deliveries: string[] = [];
+    await injectTask("u1", "看这张图", 1, undefined, {
+      images: [{ data: "AAA", mimeType: "image/png" }],
+      onDelivery: (d) => deliveries.push(d),
+    });
+    expect(conns[0].steer).not.toHaveBeenCalled();
+    expect(deliveries).toEqual(["queued"]);
+    expect(findRecipientTask("u1", 1)?.pendingInjects).toHaveLength(1);
+    r1.resolve("第一轮完成");
+    await vi.waitFor(() => expect(conns[0].ask).toHaveBeenCalledTimes(2));
     r2.resolve("done");
     await vi.waitFor(() => expect(has(pushed, "done")).toBe(true));
   });
@@ -609,13 +688,13 @@ describe("多任务与编号", () => {
 
     await vi.waitFor(() => expect(awaitingTasks("u1").length).toBe(2));
     // 两条都在等 → 无编号时必须回编号提示（不猜）
-    const dis = injectTask("u1", "随便说点什么");
+    const dis = await injectTask("u1", "随便说点什么");
     expect(dis).toContain("2 条任务");
     expect(dis).toContain("#1");
     expect(dis).toContain("#2");
     // 指定编号 → 只喂那一条。连接已归还进程池（waiting 时），续跑拿到的可能是任意空闲连接；
     // 会话按 task.key 恢复，所以不能假设一定是原来那条连接。
-    injectTask("u1", "只回给乙", 2);
+    await injectTask("u1", "只回给乙", 2);
     await vi.waitFor(() => expect(conns.reduce((n, c) => n + c.ask.mock.calls.length, 0)).toBe(3));
     const resumed = conns.filter((c) => c.ask.mock.calls.length === 2);
     expect(resumed).toHaveLength(1); // 只有乙被喂了第二条，甲没被动过
@@ -676,7 +755,7 @@ describe("多任务与编号", () => {
     await vi.waitFor(() => expect(conns.length).toBe(2));
     a1.resolve("甲暂停，等你回话");
     await vi.waitFor(() => expect(awaitingTasks("u1").length).toBe(1)); // 甲 waiting，乙还在跑
-    expect(injectTask("u1", "回给甲")).toBe("");
+    expect(await injectTask("u1", "回给甲")).toBe("");
     await vi.waitFor(() => expect(conns[0].ask).toHaveBeenCalledTimes(2));
     expect(conns[0].ask.mock.calls[1][0]).toBe("回给甲");
   });
@@ -806,7 +885,7 @@ describe("多任务与编号", () => {
     expect(stopped.sort()).toEqual([1, 2, 3]);
   });
 
-  it("结束全部任务：连「待继续」的记录一起清掉（不再回「当前没有正在运行的任务」）", () => {
+  it("结束全部任务：连「待继续」的记录一起清掉（不再回「当前没有正在运行的任务」）", async () => {
     fs.writeFileSync(
       path.join(tmpDir, "tasks.json"),
       JSON.stringify({
@@ -841,7 +920,7 @@ describe("多任务与编号", () => {
     expect(listTasks("u1").length).toBe(0);
   });
 
-  it("结束全部任务：真的什么都没有时如实说没有，而不是「没有正在运行的任务」", () => {
+  it("结束全部任务：真的什么都没有时如实说没有，而不是「没有正在运行的任务」", async () => {
     initTasks(tmpDir);
     expect(stopTask("u1", "all")).toContain("没有要结束的任务");
   });
@@ -952,7 +1031,7 @@ describe("多任务与编号", () => {
 });
 
 describe("续跑时的上下文回顾", () => {
-  it("把上一轮最后输出带进续跑提示，超长截断", () => {
+  it("把上一轮最后输出带进续跑提示，超长截断", async () => {
     expect(recapForResume(undefined)).toBe("");
     expect(recapForResume("   ")).toBe("");
     const short = recapForResume("已经改完 a.ts，下一步跑测试");
@@ -990,7 +1069,7 @@ describe("续跑时的上下文回顾", () => {
       c.ask.mockReturnValueOnce(deferred().promise);
       return { ok: true, conn: c };
     });
-    expect(injectTask("u1", "继续", 3)).toContain("正在按 #3 号任务续跑");
+    expect(await injectTask("u1", "继续", 3)).toContain("正在按 #3 号任务续跑");
     await vi.waitFor(() => expect(conns.length).toBe(1));
     const prompt = conns[0].ask.mock.calls[0][0] as string;
     expect(prompt).toContain("上一轮的最后输出");
@@ -998,7 +1077,7 @@ describe("续跑时的上下文回顾", () => {
     expect(prompt).toContain("中断");
   });
 
-  it("续跑的 agent 不可用 → 返回失败，不能报成功", () => {
+  it("续跑的 agent 不可用 → 返回失败，不能报成功", async () => {
     fs.writeFileSync(
       path.join(tmpDir, "tasks.json"),
       JSON.stringify({
@@ -1020,7 +1099,7 @@ describe("续跑时的上下文回顾", () => {
     initTasks(tmpDir);
     let outcome: boolean | undefined;
     let failure: string | undefined;
-    const r = injectTask("u1", "继续", 9, undefined, {
+    const r = await injectTask("u1", "继续", 9, undefined, {
       onOutcome: (v) => {
         outcome = v;
       },
@@ -1033,7 +1112,7 @@ describe("续跑时的上下文回顾", () => {
     expect(failure).toBe("internal_error");
   });
 
-  it("协作提示带账号参数和 --json，命令可以直接跑通", () => {
+  it("协作提示带账号参数和 --json，命令可以直接跑通", async () => {
     const hint = collabHint(3, "acc-1");
     expect(hint).toContain("task-list");
     expect(hint).toContain("task-show <编号>");
@@ -1087,7 +1166,7 @@ describe("任务表写入磁盘与重启续跑", () => {
       c.ask.mockReturnValueOnce(resumed.promise);
       return { ok: true, conn: c };
     });
-    const r7 = injectTask("u1", "继续", 7);
+    const r7 = await injectTask("u1", "继续", 7);
     await vi.waitFor(() => expect(conns.length).toBe(2));
     const conn7 = conns[1];
     await vi.waitFor(() => expect(conn7.ask).toHaveBeenCalledTimes(1));
@@ -1137,7 +1216,7 @@ describe("任务表写入磁盘与重启续跑", () => {
       c.ask.mockReturnValueOnce(deferred().promise);
       return { ok: true, conn: c };
     });
-    const r = resumeAllInterrupted("u1");
+    const r = await resumeAllInterrupted("u1");
     await vi.waitFor(() => expect(conns.length).toBe(2));
     expect(r).toContain("已提交 2 条任务继续运行：#1、#2");
     expect(r).toContain("全部结束");
@@ -1145,11 +1224,11 @@ describe("任务表写入磁盘与重启续跑", () => {
     expect(listTasks("u1").filter((t) => t.status === "interrupted").length).toBe(0);
   });
 
-  it("全部继续：没有待继续的任务时直接说清楚", () => {
-    expect(resumeAllInterrupted("nobody")).toContain("没有「待继续」的任务");
+  it("全部继续：没有待继续的任务时直接说清楚", async () => {
+    expect(await resumeAllInterrupted("nobody")).toContain("没有「待继续」的任务");
   });
 
-  it("多条「待继续」任务时裸「继续」不替你选：进任务侧、回编号清单", () => {
+  it("多条「待继续」任务时裸「继续」不替你选：进任务侧、回编号清单", async () => {
     fs.writeFileSync(
       path.join(tmpDir, "tasks.json"),
       JSON.stringify({
@@ -1179,7 +1258,7 @@ describe("任务表写入磁盘与重启续跑", () => {
     );
     expect(initTasks(tmpDir).interrupted).toEqual([1, 2]);
     // injectTask 在「活跃 0 条 + 已中断多条」时不替用户挑（微信侧现在要求 `#N 继续`，这是兜底口径）
-    expect(injectTask("u1", "继续")).toContain("有 2 条「待继续」的任务");
+    expect(await injectTask("u1", "继续")).toContain("有 2 条「待继续」的任务");
     expect(conns.length).toBe(0); // 没起进程
   });
 
@@ -1215,7 +1294,7 @@ describe("任务表写入磁盘与重启续跑", () => {
       c.ask.mockReturnValueOnce(deferred().promise);
       return { ok: true, conn: c };
     });
-    expect(injectTask("u1", "看下进度", 1)).toContain("正在接回 #1 号任务的会话");
+    expect(await injectTask("u1", "看下进度", 1)).toContain("正在接回 #1 号任务的会话");
     await vi.waitFor(() => expect(conns[0]?.ask).toHaveBeenCalled());
     const prompt = String(conns[0].ask.mock.calls[0][0]);
     expect(prompt).toContain("daemon 重启过");
@@ -1223,7 +1302,7 @@ describe("任务表写入磁盘与重启续跑", () => {
     expect(conns[0].ask.mock.calls[0][3]).toEqual({ strictResume: true });
   });
 
-  it("任务列表：一条任务一行，列序为编号 / 状态 / 最近结果 / 用量 / agent / 轮次 / 时长", () => {
+  it("任务列表：一条任务一行，列序为编号 / 状态 / 最近结果 / 用量 / agent / 轮次 / 时长", async () => {
     fs.writeFileSync(
       path.join(tmpDir, "tasks.json"),
       JSON.stringify({
@@ -1294,7 +1373,7 @@ describe("任务表写入磁盘与重启续跑", () => {
       c.ask.mockReturnValueOnce(resumed.promise);
       return { ok: true, conn: c };
     });
-    expect(injectTask("u1", "继续")).toContain("正在按 #1 号任务续跑"); // 续跑提示即答复（两个入口共用）
+    expect(await injectTask("u1", "继续")).toContain("正在按 #1 号任务续跑"); // 续跑提示即答复（两个入口共用）
     await vi.waitFor(() => expect(conns.length).toBe(1));
     expect(conns[0].ask.mock.calls[0][1]).toBe("task-1@u1"); // 沿用原会话键
     expect(conns[0].ask.mock.calls[0][3]).toEqual({ strictResume: true });
@@ -1334,7 +1413,7 @@ describe("任务表写入磁盘与重启续跑", () => {
       );
       return { ok: true, conn: c };
     });
-    injectTask("u1", "继续");
+    await injectTask("u1", "继续");
     await vi.waitFor(() => expect(has(pushed, "这次接不上")).toBe(true));
     expect(listTasks("u1")[0].status).toBe("interrupted"); // 回到可重试状态
     expect(hasActiveTask("u1")).toBe(false);
@@ -1367,7 +1446,7 @@ describe("任务表写入磁盘与重启续跑", () => {
       ok: false,
       problem: "已达并发上限（3）",
     }));
-    injectTask("u1", "继续");
+    await injectTask("u1", "继续");
     await vi.waitFor(() => expect(has(pushed, "没起得来")).toBe(true));
     // 关键：记录还在（新派发起不来才该删——用户是照着「修好后回继续」来的，删掉等于把承诺作废）
     expect(listTasks("u1").map((t) => t.id)).toEqual([1]);
@@ -1376,7 +1455,7 @@ describe("任务表写入磁盘与重启续跑", () => {
     expect(renderTaskList("u1")).toContain("没起得来"); // 最近结果说清为什么没动
   });
 
-  it("「结束任务 <编号>」可清掉待继续任务的记录（不再占着编号）", () => {
+  it("「结束任务 <编号>」可清掉待继续任务的记录（不再占着编号）", async () => {
     fs.writeFileSync(
       path.join(tmpDir, "tasks.json"),
       JSON.stringify({
@@ -1445,7 +1524,7 @@ describe("本地命令的答复（daemon 说了才算）", () => {
     expect(listTasks("u1").length).toBe(0);
   });
 
-  it("正文为空 / agent 用不了：当场答复，不派也不占编号", () => {
+  it("正文为空 / agent 用不了：当场答复，不派也不占编号", async () => {
     dispatchTask("u1", "   ", { ackId: "ack-3" });
     expect(acks[0].text).toContain("空");
     dispatchTask("u1", "做X", { agentKey: "不存在的 agent", ackId: "ack-4" });
@@ -1453,8 +1532,8 @@ describe("本地命令的答复（daemon 说了才算）", () => {
     expect(listTasks("u1").length).toBe(0);
   });
 
-  it("回复：编号不存在 → 答复带上那句「没有 #9 号任务」（原先只进 daemon 日志）", () => {
-    expect(injectTask("u1", "继续", 9, "ack-5")).toContain("没有 #9 号任务");
+  it("回复：编号不存在 → 答复带上那句「没有 #9 号任务」（原先只进 daemon 日志）", async () => {
+    expect(await injectTask("u1", "继续", 9, "ack-5")).toContain("没有 #9 号任务");
     expect(acks[0]).toEqual({
       id: "ack-5",
       text: "没有 #9 号任务。发「任务列表」看现有编号。",
@@ -1474,18 +1553,18 @@ describe("本地命令的答复（daemon 说了才算）", () => {
     r1.resolve("问完了");
     await vi.waitFor(() => expect(awaitingTasks("u1").length).toBe(1));
     acks = [];
-    expect(injectTask("u1", "按 B 做", undefined, "ack-7")).toBe("");
+    expect(await injectTask("u1", "按 B 做", undefined, "ack-7")).toBe("");
     expect(acks).toEqual([{ id: "ack-7", text: "" }]); // 空文案＝「已送达，无别的话」；不写空行、不让人干等
   });
 
-  it("结束：答复就是 daemon 的真实结果（含「没有 #9 号正在运行的任务」这类否定答案）", () => {
+  it("结束：答复就是 daemon 的真实结果（含「没有 #9 号正在运行的任务」这类否定答案）", async () => {
     expect(stopTask("u1", 9, "ack-8")).toContain("没有 #9 号正在运行的任务");
     expect(acks[0].text).toContain("没有 #9 号正在运行的任务");
   });
 
-  it("没有 ackId 时一切照旧（微信侧指令本来就有自己的答复）", () => {
+  it("没有 ackId 时一切照旧（微信侧指令本来就有自己的答复）", async () => {
     expect(dispatchTask("u1", "做X")).toContain("已派");
-    expect(injectTask("u1", "继续", 9)).toContain("没有 #9 号任务");
+    expect(await injectTask("u1", "继续", 9)).toContain("没有 #9 号任务");
     expect(stopTask("u1", 9)).toContain("没有 #9 号正在运行的任务");
     expect(acks).toEqual([]);
   });
@@ -1576,7 +1655,7 @@ describe("媒体：图片随指令进入任务回合（收件人模式）", () =
     r1.resolve("要哪张？");
     await vi.waitFor(() => expect(awaitingTasks("u1").length).toBe(1));
     const seen: number[] = [];
-    injectTask("u1", "", 1, undefined, {
+    await injectTask("u1", "", 1, undefined, {
       images: [{ data: "BBB", mimeType: "image/jpeg" }],
       onTaskId: (id) => seen.push(id),
     });
@@ -1601,12 +1680,12 @@ describe("媒体：图片随指令进入任务回合（收件人模式）", () =
     r1.resolve("等你发图");
     await vi.waitFor(() => expect(awaitingTasks("u1").length).toBe(1));
     expect(
-      injectTask("u1", "", 1, undefined, {
+      await injectTask("u1", "", 1, undefined, {
         images: [{ data: "C", mimeType: "image/png" }],
       }),
     ).toBe("");
     await vi.waitFor(() => expect(conns[0].ask).toHaveBeenCalledTimes(2));
-    expect(injectTask("u1", "", 1)).toBe("要回给任务的内容是空的。");
+    expect(await injectTask("u1", "", 1)).toBe("要回给任务的内容是空的。");
   });
 
   it("findRecipientTask：只认属于该用户且存在的编号", async () => {
@@ -1627,7 +1706,7 @@ describe("媒体：图片随指令进入任务回合（收件人模式）", () =
     const seen: number[] = [];
     // 一条任务都没有：不 arm（也不会凭空设收件人）
     expect(
-      injectTask("u1", "在吗", undefined, undefined, {
+      await injectTask("u1", "在吗", undefined, undefined, {
         onTaskId: (id) => seen.push(id),
       }),
     ).toBe("");
@@ -1657,14 +1736,14 @@ describe("媒体：图片随指令进入任务回合（收件人模式）", () =
 
     // 多条都在等、又没给编号：回编号清单，不能替用户挑一条去 arm
     expect(
-      injectTask("u1", "随便说点什么", undefined, undefined, {
+      await injectTask("u1", "随便说点什么", undefined, undefined, {
         onTaskId: (id) => seen.push(id),
       }),
     ).toContain("2 条任务");
     expect(seen).toEqual([]);
 
     // 指明编号才 arm
-    injectTask("u1", "只回给乙", 2, undefined, {
+    await injectTask("u1", "只回给乙", 2, undefined, {
       onTaskId: (id) => seen.push(id),
     });
     expect(seen).toEqual([2]);
@@ -1673,7 +1752,7 @@ describe("媒体：图片随指令进入任务回合（收件人模式）", () =
   it("onOutcome 区分「真交出」与「找不到」：返回值非空不等于失败", async () => {
     const outcomes: boolean[] = [];
     // 没有这条任务 → 失败
-    injectTask("u1", "在吗", 42, undefined, {
+    await injectTask("u1", "在吗", 42, undefined, {
       onOutcome: (ok) => outcomes.push(ok),
     });
     expect(outcomes).toEqual([false]);
@@ -1688,7 +1767,7 @@ describe("媒体：图片随指令进入任务回合（收件人模式）", () =
     dispatchTask("u1", "任务甲", { agentKey: "kiro" });
     await vi.waitFor(() => expect(conns.length).toBe(1));
     // 正在跑：进 pendingInjects，算交出去了（虽然回执是一句人话）
-    injectTask("u1", "补充一句", 1, undefined, {
+    await injectTask("u1", "补充一句", 1, undefined, {
       onOutcome: (ok) => outcomes.push(ok),
     });
     expect(outcomes).toEqual([false, true]);
@@ -1736,7 +1815,7 @@ describe("pending / grace / context（brain 主动派活）", () => {
     a.resolve("完成");
   });
 
-  it("taskDigest 只列未完成，pending 优先且总长受限", () => {
+  it("taskDigest 只列未完成，pending 优先且总长受限", async () => {
     dispatchTask("u1", "任务一", { graceMs: 10_000, origin: "brain" });
     const d = taskDigest("u1", Date.now(), 120);
     expect(d).toContain("#1");
@@ -1744,7 +1823,7 @@ describe("pending / grace / context（brain 主动派活）", () => {
     expect(d.length).toBeLessThanOrEqual(120);
   });
 
-  it("剥掉 pi 的技能/扩展清单前缀，保留正文", () => {
+  it("剥掉 pi 的技能/扩展清单前缀，保留正文", async () => {
     const raw = [
       "## Skills",
       "- C:\\Users\\x\\.pi\\agent\\skills\\a\\SKILL.md",

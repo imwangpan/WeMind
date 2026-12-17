@@ -92,7 +92,7 @@ export function stopTaskById(
 }
 
 /** 重试只针对「待继续」的任务：走现有续跑语义，不重新派发新任务，避免重复副作用。 */
-export function retryTaskById(owner: string, id: number, dataDir: string): UiAction {
+export async function retryTaskById(owner: string, id: number, dataDir: string): Promise<UiAction> {
   const task = requireTask(owner, id, dataDir);
   if (task.status !== "interrupted") {
     throw new UiApiError(
@@ -104,7 +104,9 @@ export function retryTaskById(owner: string, id: number, dataDir: string): UiAct
   const interrupted = interruptedTasks(owner).some((t) => t.id === id);
   if (!interrupted) throw new UiApiError(409, "TASK_NOT_RETRYABLE", `#${id} 不在待继续列表里。`);
   let ok = false;
-  const message = injectTask(owner, "继续", id, undefined, { onOutcome: (value) => (ok = value) });
+  const message = await injectTask(owner, "继续", id, undefined, {
+    onOutcome: (value) => (ok = value),
+  });
   if (!ok) throw new UiApiError(409, "TASK_NOT_RETRYABLE", message || `#${id} 没能恢复运行。`);
   return { message };
 }

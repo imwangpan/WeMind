@@ -222,7 +222,9 @@ export async function cmdTaskReplyHuman(
       ? "已直接送达"
       : data.delivery === "resumed"
         ? "已续跑"
-        : "已排队";
+        : data.delivery === "steered"
+          ? "已实时插话"
+          : "已排队";
   return `✅ 已交给 #${data.taskId} 号任务（${delivery}）${data.expectsReply ? "，等它回复" : ""}。`;
 }
 

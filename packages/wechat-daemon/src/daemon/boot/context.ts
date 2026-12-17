@@ -98,7 +98,7 @@ export async function deliverPending(params: {
     `media-route: deliver to #${taskId} attachments=${batch.items.length} images=${prepared.images.length} failures=${prepared.failures.length}`,
   );
   let delivered = true;
-  let note = injectTask(from, text, taskId, undefined, {
+  let note = await injectTask(from, text, taskId, undefined, {
     images: prepared.images.length ? prepared.images : undefined,
     // 返回值里既有错误也有「正在续跑」这类人话回执，不能拿「非空」当失败判据。
     onOutcome: (ok) => {

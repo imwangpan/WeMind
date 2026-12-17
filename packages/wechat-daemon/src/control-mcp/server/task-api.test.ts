@@ -79,20 +79,20 @@ function call(
 }
 
 describe("任务 API", () => {
-  it("worker 不能派发或结束任务", () => {
-    const dispatch = call("worker", 1, { action: "dispatch", instruction: "新任务" });
+  it("worker 不能派发或结束任务", async () => {
+    const dispatch = await call("worker", 1, { action: "dispatch", instruction: "新任务" });
     expect(dispatch.ok).toBe(false);
     if (dispatch.ok) return;
     expect(dispatch.error.code).toBe("task_forbidden");
 
-    const stop = call("worker", 1, { action: "stop", taskId: 2 });
+    const stop = await call("worker", 1, { action: "stop", taskId: 2 });
     expect(stop.ok).toBe(false);
     if (stop.ok) return;
     expect(stop.error.code).toBe("task_forbidden");
   });
 
-  it("worker 发消息带来源头，重复 requestId 不重复入队", () => {
-    const first = call("worker", 1, {
+  it("worker 发消息带来源头，重复 requestId 不重复入队", async () => {
+    const first = await call("worker", 1, {
       action: "reply",
       taskId: 2,
       text: "帮我看一下",
@@ -107,7 +107,7 @@ describe("任务 API", () => {
     expect(queued[0]?.text).toContain("[协作消息");
     expect(queued[0]?.text).toContain("来自 #1");
 
-    const again = call("worker", 1, {
+    const again = await call("worker", 1, {
       action: "reply",
       taskId: 2,
       text: "帮我看一下",
@@ -119,8 +119,24 @@ describe("任务 API", () => {
     expect(findRecipientTask("owner-1", 2)?.pendingInjects).toHaveLength(1);
   });
 
-  it("worker 没有请求头时可以用 body 的 fromTaskId 声明身份", () => {
-    const res = call("worker", undefined, {
+  it("任务运行中且 agent 支持 steering：reply 返回 steered，不往队列塞", async () => {
+    const task = findRecipientTask("owner-1", 2)!;
+    task.conn = {
+      steer: async () => "injected",
+    } as never;
+    const res = await call("worker", 1, {
+      action: "reply",
+      taskId: 2,
+      text: "插一句",
+    });
+    expect(res.ok).toBe(true);
+    if (!res.ok) return;
+    expect(res.data).toMatchObject({ taskId: 2, delivery: "steered" });
+    expect(findRecipientTask("owner-1", 2)?.pendingInjects ?? []).toHaveLength(0);
+  });
+
+  it("worker 没有请求头时可以用 body 的 fromTaskId 声明身份", async () => {
+    const res = await call("worker", undefined, {
       action: "reply",
       taskId: 2,
       fromTaskId: 1,
@@ -131,15 +147,15 @@ describe("任务 API", () => {
     expect(res.data).toMatchObject({ taskId: 2, delivery: "queued" });
   });
 
-  it("同一 requestId 但请求体不同 → request_conflict，不串消息", () => {
-    const first = call("worker", 1, {
+  it("同一 requestId 但请求体不同 → request_conflict，不串消息", async () => {
+    const first = await call("worker", 1, {
       action: "reply",
       taskId: 2,
       text: "第一条",
       requestId: "req-conflict",
     });
     expect(first.ok).toBe(true);
-    const conflict = call("worker", 1, {
+    const conflict = await call("worker", 1, {
       action: "reply",
       taskId: 2,
       text: "第二条",
@@ -151,7 +167,7 @@ describe("任务 API", () => {
     expect(findRecipientTask("owner-1", 2)?.pendingInjects).toHaveLength(1);
   });
 
-  it("列表默认给最新 50 条，旧任务不会把新任务挤出窗口", () => {
+  it("列表默认给最新 50 条，旧任务不会把新任务挤出窗口", async () => {
     fs.writeFileSync(
       path.join(dir, "tasks.json"),
       JSON.stringify({
@@ -170,7 +186,7 @@ describe("任务 API", () => {
     );
     resetTasksForTest(dir);
     initTasks(dir);
-    const res = call("external", undefined, { action: "list" });
+    const res = await call("external", undefined, { action: "list" });
     expect(res.ok).toBe(true);
     if (!res.ok) return;
     const tasks = res.data as { tasks: Array<{ taskId: number }> };
@@ -179,23 +195,23 @@ describe("任务 API", () => {
     expect(tasks.tasks.at(-1)?.taskId).toBe(60);
   });
 
-  it("taskId / limit 只接受真正的正整数", () => {
-    const badId = call("external", undefined, { action: "show", taskId: true });
+  it("taskId / limit 只接受真正的正整数", async () => {
+    const badId = await call("external", undefined, { action: "show", taskId: true });
     expect(badId.ok).toBe(false);
     if (badId.ok) return;
     expect(badId.error.code).toBe("invalid_argument");
 
-    const badHex = call("external", undefined, { action: "show", taskId: "0x10" });
+    const badHex = await call("external", undefined, { action: "show", taskId: "0x10" });
     expect(badHex.ok).toBe(false);
 
-    const badLimit = call("external", undefined, { action: "list", limit: true });
+    const badLimit = await call("external", undefined, { action: "list", limit: true });
     expect(badLimit.ok).toBe(true);
     if (!badLimit.ok) return;
     expect((badLimit.data as { tasks: unknown[] }).tasks).toHaveLength(2);
   });
 
-  it("expectsReply 必须有发送方身份，否则明确报参数错误", () => {
-    const res = call("external", undefined, {
+  it("expectsReply 必须有发送方身份，否则明确报参数错误", async () => {
+    const res = await call("external", undefined, {
       action: "reply",
       taskId: 2,
       text: "回我",
@@ -206,9 +222,9 @@ describe("任务 API", () => {
     expect(res.error.code).toBe("invalid_argument");
   });
 
-  it("stop 成功后调用 onTaskStopped 清理媒体/暂存", () => {
+  it("stop 成功后调用 onTaskStopped 清理媒体/暂存", async () => {
     const seen: Array<number | "all" | undefined> = [];
-    const res = call("external", undefined, { action: "stop", taskId: 2 }, (id) => {
+    const res = await call("external", undefined, { action: "stop", taskId: 2 }, (id) => {
       seen.push(id);
       return 2;
     });
@@ -218,9 +234,9 @@ describe("任务 API", () => {
     expect(res.data).toMatchObject({ text: expect.stringContaining("清理 2 个") });
   });
 
-  it("stop taskIds 只清理真正停掉的任务，不误清失败编号", () => {
+  it("stop taskIds 只清理真正停掉的任务，不误清失败编号", async () => {
     const seen: Array<number | "all" | undefined> = [];
-    const res = call("external", undefined, { action: "stop", taskIds: [2, 99] }, (id) => {
+    const res = await call("external", undefined, { action: "stop", taskIds: [2, 99] }, (id) => {
       seen.push(id);
       return 1;
     });
@@ -229,23 +245,28 @@ describe("任务 API", () => {
     expect(seen).toEqual([2]);
   });
 
-  it("mode=stop 只叫停，不走「结束」的清理", () => {
+  it("mode=stop 只叫停，不走「结束」的清理", async () => {
     const seen: Array<number | "all" | undefined> = [];
-    const res = call("external", undefined, { action: "stop", taskId: 1, mode: "stop" }, (id) => {
-      seen.push(id);
-      return 1;
-    });
+    const res = await call(
+      "external",
+      undefined,
+      { action: "stop", taskId: 1, mode: "stop" },
+      (id) => {
+        seen.push(id);
+        return 1;
+      },
+    );
     expect(seen).toEqual([]); // 停止不动收件人指针 / 暂存附件
     expect(res.ok).toBe(false); // 这条没有可取消的回合
     if (res.ok) return;
     expect(res.error.message).toContain("没有在跑的回合");
   });
 
-  it("stop 省略编号时也清理唯一那条活任务", () => {
+  it("stop 省略编号时也清理唯一那条活任务", async () => {
     const first = findRecipientTask("owner-1", 1)!;
     first.status = "interrupted";
     const seen: Array<number | "all" | undefined> = [];
-    const res = call("external", undefined, { action: "stop" }, (id) => {
+    const res = await call("external", undefined, { action: "stop" }, (id) => {
       seen.push(id);
       return 1;
     });
@@ -255,26 +276,26 @@ describe("任务 API", () => {
     expect(res.data).toMatchObject({ text: expect.stringContaining("清理 1 个") });
   });
 
-  it("show --full 返回完整 lastOutput", () => {
+  it("show --full 返回完整 lastOutput", async () => {
     const task = findRecipientTask("owner-1", 1)!;
     task.lastOutput = "x".repeat(2500);
-    const normal = call("external", undefined, { action: "show", taskId: 1 });
+    const normal = await call("external", undefined, { action: "show", taskId: 1 });
     expect(normal.ok).toBe(true);
     if (!normal.ok) return;
     expect((normal.data as { task: { lastOutput: string } }).task.lastOutput).toHaveLength(2001);
-    const full = call("external", undefined, { action: "show", taskId: 1, full: true });
+    const full = await call("external", undefined, { action: "show", taskId: 1, full: true });
     expect(full.ok).toBe(true);
     if (!full.ok) return;
     expect((full.data as { task: { lastOutput: string } }).task.lastOutput).toHaveLength(2500);
   });
 
-  it("worker 不能给自己发消息，也不能冒用别的任务编号", () => {
-    const self = call("worker", 1, { action: "reply", taskId: 1, text: "self" });
+  it("worker 不能给自己发消息，也不能冒用别的任务编号", async () => {
+    const self = await call("worker", 1, { action: "reply", taskId: 1, text: "self" });
     expect(self.ok).toBe(false);
     if (self.ok) return;
     expect(self.error.code).toBe("self_message_forbidden");
 
-    const spoof = call("worker", 1, {
+    const spoof = await call("worker", 1, {
       action: "reply",
       taskId: 2,
       text: "spoof",

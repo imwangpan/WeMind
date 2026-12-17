@@ -169,7 +169,7 @@ export async function startUiApiServer(opts: UiApiOptions): Promise<UiApiHandle 
       }
       writeJson(res, result.status, {
         ok: true,
-        data: result.data,
+        data: await result.data,
         version: UI_API_VERSION,
       });
     } catch (error) {

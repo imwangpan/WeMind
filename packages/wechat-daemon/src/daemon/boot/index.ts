@@ -333,20 +333,25 @@ export async function runDaemon(): Promise<void> {
     },
     writeAck: (ackId: string | undefined, text: string) => writeTaskAck(DATA_DIR, ackId, text),
     // 本地 `wemind task-resume-all`：与微信「全部继续」走同一个实现，回执写回 task-out/
-    resumeAll: (to: string, ackId?: string) => {
-      const r = resumeAllInterrupted(to);
+    resumeAll: async (to: string, ackId?: string) => {
+      const r = await resumeAllInterrupted(to);
       log.info("task: resume-all(local) ->", r.replace(/\n/g, " | "));
       writeTaskAck(DATA_DIR, ackId, r);
       return r;
     },
     log: leveledLog,
   };
+  let inboxScanRunning = false;
   setInterval(() => {
-    try {
-      scanTaskInbox(DATA_DIR, owner, taskInboxOps);
-    } catch (e) {
-      log.error("task inbox scan failed:", describeError(e, import.meta.url));
-    }
+    if (inboxScanRunning) return; // 上一条命令还在等回包（如 steering）时别并发扫下一批
+    inboxScanRunning = true;
+    void scanTaskInbox(DATA_DIR, owner, taskInboxOps)
+      .catch((e) => {
+        log.error("task inbox scan failed:", describeError(e, import.meta.url));
+      })
+      .finally(() => {
+        inboxScanRunning = false;
+      });
   }, TASK_SCAN_MS);
   // task-out/ 的定时清理：启动清空之外，每 24 小时清一次超过 7 天的回执；只清 *.json，正在等的回执刚写完不会命中。
   const taskOutPrune = setInterval(() => {

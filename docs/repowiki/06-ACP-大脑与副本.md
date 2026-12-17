@@ -92,10 +92,10 @@ graph TD
 
 ### 回合中插话（`_session/steering`）
 
-- **能力探测，不猜**：`initialize` 的响应里 `_meta.steering.supported === true` 才发插话（`steeringCapableOf()`）；没报、报了 false、非布尔值一律当不支持。`initialized` 日志里带 `steering=on|off`，升级 agent 后一眼能看出是否生效。
+- **能力探测，不猜**：`initialize` 的响应里 `_meta.steering.supported === true` 才发插话（`steeringCapableOf()`）；没报、报了 false、非布尔值一律当不支持。`initialized` 日志里带 `steering=on|off`，升级 agent 后一眼能看出是否生效。探测与发送逻辑抽在共享模块 `acp/protocol/steering.ts`，大脑和 worker 用同一套（`steeringCapableOf` / `steerOutcomeOf` / `steerAcpSession`）。
 - **发送路径**：回合进行中（`isTurnInFlight()` 为真、不在切脑）来了新消息，`poller.ts` 先调 `trySteer`（`boot/index.ts` 注入的 `steerBrain()`），结果是 `injected` 就不入队；`promptRequired`（回合刚好结束）/ `failed` / `unsupported` / `idle` / `no-session` 一律回落排队。`steerBrain()` 故意不走 `withBrainOp`——它要和正在跑的回合并发。
 - **只插文字**：`canSteer()` 要求 `attachments.length === 0`，带附件的消息照旧走媒体/排队路径，否则附件会被半路吞掉。
-- **现状**：pi-acp 0.0.34 不自报（日志 `steering=off`），所以默认仍排队。ACP 的插话扩展在上游还是未发布状态（PR #176，2026-12-09 核对），没有实现细节可引。见 [`已知坑`](../ai/已知坑.md)。
+- **现状**：pi-acp 0.0.36 已自报 `_meta.steering.supported: true` 并实现 `_session/steering`（0.0.34 还不支持，2026-12-18 实测）；支持时大脑和 worker 都可实时插话，不支持或回落条件不满足时仍排队。见 [`已知坑`](../ai/已知坑.md)。
 
 ### 用户主动中断（`停止`）
 

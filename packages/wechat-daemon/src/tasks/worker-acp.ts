@@ -52,6 +52,7 @@ import {
 } from "../acp/protocol/acp-connection.js";
 import { AcpProcess } from "../acp/protocol/acp-process.js";
 import { StderrTailer } from "../acp/protocol/stderr-tail.js";
+import { steerAcpSession, steeringCapableOf, type SteerOutcome } from "../acp/protocol/steering.js";
 import { cliCommand } from "../cli/cli-invocation.js";
 import { updateRuleHint } from "../shared/update-rule.js";
 const log = createLogger("wechat-daemon/worker");
@@ -170,6 +171,8 @@ export class WorkerConn {
 
   private proc: AcpProcess | null = null;
   private initialized = false;
+  /** agent 在 initialize 里自报支持 `_session/steering`；不支持时新消息照旧排队。 */
+  private steeringCapable = false;
   private configFp = "";
   private idCounter = 0;
   private pending = new Map<number, AcpPending>();
@@ -243,11 +246,38 @@ export class WorkerConn {
     return true;
   }
 
+  /** 这个任务当前是否有回合在跑（插话和停止都只对进行中的回合有意义）。 */
+  isTurnInFlight(key: string): boolean {
+    const sid = this.sessions.get(key);
+    return !!sid && this.turnStops.has(sid) && !!this.proc?.alive;
+  }
+
+  /**
+   * 把一条新消息插进正在跑的回合（对齐大脑的 `_session/steering`）：
+   * 只有 agent 自报支持且本轮确实在跑才发；没插进去的由调用方照旧排队，绝不丢消息。
+   */
+  async steer(text: string, key: string): Promise<SteerOutcome> {
+    if (!this.steeringCapable) return "unsupported";
+    if (!this.proc?.alive) return "idle";
+    const sid = this.sessions.get(key);
+    if (!sid) return "no-session";
+    if (!this.turnStops.has(sid)) return "idle";
+    try {
+      const outcome = await steerAcpSession(this.host, sid, text, REQ_TIMEOUT);
+      log.info(`${this.id}(${this.agent.name}) steering ${outcome} (${text.length} 字)`);
+      return outcome;
+    } catch (e) {
+      log.warn(`${this.id}(${this.agent.name}) steering failed -> 排队: ${String(e)}`);
+      return "failed";
+    }
+  }
+
   /** 杀掉本连接的进程（按 PID 进程树）并清空内存态；不清磁盘 session 映射（留给重建后 load）。 */
   kill(reason?: string): void {
     const proc = this.proc;
     this.proc = null;
     this.initialized = false;
+    this.steeringCapable = false;
     this.configFp = "";
     proc?.kill();
     const why =
@@ -483,12 +513,13 @@ export class WorkerConn {
     );
     this.onSpawn?.(this); // 立刻落 pid 身份记录（在握手之前，`wemind stop` 才来得及找到它）
     try {
-      await requestAcp(
+      const init = await requestAcp(
         this.host,
         "initialize",
         { protocolVersion: 1, clientCapabilities: {} },
         REQ_TIMEOUT,
       );
+      this.steeringCapable = steeringCapableOf(init);
     } catch (e) {
       // spawn 失败（cwd 不存在/权限）不是「args 漏了 acp」，别贴那条误导性提示
       const hint = this.spawnError ? "" : acpArgsHint(this.agent);
@@ -497,7 +528,9 @@ export class WorkerConn {
     }
     this.initialized = true;
     this.configFp = fp;
-    log.info(`${this.id} initialized`);
+    log.info(
+      `${this.id} initialized${this.steeringCapable ? " steering=on" : " steering=off（回合中的新消息走排队）"}`,
+    );
   }
 
   /** 取会话：内存 → 磁盘（load/resume 恢复） → 新建。key 由调用方给（每任务一个）。

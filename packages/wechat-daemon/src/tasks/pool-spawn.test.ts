@@ -49,6 +49,7 @@ const out = (o) => process.stdout.write(JSON.stringify(o) + "\\n");
 // pi-acp 的启动摘要：session/new 带回 _meta，随后以 agent_message_chunk 发一遍。
 const STARTUP = "## Context\\n- cwd: /tmp/sandbox\\n## Skills\\n- /tmp/sandbox/SKILL.md\\n\\n";
 let prompts = 0;
+let pending = null;
 let buf = "";
 process.stdin.on("data", (d) => {
   buf += d.toString();
@@ -58,18 +59,34 @@ process.stdin.on("data", (d) => {
     buf = buf.slice(i + 1);
     if (!line) continue;
     const f = JSON.parse(line);
-    if (f.method === "initialize") out({ jsonrpc: "2.0", id: f.id, result: { protocolVersion: 1, agentCapabilities: {} } });
+    if (f.method === "initialize") out({ jsonrpc: "2.0", id: f.id, result: { protocolVersion: 1, agentCapabilities: {}, _meta: { steering: { supported: process.env.FAKE_STEERING !== "0" } } } });
     else if (f.method === "session/new") out({ jsonrpc: "2.0", id: f.id, result: { sessionId: "s-" + process.pid, _meta: { piAcp: { startupInfo: STARTUP } } } });
     else if (f.method === "session/load" || f.method === "session/resume") out({ jsonrpc: "2.0", id: f.id, result: {} });
     else if (f.method === "session/prompt") {
       process.stdout.write("prompt log line\\n");
       const texts = f.params.prompt.filter((p) => p.type === "text");
-      // 第一条 prompt 先补发启动摘要（与真 pi-acp 一致），worker 必须把它丢掉。
-      // 首条 prompt 故意把启动摘要和正文塞进同一个 chunk（真 pi-acp 常见的形态）：
-      // worker 必须只丢前缀，不能把整条回答吞掉。
-      const prefix = ++prompts === 1 ? STARTUP : "";
-      out({ jsonrpc: "2.0", method: "session/update", params: { sessionId: f.params.sessionId, update: { sessionUpdate: "agent_message_chunk", content: { type: "text", text: prefix + "pid=" + process.pid + " 收到:" + texts.at(-1).text + " texts=" + texts.length + " rule=" + (texts.some((t) => t.text.includes("WeMind 更新规则")) ? "yes" : "no") } } } });
-      out({ jsonrpc: "2.0", id: f.id, result: { stopReason: "end_turn" } });
+      if (texts.at(-1).text.includes("长任务")) {
+        pending = f.id;
+        out({ jsonrpc: "2.0", method: "session/update", params: { sessionId: f.params.sessionId, update: { sessionUpdate: "agent_message_chunk", content: { type: "text", text: "工作中" } } } });
+      } else {
+        // 第一条 prompt 先补发启动摘要（与真 pi-acp 一致），worker 必须把它丢掉。
+        // 首条 prompt 故意把启动摘要和正文塞进同一个 chunk（真 pi-acp 常见的形态）：
+        // worker 必须只丢前缀，不能把整条回答吞掉。
+        const prefix = ++prompts === 1 ? STARTUP : "";
+        out({ jsonrpc: "2.0", method: "session/update", params: { sessionId: f.params.sessionId, update: { sessionUpdate: "agent_message_chunk", content: { type: "text", text: prefix + "pid=" + process.pid + " 收到:" + texts.at(-1).text + " texts=" + texts.length + " rule=" + (texts.some((t) => t.text.includes("WeMind 更新规则")) ? "yes" : "no") } } } });
+        out({ jsonrpc: "2.0", id: f.id, result: { stopReason: "end_turn" } });
+      }
+    } else if (f.method === "_session/steering") {
+      if (process.env.FAKE_STEERING === "0") out({ jsonrpc: "2.0", id: f.id, error: { code: -32601, message: "unsupported" } });
+      else {
+        const texts = f.params.prompt.filter((p) => p.type === "text");
+        out({ jsonrpc: "2.0", id: f.id, result: { outcome: "injected" } });
+        if (pending !== null) {
+          out({ jsonrpc: "2.0", method: "session/update", params: { sessionId: f.params.sessionId, update: { sessionUpdate: "agent_message_chunk", content: { type: "text", text: "插话:" + texts.at(-1).text } } } });
+          out({ jsonrpc: "2.0", id: pending, result: { stopReason: "end_turn" } });
+          pending = null;
+        }
+      }
     } else out({ jsonrpc: "2.0", id: f.id, error: { code: -32601, message: "unsupported" } });
   }
 });
@@ -138,6 +155,7 @@ beforeEach(() => {
 afterEach(() => {
   resetPoolForTest();
   delete process.env.FAKE_LOG;
+  delete process.env.FAKE_STEERING;
 });
 // 恢复时机放在 afterAll：本文件每条用例都要起子进程，中途恢复会把调试器注入带回去（同 spawn-agent.test.ts 的顾虑）
 afterAll(() => {
@@ -348,5 +366,34 @@ describe("worker 进程池（真进程）", () => {
     expect(g.ok === false && g.problem).toContain("起 worker 进程失败");
     expect(poolInfo()).toEqual([]);
     expect(readPidRecords(WORKERS_PID_FILE)).toEqual([]);
+  });
+
+  it("agent 自报 steering：回合进行中插话直接注入当前回合", async () => {
+    const g = await acquire(agent("kiro"), 1);
+    expect(g.ok).toBe(true);
+    if (!g.ok) return;
+    try {
+      const turn = g.conn.ask("长任务", "task-1@u1");
+      await vi.waitFor(() => expect(g.conn.isTurnInFlight("task-1@u1")).toBe(true));
+      expect(await g.conn.steer("中途补充", "task-1@u1")).toBe("injected");
+      const answer = await turn;
+      expect(answer).toContain("工作中");
+      expect(answer).toContain("插话:中途补充");
+    } finally {
+      release(g.conn);
+    }
+  });
+
+  it("agent 不自报 steering：不试探协议，返回 unsupported", async () => {
+    process.env.FAKE_STEERING = "0";
+    const g = await acquire(agent("kiro"), 1);
+    expect(g.ok).toBe(true);
+    if (!g.ok) return;
+    try {
+      await g.conn.ask("普通", "task-1@u1");
+      expect(await g.conn.steer("中途补充", "task-1@u1")).toBe("unsupported");
+    } finally {
+      release(g.conn);
+    }
   });
 });

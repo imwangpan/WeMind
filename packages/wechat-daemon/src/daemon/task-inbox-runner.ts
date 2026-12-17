@@ -11,7 +11,7 @@ export type TaskInboxOps = {
     text: string,
     opts: { cwd?: string; agentKey?: string; ackId?: string },
   ) => string;
-  inject: (owner: string, text: string, id?: number, ackId?: string) => string;
+  inject: (owner: string, text: string, id?: number, ackId?: string) => string | Promise<string>;
   stop: (
     owner: string,
     id?: number | "all" | number[],
@@ -19,7 +19,7 @@ export type TaskInboxOps = {
     mode?: "stop" | "end",
   ) => string;
   /** 把停在半路（待继续）的任务全部拉起来并行跑；返回给用户的回执文本。 */
-  resumeAll: (owner: string, ackId?: string) => string;
+  resumeAll: (owner: string, ackId?: string) => string | Promise<string>;
   writeAck: (ackId: string | undefined, text: string) => void;
   log: LeveledLog;
 };
@@ -28,7 +28,11 @@ export type TaskInboxOps = {
  * 扫描 `task-inbox/`：按文件名（时间戳前缀）升序逐个读、分发到 task-manager、先删文件再执行。
  * 抽成注入式函数是为了让「坏文件丢弃 / 出错回 ack / 继续处理下一条」这些编排可单测（见 `task-inbox-runner.test.ts`）。
  */
-export function scanTaskInbox(dataDir: string, owner: string, ops: TaskInboxOps): void {
+export async function scanTaskInbox(
+  dataDir: string,
+  owner: string,
+  ops: TaskInboxOps,
+): Promise<void> {
   const dir = taskInboxDir(dataDir);
   let files: string[];
   try {
@@ -96,7 +100,7 @@ export function scanTaskInbox(dataDir: string, owner: string, ops: TaskInboxOps)
       } else if (cmd.kind === "reply") {
         const id = Number(cmd.id) > 0 ? Number(cmd.id) : undefined;
         const ackId = cmd.ack === undefined ? undefined : String(cmd.ack);
-        const r = ops.inject(owner, String(cmd.text ?? ""), id, ackId);
+        const r = await ops.inject(owner, String(cmd.text ?? ""), id, ackId);
         ops.log(
           "info",
           "local task reply:",
@@ -108,7 +112,10 @@ export function scanTaskInbox(dataDir: string, owner: string, ops: TaskInboxOps)
         ops.log(
           "info",
           "local task resume-all:",
-          ops.resumeAll(owner, cmd.ack === undefined ? undefined : String(cmd.ack)).slice(0, 60),
+          (await ops.resumeAll(owner, cmd.ack === undefined ? undefined : String(cmd.ack))).slice(
+            0,
+            60,
+          ),
         );
       } else if (cmd.kind === "stop" || cmd.kind === "end") {
         const ids = Array.isArray(cmd.ids)

@@ -67,7 +67,7 @@ export type TaskMessageMeta = {
   createdAt: number;
 };
 
-export type InjectDelivery = "immediate" | "queued" | "resumed";
+export type InjectDelivery = "immediate" | "queued" | "resumed" | "steered";
 
 export type Task = {
   id: number;
@@ -112,6 +112,9 @@ export type Task = {
   /** 本轮已发到第几级「跑得久」报警（1 = 满阈值，2 = 满两倍阈值）。内存态，不进 tasks.json。 */
   alarm?: 0 | 1 | 2;
 };
+
+/** 同一任务的消息投递串行化：先到的插话/排队决定顺序，后到的不越过它。 */
+const injectChains = new WeakMap<Task, Promise<void>>();
 
 /** 依赖注入：把「推送文本给用户」交给 index 提供（内部走 sendOrdered + 最新 token）。 */
 type PushFn = (to: string, text: string) => void;
@@ -1143,7 +1146,7 @@ function resumeTask(
  * 返回要额外回复的文案（空字符串＝只推给了任务，不需要额外答复）。
  * `ackId`（本地命令）：非空返回文案也回一份给 CLI——「没有 #9 号任务」这种话不能只进 daemon 日志。
  */
-export function injectTask(
+export async function injectTask(
   to: string,
   text: string,
   id?: number,
@@ -1166,7 +1169,7 @@ export function injectTask(
      */
     onOutcome?: (ok: boolean) => void;
   } = {},
-): string {
+): Promise<string> {
   const done = (r: string, ok: boolean): string => {
     opts.onOutcome?.(ok);
     ackIf(ackId, r);
@@ -1211,47 +1214,76 @@ export function injectTask(
     }
   }
 
-  opts.onTaskId?.(target.id);
+  const task = target!;
+  opts.onTaskId?.(task.id);
   const messageText = meta?.fromTaskId
     ? `[协作消息 ${meta.messageId} 来自 #${meta.fromTaskId}${
         meta.expectsReply
-          ? `；需要回复，用 task-reply ${meta.fromTaskId} "结果" ${shellArg(target.userId)} --from ${target.id} --json`
+          ? `；需要回复，用 task-reply ${meta.fromTaskId} "结果" ${shellArg(task.userId)} --from ${task.id} --json`
           : ""
       }]\n${body}`
     : body;
   const resume = (mode?: "restart"): string => {
-    const r = resumeTask(target!, messageText, opts.images, mode);
+    const r = resumeTask(task, messageText, opts.images, mode);
     if (!r.ok) {
       opts.onFailure?.("internal_error");
       return fail(r.text);
     }
     return ok(r.text);
   };
-  if (target.status === "interrupted") {
-    opts.onDelivery?.("resumed");
-    return resume();
-  }
-  if (target.status === "waiting" && target.injectResolver) {
-    const r = target.injectResolver;
-    target.injectResolver = undefined;
-    opts.onDelivery?.("immediate");
-    r({ text: messageText, images: opts.images, ...(meta ? { meta } : {}) });
+  const deliver = async (): Promise<string> => {
+    if (tasks.get(task.id) !== task) return fail(`没有 #${task.id} 号任务。`);
+    if (
+      task.status === "running" &&
+      !opts.images?.length &&
+      task.conn &&
+      typeof task.conn.steer === "function"
+    ) {
+      // 与大脑同一套：先试 `_session/steering` 插进当前回合；没插进去再走排队/续跑兜底。
+      const outcome = await task.conn.steer(messageText, task.key);
+      if (outcome === "injected") {
+        opts.onDelivery?.("steered");
+        return ok("");
+      }
+      if (tasks.get(task.id) !== task) return fail(`没有 #${task.id} 号任务。`);
+    }
+    if (task.status === "interrupted") {
+      opts.onDelivery?.("resumed");
+      return resume();
+    }
+    if (task.status === "waiting" && task.injectResolver) {
+      const r = task.injectResolver;
+      task.injectResolver = undefined;
+      opts.onDelivery?.("immediate");
+      r({ text: messageText, images: opts.images, ...(meta ? { meta } : {}) });
+      return ok("");
+    }
+    if (task.status === "waiting") {
+      // 重启后等待中的任务没有内存里的回调，也没有循环在跑：直接把消息塞进 pendingInjects 会永远没人取。
+      // 这里拉进程 + 恢复会话后再发（上一轮已完成，所以是 restart 版前言，不吓唬它）。
+      opts.onDelivery?.("resumed");
+      return resume("restart");
+    }
+    (task.pendingInjects ??= []).push({
+      text: messageText,
+      images: opts.images,
+      ...(meta ? { meta } : {}),
+    }); // running 期间：按序累积，等这一步跑完一并处理（不覆盖前一条）
+    opts.onDelivery?.("queued");
+    if (!opts.silent) push(to, `📝 已记下给 #${task.id} 的补充，等当前这步做完就处理。`);
     return ok("");
-  }
-  if (target.status === "waiting") {
-    // 重启后等待中的任务没有内存里的回调，也没有循环在跑：直接把消息塞进 pendingInjects 会永远没人取。
-    // 这里拉进程 + 恢复会话后再发（上一轮已完成，所以是 restart 版前言，不吓唬它）。
-    opts.onDelivery?.("resumed");
-    return resume("restart");
-  }
-  (target.pendingInjects ??= []).push({
-    text: messageText,
-    images: opts.images,
-    ...(meta ? { meta } : {}),
-  }); // running 期间：按序累积，等这一步跑完一并处理（不覆盖前一条）
-  opts.onDelivery?.("queued");
-  if (!opts.silent) push(to, `📝 已记下给 #${target.id} 的补充，等当前这步做完就处理。`);
-  return ok("");
+  };
+  // 同一任务的消息按到达顺序投递：第一条还在试插话时，第二条不能抢先排队/插话。
+  const prev = injectChains.get(task) ?? Promise.resolve();
+  const run = prev.then(deliver, deliver);
+  injectChains.set(
+    task,
+    run.then(
+      () => undefined,
+      () => undefined,
+    ),
+  );
+  return run;
 }
 
 /** 结束任务：停 worker、清状态、唤醒退出循环。`id` 缺省＝唯一那条；`"all"`＝全部（连「待继续」的记录一起清）；数组＝结束多条。 */
@@ -1519,13 +1551,13 @@ export function resetTasksForTest(dir?: string): void {
  * 在跑/等回复的不动——它们本来就在，不需要再动。
  * 单条失败不影响其它条：逐条记结果，回执里分开报。
  */
-export function resumeAllInterrupted(to: string): string {
+export async function resumeAllInterrupted(to: string): Promise<string> {
   const stopped = interruptedTasks(to);
   if (!stopped.length) return "没有「待继续」的任务。正在运行和等你回复的任务都不受影响。";
   const started: number[] = [];
   const failed: number[] = [];
   for (const t of stopped) {
-    injectTask(to, "继续", t.id, undefined, {
+    await injectTask(to, "继续", t.id, undefined, {
       onOutcome: (ok) => (ok ? started : failed).push(t.id),
     });
   }

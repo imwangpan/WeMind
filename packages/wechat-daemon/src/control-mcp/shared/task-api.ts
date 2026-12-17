@@ -6,7 +6,7 @@ export type TaskApiAction = "list" | "show" | "reply" | "dispatch" | "stop";
 
 export type TaskApiStatus = "pending" | "running" | "waiting" | "interrupted";
 
-export type TaskApiDelivery = "immediate" | "queued" | "resumed";
+export type TaskApiDelivery = "immediate" | "queued" | "resumed" | "steered";
 
 export type TaskView = {
   taskId: number;

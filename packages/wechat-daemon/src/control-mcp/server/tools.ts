@@ -464,7 +464,7 @@ export function registerControlTools(server: McpServer, deps: ControlToolDeps): 
     {
       title: "Send a reply into a WeMind task",
       description:
-        "Send text into an existing task. A task waiting for the user's reply gets it immediately; a task still running queues it in order and picks it up as the next prompt right after the current turn; an interrupted task resumes from it. Use this to continue a task without waiting for the user to type in WeChat.",
+        "Send text into an existing task. A task waiting for the user's reply gets it immediately; a task still running gets it steered into the current turn when the agent supports it, otherwise queues it in order for the next prompt; an interrupted task resumes from it. Use this to continue a task without waiting for the user to type in WeChat.",
       inputSchema: z.object({
         task_id: z.number().int().positive().describe("Task id shown by wemind_task_list."),
         text: z.string().trim().min(1).max(INSTRUCTION_MAX).describe("Reply text for the task."),
@@ -510,8 +510,8 @@ export function registerControlTools(server: McpServer, deps: ControlToolDeps): 
         let ok = true;
         let target: number | undefined;
         let failureCode: "task_not_found" | "internal_error" = "task_not_found";
-        let delivery: "immediate" | "queued" | "resumed" = "queued";
-        const result = injectTask(owner, text, task_id, undefined, {
+        let delivery: "immediate" | "queued" | "resumed" | "steered" = "queued";
+        const result = await injectTask(owner, text, task_id, undefined, {
           ...(fromTaskId
             ? {
                 meta: {

@@ -2,7 +2,7 @@
 
 > 上一页：[6. ACP 大脑与副本](06-ACP-大脑与副本.md) ｜ 下一页：[8. 数据存储与多账号](08-数据存储与多账号.md)
 >
-> **最后核对**：2026-12-07
+> **最后核对**：2026-12-18
 
 除了「对话大脑」，daemon 还能把**漫长任务**交给**受控的 ACP worker 进程**跑。你在电脑上派发任务后离开，它在「需要你决策」（列方案让你选）或「中断」时把情况推到微信，你回一句就能让它续跑。这就是**远程 human-in-the-loop（人在回路）**。
 
@@ -100,7 +100,7 @@ stateDiagram-v2
 ```
 
 - `pending`：brain 派发后 10 秒内、worker 尚未启动；回「拒绝」即取消，超时自动转 `running`。只存在于内存/`tasks.json`，daemon 重启时直接丢弃。
-- `running`：正跑一轮。此时该用户来消息 → 按序压入 `pendingInjects`（**一条不丢**，不是只留最近一条），答复「已记下，等这步跑完处理」。
+- `running`：正跑一轮。此时该用户来消息：若 agent 自报支持 steering 且消息没有附件，`injectTask` 先经 `WorkerConn.steer()` 调 `_session/steering` 插进当前回合（`delivery="steered"`，不推「已记下」）；`promptRequired` / `failed` / `unsupported` / `idle` / `no-session` 或带图片时回落到 `pendingInjects`，按序排队（**一条不丢**，不是只留最近一条），答复「已记下，等这步跑完处理」。同一任务的投递用 `injectChains` 串行，避免并发插话/入队乱序。
 - `waiting`：等用户回话。收到即转 `running`；若有暂存的 `pendingInjects`，按顺序合并成下一轮前缀一次处理。
 - `interrupted`：**不在 liveTasks 里**——daemon 重启后的遗留任务，或一轮失败于模型/账号侧问题（`providerIssue()`：余额/额度、密钥鉴权、计费、模型不存在）。续跑要用户显式回 `#n 继续`（或「全部继续」；§7.4「重启后续跑」）。
 - `runTask` 是后台异步循环：`conn.ask()` → 推送 `🤖【任务】<输出>` → typing 保活（每 5s）→ 等用户回话 → 续跑。**绝不在消息循环里 await 它**，否则长任务会阻塞 poller 入队（含用户回话）。
@@ -138,6 +138,8 @@ stateDiagram-v2
 `class WorkerConn`：每实例自己的 `child` / `sessionId` / `cwd` / `pid` 记录 / 进度回调，`createConn(ag, onSpawn)` 建一条连接。**模块级全局状态已全部下沉**。这是多任务并行的前提（在此之前 `child`/`taskSessions`/`pendingCwd` 都是模块级，物理上只能有一个 worker）。
 
 每个任务会话首轮注入一次系统提示：说明发图/发文件/发视频方式，以及 `shared/update-rule.ts` 生成的 WeMind 更新规则（源码用 `rebuild`、npm 全局安装用 `upgrade`，不要手工杀当前进程或直接构建覆盖 `dist`；CLI 前缀按实际运行方式显示）。之后同一会话轮次不重复；`pool-spawn.test.ts` 验证首轮有、次轮无。
+
+`WorkerConn` 与大脑共用 `acp/protocol/steering.ts`：`initialize` 时按 `_meta.steering.supported` 记 `steeringCapable`，`isTurnInFlight()` 判断当前是否在跑回合，`steer(text, key)` 调 `_session/steering` 返回 `injected` / `promptRequired` / `failed` / `unsupported` / `idle` / `no-session`；`kill()` 重置能力标记。任务侧只插文字，带附件或能力不支持时由 `task-manager.ts` 回落 `pendingInjects`，下一轮通过 `ask()` 续跑。
 
 与 brain 侧的差异：
 

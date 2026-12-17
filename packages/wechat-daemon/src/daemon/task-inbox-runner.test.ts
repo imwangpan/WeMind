@@ -49,7 +49,7 @@ function remaining(dir: string): string[] {
 }
 
 describe("scanTaskInbox：命令分发编排", () => {
-  it("按文件名升序处理 dispatch / reply / stop，并先删文件", () => {
+  it("按文件名升序处理 dispatch / reply / stop，并先删文件", async () => {
     const h = setup();
     writeCmd(h.dir, "002-reply.json", { kind: "reply", id: 5, text: "继续", ack: "a2" });
     writeCmd(h.dir, "001-dispatch.json", {
@@ -60,57 +60,57 @@ describe("scanTaskInbox：命令分发编排", () => {
       ack: "a1",
     });
     writeCmd(h.dir, "003-stop.json", { kind: "stop", id: "all", ack: "a3" });
-    scanTaskInbox(h.dir, "owner", h.ops);
+    await scanTaskInbox(h.dir, "owner", h.ops);
     expect(h.calls).toEqual(["dispatch:写周报:pi:D:/work:a1", "inject:继续:5:a2", "stop:all:a3"]);
     expect(remaining(h.dir)).toEqual([]);
   });
 
-  it("resumeAll 交给 daemon 侧的「全部继续」实现，回执编号透传", () => {
+  it("resumeAll 交给 daemon 侧的「全部继续」实现，回执编号透传", async () => {
     const h = setup();
     writeCmd(h.dir, "001-resume-all.json", { kind: "resumeAll", ack: "a9" });
-    scanTaskInbox(h.dir, "owner", h.ops);
+    await scanTaskInbox(h.dir, "owner", h.ops);
     expect(h.calls).toEqual(["resumeAll:a9"]);
     expect(remaining(h.dir)).toEqual([]);
   });
 
-  it("编号 0/非数字按「无编号」处理；stop 数字编号保留", () => {
+  it("编号 0/非数字按「无编号」处理；stop 数字编号保留", async () => {
     const h = setup();
     writeCmd(h.dir, "001-reply.json", { kind: "reply", id: 0, text: "x" });
     writeCmd(h.dir, "002-stop.json", { kind: "stop", id: "3" });
-    scanTaskInbox(h.dir, "owner", h.ops);
+    await scanTaskInbox(h.dir, "owner", h.ops);
     expect(h.calls).toEqual(["inject:x::", "stop:3:"]);
   });
 
-  it("坏 JSON 直接删掉，不影响后面的命令", () => {
+  it("坏 JSON 直接删掉，不影响后面的命令", async () => {
     const h = setup();
     fs.writeFileSync(path.join(taskInboxDir(h.dir), "001-bad.json"), "{not json", "utf-8");
     writeCmd(h.dir, "002-reply.json", { kind: "reply", text: "好" });
-    scanTaskInbox(h.dir, "owner", h.ops);
+    await scanTaskInbox(h.dir, "owner", h.ops);
     expect(h.calls).toEqual(["inject:好::"]);
     expect(remaining(h.dir)).toEqual([]);
   });
 
-  it("未知 kind → 写回 ❌ ack", () => {
+  it("未知 kind → 写回 ❌ ack", async () => {
     const h = setup();
     writeCmd(h.dir, "001-unknown.json", { kind: "wat", ack: "a1" });
-    scanTaskInbox(h.dir, "owner", h.ops);
+    await scanTaskInbox(h.dir, "owner", h.ops);
     expect(h.calls).toEqual([]);
     expect(h.acks).toEqual([{ id: "a1", text: "❌ 不认识的任务命令：wat" }]);
   });
 
-  it("单条执行抛错 → 写回 ❌ ack，后面的命令继续处理", () => {
+  it("单条执行抛错 → 写回 ❌ ack，后面的命令继续处理", async () => {
     const h = setup();
     h.ops.dispatch = () => {
       throw new Error("起进程失败");
     };
     writeCmd(h.dir, "001-dispatch.json", { kind: "dispatch", text: "坏", ack: "a1" });
     writeCmd(h.dir, "002-reply.json", { kind: "reply", text: "好", ack: "a2" });
-    scanTaskInbox(h.dir, "owner", h.ops);
+    await scanTaskInbox(h.dir, "owner", h.ops);
     expect(h.calls).toEqual(["inject:好::a2"]);
     expect(h.acks).toEqual([{ id: "a1", text: "❌ 命令执行出错：Error: 起进程失败" }]);
   });
 
-  it("过期命令不执行，写回过期回执；后面的命令继续处理", () => {
+  it("过期命令不执行，写回过期回执；后面的命令继续处理", async () => {
     const h = setup();
     const stale = Date.now() - 1000;
     writeCmd(h.dir, "001-expired-dispatch.json", {
@@ -127,7 +127,7 @@ describe("scanTaskInbox：命令分发编排", () => {
       expiresAt: stale,
     });
     writeCmd(h.dir, "003-fresh.json", { kind: "dispatch", text: "新任务", ack: "a3" });
-    scanTaskInbox(h.dir, "owner", h.ops);
+    await scanTaskInbox(h.dir, "owner", h.ops);
     expect(h.calls).toEqual(["dispatch:新任务:::a3"]);
     expect(h.acks).toEqual([
       { id: "a1", text: "❌ 这条命令已过期（CLI 已经不等了）" },
@@ -136,9 +136,9 @@ describe("scanTaskInbox：命令分发编排", () => {
     expect(remaining(h.dir)).toEqual([]);
   });
 
-  it("收件箱目录不存在 → 静默跳过", () => {
+  it("收件箱目录不存在 → 静默跳过", async () => {
     const h = setup();
     fs.rmSync(taskInboxDir(h.dir), { recursive: true, force: true });
-    expect(() => scanTaskInbox(h.dir, "owner", h.ops)).not.toThrow();
+    await expect(scanTaskInbox(h.dir, "owner", h.ops)).resolves.toBeUndefined();
   });
 });
