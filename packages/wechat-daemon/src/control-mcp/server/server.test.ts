@@ -409,6 +409,17 @@ describe("控制 MCP HTTP 端点", () => {
     const list = await client.callTool({ name: "wemind_task_list", arguments: {} });
     expect(list.isError).not.toBe(true);
     expect(textOf(list)).toContain("（没有任务）");
+
+    const whoami = await client.callTool({ name: "wemind_whoami", arguments: {} });
+    expect(whoami.isError).not.toBe(true);
+    const whoamiData = (whoami as { structuredContent?: { data?: Record<string, unknown> } })
+      .structuredContent?.data;
+    expect(whoamiData).toMatchObject({
+      from_task_id: null,
+      can_dispatch: true,
+      owner: "owner-1",
+      source: "external",
+    });
     await client.close();
   });
 
@@ -428,6 +439,16 @@ describe("控制 MCP HTTP 端点", () => {
       expect(names).not.toContain("wemind_task_stop");
       const help = await client.callTool({ name: "wemind_help", arguments: {} });
       expect(textOf(help)).toContain("Worker role");
+      const whoami = await client.callTool({ name: "wemind_whoami", arguments: {} });
+      expect(whoami.isError).not.toBe(true);
+      const whoamiData = (whoami as { structuredContent?: { data?: Record<string, unknown> } })
+        .structuredContent?.data;
+      expect(whoamiData).toMatchObject({
+        from_task_id: 9,
+        can_dispatch: false,
+        owner: "owner-1",
+        source: "worker",
+      });
     } finally {
       await client.close();
     }
@@ -468,6 +489,17 @@ describe("控制 MCP HTTP 端点", () => {
     expect(textOf(bad)).toContain("绝对路径");
     expect(
       (bad as { structuredContent?: { error?: { code?: string } } }).structuredContent?.error?.code,
+    ).toBe("invalid_argument");
+
+    const longDispatch = await client.callTool({
+      name: "wemind_task_dispatch",
+      arguments: { instruction: "任".repeat(4_001) },
+    });
+    expect(longDispatch.isError).toBe(true);
+    expect(textOf(longDispatch)).toContain("任务说明 4001 字，超过上限 4000");
+    expect(
+      (longDispatch as { structuredContent?: { error?: { code?: string } } }).structuredContent
+        ?.error?.code,
     ).toBe("invalid_argument");
 
     const missing = await client.callTool({

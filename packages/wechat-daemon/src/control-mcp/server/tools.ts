@@ -148,7 +148,7 @@ export function registerControlTools(server: McpServer, deps: ControlToolDeps): 
     {
       title: "Know which WeMind task you are",
       description:
-        "Return which WeMind task this MCP session belongs to: from_task_id (same as ControlToolDeps.fromTaskId), can_dispatch, owner and source. from_task_id is null outside a background worker task. Use it before replying to a collaboration message if you forgot your own id; CLI equivalent: wemind task-whoami --json.",
+        "Return which WeMind task this MCP session belongs to: from_task_id (same as ControlToolDeps.fromTaskId), can_dispatch, owner and source. from_task_id is null when this MCP server has no task id (for example a config-file worker sharing one MCP process); in that case read your task id from the first task prompt (你的任务编号是 #N). Use it before replying to a collaboration message if you forgot your own id; CLI equivalent: wemind task-whoami --json (also checks the parent process chain).",
       inputSchema: z.object({}),
     },
     async () => {
@@ -164,7 +164,7 @@ export function registerControlTools(server: McpServer, deps: ControlToolDeps): 
         : "You can read, dispatch, message and stop background tasks.";
       const text =
         taskId === null
-          ? `你在 WeMind 里没有任务编号（source: ${deps.source}）。${role}\n${jsonText(data)}`
+          ? `你在 WeMind 里没有任务编号（source: ${deps.source}）。${role}${isWorker ? "\n配置型 worker 的 MCP 进程没有任务编号：从首轮任务提示里的「你的任务编号是 #N」读编号，或跑 CLI wemind task-whoami --json。" : ""}\n${jsonText(data)}`
           : `你是 WeMind 任务 #${taskId}（owner ${owner}）。${role}\n${jsonText(data)}`;
       return structuredResult(text, data);
     },

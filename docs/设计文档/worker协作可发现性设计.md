@@ -102,13 +102,13 @@
 用途：上下文丢了也能重新确定发送方编号，不靠可能过期的进程 env，也不猜。
 
 - **解析顺序**：
-  1. `WEMIND_TASK_ID`（managed worker 的 MCP 会话里有）。
-  2. CLI：`detectCurrentApplyTask()` 沿父进程链匹配 `workers.pid.json`（`cli/apply-tasks.ts:28`，直接复用）。
+  1. 显式 `--task` 或 `WEMIND_TASK_ID`（managed worker 的 MCP 会话里有）。
+  2. CLI：`detectCurrentApplyTask(env, account)` 沿父进程链**只查 CLI 所选账号**的 `workers.pid.json`（`cli/apply-tasks.ts:28`，直接复用）。
   3. 都找不到 → `task_id: null`，附一句「用派发消息里的编号；CLI 可加 `--task <编号>` 显式指定」。
 - **出口**：
-  - CLI `wemind task-whoami [<key\|label>] [--json]`：JSON `{ ok, task_id, account, agent?, summary?, status? }`（能查到任务时带 agent/summary/status）。
-  - MCP `wemind_whoami`（已确认：与 CLI 一起上）：返回 `from_task_id`（`ControlToolDeps.fromTaskId`）、`can_dispatch: false`，并附一句当前角色能用来干什么（复用 worker guide 的一句）。
-- **边界**：看的是进程父子关系，不是 cwd；手工在终端跑返回 `null`，不猜。多账号时按 CLI 的账号选择（`key|label`）查对应账号的 pid 记录。
+  - CLI `wemind task-whoami [<key\|label>] [--json]`：JSON `{ ok, task_id, account, agent?, summary?, status? }`（能查到任务时带 agent/summary/status）；状态文进中文标签。非法账号显式报错（JSON 稳定错误信封 + 退出码 2），不静默返回 `ok: true`。
+  - MCP `wemind_whoami`（已确认：与 CLI 一起上）：返回 `from_task_id`（`ControlToolDeps.fromTaskId`）、`can_dispatch: false`，并附一句当前角色能用来干什么（复用 worker guide 的一句）。配置文件型 worker 复用 MCP 进程、拿不到任务编号时返回 `null`，指引改从首轮任务提示里的「你的任务编号是 #N」读编号（CLI `task-whoami` 仍可查父进程链）。
+- **边界**：看的是进程父子关系，不是 cwd；手工在终端跑返回 `null`，不猜。多账号时按 CLI 的账号选择（`key|label`）只查对应账号的 pid 记录，避免拿到 A 账号任务编号却查 B 账号任务。
 
 ### 3.6 F：评估后不做的项
 

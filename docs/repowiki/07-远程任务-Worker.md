@@ -325,19 +325,19 @@ worker 之间不建立直连 socket，也不互相暴露 ACP stdin；**daemon �
 通道按延迟从低到高：
 
 1. **控制 MCP（首选）**：ACP 型 worker 在 `session/new|resume` 时拿到带 `--source worker` 的 `wemind_control`；配置文件型 worker 在 `managed` 副本里拿到同样的条目。worker 只看到 `wemind_help`、`wemind_daemon_status`、`wemind_whoami`、`wemind_task_list`、`wemind_task_status`、`wemind_task_inject`，看不到派发/结束工具。
-2. **JSON CLI（无 MCP 兜底）**：`node <dist/cli.js> task-list --json`、`task-show <id> --json`、`task-reply <id> "..." --from <自己的任务编号> --json`、`task-whoami [--task <id>] --json` 直接调用 daemon 本地 `POST /api/tasks`，不经过 `task-inbox/` 的 1 秒扫描。
+2. **JSON CLI（无 MCP 兜底）**：`node <dist/cli.js> task-list --json`、`task-show <id> --json`、`task-reply <id> "..." --from <自己的任务编号> --json` 直接调用 daemon 本地 `POST /api/tasks`，不经过 `task-inbox/` 的 1 秒扫描；`task-whoami [--task <id>] --json` 只读对应账号的本地 `tasks.json`，不走 daemon。
 3. **`task-inbox/` 文件桥**：继续服务旧 CLI 和人类命令，但不再是 Agent 协作主路径。
 
 身份和权限：
 
 - ACP 会话的控制条目把当前任务编号写进这次会话的 MCP 进程 env（`WEMIND_TASK_ID`）；连接会在多条任务间复用，所以**不把任务编号写进 worker 主进程 env**。
-- 配置文件型 worker 可能复用 MCP 进程，调用 `wemind_task_inject` 时必须显式传 `from_task_id`，或 CLI 用 `--from <编号>`。
+- 配置文件型 worker 可能复用 MCP 进程，调用 `wemind_task_inject` 时必须显式传 `from_task_id`，或 CLI 用 `--from <编号>`。它的 `wemind_whoami` 只读 MCP 进程 env，任务编号返回 `null`；编号从首轮任务提示里的「你的任务编号是 #N」读，或跑 CLI `wemind task-whoami --json`（CLI 还查父进程链）。
 - worker 给自己发消息返回 `self_message_forbidden`；缺少身份返回 `worker_identity_required`；跨账号按 `task_not_found` 处理，不泄露任务是否存在。
 - `from_task_id` / `--from` 必须是当前账号下**真实存在**的任务；不存在返回 `task_not_found`，和 header 不一致返回 `worker_identity_mismatch`。配置文件型 worker 没有 `WEMIND_TASK_ID` 时，body 里的 `from_task_id` 就是身份来源。
 - `expects_reply: true` 必须同时有 `from_task_id`，否则返回 `invalid_argument`；不要指望不声明身份还能收到回复。
 - 幂等键是「发送方身份 + requestId + 请求体指纹」：同一个 requestId 换了正文/目标会返回 `request_conflict`，不会把上一条的成功回执当成这一条。daemon 重启后去重表清空。
 - `task-list --json` 默认取**最新** 50 条（不是最旧）；`task-show --full` 才返回不截断的排队消息与最近结果。每条任务带 `summary`（派发时从任务说明压成单行、最多 80 字并带 `…`；只落本机 `tasks.json`，旧记录缺省），列表/详情和 `wemind_task_list`/`wemind_task_status` 都带出它。
-- **可发现性（worker 协作）**：worker 首轮 prompt 的 `[协作命令]` 补 `task-whoami` 与 MCP 工具提醒；忘了编号跑 `wemind task-whoami --json`（或 MCP `wemind_whoami`）查当前身份，解析顺序 `--task` → `WEMIND_TASK_ID` → 父进程链，不在任务里返回 `task_id: null` 并给用法。
+- **可发现性（worker 协作）**：worker 首轮 prompt 的 `[协作命令]` 补 `task-whoami` 与 MCP 工具提醒；忘了编号跑 `wemind task-whoami --json`（或 MCP `wemind_whoami`，配置型 worker 可能返回 null，改从首轮任务提示读）查当前身份，解析顺序 `--task` → `WEMIND_TASK_ID` → 父进程链，多账号只查 CLI 所选账号，非法账号显式报错，不在任务里返回 `task_id: null` 并给用法。
 - 协作消息头带发送方编号、摘要、agent、状态（如 `#7（修登录 bug · codex · 进行中）`），并单独给出可直接复制的回信命令 `task-reply <发送方编号> "…" --from <自己编号> --json`（`expectsReply` 注明「需要回复」）。
 - 失败提示可发现：目标编号不存在时列出本账号已有任务（最多 5 条，带摘要和剩余总数）；worker 缺身份提示末尾带 `CLI 用 --from <编号>（不知道编号跑 wemind task-whoami）`；超长正文（>16000 字）先给长度与上限，并提示拆条或写成文件只发路径（HTTP 与 MCP 同一文案）。
 - `task-end` 无论单条、数组、`all` 还是省略编号，都按实际结束的任务编号清理媒体指针与暂存；失败/未结束的编号不会被误清。`task-stop` 不清理（记录还留着）。

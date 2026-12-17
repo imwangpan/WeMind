@@ -16,7 +16,13 @@ vi.mock("@wemind/wechat-ilink-core", () => ({
 }));
 
 vi.mock("../cli-context.js", () => ({
-  pickKey: (sel?: string) => sel ?? hoisted.defaultKey,
+  pickKey: (sel?: string) => {
+    if (!sel) return hoisted.defaultKey;
+    if (!hoisted.accounts.some((account) => account.key === sel)) {
+      throw new Error(`未找到账号：${sel}（既不是 key 也不是 label）`);
+    }
+    return sel;
+  },
 }));
 
 vi.mock("../../shared/process/process-tree.js", () => ({
@@ -27,24 +33,24 @@ import { cmdTaskWhoami, parseTaskJsonArgs } from "./cli-task-api.js";
 
 const oldTaskId = process.env.WEMIND_TASK_ID;
 
-function writeStore(account: string): void {
+function writeStore(account: string, taskId = 7, summary = "修复评审问题"): void {
   const dir = path.join(hoisted.root, account);
   fs.mkdirSync(dir, { recursive: true });
   fs.writeFileSync(
     path.join(dir, "tasks.json"),
     JSON.stringify({
       version: 1,
-      nextId: { u1: 8 },
+      nextId: { u1: taskId + 1 },
       tasks: [
         {
-          id: 7,
+          id: taskId,
           userId: "u1",
           agent: "kiro",
-          key: "task-7@u1",
+          key: `task-${taskId}@u1`,
           status: "running",
           turns: 1,
           startedAt: 1,
-          summary: "修复评审问题",
+          summary,
         },
       ],
     }),
@@ -91,6 +97,7 @@ describe("task-whoami", () => {
       summary: "修复评审问题",
       status: "running",
     });
+    expect(cmdTaskWhoami()).toContain("状态：运行中");
   });
 
   it("父进程链命中：沿 workers.pid.json 找到当前任务", () => {
@@ -121,5 +128,58 @@ describe("task-whoami", () => {
     expect(data.task_id).toBeNull();
     expect(data.hint).toContain("--task");
     expect(cmdTaskWhoami()).toContain("task_id: null");
+  });
+
+  it("多账号：只按 CLI 所选账号查对应账号的父进程记录", () => {
+    hoisted.accounts = [{ key: "acc" }, { key: "b" }];
+    hoisted.defaultKey = "acc";
+    writeStore("acc", 7, "A 账号的任务");
+    writeStore("b", 8, "B 账号的任务");
+    writeWorker("acc", 555, 7);
+    writeWorker("b", 666, 8);
+    hoisted.ancestors = [555, 666];
+
+    const other = JSON.parse(cmdTaskWhoami("b", undefined, true));
+    expect(other).toMatchObject({
+      ok: true,
+      task_id: 8,
+      account: "b",
+      summary: "B 账号的任务",
+    });
+    const own = JSON.parse(cmdTaskWhoami("acc", undefined, true));
+    expect(own).toMatchObject({
+      ok: true,
+      task_id: 7,
+      account: "acc",
+      summary: "A 账号的任务",
+    });
+
+    process.env.WEMIND_TASK_ID = "7";
+    process.env.WECHAT_ACCOUNT = "acc";
+    const mismatchedEnv = JSON.parse(cmdTaskWhoami("b", undefined, true));
+    expect(mismatchedEnv).toMatchObject({
+      ok: true,
+      task_id: 8,
+      account: "b",
+      summary: "B 账号的任务",
+    });
+  });
+
+  it("非法账号显式报错，不静默返回 ok", () => {
+    const previousExitCode = process.exitCode;
+    try {
+      const raw = cmdTaskWhoami("nope", undefined, true);
+      const data = JSON.parse(raw) as {
+        ok: boolean;
+        error?: { code?: string; message?: string };
+      };
+      expect(data.ok).toBe(false);
+      expect(data.error?.code).toBe("invalid_argument");
+      expect(data.error?.message).toContain("未找到账号");
+      expect(process.exitCode).toBe(2);
+      expect(() => cmdTaskWhoami("nope")).toThrow("未找到账号");
+    } finally {
+      process.exitCode = previousExitCode;
+    }
   });
 });

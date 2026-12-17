@@ -7,6 +7,7 @@ import {
 import { accountDir } from "@wemind/wechat-ilink-core";
 import { detectCurrentApplyTask } from "../apply-tasks.js";
 import { inspectTaskStore } from "../../tasks/task-store.js";
+import { statusLabel } from "../../tasks/task-table.js";
 import type {
   TaskApiReplyData,
   TaskApiRequest,
@@ -301,18 +302,31 @@ export async function cmdTaskShow(key: string, rawId: string, full = false): Pro
 
 /** 当前 CLI/MCP 进程所属的 WeMind 任务编号；找不到时返回 null，不猜。 */
 export function cmdTaskWhoami(sel?: string, explicitTaskId?: number, json = false): string {
+  let account: string;
+  try {
+    account = pickKey(sel);
+  } catch (e) {
+    const err = new TaskApiClientError(
+      "invalid_argument",
+      e instanceof Error ? e.message : String(e),
+      2,
+    );
+    if (json) {
+      process.exitCode = taskApiExitCode(err);
+      return JSON.stringify(taskApiErrorJson(err));
+    }
+    throw err;
+  }
+
   const envRaw = process.env.WEMIND_TASK_ID?.trim();
   const envNumber = envRaw ? Number(envRaw) : NaN;
-  const envTaskId = Number.isInteger(envNumber) && envNumber > 0 ? envNumber : undefined;
-  const detected = detectCurrentApplyTask();
+  const envAccount = process.env.WECHAT_ACCOUNT?.trim();
+  const envTaskId =
+    Number.isInteger(envNumber) && envNumber > 0 && (!envAccount || envAccount === account)
+      ? envNumber
+      : undefined;
+  const detected = detectCurrentApplyTask(process.env, account);
   const taskId = explicitTaskId ?? envTaskId ?? detected?.taskId ?? null;
-
-  let account: string | null = null;
-  try {
-    account = sel ? pickKey(sel) : (detected?.account ?? pickKey());
-  } catch {
-    account = detected?.account ?? null;
-  }
 
   let viewed: { agent: string; summary?: string; status: string } | undefined;
   if (taskId !== null && account) {
@@ -346,7 +360,7 @@ export function cmdTaskWhoami(sel?: string, explicitTaskId?: number, json = fals
   }
   const lines = [`你是 WeMind 任务 #${taskId}${account ? `（账号 ${account}）` : ""}。`];
   if (viewed) {
-    lines.push(`状态：${viewed.status}`, `Agent：${viewed.agent}`);
+    lines.push(`状态：${statusLabel(viewed.status)}`, `Agent：${viewed.agent}`);
     if (viewed.summary) lines.push(`摘要：${viewed.summary}`);
   }
   return lines.join("\n");
