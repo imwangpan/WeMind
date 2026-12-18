@@ -74,9 +74,12 @@ describe("AcpProcess", () => {
     );
   });
 
-  it("alive 只在进程未退出且未被信号终止时为 true", () => {
+  it("alive 只在进程未退出、未被信号终止且未被 kill 时为 true", () => {
     const { proc, child } = make();
     expect(proc.alive).toBe(true);
+    proc.child?.kill();
+    expect(proc.alive).toBe(false);
+    child.killed = false;
     child.signalCode = "SIGKILL";
     expect(proc.alive).toBe(false);
   });

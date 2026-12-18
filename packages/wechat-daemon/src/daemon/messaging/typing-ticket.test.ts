@@ -62,4 +62,60 @@ describe("TypingTicketStore", () => {
     await expect(store.ticket(account, "u1", "ctx")).resolves.toBe("new");
     expect(getConfig).toHaveBeenCalledTimes(2);
   });
+
+  it("响应缺失或空 typing_ticket 按失败退避，不缓存空票", async () => {
+    getConfig.mockResolvedValueOnce({});
+    const store = new TypingTicketStore();
+
+    await expect(store.ticket(account, "u1", "ctx")).resolves.toBeUndefined();
+    await expect(store.ticket(account, "u1", "ctx")).resolves.toBeUndefined();
+    expect(getConfig).toHaveBeenCalledTimes(1);
+
+    vi.advanceTimersByTime(4_000);
+    getConfig.mockResolvedValueOnce({ typing_ticket: "new" });
+    await expect(store.ticket(account, "u1", "ctx")).resolves.toBe("new");
+    expect(getConfig).toHaveBeenCalledTimes(2);
+  });
+
+  it("刷新拿到空票时保留旧票并继续退避", async () => {
+    getConfig.mockResolvedValueOnce({ typing_ticket: "old" });
+    const store = new TypingTicketStore();
+    await expect(store.ticket(account, "u1", "ctx")).resolves.toBe("old");
+
+    vi.advanceTimersByTime(24 * 60 * 60 * 1000);
+    getConfig.mockResolvedValueOnce({ typing_ticket: "" });
+    await expect(store.ticket(account, "u1", "ctx")).resolves.toBe("old");
+    await expect(store.ticket(account, "u1", "ctx")).resolves.toBe("old");
+    expect(getConfig).toHaveBeenCalledTimes(2);
+
+    vi.advanceTimersByTime(4_000);
+    getConfig.mockResolvedValueOnce({ typing_ticket: "new" });
+    await expect(store.ticket(account, "u1", "ctx")).resolves.toBe("new");
+    expect(getConfig).toHaveBeenCalledTimes(3);
+  });
+
+  it("并发刷新合并为一次请求，失败时保留旧票且不互相覆写", async () => {
+    getConfig.mockResolvedValueOnce({ typing_ticket: "old" });
+    const store = new TypingTicketStore();
+    await expect(store.ticket(account, "u1", "ctx")).resolves.toBe("old");
+
+    vi.advanceTimersByTime(24 * 60 * 60 * 1000);
+    let reject!: (error: Error) => void;
+    getConfig.mockImplementationOnce(
+      () =>
+        new Promise<{ typing_ticket?: string }>((_, rej) => {
+          reject = rej;
+        }),
+    );
+    const first = store.ticket(account, "u1", "ctx-a");
+    const second = store.ticket(account, "u1", "ctx-b");
+    await Promise.resolve();
+    expect(getConfig).toHaveBeenCalledTimes(2);
+
+    reject(new Error("offline"));
+    await expect(first).resolves.toBe("old");
+    await expect(second).resolves.toBe("old");
+    await expect(store.ticket(account, "u1", "ctx-c")).resolves.toBe("old");
+    expect(getConfig).toHaveBeenCalledTimes(2);
+  });
 });

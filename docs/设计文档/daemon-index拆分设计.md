@@ -75,16 +75,16 @@ src/
 
 模块加载时读的环境变量也要一起处理，否则“所有配置都在 boot 读”这句话不成立：
 
-| 变量                                      | 现在                            | 拆分后                                                                                                        |
-| ----------------------------------------- | ------------------------------- | ------------------------------------------------------------------------------------------------------------- |
-| `WECHAT_CONSEC_SEND_LIMIT`                | `index.ts:265` 模块常量         | `RuntimeConfig.consecLimit`                                                                                   |
-| `WECHAT_TOOL_PROGRESS_ITEMS`              | `index.ts:269` 模块常量         | `RuntimeConfig.toolProgressItems`                                                                             |
-| `WECHAT_MIN_SEND_GAP_MS`                  | `index.ts:372` 建 pipeline 时读 | `RuntimeConfig.sendGapMs`                                                                                     |
-| `WEMIND_MEDIA_RECIPIENT_TTL_MS`           | `index.ts:830` 建 `MediaRoute`  | `RuntimeConfig.mediaRecipientTtlMs`                                                                           |
-| `WEMIND_MEDIA_FLUSH_DEBOUNCE_MS`          | `index.ts:835` 模块常量         | `RuntimeConfig.mediaFlushDebounceMs`                                                                          |
-| `WEMIND_TASK_SCAN_MS`                     | `index.ts:1617` 模块常量        | `RuntimeConfig.taskScanMs`                                                                                    |
-| `WECHAT_BRAIN_HEARTBEAT_MS`               | `index.ts:439` 每回合读         | `RuntimeConfig.heartbeatOverrideMs`（启动时快照一次，运行期改 env 需重启；每回合仅按当前 Agent 预设解析心跳） |
-| 空闲 poller 心跳（`WEMIND_IDLE_BEAT_MS`） | `idle-beat.ts` 每回合读         | `RuntimeConfig.pollIdleBeatMs`（启动快照）                                                                    |
+| 变量                                            | 现在                            | 拆分后                                                                                                        |
+| ----------------------------------------------- | ------------------------------- | ------------------------------------------------------------------------------------------------------------- |
+| `WECHAT_CONSEC_SEND_LIMIT`                      | `index.ts:265` 模块常量         | `RuntimeConfig.consecLimit`                                                                                   |
+| `WECHAT_TOOL_PROGRESS_ITEMS`                    | `index.ts:269` 模块常量         | `RuntimeConfig.toolProgressItems`                                                                             |
+| `WECHAT_MIN_SEND_GAP_MS`                        | `index.ts:372` 建 pipeline 时读 | `RuntimeConfig.sendGapMs`                                                                                     |
+| `WEMIND_MEDIA_RECIPIENT_TTL_MS`                 | `index.ts:830` 建 `MediaRoute`  | `RuntimeConfig.mediaRecipientTtlMs`                                                                           |
+| `WEMIND_MEDIA_FLUSH_DEBOUNCE_MS`                | `index.ts:835` 模块常量         | `RuntimeConfig.mediaFlushDebounceMs`                                                                          |
+| `WEMIND_TASK_SCAN_MS`                           | `index.ts:1617` 模块常量        | `RuntimeConfig.taskScanMs`                                                                                    |
+| `WECHAT_BRAIN_HEARTBEAT_MS`                     | `index.ts:439` 每回合读         | `RuntimeConfig.heartbeatOverrideMs`（启动时快照一次，运行期改 env 需重启；每回合仅按当前 Agent 预设解析心跳） |
+| 空闲 poller 心跳（`WEMIND_POLL_HEARTBEAT_MIN`） | `idle-beat.ts` 每回合读         | `RuntimeConfig.pollIdleBeatMs`（启动快照）                                                                    |
 
 `WECHAT_OWNER_ID` 仍在 `runDaemon` 里读；它已经是启动期局部值。`WECHAT_MEDIA_TTL_DAYS` / `WECHAT_MEDIA_MAX_MB`、附件大小上限、长回复阈值等仍在模块首次加载时读取常量（进程内固定、改后需重启），不在 `RuntimeConfig` 中逐实例可变。
 

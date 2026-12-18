@@ -39,8 +39,8 @@ packages/wechat-daemon/src/
 │       ├── attachments.ts    # 出站附件：显式 [附件/文件/视频] 语法、realpath、敏感文件 denylist、拒绝网络路径、大小上限
 │       ├── sensitive-allow.ts # 「允许敏感文件」SensitiveAllowStore：每 daemon 实例一份（经 ctx 注入），窗口与待补发队列（默认 2 分钟、上限 30、TTL 30 分钟）
 │       ├── media-store.ts    # 入站媒体落盘：安全文件名、media/inbound 写入；InboundMediaPruner 每实例按目录节流清理
-│       ├── typing-ticket.ts  # 「正在输入」票据：每回合一张、可合并续期、timer unref
-│       ├── wechat-markdown.ts # 出站 Markdown 清洗：列表缩进续行并回列表项、转义代码外裸 <，保护围栏/行内代码
+│       ├── typing-ticket.ts  # 「正在输入」票据缓存（随机 TTL/失败退避/并发去重）
+│       ├── wechat-markdown.ts # 出站 Markdown 清洗：列表缩进续行并回、围栏后去缩进，转义代码外裸 <，保护围栏/缩进代码/行内代码/autolink
 │       ├── voice.ts          # 无转写语音：SILK → 24kHz WAV（silk-wasm 动态加载，失败返回 null）
 │       ├── md-reply.ts       # 长回复转 .md 文件
 │       ├── image-reply.ts    # 从大脑回复提取图片引用并决定能否发图
@@ -368,7 +368,7 @@ graph TD
 
 - **落盘位置**：默认 `direct` 是 `<账号>/media/inbound`，`managed` 才是 `<managed>/media/inbound`。prompt 同时给绝对路径，agent 用文件工具可直接读。目录 0700、文件 0600（POSIX）。
 - **文件名安全**：`safeMediaFileName()` 去掉路径分隔符/控制字符、替换 Windows 非法字符、给保留名（`CON`/`NUL`/`COM1`…）加后缀、保留扩展名；同名用 `-1`/`-2` 后缀，绝不覆盖。
-- **清理**：`saveInboundMedia()` 每次写入后问一次 `pruneInboundMediaIfDue()`，daemon 启动时也调一次（时钟为「从未清理」→ 必执行）；真正清理至少间隔 1 小时，避免同一批附件重复扫目录（挂在 poller 主循环上没有必要，目录只在写入时才增长）。**节流按目录分别记时**（daemon 实例内的 `InboundMediaPruner.lastByDir`，`resetMediaPruneClock()` 清整张表）：`direct` 与 `managed` 两份 inbound 目录各自记时，不互相饿死一小时；pruner 由 boot 创建并存入 `DaemonContext`，每个 daemon 实例独立，TTL/总量阈值仍由 `WECHAT_MEDIA_TTL_DAYS` / `WECHAT_MEDIA_MAX_MB` 在进程启动时读取。每次先删超过 `WECHAT_MEDIA_TTL_DAYS`（默认 30 天）的文件，再按 `WECHAT_MEDIA_MAX_MB`（默认 1GB）从最旧开始删；best-effort，失败不影响消息处理。
+- **清理**：`saveInboundMedia()` 每次写入后调用注入的 `pruner.maybePrune(undefined, dir)`，daemon 启动时也调一次（时钟为「从未清理」→ 必执行）；真正清理至少间隔 1 小时，避免同一批附件重复扫目录（挂在 poller 主循环上没有必要，目录只在写入时才增长）。**节流按目录分别记时**（每个 daemon 实例有独立 `InboundMediaPruner`，内部按目录记录最近一次清理时间）：`direct` 与 `managed` 两份 inbound 目录各自记时，不互相饿死一小时；pruner 由 boot 创建并存入 `DaemonContext`，每个 daemon 实例独立，TTL/总量阈值仍由 `WECHAT_MEDIA_TTL_DAYS` / `WECHAT_MEDIA_MAX_MB` 在进程启动时读取。每次先删超过 `WECHAT_MEDIA_TTL_DAYS`（默认 30 天）的文件，再按 `WECHAT_MEDIA_MAX_MB`（默认 1GB）从最旧开始删；best-effort，失败不影响消息处理。
 - **大小上限**：入站文件/视频/语音默认 `WECHAT_INBOUND_MEDIA_MAX_MB=100`；图片仍走图片专用链路（20MB 上限）。
 - **降级**：所有附件都下载失败时，有文字就只按文字回答（并注明哪些附件没下来）；没有任何可处理内容才拒绝。**不会**拿空 prompt 白问一回合。
 - **图片能力**：`supportsImages()` 读 agent 预设字段（不解析 `initialize` 回包）；agent 不支持或有图片失败时，`planImageTurn()` 决定「有文字就按文字答 / 没文字才拒绝」。

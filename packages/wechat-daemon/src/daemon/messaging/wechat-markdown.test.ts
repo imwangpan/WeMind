@@ -79,6 +79,59 @@ describe("sanitizeWechatMarkdown", () => {
     expect(sanitizeWechatMarkdown(input)).toBe(input);
   });
 
+  it("顶级 4 空格缩进代码块按代码保留，不解析其中的列表和围栏", () => {
+    const input = [
+      "    - foo <bar>",
+      "    next < line",
+      "",
+      "    ```ts",
+      "    const x = a < b;",
+      "    ```",
+    ].join("\n");
+    expect(sanitizeWechatMarkdown(input)).toBe(input);
+  });
+
+  it("列表内围栏关闭后保留列表状态，围栏后的缩进续行去缩进为顶级段落", () => {
+    const input = [
+      "- 说明:",
+      "  ```ts",
+      "  const x = a < b;",
+      "  ```",
+      "  后续 `a < b` 和 <tag>",
+    ].join("\n");
+    expect(sanitizeWechatMarkdown(input)).toBe(
+      ["- 说明:", "  ```ts", "  const x = a < b;", "  ```", "后续 `a < b` 和 ＜tag>"].join("\n"),
+    );
+  });
+
+  it("识别列表项同行开启的围栏，围栏后的闭合符号不会被当成新的开启", () => {
+    const input = ["- ```ts", "  const x = a < b;", "  ```", "  后续 <tag>", "运行 <tail>"].join(
+      "\n",
+    );
+    expect(sanitizeWechatMarkdown(input)).toBe(
+      ["- ```ts", "  const x = a < b;", "  ```", "后续 ＜tag>", "运行 ＜tail>"].join("\n"),
+    );
+  });
+
+  it("反斜杠转义的反引号不开启行内代码，代码外的 < 仍被替换", () => {
+    const input = "用 \\`a < b\\` 表示";
+    expect(sanitizeWechatMarkdown(input)).toBe("用 \\`a ＜ b\\` 表示");
+  });
+
+  it("跨行行内代码内容保持原样，闭合后的 < 正常替换", () => {
+    const input = ["说明 `跨行 <tag>", "第二行 a < b` 结束 <tail>"].join("\n");
+    expect(sanitizeWechatMarkdown(input)).toBe(
+      ["说明 `跨行 <tag>", "第二行 a < b` 结束 ＜tail>"].join("\n"),
+    );
+  });
+
+  it("保留 autolink，只替换普通的裸 <", () => {
+    const input = "链接 <https://example.com/a?x=1&y=2> 和 <user@example.com>，裸 <tag>";
+    expect(sanitizeWechatMarkdown(input)).toBe(
+      "链接 <https://example.com/a?x=1&y=2> 和 <user@example.com>，裸 ＜tag>",
+    );
+  });
+
   it("保持 CRLF 行尾且可以重复调用", () => {
     const input = ["- 项", "  续行 `x`", "  再来 <tag>"].join("\r\n");
     const once = sanitizeWechatMarkdown(input);

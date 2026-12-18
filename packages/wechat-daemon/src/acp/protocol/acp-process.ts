@@ -56,7 +56,7 @@ export class AcpProcess {
 
   get alive(): boolean {
     const child = this.childProcess;
-    return !!child && child.exitCode === null && child.signalCode === null;
+    return !!child && child.exitCode === null && child.signalCode === null && !child.killed;
   }
 
   spawn(): void {
