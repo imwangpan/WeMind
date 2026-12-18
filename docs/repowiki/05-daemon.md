@@ -10,7 +10,7 @@ daemon 是 WeMind 的「完全体」：一个不依赖任何客户端、自己�
 
 <!-- BEGIN:auto daemon-files -->
 
-`src/` 是 **12 个一级目录及其二级目录**下的 187 个非测试源文件（另有 154 个与源码同目录的测试）。
+`src/` 是 **12 个一级目录及其二级目录**下的 189 个非测试源文件（另有 157 个与源码同目录的测试）。
 <!-- END:auto daemon-files -->
 
 下表按目录给出每个文件的职责。分层设计与迁移记录见 [`docs/设计文档/源码目录分层设计.md`](../设计文档/源码目录分层设计.md)。
@@ -24,7 +24,7 @@ packages/wechat-daemon/src/
 │   ├── loops/                # poller / 快车道 / worker 三个循环
 │   ├── turn/                 # 回合编排、回复、媒体、进度策略
 │   ├── queues.ts             # WorkQueue（push/take 防丢唤醒）
-│   ├── daemon-context.ts     # QueuedMsg（队列消息类型）
+│   ├── daemon-context.ts     # DaemonContext、RuntimeConfig、TurnState 与 QueuedMsg（daemon 实例运行态与类型）
 │   ├── daemon-routing.ts     # 纯路由判定：入站 item 解析（文本/附件/引用）、快车道 / 控制与任务指令 / 错误分类与提示
 │   ├── daemon-control.ts     # 微信控制指令与控制桥请求的分派（两入口共用实现）
 │   ├── access.ts             # 发件人兜底鉴权（登录者 + allowFrom）
@@ -37,8 +37,10 @@ packages/wechat-daemon/src/
 │       ├── pending-push.ts   # 旧 token 期间失败外发的内存挂起队列（下一条消息到达后补发）
 │       ├── poller-batch.ts   # 一批消息的计数重置与「全部做完」判定
 │       ├── attachments.ts    # 出站附件：显式 [附件/文件/视频] 语法、realpath、敏感文件 denylist、拒绝网络路径、大小上限
-│       ├── sensitive-allow.ts # 「允许敏感文件」放行窗口与待补发队列（进程内，默认 2 分钟、上限 30、队列 TTL 30 分钟）
-│       ├── media-store.ts    # 入站媒体落盘：安全文件名、media/inbound 写入、TTL/总量清理
+│       ├── sensitive-allow.ts # 「允许敏感文件」SensitiveAllowStore：每 daemon 实例一份（经 ctx 注入），窗口与待补发队列（默认 2 分钟、上限 30、TTL 30 分钟）
+│       ├── media-store.ts    # 入站媒体落盘：安全文件名、media/inbound 写入；InboundMediaPruner 每实例按目录节流清理
+│       ├── typing-ticket.ts  # 「正在输入」票据：每回合一张、可合并续期、timer unref
+│       ├── wechat-markdown.ts # 出站 Markdown 清洗：列表缩进续行并回列表项、转义代码外裸 <，保护围栏/行内代码
 │       ├── voice.ts          # 无转写语音：SILK → 24kHz WAV（silk-wasm 动态加载，失败返回 null）
 │       ├── md-reply.ts       # 长回复转 .md 文件
 │       ├── image-reply.ts    # 从大脑回复提取图片引用并决定能否发图
@@ -65,7 +67,7 @@ packages/wechat-daemon/src/
 │   ├── brain-agents.ts       # resolveAgent、agentProblem、派生配置落盘（→ 第 6 章）
 │   ├── brain-config.ts       # brain.json 读写
 │   ├── brain-state.ts        # brain-runtime.json：daemon 实际生效的大脑
-│   ├── agent-slot.ts         # brain/worker 的 agent 槽位（懒解析 + 记忆化，供热切换改写）
+│   ├── agent-slot.ts         # brain/worker 的 agent 槽位（进程级共享注册表按槽/切换作用域/kind 分层，懒解析 + 记忆化）
 │   ├── profile-model.ts      # 真实 profile 的默认模型读取与「缺 - id: acp」提示
 │   ├── cline-credentials.ts  # 从 Cline providers.json 派生 CLINE_PROVIDER/CLINE_API_KEY
 │   ├── config/               # homeMode(direct/managed)、overlay、工作区、环境快照
@@ -158,7 +160,7 @@ graph TD
 - **全局异常处理器**：任何未捕获的 promise 拒绝/异常（多为瞬时网络 `fetch failed` 或回合内 send 被拒）只记录、不退出。此前的 `code=1` 静默崩溃就源于此类未捕获拒绝，会丢掉在途回合、把用户卡在心跳。
 - **PID 文件**：写 `daemon.pid` 供管理命令精确定位停止；`exit`/`SIGINT`/`SIGTERM` 时清理，并 `killWorkerPool()` 收掉池里全部 worker（Windows 上子进程不随父进程退出，漏掉就是一堆孤儿 agent 进程）。
 
-启动时的配置快照与待重载标记：daemon 启动 `readHomeMode(DATA_DIR)` 把 homeMode 快照成 `homeModeAtBoot`，poller / 快车道 / 微信设置告警只读这份快照，不逐条消息重读；`migrateLegacyHomes()` 改用 `readPersistedHomeMode()` 只看磁盘持久值，不受 `WEMIND_HOME_MODE` 一次性覆盖影响（避免持久 `managed` 账号的 `brain-home`/`worker-home` 被误备份）。启动同时读 `runtime.json` 的 `pendingReload` 标记：新进程已按当前配置启动，读后清掉并 WARN。配置/MCP 变更的重启走三态 `applied | queued | failed`（`restartForMcpChange()`）：有回合在跑就排到回合结束、不打断输出，并落盘 `pendingReload`。
+启动时的配置快照与待重载标记：daemon 启动时由 `RuntimeConfig` 一次读取运行期共享的运行配置与环境变量（含 `WECHAT_BRAIN_HEARTBEAT_MS` 覆盖值与默认心跳、poller 空闲心跳间隔、媒体补发防抖/收件人 TTL、任务扫描间隔、连发参数等），之后回合与循环只读快照，不逐条消息重读 env；心跳优先级为启动快照 env > 当前 Agent 预设 `heartbeatMs` > 默认 15s，热切脑/agent 时每回合仍由 `heartbeatMs()` 读当前 agent 槽位。其它模块级环境常量（如 `WECHAT_MEDIA_TTL_DAYS`、`WECHAT_MEDIA_MAX_MB`、附件大小上限、长回复阈值）在进程启动首次加载模块时读取，同样不逐回合变化，改后需重启 daemon。启动同时 `readHomeMode(DATA_DIR)` 把 homeMode 快照成 `homeModeAtBoot`，poller / 快车道 / 微信设置告警只读这份快照；`migrateLegacyHomes()` 改用 `readPersistedHomeMode()` 只看磁盘持久值，不受 `WEMIND_HOME_MODE` 一次性覆盖影响（避免持久 `managed` 账号的 `brain-home`/`worker-home` 被误备份）。启动同时读 `runtime.json` 的 `pendingReload` 标记：新进程已按当前配置启动，读后清掉并 WARN。配置/MCP 变更的重启走三态 `applied | queued | failed`（`restartForMcpChange()`）：有回合在跑就排到回合结束、不打断输出，并落盘 `pendingReload`。
 
 ## 5.3 poller / worker 解耦
 
@@ -366,7 +368,7 @@ graph TD
 
 - **落盘位置**：默认 `direct` 是 `<账号>/media/inbound`，`managed` 才是 `<managed>/media/inbound`。prompt 同时给绝对路径，agent 用文件工具可直接读。目录 0700、文件 0600（POSIX）。
 - **文件名安全**：`safeMediaFileName()` 去掉路径分隔符/控制字符、替换 Windows 非法字符、给保留名（`CON`/`NUL`/`COM1`…）加后缀、保留扩展名；同名用 `-1`/`-2` 后缀，绝不覆盖。
-- **清理**：`saveInboundMedia()` 每次写入后问一次 `pruneInboundMediaIfDue()`，daemon 启动时也调一次（时钟为「从未清理」→ 必执行）；真正清理至少间隔 1 小时，避免同一批附件重复扫目录（挂在 poller 主循环上没有必要，目录只在写入时才增长）。**节流按目录分别记时**（`lastPruneByDir`，`resetInboundMediaPruneClock()` 清整张表）：`direct` 与 `managed` 两份 inbound 目录各自记时，不互相饿死一小时。每次先删超过 `WECHAT_MEDIA_TTL_DAYS`（默认 30 天）的文件，再按 `WECHAT_MEDIA_MAX_MB`（默认 1GB）从最旧开始删；best-effort，失败不影响消息处理。
+- **清理**：`saveInboundMedia()` 每次写入后问一次 `pruneInboundMediaIfDue()`，daemon 启动时也调一次（时钟为「从未清理」→ 必执行）；真正清理至少间隔 1 小时，避免同一批附件重复扫目录（挂在 poller 主循环上没有必要，目录只在写入时才增长）。**节流按目录分别记时**（daemon 实例内的 `InboundMediaPruner.lastByDir`，`resetMediaPruneClock()` 清整张表）：`direct` 与 `managed` 两份 inbound 目录各自记时，不互相饿死一小时；pruner 由 boot 创建并存入 `DaemonContext`，每个 daemon 实例独立，TTL/总量阈值仍由 `WECHAT_MEDIA_TTL_DAYS` / `WECHAT_MEDIA_MAX_MB` 在进程启动时读取。每次先删超过 `WECHAT_MEDIA_TTL_DAYS`（默认 30 天）的文件，再按 `WECHAT_MEDIA_MAX_MB`（默认 1GB）从最旧开始删；best-effort，失败不影响消息处理。
 - **大小上限**：入站文件/视频/语音默认 `WECHAT_INBOUND_MEDIA_MAX_MB=100`；图片仍走图片专用链路（20MB 上限）。
 - **降级**：所有附件都下载失败时，有文字就只按文字回答（并注明哪些附件没下来）；没有任何可处理内容才拒绝。**不会**拿空 prompt 白问一回合。
 - **图片能力**：`supportsImages()` 读 agent 预设字段（不解析 `initialize` 回包）；agent 不支持或有图片失败时，`planImageTurn()` 决定「有文字就按文字答 / 没文字才拒绝」。
@@ -374,7 +376,7 @@ graph TD
 ### 出站
 
 - **发图**：`extractImages` 从大脑回复里提取 Markdown `![](src)` 或裸图片 URL → `resolveImageBytes` 下载/读取 → `sendImage` 发出，剩余文本另发。下载带 15s 超时 + 浏览器 UA（规避图床热链 403）、10MB 上限；失败的图把原链接附文本发给用户（不静默丢图）。URL 逐跳过安全闸（`image-url.ts` 的 `assertPublicHttpUrl`）：非 http(s)、本机/私网/CGNAT/链路本地/组播（含 IPv6 与 `::ffff:` 映射）以及解析到这些地址的域名都拒绝；重定向手动跟随、每跳复查、最多 3 跳——防大脑输出被提示注入成内网 SSRF。本地文件绝对路径不受影响（那是大脑自己就能读的文件）。
-- **发文件/视频**：大脑必须显式写 `[附件](file:///绝对路径)` / `[文件](...)` / `[视频](...)`（路径含 `)` 时写 `[附件](<路径>)`；普通形式遇到 `(` 或 `<` 不猜、整段保留为正文；没有附件链接时正文原样返回，不 trim、不压缩空行）。`extractAttachments()` 只认这三种标签（普通 Markdown 链接保留在正文，不误发）；`file://` 只接受空 host（`localhost` 会被 WHATWG URL 规范化为空 host，等价 `file:///`），**UNC `\\server\share` 与 `file://host/...` 一律拒绝**（避免 `realpath`/`stat` 触发 SMB 认证；软链接/junction 先看链接目标、再看 realpath 结果），Windows 还拒绝 **NTFS 数据流**（`account.json::$DATA` 可绕过按名规则）；必须是绝对路径；`realpathSync` 后过敏感文件 denylist（数据状态文件、agent 登录态与 `.auth/`、数据目录（含 `brain-home` / `worker-home`）与 preset `realHome` 下的 `settings.json`/`models*.json`、密钥，见 `AGENTS.md` 的「收发文件和图片」与 `attachments.test.ts`）与单文件 `WECHAT_OUTBOUND_FILE_MAX_MB`（默认 25MB）；按标签或扩展名判 `file`/`video`，`sendFileOrdered` 逐条发出。失败/额度不足的原因会归并成附注写进最终文本（`attachmentFailureNote`），用户仍能看到原路径。需要临时外发敏感文件时，登录者发微信指令 `允许敏感文件 [分钟]`（默认 2 分钟、上限 30）：`sensitive-allow.ts` 在**本进程内**记一个截止时间，窗口内 `resolveAttachment` 只跳过敏感名单，UNC/数据流/大小上限照旧；日志会写「敏感文件已临时放行」。被拦下的附件会按用户记进内存队列（30 分钟 TTL、最多 20 条），回这条指令时先开窗再补发，所以**先开后发、先拦后放两种顺序都成立**。窗口与队列都不落盘，重启即失效。
+- **发文件/视频**：大脑必须显式写 `[附件](file:///绝对路径)` / `[文件](...)` / `[视频](...)`（路径含 `)` 时写 `[附件](<路径>)`；普通形式遇到 `(` 或 `<` 不猜、整段保留为正文；没有附件链接时正文原样返回，不 trim、不压缩空行）。`extractAttachments()` 只认这三种标签（普通 Markdown 链接保留在正文，不误发）；`file://` 只接受空 host（`localhost` 会被 WHATWG URL 规范化为空 host，等价 `file:///`），**UNC `\\server\share` 与 `file://host/...` 一律拒绝**（避免 `realpath`/`stat` 触发 SMB 认证；软链接/junction 先看链接目标、再看 realpath 结果），Windows 还拒绝 **NTFS 数据流**（`account.json::$DATA` 可绕过按名规则）；必须是绝对路径；`realpathSync` 后过敏感文件 denylist（数据状态文件、agent 登录态与 `.auth/`、数据目录（含 `brain-home` / `worker-home`）与 preset `realHome` 下的 `settings.json`/`models*.json`、密钥，见 `AGENTS.md` 的「收发文件和图片」与 `attachments.test.ts`）与单文件 `WECHAT_OUTBOUND_FILE_MAX_MB`（默认 25MB）；按标签或扩展名判 `file`/`video`，`sendFileOrdered` 逐条发出。失败/额度不足的原因会归并成附注写进最终文本（`attachmentFailureNote`），用户仍能看到原路径。需要临时外发敏感文件时，登录者发微信指令 `允许敏感文件 [分钟]`（默认 2 分钟、上限 30）：每个 daemon 实例持有一份 `SensitiveAllowStore`（挂在 `DaemonContext` 上，经 `ctx` 传给控制指令、回合与附件解析），在**本 daemon 实例内**记截止时间与被拦附件队列（30 分钟 TTL、最多 20 条），窗口内 `resolveAttachment` 只跳过敏感名单，UNC/数据流/大小上限照旧；日志会写「敏感文件已临时放行」。回这条指令时先开窗再补发，所以**先开后发、先拦后放两种顺序都成立**。窗口与队列都不落盘，重启即失效；不再有模块级可变状态，同一进程内嵌多个 daemon 实例也互不干扰。
 - **代码块里的不算**：提取前先过 `maskCodeRegions()`（`messaging/markdown-code.ts`），把围栏代码块与行内代码遮成等长空白。大脑或 worker 只是举例说「视频写 `[视频](file:///…)` 这样」时，不会被当成真要发的文件去读盘/下载。
 - **发语音**：不做。微信语音回复需要 TTS + SILK，且体验通常不如文本；大脑要表达「语音」时按文件发。
 - **发工具进度**：默认发文本「步骤 N」。结构化 item（`TOOL_CALL_START=11` / `TOOL_CALL_RESULT=12`）需 `WECHAT_TOOL_PROGRESS_ITEMS=1` 才启用；代码已对齐官方 2.4.10（`FINISH` + 本回合 `run_id`，不占连发额度、不顶替固定提示；回退文本计额度），但**微信客户端目前不渲染**（服务端 200/空响应/不分配 `message_id`，多家第三方实测一致），所以默认关闭。等微信端开放后改回默认开启即可。真机异常见 [`docs/ai/已知坑.md`](../ai/已知坑.md) 的「工具进度 item」条。

@@ -8,7 +8,12 @@ import {
 import type { InboundAttachment } from "../daemon-routing.js";
 import type { AgentRole } from "../../agents/brain-config.js";
 import type { HomeMode } from "../../agents/config/home-mode.js";
-import { mediaInboxDir, safeMediaFileName, saveInboundMedia } from "./media-store.js";
+import {
+  mediaInboxDir,
+  safeMediaFileName,
+  saveInboundMedia,
+  type InboundMediaPruner,
+} from "./media-store.js";
 import { silkToWav } from "./voice.js";
 
 /**
@@ -65,9 +70,11 @@ export async function prepareInboundMedia(
     onHint?: (text: string) => void;
     role?: AgentRole;
     homeMode: HomeMode;
+    inboundMediaPruner: InboundMediaPruner;
   },
 ): Promise<PreparedMedia> {
   const messageId = opts.messageId;
+  const pruner = opts.inboundMediaPruner;
   // managed 下角色各有自己的副本：worker 的附件必须落在 worker-home，而不是 brain-home。
   const dir = mediaInboxDir(opts.role ?? "brain", opts.homeMode);
   const imageItems = attachments
@@ -105,7 +112,12 @@ export async function prepareInboundMedia(
           label: "file",
         });
         const name = safeMediaFileName(a.item.file_name, "file.bin");
-        const saved = saveInboundMedia(buf, { messageId, fileName: name, kind: "file" }, dir);
+        const saved = saveInboundMedia(
+          buf,
+          { messageId, fileName: name, kind: "file" },
+          dir,
+          pruner,
+        );
         notes.push(
           `[用户发来文件] 名称: ${name}；大小: ${fmtBytes(buf.length)}；本地路径: ${saved}`,
         );
@@ -120,6 +132,7 @@ export async function prepareInboundMedia(
           buf,
           { messageId, fileName: "video.mp4", kind: "video" },
           dir,
+          pruner,
         );
         const dur = a.item.play_length ? `；时长: ${a.item.play_length}s` : "";
         notes.push(`[用户发来视频] 大小: ${fmtBytes(buf.length)}${dur}；本地路径: ${saved}`);
@@ -136,6 +149,7 @@ export async function prepareInboundMedia(
           wav ?? buf,
           { messageId, fileName: wav ? "voice.wav" : "voice.silk", kind: "voice" },
           dir,
+          pruner,
         );
         const dur = a.item.playtime ? `；时长: ${(a.item.playtime / 1000).toFixed(1)}s` : "";
         notes.push(

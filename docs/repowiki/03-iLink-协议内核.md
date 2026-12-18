@@ -29,13 +29,15 @@ packages/wechat-ilink-core/src/
 │   ├── account.ts        # 单账号凭证/状态持久化 + DATA_DIR 解析
 │   ├── accounts.ts       # 多账号注册表
 │   ├── allow-from.ts     # 授权发件人清单（安全闸）
+│   ├── atomic-write.ts   # 原子写：同目录临时文件 + 权限收紧 + rename + 失败清理
 │   └── file-lock.ts      # 跨进程写锁（accounts / allowFrom 的并发写保护）
 └── cdn/
     ├── image.ts          # 收发图/文件的 AES 加解密 + CDN 上传下载
-    └── media.ts          # 通用入站媒体下载（语音/文件/视频，按 media.aes_key）
+    ├── media.ts          # 通用入站媒体下载（语音/文件/视频，按 media.aes_key）
+    └── common.ts         # CDN 下载/解密共用原语（含流式响应大小上限）
 ```
 
-`index.ts` 是一个 barrel 文件，把 `config` / `pkg-version` / `qr` / `api/*` / `store/account` / `store/accounts` / `store/allow-from` / `cdn/image` / `cdn/media` / `messaging/send-item` 统一导出，依赖方只需 `import { ... } from "@wemind/wechat-ilink-core"`。注意 **`store/file-lock.ts` 不在 barrel 里**。它只供 core 内部（`accounts.ts` / `allow-from.ts`）使用，外部拿不到 `withFileLock`。新增的 `api/message-id.ts`、`cdn/media.ts`、`messaging/send-item.ts` 都有与源码同目录的测试；core 的测试文件与源码平铺，`api/error-codes.ts` 没有独立测试（由 `client.test.ts` 间接覆盖）。
+`index.ts` 是一个 barrel 文件，把 `config` / `pkg-version` / `qr` / `api/*` / `store/account` / `store/accounts` / `store/allow-from` / `cdn/image` / `cdn/media` / `messaging/send-item` 统一导出，依赖方只需 `import { ... } from "@wemind/wechat-ilink-core"`。注意 **`store/file-lock.ts` 不在 barrel 里**。它只供 core 内部（`accounts.ts` / `allow-from.ts`）使用，外部拿不到 `withFileLock`。`store/atomic-write.ts` 与 `cdn/common.ts` 同样只供 core 内部复用，不在 barrel 里。新增的 `api/message-id.ts`、`cdn/media.ts`、`messaging/send-item.ts`、`store/atomic-write.ts`、`cdn/common.ts` 都有与源码同目录的测试；core 的测试文件与源码平铺，`api/error-codes.ts` 没有独立测试（由 `client.test.ts` 间接覆盖）。
 
 ## 3.2 HTTP 客户端（api/client.ts）
 
@@ -168,9 +170,9 @@ API：`pauseSession` / `isSessionPaused` / `getRemainingPauseMs` / `clearSession
 
 多账号即「不同 `WECHAT_ACCOUNT`（或不同 `WECHAT_DATA_DIR`）→ 不同目录 → 互相隔离」。**设了 `WEMIND_HOME` 时凭证不在 `~/.wemind`**，按 `<WEMIND_HOME>/<账号>` 找。
 
-**原子写**：`account.ts` 的写入用「先写临时文件再 rename」（同盘 rename 原子），避免写途崩溃/并发产生半截损坏文件，写/rename 失败时会 `rmSync(tmp, { force: true })` 清掉临时文件。`accounts.ts` 与 `allow-from.ts` 也用同一套「临时文件 + rename」，但**没有失败清理**，异常时会留下 `*.tmp-<pid>-<时间戳>`（跨进程并发写由 `store/file-lock.ts` 的 `withFileLock` 串行化，锁文件为 `accounts.json.lock` / `allowFrom.json.lock`，带陈旧锁清理与超时）。**坏文件处理**：读取时若解析失败，不静默清空，而是备份坏文件（`.corrupt-<时间戳>`）+ 记日志，便于人工恢复。**错误不吞**：只有 `ENOENT`（文件不存在）才当作「首次运行」返回空；权限等 fs 错误会向上抛。否则调用方下一步 save 会覆盖掉真实凭证。删除类函数（`clearAccount` / `clearQrState`）返回布尔值表示是否真的删掉了；`clearAccount` 对非 ENOENT 的删除失败会**抛错**（调用方据此如实报告，不能把「删失败」与「本来就没登录」混为一谈），`clearQrState` 仍只记日志并返回 false。
+**原子写**：`account.ts`、`accounts.ts`、`allow-from.ts` 的写入统一走 `store/atomic-write.ts` 的 `writeFileAtomic`：同目录唯一临时文件 → 收紧权限 → rename（同盘 rename 原子），避免写途崩溃/并发产生半截损坏文件；写入或 rename 任一步失败都会 `rmSync(tmp, { force: true })` 清掉临时文件。跨进程并发写由 `store/file-lock.ts` 的 `withFileLock` 串行化，锁文件为 `accounts.json.lock` / `allowFrom.json.lock`，带陈旧锁清理与超时。**坏文件处理**：读取时若解析失败，不静默清空，而是备份坏文件（`.corrupt-<时间戳>`）+ 记日志，便于人工恢复。**错误不吞**：只有 `ENOENT`（文件不存在）才当作「首次运行」返回空；权限等 fs 错误会向上抛。否则调用方下一步 save 会覆盖掉真实凭证。删除类函数（`clearAccount` / `clearQrState`）返回布尔值表示是否真的删掉了；`clearAccount` 对非 ENOENT 的删除失败会**抛错**（调用方据此如实报告，不能把「删失败」与「本来就没登录」混为一谈），`clearQrState` 仍只记日志并返回 false。
 
-**文件权限**：`account.json`（bot token）、`state.json`（`context_token`）、`qr_login.json`（扫码态）在 POSIX 下都由原子写在 rename **之前**收紧为 `600`，不会出现先 0644 再 chmod 的窗口。**Windows 权限提示**：`chmod` 是 no-op，文件以明文存放；保存凭证时会有一次性告警，提示用文件夹权限或磁盘加密保护。
+**文件权限**：`account.json`（bot token）、`state.json`（`context_token`）、`qr_login.json`（扫码态）、`accounts.json`（账号注册表）与 `allowFrom.json`（授权发件人清单）在 POSIX 下都由原子写在 rename **之前**收紧为 `600`，不会出现先 0644 再 chmod 的窗口。**Windows 权限提示**：`chmod` 是 no-op，文件以明文存放；保存凭证时会有一次性告警，提示用文件夹权限或磁盘加密保护。
 
 提供 `loadAccount`/`saveAccount`/`clearAccount`、`loadState`/`saveState`/`resetState`、`loadQrState`/`saveQrState`/`clearQrState`。
 

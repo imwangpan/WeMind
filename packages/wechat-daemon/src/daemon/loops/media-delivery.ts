@@ -55,6 +55,7 @@ export async function deliverPending(
     onHint,
     role: "worker",
     homeMode: ctx.homeModeAtBoot,
+    inboundMediaPruner: ctx.inboundMediaPruner,
   });
   const body = composeAgentText(head, prepared.notes);
   const failNote = prepared.failures.length

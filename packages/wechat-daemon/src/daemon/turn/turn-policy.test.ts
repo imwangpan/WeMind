@@ -1,6 +1,19 @@
 import { describe, it, expect } from "vitest";
 
-import { planProgressEmission } from "./turn-policy.js";
+import { planProgressEmission, resolveHeartbeatMs } from "./turn-policy.js";
+
+describe("resolveHeartbeatMs 优先级", () => {
+  it("启动快照的 env 覆盖 > 当前 agent > 默认值", () => {
+    expect(resolveHeartbeatMs(3_000, 60_000, 15_000)).toBe(3_000);
+    expect(resolveHeartbeatMs(undefined, 60_000, 15_000)).toBe(60_000);
+    expect(resolveHeartbeatMs(undefined, undefined, 15_000)).toBe(15_000);
+  });
+
+  it("无效值（0/负数/NaN）回落到下一档", () => {
+    expect(resolveHeartbeatMs(0, 60_000, 15_000)).toBe(60_000);
+    expect(resolveHeartbeatMs(Number.NaN, -1, 15_000)).toBe(15_000);
+  });
+});
 
 /** 这四个断言钉的是「额度怎么分」：大脑 与 任务 共用同一条连发上限，每个进行中的任务先占一条。 */
 describe("planProgressEmission 与任务预留", () => {

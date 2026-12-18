@@ -102,6 +102,31 @@ describe("downloadImage（复用通用媒体下载）", () => {
       downloadImage(img({ aeskey: HEX32, media: { full_url: "https://cdn/img" } })),
     ).rejects.toThrow(/image: CDN 图片过大/);
   });
+
+  it("流式响应体超过 20MB 时也拒绝（content-length 缺失或撒谎）", async () => {
+    const chunk = new Uint8Array(1024 * 1024);
+    let sent = 0;
+    const stream = new ReadableStream<Uint8Array>({
+      pull(controller) {
+        if (sent < 20) {
+          controller.enqueue(chunk);
+          sent += 1;
+        } else if (sent === 20) {
+          controller.enqueue(new Uint8Array([1]));
+          sent += 1;
+        } else {
+          controller.close();
+        }
+      },
+    });
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => new Response(stream, { status: 200 })),
+    );
+    await expect(
+      downloadImage(img({ aeskey: HEX32, media: { full_url: "https://cdn/img" } })),
+    ).rejects.toThrow(/image: CDN 图片过大 20971521/);
+  });
 });
 
 describe("aesEcbPaddedSize (PKCS7 补齐到 16 边界)", () => {

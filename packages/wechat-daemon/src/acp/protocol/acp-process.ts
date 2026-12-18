@@ -56,13 +56,18 @@ export class AcpProcess {
 
   get alive(): boolean {
     const child = this.childProcess;
-    return !!child && (child.exitCode === null || child.exitCode === undefined) && !child.killed;
+    return !!child && child.exitCode === null && child.signalCode === null;
   }
 
   spawn(): void {
     if (this.spawned) throw new Error("AcpProcess.spawn 只能调用一次");
     this.spawned = true;
-    const proc = spawnAgent(this.opts.agent, { cwd: this.opts.cwd, env: this.opts.env });
+    const proc = spawnAgent(this.opts.agent, {
+      cwd: this.opts.cwd,
+      env: this.opts.env,
+      // POSIX 上 ACP 子进程自成一个进程组，杀树时按组清理，避免漏掉后代。
+      detached: process.platform !== "win32",
+    });
     this.childProcess = proc;
     this.decoder = new LineDecoder();
 

@@ -21,7 +21,9 @@ import { steerBrain } from "../../acp/brain-acp.js";
 import { clearControlDirs, markBridgeReady } from "../../ipc/control-bridge.js";
 import { pruneBridgeResponses } from "../../ipc/file-bridge.js";
 import { ControlInboxRunner } from "../control-inbox-runner.js";
-import { mediaInboxDir, pruneInboundMediaIfDue } from "../messaging/media-store.js";
+import { InboundMediaPruner, mediaInboxDir } from "../messaging/media-store.js";
+import { SensitiveAllowStore } from "../messaging/sensitive-allow.js";
+import { TypingTicketStore } from "../messaging/typing-ticket.js";
 import { pruneHistory } from "../../history/recorder.js";
 import { handleControlRequest } from "../daemon-control.js";
 import { clearTurnMarker, readTurnMarker } from "../turn/turn-marker.js";
@@ -64,6 +66,7 @@ import {
 import { MediaRoute } from "../media-route.js";
 import { WorkQueue } from "../queues.js";
 import { purgeMediaRouteForStopped } from "../loops/media-delivery.js";
+import { idleBeatMsFromEnv } from "../messaging/idle-beat.js";
 
 import { mainLoop, sweepMediaRecipients } from "../loops/main-loop.js";
 import { fastLoop, recipientNote } from "../loops/fast-lane.js";
@@ -97,6 +100,10 @@ const TASK_OUT_PRUNE_MS = 24 * 60 * 60 * 1000;
 
 export async function runDaemon(): Promise<void> {
   const { account, owner, pidFile } = await prepareBoot();
+  // 拿到 pid 文件后立刻注册清理：后面任何初始化抛错或收到退出信号，都要删 pid 并收掉 worker 池。
+  // 通知钩子要等 sends/turn 就绪后才能赋值；提前退出时它是 undefined，直接跳过通知但照常清理。
+  let notifyBeforeExit: (() => Promise<void>) | undefined;
+  registerDaemonCleanup(pidFile, { beforeExit: () => notifyBeforeExit?.() });
 
   // 启动时一次性读配置/组装运行期共享状态；之后循环与回合只接收 context，不再读环境变量或模块单例。
   const homeModeAtBoot = readHomeMode(DATA_DIR);
@@ -111,6 +118,11 @@ export async function runDaemon(): Promise<void> {
     })(),
     mediaFlushDebounceMaxMs: 3_000,
     taskScanMs: Number(process.env.WEMIND_TASK_SCAN_MS) || 1000,
+    pollIdleBeatMs: idleBeatMsFromEnv(),
+    heartbeatOverrideMs: (() => {
+      const v = Number(process.env.WECHAT_BRAIN_HEARTBEAT_MS);
+      return Number.isFinite(v) && v > 0 ? v : undefined;
+    })(),
     heartbeatDefaultMs: 15_000,
   };
   const turn = createTurnState();
@@ -145,9 +157,12 @@ export async function runDaemon(): Promise<void> {
     throw e;
   }
   // 启动时清一次过期/超额入站附件（并把节流时钟起好）：managed 下 brain / worker 各有一份目录。
-  const pruned = pruneInboundMediaIfDue(Date.now(), mediaInboxDir("brain", homeModeAtBoot));
+  const inboundMediaPruner = new InboundMediaPruner();
+  const typingTickets = new TypingTicketStore();
+  const sensitiveAllow = new SensitiveAllowStore();
+  const pruned = inboundMediaPruner.maybePrune(Date.now(), mediaInboxDir("brain", homeModeAtBoot));
   for (const role of ["worker"] as const)
-    pruneInboundMediaIfDue(Date.now(), mediaInboxDir(role, homeModeAtBoot));
+    inboundMediaPruner.maybePrune(Date.now(), mediaInboxDir(role, homeModeAtBoot));
   if (pruned?.removed)
     log.info(`pruned inbound media: ${pruned.removed} files, ${pruned.bytes}B left`);
   // 聊天记录也在这里清一次：daemon 停了几天再起来，过期记录不该等到下次对话才删。
@@ -191,6 +206,9 @@ export async function runDaemon(): Promise<void> {
     homeModeAtBoot,
     mediaRoute,
     turn,
+    typingTickets,
+    sensitiveAllow,
+    inboundMediaPruner,
   };
   const tokenFor = (to: string) => state.contextTokens[`${account.botId}:${to}`];
   // 更新结果通知：编排器写在账号目录的 apply-notice.json；由存活下来的 daemon 认领并发送。
@@ -240,7 +258,7 @@ export async function runDaemon(): Promise<void> {
       .catch(() => {});
   }
   // 停机前先打招呼：正在跑的这一轮会断，别让用户对着「继续在后台处理」干等。
-  const notifyBeforeExit = async (): Promise<void> => {
+  notifyBeforeExit = async (): Promise<void> => {
     const active = turn.active;
     if (!active) return;
     log.warn(`daemon 退出时回合仍在跑（from=${active.from}），已通知用户`);
@@ -253,16 +271,20 @@ export async function runDaemon(): Promise<void> {
       )
       .catch(() => {});
   };
-  // 退出时连带收掉池里的全部 worker：Windows 上子进程不会随父进程退出，漏掉就是一堆孤儿 agent 进程。
-  // （任务表不在这里改状态：下次启动统一标「已中断」——那才是它真实的处境。）
-  registerDaemonCleanup(pidFile, { beforeExit: notifyBeforeExit });
   // worker 任务推送：先按与 brain 相同的口子解析出站图片/文件/视频，再发正文；
   // 按用户串行（媒体要下载/读盘，若并发解析，后到的短回复可能抢先发出）。
   const taskReplyChains = new Map<string, Promise<void>>();
   const sendTaskReply = async (to: string, rawText: string): Promise<void> => {
     // 每次发送时现取 token：大文件下载可能耗时几十秒，期间用户又发过消息，旧 token 可能已失效。
     const tok = (): string | undefined => state.contextTokens[`${account.botId}:${to}`];
-    const { text, mediaCount } = await sendReplyMedia(to, rawText, sends, tok, config.consecLimit);
+    const { text, mediaCount } = await sendReplyMedia(
+      to,
+      rawText,
+      sends,
+      tok,
+      config.consecLimit,
+      sensitiveAllow,
+    );
     // 只有媒体、没有正文时不必再发一条空消息；两者都没有才说明「没有内容」
     const finalText = text || (mediaCount === 0 ? "（没有内容）" : "");
     if (!finalText) return;
@@ -297,7 +319,7 @@ export async function runDaemon(): Promise<void> {
   });
   // worker 跑一轮期间持续「正在输入中」（typing 不占连续发送上限），避免长任务静默让用户以为卡了
   setTaskTyping((to) => {
-    void setTyping(account, to, state.contextTokens[`${account.botId}:${to}`], 1);
+    void setTyping(typingTickets, account, to, state.contextTokens[`${account.botId}:${to}`], 1);
   });
   // 任务推送末尾的「无前缀消息归谁」按当前收件人现状说：设了收件人就不再说「默认给大脑」
   setTaskDestination((to, id) => recipientNote(mediaRoute, to, id));

@@ -1,3 +1,15 @@
+/** 心跳间隔优先级：启动时快照的 env 覆盖 > 当前 agent 配置 > 默认值；只接受正的有限数字。 */
+export function resolveHeartbeatMs(
+  envOverrideMs: number | undefined,
+  agentHeartbeatMs: number | undefined,
+  defaultMs: number,
+): number {
+  for (const value of [envOverrideMs, agentHeartbeatMs, defaultMs]) {
+    if (typeof value === "number" && Number.isFinite(value) && value > 0) return value;
+  }
+  return defaultMs;
+}
+
 /** 工具完成提示（✅ 步骤 N）只在工具耗时达到该值时发：短工具只留开始时的一条，避免每条命令都刷出两条消息。 */
 const TOOL_END_NOTICE_MIN_MS = 10_000;
 

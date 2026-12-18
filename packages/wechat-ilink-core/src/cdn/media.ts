@@ -54,9 +54,11 @@ export async function downloadMediaBuffer(params: {
 
   const res = await fetch(url, { signal: AbortSignal.timeout(params.timeoutMs ?? 30000) });
   if (!res.ok) throw new Error(`${label}: CDN 下载失败 ${res.status}`);
+  const sizeLabel = params.sizeLabel ?? "媒体";
   const declared = Number(res.headers.get("content-length"));
   if (Number.isFinite(declared) && declared > maxBytes)
-    throw new Error(`${label}: CDN ${params.sizeLabel ?? "媒体"}过大 ${declared}`);
-  const body = await readBodyWithLimit(res.body, maxBytes);
+    throw new Error(`${label}: CDN ${sizeLabel}过大 ${declared}`);
+  // 流式兜底与提前检查共用同一套报错前缀/对象名，content-length 缺失或撒谎时也保持一致。
+  const body = await readBodyWithLimit(res.body, maxBytes, { label, sizeLabel });
   return key ? decryptAesEcb(body, key) : body;
 }

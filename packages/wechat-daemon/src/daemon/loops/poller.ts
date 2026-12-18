@@ -27,7 +27,7 @@ import {
 } from "../daemon-routing.js";
 import { extractInbound } from "../daemon-routing.js";
 import { finishPollBatch } from "../messaging/poller-batch.js";
-import { formatIdleBeat, idleBeatMsFromEnv } from "../messaging/idle-beat.js";
+import { formatIdleBeat } from "../messaging/idle-beat.js";
 import { isAuthorizedSender } from "../access.js";
 import { findRecipientTask } from "../../tasks/task-manager.js";
 import { decideInboundRoute } from "../media-route.js";
@@ -84,7 +84,7 @@ export function recoverInvalidCursor(state: ServerState, e: unknown): boolean {
 
 export async function pollerLoop(deps: PollerDeps): Promise<void> {
   const { ctx, mainQueue, fastQueue, isAllowed, trySteer } = deps;
-  const { account, owner, state, sends, mediaRoute, turn } = ctx;
+  const { account, owner, state, sends, mediaRoute, turn, config } = ctx;
   // 网络断开时 getUpdates 每 2s 失败一次；不节流会把同一行刷满 10MB 日志，把之前的线索顶进轮转文件。
   const pollErrors = createRepeatLog((line, kind) =>
     kind === "recovery" ? log.info(line) : log.error("getUpdates error:", line),
@@ -92,7 +92,7 @@ export async function pollerLoop(deps: PollerDeps): Promise<void> {
   /** 本轮连续清游标的次数：只给一次立即恢复，第二次起退避，避免 -1 变成请求+写盘热循环。 */
   let cursorRecoveries = 0;
   // 空闲心跳：长时间没有消息时周期性打一行，证明轮询循环还活着（排查「消息没到」时用来区分空转与卡死）。
-  const beatMs = idleBeatMsFromEnv();
+  const beatMs = config.pollIdleBeatMs;
   let idleSince = Date.now();
   /** 本轮长轮询的等待上限：默认 35s；服务端哪天返回 `longpolling_timeout_ms` 就改用它。 */
   let waitMs = DEFAULT_LONGPOLL_MS;

@@ -58,4 +58,20 @@ describe("writeFileAtomic", () => {
     }
     expect(fs.readdirSync(dir)).toEqual([]);
   });
+
+  it("写到一半失败（已落临时文件）时也清掉临时文件", () => {
+    const dir = tmpDir();
+    const file = path.join(dir, "data.json");
+    const realWrite = fs.writeFileSync.bind(fs);
+    const write = vi.spyOn(fs, "writeFileSync").mockImplementationOnce((target, data) => {
+      realWrite(target, data);
+      throw new Error("partial write boom");
+    });
+    try {
+      expect(() => writeFileAtomic(file, "x")).toThrow("partial write boom");
+    } finally {
+      write.mockRestore();
+    }
+    expect(fs.readdirSync(dir)).toEqual([]);
+  });
 });

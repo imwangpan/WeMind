@@ -15,6 +15,13 @@ export function decryptAesEcb(ciphertext: Buffer, key: Buffer): Buffer {
   return Buffer.concat([d.update(ciphertext), d.final()]);
 }
 
+export type ReadBodyLimitOptions = {
+  /** 报错前缀（如 "image"）；不传时保持通用的「响应体过大」。 */
+  label?: string;
+  /** 报错里的对象名（如 "图片"）；不传时默认 "媒体"。 */
+  sizeLabel?: string;
+};
+
 /**
  * 读响应体，超过上限立刻取消——不把超大响应整个读进内存。
  * `content-length` 只是提示（可能缺失/撒谎），真正的闸在这里。
@@ -22,6 +29,7 @@ export function decryptAesEcb(ciphertext: Buffer, key: Buffer): Buffer {
 export async function readBodyWithLimit(
   body: ReadableStream<Uint8Array> | null,
   maxBytes: number,
+  opts: ReadBodyLimitOptions = {},
 ): Promise<Buffer> {
   if (!body) return Buffer.alloc(0);
   const reader = body.getReader();
@@ -34,7 +42,10 @@ export async function readBodyWithLimit(
       total += value.byteLength;
       if (total > maxBytes) {
         await reader.cancel().catch(() => {});
-        throw new Error(`响应体过大 ${total}`);
+        const subject = opts.sizeLabel ?? (opts.label ? "媒体" : "响应体");
+        throw new Error(
+          opts.label ? `${opts.label}: CDN ${subject}过大 ${total}` : `${subject}过大 ${total}`,
+        );
       }
       chunks.push(Buffer.from(value));
     }

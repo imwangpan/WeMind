@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { createLogger, MessageItemType, MessageState, DATA_DIR } from "@wemind/wechat-ilink-core";
-import { askBrainTurn, BRAIN_ALARM_MS, supportsImages, heartbeatMs } from "../../acp/brain-acp.js";
+import { askBrainTurn, BRAIN_ALARM_MS, heartbeatMs, supportsImages } from "../../acp/brain-acp.js";
 import { beginTurn, type TurnRecorder } from "../../history/recorder.js";
 import { getAgent } from "../../agents/agent-slot.js";
 import { readWechatSettings, replyStyleHint } from "../../agents/config/wechat-settings.js";
@@ -8,7 +8,7 @@ import { planImageTurn } from "../messaging/image-reply.js";
 import { setTyping } from "./turn-reply.js";
 import { sendReplyMedia } from "./reply-media.js";
 import { prepareInboundMedia } from "../messaging/inbound-media.js";
-import { planProgressEmission, shouldSendToolEnd } from "./turn-policy.js";
+import { planProgressEmission, resolveHeartbeatMs, shouldSendToolEnd } from "./turn-policy.js";
 import { runningTaskCount, taskDigest } from "../../tasks/task-manager.js";
 import type { TaskDelegation } from "../task-delegation.js";
 import type { DaemonContext, QueuedMsg } from "../daemon-context.js";
@@ -57,6 +57,7 @@ export async function handleMessage(
   delegation?: TaskDelegation,
 ): Promise<boolean> {
   const { account, sends, state, config, homeModeAtBoot: homeMode, turn: turnState } = ctx;
+  const { typingTickets, sensitiveAllow, inboundMediaPruner } = ctx;
   const {
     from: to,
     text,
@@ -121,11 +122,11 @@ export async function handleMessage(
     startedAt: turnStartedAt,
   });
   try {
-    await setTyping(account, to, cx(), 1);
+    await setTyping(typingTickets, account, to, cx(), 1);
     // 处理期间每 5s 续发"正在输入"（sendtyping 不计入连续消息上限），避免长任务时指示消失、用户以为卡了。
     // 客户端自动过期约 5–8s；发消息本身会顶掉 typing，送达后由 sendWithTyping 立刻补一次，这条瞬时闪烁靠补发缓解。
     keepAlive = setInterval(() => {
-      void setTyping(account, to, cx(), 1).catch(() => {});
+      void setTyping(typingTickets, account, to, cx(), 1).catch(() => {});
     }, 5000);
 
     const t0 = Date.now();
@@ -139,8 +140,12 @@ export async function handleMessage(
     // 固定提示让位于已有进度（工具/心跳/图片/重试），避免叠加；「正在输入」由 keepAlive 每 5s 续发。
     // 心跳间隔**每回合**取一次：热切换大脑后新 agent 的心跳覆盖要立刻生效（改造前是 import 期定死的常量，
     // 切到 DSH（heartbeatMs=60s）却还按旧大脑的 15s 发心跳，白占微信连发额度）。
-    const heartbeatMsValue =
-      Number(process.env.WECHAT_BRAIN_HEARTBEAT_MS) || heartbeatMs() || config.heartbeatDefaultMs;
+    // 环境变量覆盖在启动时已快照进 config，运行期不再读 process.env。
+    const heartbeatMsValue = resolveHeartbeatMs(
+      config.heartbeatOverrideMs,
+      heartbeatMs(),
+      config.heartbeatDefaultMs,
+    );
     // iLink 限制 bot 在用户回复前连续发送的消息数（实测约 10，超出被 ret=-2 拒）。计数按用户跨回合维护(budgetOf)。
     // 当已发到「上限-2」(默认第8条)后，下一条进度改为「即将达上限」提示并进入等待，把最后一条额度留给最终答案；用户回复「继续」(或发任何消息)会重置计数恢复发送（见 poller）。
     /**
@@ -167,7 +172,7 @@ export async function handleMessage(
         void run()
           .then(() => {
             noteProgressSuccess();
-            return setTyping(account, to, cx(), 1);
+            return setTyping(typingTickets, account, to, cx(), 1);
           })
           .catch((e) => {
             noteProgressFailure();
@@ -258,6 +263,7 @@ export async function handleMessage(
         messageId,
         onHint: (t) => sendProgress(t),
         homeMode,
+        inboundMediaPruner,
       });
     } catch (e) {
       // 下载/落盘抛错时，上面的 typing/心跳/5s/15s 定时器不能继续跑。
@@ -280,7 +286,7 @@ export async function handleMessage(
       rec.finalize({ status: "failed", error: logMsg, sentText: msg, endedAt: Date.now() });
       cancelAck();
       cancelSecond();
-      await setTyping(account, to, cx(), 2);
+      await setTyping(typingTickets, account, to, cx(), 2);
       sends.budgetOf(to).count += 1;
       let sendFailed = false;
       try {
@@ -532,7 +538,7 @@ export async function handleMessage(
       cancelAck();
       cancelSecond();
     }
-    await setTyping(account, to, cx(), 2);
+    await setTyping(typingTickets, account, to, cx(), 2);
     // 本回合派过后台任务：daemon 不再单独发通知，brain 的最终回复就是唯一出口。
     // 如果 brain 没把任务编号带上，补一次兜底文案；只带了编号但漏了拒绝提示，也补一句。
     const delegationDispatched = delegation?.dispatchedSince(turnStartedAt) === true;
@@ -554,6 +560,7 @@ export async function handleMessage(
       sends,
       cx,
       config.consecLimit,
+      sensitiveAllow,
     );
     let finalText = cleanedText;
     if (imageNote) finalText = finalText ? `${imageNote}\n${finalText}` : imageNote;

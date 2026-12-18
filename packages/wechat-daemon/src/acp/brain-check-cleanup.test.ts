@@ -12,6 +12,8 @@ import { resolveAgent } from "../agents/brain-agents.js";
 
 class FakeAcpProcess extends EventEmitter {
   pid = undefined;
+  exitCode: number | null = null;
+  signalCode: NodeJS.Signals | null = null;
   killed = false;
   stdin = new PassThrough();
   stdout = new PassThrough();
@@ -19,6 +21,7 @@ class FakeAcpProcess extends EventEmitter {
   unref = vi.fn();
   kill = vi.fn(() => {
     this.killed = true;
+    this.exitCode = 0;
     this.emit("exit", 0);
     return true;
   });

@@ -2,7 +2,10 @@ import type { AccountData, ServerState } from "@wemind/wechat-ilink-core";
 import type { HomeMode } from "../agents/config/home-mode.js";
 import type { InboundAttachment, QuoteContext } from "./daemon-routing.js";
 import type { MediaRoute } from "./media-route.js";
+import type { InboundMediaPruner } from "./messaging/media-store.js";
+import type { SensitiveAllowStore } from "./messaging/sensitive-allow.js";
 import type { SendPipeline } from "./messaging/send-pipeline.js";
+import type { TypingTicketStore } from "./messaging/typing-ticket.js";
 
 /** 等待大脑处理的一条消息；poller 入队，worker 出队。 */
 export type QueuedMsg = {
@@ -41,6 +44,10 @@ export type RuntimeConfig = {
   mediaFlushDebounceMs: number;
   mediaFlushDebounceMaxMs: number;
   taskScanMs: number;
+  /** 启动时快照的空闲轮询心跳间隔（毫秒）；0 = 关闭。 */
+  pollIdleBeatMs: number;
+  /** 启动时快照的 WECHAT_BRAIN_HEARTBEAT_MS 覆盖值；无/非法为 undefined。 */
+  heartbeatOverrideMs: number | undefined;
   heartbeatDefaultMs: number;
 };
 
@@ -54,4 +61,7 @@ export type DaemonContext = {
   homeModeAtBoot: HomeMode;
   mediaRoute: MediaRoute;
   turn: TurnState;
+  typingTickets: TypingTicketStore;
+  sensitiveAllow: SensitiveAllowStore;
+  inboundMediaPruner: InboundMediaPruner;
 };

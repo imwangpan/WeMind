@@ -24,8 +24,21 @@ vi.mock("./voice.js", () => ({ silkToWav }));
 
 import type { InboundAttachment } from "../daemon-routing.js";
 
-const { composeAgentText, isFlushWord, mediaInstructionFallback, prepareInboundMedia, sniffMime } =
-  await import("./inbound-media.js");
+import type { InboundMediaPruner } from "./media-store.js";
+
+const {
+  composeAgentText,
+  isFlushWord,
+  mediaInstructionFallback,
+  prepareInboundMedia: prepareInboundMediaRaw,
+  sniffMime,
+} = await import("./inbound-media.js");
+
+const testPruner = { maybePrune: vi.fn() } as unknown as InboundMediaPruner;
+const prepareInboundMedia = (
+  items: InboundAttachment[],
+  opts: Omit<Parameters<typeof prepareInboundMediaRaw>[1], "inboundMediaPruner">,
+) => prepareInboundMediaRaw(items, { ...opts, inboundMediaPruner: testPruner });
 
 const img = (id = "i1") =>
   ({ kind: "image", item: { media: { id } } }) as unknown as InboundAttachment;
@@ -123,6 +136,7 @@ describe("prepareInboundMedia", () => {
       Buffer.alloc(2048),
       { messageId: "m", fileName: "a.txt", kind: "file" },
       "/inbox/brain",
+      testPruner,
     );
     expect(r.notes).toEqual(["[用户发来文件] 名称: a.txt；大小: 2KB；本地路径: /media/saved.bin"]);
     expect(r.otherCount).toBe(1);
@@ -140,6 +154,7 @@ describe("prepareInboundMedia", () => {
       Buffer.alloc(16),
       { messageId: "m", fileName: "a.txt", kind: "file" },
       "/inbox/worker",
+      testPruner,
     );
   });
 
@@ -163,6 +178,7 @@ describe("prepareInboundMedia", () => {
       Buffer.from("wav"),
       { messageId: "m", fileName: "voice.wav", kind: "voice" },
       "/inbox/brain",
+      testPruner,
     );
     expect(r.notes[0]).toContain("格式: audio/wav；时长: 3.0s");
     expect(r.notes[0]).toContain("微信没有提供转写");
@@ -173,6 +189,7 @@ describe("prepareInboundMedia", () => {
       Buffer.alloc(100),
       { messageId: "m", fileName: "voice.silk", kind: "voice" },
       "/inbox/brain",
+      testPruner,
     );
     expect(r2.notes[0]).toContain("格式: audio/silk");
   });

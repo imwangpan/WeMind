@@ -271,9 +271,16 @@ export async function handleFastItem(deps: FastLaneDeps, item: QueuedMsg): Promi
         owner,
         notify,
         notifyFile,
+        sensitiveAllow: ctx.sensitiveAllow,
         // 先拦截、后放行：开窗后把队列里的附件立即补发（补发失败只计数，不阻断答复）。
         releaseSensitive: () =>
-          releasePendingSensitive(sends, from, latestToken() ?? token, consecLimit),
+          releasePendingSensitive(
+            sends,
+            from,
+            latestToken() ?? token,
+            consecLimit,
+            ctx.sensitiveAllow,
+          ),
       });
     } catch (e) {
       r = "处理指令出错：" + String(e);
@@ -304,7 +311,12 @@ export async function handleFastItem(deps: FastLaneDeps, item: QueuedMsg): Promi
         if (!target) {
           // `handleControl` 的 `notify` 是控制层的两段式补发，这里是快车道：直接走 `notice` 即可。
           const notify = (text: string) => notice(text);
-          const r = await handleControl({ kind: "stopTurn" }, from, { owner, notify, notifyFile });
+          const r = await handleControl({ kind: "stopTurn" }, from, {
+            owner,
+            notify,
+            notifyFile,
+            sensitiveAllow: ctx.sensitiveAllow,
+          });
           log.info("task: stop(bare) -> brain:", r.replace(/\n/g, " | "));
           await notice(r);
           return;

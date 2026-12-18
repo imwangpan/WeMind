@@ -91,15 +91,14 @@ export function spawnEnv(env: NodeJS.ProcessEnv | undefined): NodeJS.ProcessEnv 
  * 启动 agent：`shell=true` 的走「整串命令行 + shell」（见文件头注释），其余直接 spawn。
  * 默认 `windowsHide: true`（不闪控制台窗口），其余选项透传。
  *
- * POSIX 上默认 `detached: true`，让每个 ACP 子进程自成一个进程组：
- * 杀进程时 `killChildProcess()` 可以直接 `process.kill(-pid, SIGKILL)` 带走整组，
- * 不依赖同步 `ps` 快照，也不会漏掉杀树期间新派生的后代。调用方显式传 `detached: false` 可覆盖。
+ * 默认不 detached（与普通子进程一致）；需要独立进程组的调用方（如 AcpProcess）显式传 `detached: true`。
+ * 这样普通外部命令不会被无意脱离父进程（终端/工具调用预期它跟着父进程走）。
  */
 export function spawnAgent(
   agent: SpawnableAgent,
   opts: SpawnOptionsWithoutStdio = {},
 ): ChildProcessWithoutNullStreams {
-  const detached = opts.detached ?? process.platform !== "win32";
+  const detached = opts.detached ?? false;
   const base: SpawnOptionsWithoutStdio = {
     windowsHide: true,
     ...opts,

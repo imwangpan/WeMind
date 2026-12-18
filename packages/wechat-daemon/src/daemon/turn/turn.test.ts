@@ -63,7 +63,13 @@ function fakeSends() {
 }
 
 function makeCtx(
-  opts: { homeMode?: HomeMode; sends?: SendPipeline; turn?: TurnState } = {},
+  opts: {
+    homeMode?: HomeMode;
+    sends?: SendPipeline;
+    turn?: TurnState;
+    heartbeatOverrideMs?: number;
+    heartbeatDefaultMs?: number;
+  } = {},
 ): DaemonContext {
   return {
     account: {} as AccountData,
@@ -78,11 +84,16 @@ function makeCtx(
       mediaFlushDebounceMs: 700,
       mediaFlushDebounceMaxMs: 3_000,
       taskScanMs: 1000,
-      heartbeatDefaultMs: 15_000,
+      pollIdleBeatMs: 15 * 60_000,
+      heartbeatOverrideMs: opts.heartbeatOverrideMs,
+      heartbeatDefaultMs: opts.heartbeatDefaultMs ?? 15_000,
     },
     homeModeAtBoot: opts.homeMode ?? "direct",
     mediaRoute: {} as never,
     turn: opts.turn ?? { active: null, warnedSettingsProblem: "" },
+    typingTickets: {} as never,
+    sensitiveAllow: {} as never,
+    inboundMediaPruner: {} as never,
   };
 }
 
@@ -123,6 +134,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  delete process.env.WECHAT_BRAIN_HEARTBEAT_MS;
   vi.useRealTimers();
 });
 
@@ -182,6 +194,27 @@ describe("handleMessage 回合异常收尾", () => {
     finish("answer");
     await expect(r).resolves.toBeTruthy();
     delete process.env.WECHAT_BRAIN_CAP_MS;
+  });
+
+  it("心跳间隔使用启动时快照的配置，不在回合里读 process.env", async () => {
+    process.env.WECHAT_BRAIN_HEARTBEAT_MS = "9999";
+    let finish: (v: {
+      text: string;
+      agent: string;
+      sessionId: string;
+      usage: undefined;
+    }) => void = () => {};
+    m.askBrainTurn.mockReset().mockImplementationOnce(() => new Promise((res) => (finish = res)));
+    const sends = fakeSends();
+    const ctx = makeCtx({ sends, heartbeatOverrideMs: 2_000 });
+    const r = run(ctx);
+
+    await vi.advanceTimersByTimeAsync(2_000);
+    const texts = vi.mocked(sends.sendOrdered).mock.calls.map((c) => String(c[2]));
+    expect(texts.some((t) => t.includes("还在思考/检索中"))).toBe(true);
+
+    finish({ text: "answer", agent: "brain", sessionId: "s1", usage: undefined });
+    await expect(r).resolves.toBeTruthy();
   });
 
   it("最终发送抛错后 activeTurn 归零、定时器全部清掉", async () => {

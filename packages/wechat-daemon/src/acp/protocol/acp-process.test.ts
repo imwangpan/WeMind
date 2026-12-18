@@ -9,6 +9,7 @@ vi.mock("../../shared/process/spawn-agent.js", () => ({ spawnAgent: spawnAgentMo
 type FakeChild = EventEmitter & {
   pid?: number;
   exitCode: number | null;
+  signalCode: NodeJS.Signals | null;
   killed: boolean;
   stdin: PassThrough;
   stdout: PassThrough;
@@ -20,6 +21,7 @@ type FakeChild = EventEmitter & {
 function fakeChild(): FakeChild {
   const child = new EventEmitter() as FakeChild;
   child.exitCode = null;
+  child.signalCode = null;
   child.killed = false;
   child.stdin = new PassThrough();
   child.stdout = new PassThrough();
@@ -60,6 +62,25 @@ beforeEach(() => {
 });
 
 describe("AcpProcess", () => {
+  it("spawn 时按平台显式设置 detached（POSIX 独立进程组）", () => {
+    make();
+    expect(spawnAgentMock).toHaveBeenCalledWith(
+      { bin: "fake-agent", args: [], shell: false },
+      expect.objectContaining({
+        cwd: "/tmp",
+        env: process.env,
+        detached: process.platform !== "win32",
+      }),
+    );
+  });
+
+  it("alive 只在进程未退出且未被信号终止时为 true", () => {
+    const { proc, child } = make();
+    expect(proc.alive).toBe(true);
+    child.signalCode = "SIGKILL";
+    expect(proc.alive).toBe(false);
+  });
+
   it("按行解帧：跨 chunk 的行能拼起来，非 JSON 行走 onUnparsedLine", async () => {
     const { child, frames, unparsed } = make();
     child.stdout.write('{"jsonrpc":"2.0","id":1,"result":{}}\nnot json\n{"jsonrpc":"2.0","id":');

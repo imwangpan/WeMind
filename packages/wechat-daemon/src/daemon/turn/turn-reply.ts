@@ -1,7 +1,6 @@
 import {
   classifyTransportError,
   generateId,
-  getConfig,
   ILinkError,
   MessageItemType,
   MessageState,
@@ -19,74 +18,16 @@ import {
 import { createLogger } from "@wemind/wechat-ilink-core";
 import { buildMdReply } from "../messaging/md-reply.js";
 import { SendPipeline } from "../messaging/send-pipeline.js";
+import { sanitizeWechatMarkdown } from "../messaging/wechat-markdown.js";
 import type { PendingPushes } from "../messaging/pending-push.js";
 import { bindLogger } from "../../shared/io/leveled-log.js";
+import type { TypingTicketStore } from "../messaging/typing-ticket.js";
 
 const log = createLogger("wechat-daemon");
 const leveledLog = bindLogger(log);
 
-/** typing_ticket 缓存：TTL 内随机刷新（官方同款），失败指数退避到最长 1 小时。按 userId 存。 */
-const typingTickets = new Map<string, TypingTicketEntry>();
-const TYPING_TICKET_TTL_MS = 24 * 60 * 60 * 1000;
-const TYPING_TICKET_RETRY_INITIAL_MS = 2_000;
-const TYPING_TICKET_RETRY_MAX_MS = 60 * 60 * 1000;
-type TypingTicketEntry = {
-  ticket: string;
-  nextFetchAt: number;
-  retryDelayMs: number;
-};
-const TYPING_TICKET_MAX_ENTRIES = 1000;
-function pruneTypingTicketsIfNeeded() {
-  if (typingTickets.size <= TYPING_TICKET_MAX_ENTRIES) return;
-  // LRU 淘汰：按 nextFetchAt 排序，删除最早的 20%
-  const entries = Array.from(typingTickets.entries()).sort(
-    (a, b) => a[1].nextFetchAt - b[1].nextFetchAt,
-  );
-  const toRemove = Math.floor(entries.length * 0.2);
-  for (let i = 0; i < toRemove; i++) {
-    typingTickets.delete(entries[i][0]);
-  }
-}
-
-function cachedTypingTicket(
-  account: AccountData,
-  to: string,
-  ctx: string | undefined,
-): Promise<string | undefined> {
-  const now = Date.now();
-  const entry = typingTickets.get(to);
-  if (entry && now < entry.nextFetchAt) return Promise.resolve(entry.ticket || undefined);
-  return getConfig({
-    baseUrl: account.baseUrl,
-    token: account.botToken,
-    ilinkUserId: to,
-    contextToken: ctx,
-  })
-    .then((cfg) => {
-      const ticket = cfg.typing_ticket ?? "";
-      typingTickets.set(to, {
-        ticket,
-        nextFetchAt: now + Math.random() * TYPING_TICKET_TTL_MS,
-        retryDelayMs: TYPING_TICKET_RETRY_INITIAL_MS,
-      });
-      pruneTypingTicketsIfNeeded();
-      return ticket || undefined;
-    })
-    .catch(() => {
-      const prevDelay = entry?.retryDelayMs ?? TYPING_TICKET_RETRY_INITIAL_MS;
-      const nextDelay = Math.min(prevDelay * 2, TYPING_TICKET_RETRY_MAX_MS);
-      typingTickets.set(to, {
-        ticket: entry?.ticket ?? "",
-        nextFetchAt: now + nextDelay,
-        retryDelayMs: nextDelay,
-      });
-      pruneTypingTicketsIfNeeded();
-      // 拿不到新票：有旧票先顶着，没有就返回 undefined（本轮不发 typing，不影响主线换）
-      return entry?.ticket || undefined;
-    });
-}
-
 export async function setTyping(
+  typingTickets: TypingTicketStore,
   account: AccountData,
   to: string,
   ctx: string | undefined,
@@ -94,7 +35,7 @@ export async function setTyping(
 ): Promise<void> {
   if (!ctx) return;
   try {
-    const ticket = await cachedTypingTicket(account, to, ctx);
+    const ticket = await typingTickets.ticket(account, to, ctx);
     if (!ticket) return;
     await sendTyping({
       baseUrl: account.baseUrl,
@@ -116,6 +57,7 @@ export async function reply(
   fallbackToken?: string,
   runId?: string,
 ): Promise<string | undefined> {
+  const outboundText = sanitizeWechatMarkdown(text);
   const send = async (token: string | undefined) => {
     const req: SendMessageReq = {
       msg: {
@@ -124,7 +66,7 @@ export async function reply(
         client_id: generateId("wemind/wechat-daemon"),
         message_type: MessageType.BOT,
         message_state: state,
-        item_list: [{ type: MessageItemType.TEXT, text_item: { text } }],
+        item_list: [{ type: MessageItemType.TEXT, text_item: { text: outboundText } }],
         context_token: token,
         // 同一回合的所有外发消息共用 run_id，客户端据此把进度/工具 item 归到当前回复（官方 2.4.10 行为）。
         run_id: runId,

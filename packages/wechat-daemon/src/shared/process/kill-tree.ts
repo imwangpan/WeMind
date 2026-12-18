@@ -13,7 +13,7 @@ import { isAlive } from "./proc-identity.js";
  * - `killProcessTrees()` 给 `wemind stop` 等需要给进程清理机会的路径用，先 SIGTERM，
  *   800ms 后仍存活的再 SIGKILL。
  *
- * POSIX 的 ACP 子进程由 `spawnAgent()` 以 `detached: true` 启动，自成一个进程组。
+ * POSIX 的 ACP 子进程由 `AcpProcess` 显式以 `detached: true` 调 `spawnAgent()` 启动，自成一个进程组。
  * `killChildProcess()` 对这些进程直接向 `-pid` 发信号，不再同步跑 `ps` 收集后代，
  * 也不会有「先拍快照、杀之前又派生」的竞态；未标记的普通子进程仍走快照树杀兜底。
  */
@@ -21,7 +21,7 @@ import { isAlive } from "./proc-identity.js";
 /** 只依赖 pid/kill 的最小接口：真实子进程、测试替身都能传。 */
 export type KillableChild = Pick<ChildProcess, "pid" | "kill">;
 
-/** 由 `spawnAgent()` 在 POSIX 上标记：该子进程是独立进程组的 leader。 */
+/** 由 `spawnAgent()` 在 POSIX 上对 `detached: true` 的子进程标记：它是独立进程组的 leader。 */
 const processGroupChildren = new WeakSet<object>();
 
 /** 标记子进程为进程组 leader；由 `spawnAgent()` 在 POSIX 上调用。 */
