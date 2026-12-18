@@ -124,7 +124,6 @@ export function pruneNow(
 ): PruneResult {
   const options = normalizeRetention(input);
   const bytesBefore = historySizeBytes(store.path);
-  let eventsDeleted = 0;
   let expiredTurns = 0;
   let sizeTurns = 0;
 
@@ -132,7 +131,6 @@ export function pruneNow(
     const cutoff = now - options.days * 86_400_000;
     const r = store.deleteTurnsBefore(cutoff);
     expiredTurns = r.turns;
-    eventsDeleted += r.events;
   }
 
   let cannotFit = false;
@@ -148,7 +146,6 @@ export function pruneNow(
         break;
       }
       sizeTurns += removed.turns;
-      eventsDeleted += removed.events;
       store.vacuum();
       const bytesNow = historySizeBytes(store.path);
       if (bytesNow <= options.maxBytes) break;
