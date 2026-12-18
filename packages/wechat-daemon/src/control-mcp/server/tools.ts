@@ -15,7 +15,7 @@ import {
   type Task,
 } from "../../tasks/task-manager.js";
 import { statusLabel } from "../../tasks/task-table.js";
-import { brainUsageOf } from "../../acp/acp-brain.js";
+import { brainUsageOf } from "../../acp/brain-acp.js";
 import { getAgent } from "../../agents/agent-slot.js";
 import {
   builtinDefinitionNames,

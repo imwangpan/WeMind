@@ -132,7 +132,7 @@ export const RULES = [
     files: ["packages/wechat-daemon/src/"],
     trigger: (diffLines) =>
       diffLines.some((line) =>
-        changedPath(line, /(acp-brain|acp-connection|acp-reverse|acp-switch|acp-quiet)\.ts$/),
+        changedPath(line, /(brain-acp|acp-connection|acp-reverse|acp-switch|acp-quiet)\.ts$/),
       ),
     docs: ["docs/repowiki/06-ACP-大脑与副本.md", "docs/ai/已知坑.md"],
   },

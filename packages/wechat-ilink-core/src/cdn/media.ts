@@ -1,4 +1,4 @@
-import { CDN_BASE_URL, decryptAesEcb, readBodyWithLimit } from "./image.js";
+import { CDN_BASE_URL, decryptAesEcb, readBodyWithLimit } from "./common.js";
 import type { CDNMedia } from "../api/types.js";
 
 /**
@@ -40,6 +40,8 @@ export async function downloadMediaBuffer(params: {
   imageAeskey?: string;
   maxBytes?: number;
   label?: string;
+  /** 超限报错里的对象名（如“图片”）；默认“媒体”。 */
+  sizeLabel?: string;
   allowPlain?: boolean;
   timeoutMs?: number;
 }): Promise<Buffer> {
@@ -54,7 +56,7 @@ export async function downloadMediaBuffer(params: {
   if (!res.ok) throw new Error(`${label}: CDN 下载失败 ${res.status}`);
   const declared = Number(res.headers.get("content-length"));
   if (Number.isFinite(declared) && declared > maxBytes)
-    throw new Error(`${label}: CDN 媒体过大 ${declared}`);
+    throw new Error(`${label}: CDN ${params.sizeLabel ?? "媒体"}过大 ${declared}`);
   const body = await readBodyWithLimit(res.body, maxBytes);
   return key ? decryptAesEcb(body, key) : body;
 }

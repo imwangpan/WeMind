@@ -13,7 +13,7 @@ import {
   endSwitch,
   restart,
   warmup,
-} from "./acp-brain.js";
+} from "./brain-acp.js";
 
 /**
  * 运行时切换对话大脑。

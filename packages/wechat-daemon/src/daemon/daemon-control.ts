@@ -8,7 +8,7 @@ import {
   restartForMcpChange,
   resumeSession,
   stopActiveTurn,
-} from "../acp/acp-brain.js";
+} from "../acp/brain-acp.js";
 import { formatUsage, type Usage } from "../shared/usage.js";
 import { agentConfigFor, loadBrainConfig } from "../agents/brain-config.js";
 import {
@@ -148,7 +148,7 @@ function agentOverview(): string {
 
 /**
  * 切对话大脑：先回 ack，启动新大脑在后台跑、结果补发（决策⑦：切换可能要几十秒，不能让用户干等等不到一句回话）。
- * 这里**不** await 整段切换——启动新大脑期间的入站消息会自己在 acp-brain 门口等新大脑就绪（有界），不会双起进程。
+ * 这里**不** await 整段切换——启动新大脑期间的入站消息会自己在 brain-acp 门口等新大脑就绪（有界），不会双起进程。
  */
 async function switchBrainAck(target: string, userId: string, ctx: ControlCtx): Promise<string> {
   const running = switchInFlightTarget();

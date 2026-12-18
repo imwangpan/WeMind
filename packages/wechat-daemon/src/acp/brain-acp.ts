@@ -40,6 +40,7 @@ import {
   noteAcpStartupInfo,
   drainAcpReplay,
   endAcpTurn,
+  failPending,
   handleAcpFrame,
   isExplicitAcpError,
   isPromptStall,
@@ -284,11 +285,7 @@ function reset(reason = "acp process reset"): void {
   configFp = "";
   proc?.kill();
   writePidRecords(BRAIN_PID_FILE, []); // 没有进程 = 没有记录
-  for (const p of pending.values()) {
-    p.clear();
-    p.reject(new Error(reason));
-  }
-  pending.clear();
+  failPending(pending, reason);
   userSessions.clear();
   sessionUsage.clear();
   sessionPerf.clear();

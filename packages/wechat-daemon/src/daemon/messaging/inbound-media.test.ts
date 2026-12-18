@@ -1,11 +1,13 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-const { downloadImage, downloadMediaBuffer, saveInboundMedia, silkToWav } = vi.hoisted(() => ({
-  downloadImage: vi.fn(),
-  downloadMediaBuffer: vi.fn(),
-  saveInboundMedia: vi.fn(),
-  silkToWav: vi.fn(),
-}));
+const { downloadImage, downloadMediaBuffer, mediaInboxDir, saveInboundMedia, silkToWav } =
+  vi.hoisted(() => ({
+    downloadImage: vi.fn(),
+    downloadMediaBuffer: vi.fn(),
+    mediaInboxDir: vi.fn((role?: string, _mode?: string) => `/inbox/${role ?? "brain"}`),
+    saveInboundMedia: vi.fn(),
+    silkToWav: vi.fn(),
+  }));
 
 vi.mock("@wemind/wechat-ilink-core", () => ({
   createLogger: () => ({ info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn() }),
@@ -14,7 +16,7 @@ vi.mock("@wemind/wechat-ilink-core", () => ({
   MAX_INCOMING_MEDIA_BYTES: 1024,
 }));
 vi.mock("./media-store.js", () => ({
-  mediaInboxDir: (role?: string) => `/inbox/${role ?? "brain"}`,
+  mediaInboxDir,
   safeMediaFileName: (name: string | undefined, fallback: string) => name || fallback,
   saveInboundMedia,
 }));
@@ -82,7 +84,11 @@ describe("isFlushWord", () => {
 describe("prepareInboundMedia", () => {
   it("没有附件：全空且不发提示", async () => {
     const hints: string[] = [];
-    const r = await prepareInboundMedia([], { messageId: "m", onHint: (t) => hints.push(t) });
+    const r = await prepareInboundMedia([], {
+      messageId: "m",
+      onHint: (t) => hints.push(t),
+      homeMode: "direct",
+    });
     expect(r).toEqual({ images: [], notes: [], failures: [], imageCount: 0, otherCount: 0 });
     expect(hints).toEqual([]);
   });
@@ -91,7 +97,11 @@ describe("prepareInboundMedia", () => {
     const bytes = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x00]);
     downloadImage.mockResolvedValue(bytes);
     const hints: string[] = [];
-    const r = await prepareInboundMedia([img()], { messageId: "m", onHint: (t) => hints.push(t) });
+    const r = await prepareInboundMedia([img()], {
+      messageId: "m",
+      onHint: (t) => hints.push(t),
+      homeMode: "direct",
+    });
     expect(r.images).toEqual([{ data: bytes.toString("base64"), mimeType: "image/png" }]);
     expect(r.imageCount).toBe(1);
     expect(r.otherCount).toBe(0);
@@ -100,7 +110,7 @@ describe("prepareInboundMedia", () => {
 
   it("图片下载失败：只记 failures，不抛", async () => {
     downloadImage.mockRejectedValue(new Error("boom"));
-    const r = await prepareInboundMedia([img(), img("i2")], { messageId: "m" });
+    const r = await prepareInboundMedia([img(), img("i2")], { messageId: "m", homeMode: "direct" });
     expect(r.images).toEqual([]);
     expect(r.failures).toEqual(["图片", "图片"]);
     expect(r.imageCount).toBe(2);
@@ -108,7 +118,7 @@ describe("prepareInboundMedia", () => {
 
   it("文件：落盘 + 说明里带路径和大小", async () => {
     downloadMediaBuffer.mockResolvedValue(Buffer.alloc(2048));
-    const r = await prepareInboundMedia([file("a.txt")], { messageId: "m" });
+    const r = await prepareInboundMedia([file("a.txt")], { messageId: "m", homeMode: "direct" });
     expect(saveInboundMedia).toHaveBeenCalledWith(
       Buffer.alloc(2048),
       { messageId: "m", fileName: "a.txt", kind: "file" },
@@ -120,7 +130,12 @@ describe("prepareInboundMedia", () => {
 
   it("managed 下按角色落到各自的 media/inbound（worker 不写 brain-home）", async () => {
     downloadMediaBuffer.mockResolvedValue(Buffer.alloc(16));
-    await prepareInboundMedia([file("a.txt")], { messageId: "m", role: "worker" });
+    await prepareInboundMedia([file("a.txt")], {
+      messageId: "m",
+      role: "worker",
+      homeMode: "managed",
+    });
+    expect(mediaInboxDir).toHaveBeenCalledWith("worker", "managed");
     expect(saveInboundMedia).toHaveBeenCalledWith(
       Buffer.alloc(16),
       { messageId: "m", fileName: "a.txt", kind: "file" },
@@ -130,20 +145,20 @@ describe("prepareInboundMedia", () => {
 
   it("文件下载失败：failures 用文件名", async () => {
     downloadMediaBuffer.mockRejectedValue(new Error("404"));
-    const r = await prepareInboundMedia([file("b.pdf")], { messageId: "m" });
+    const r = await prepareInboundMedia([file("b.pdf")], { messageId: "m", homeMode: "direct" });
     expect(r.failures).toEqual(["b.pdf"]);
     expect(r.notes).toEqual([]);
   });
 
   it("视频：说明带时长", async () => {
     downloadMediaBuffer.mockResolvedValue(Buffer.alloc(1024 * 1024));
-    const r = await prepareInboundMedia([video(12)], { messageId: "m" });
+    const r = await prepareInboundMedia([video(12)], { messageId: "m", homeMode: "direct" });
     expect(r.notes[0]).toBe("[用户发来视频] 大小: 1.0MB；时长: 12s；本地路径: /media/saved.bin");
   });
 
   it("语音：silkToWav 成功用 wav；失败退回 silk", async () => {
     downloadMediaBuffer.mockResolvedValue(Buffer.alloc(100));
-    const r = await prepareInboundMedia([voice(3000)], { messageId: "m" });
+    const r = await prepareInboundMedia([voice(3000)], { messageId: "m", homeMode: "direct" });
     expect(saveInboundMedia).toHaveBeenCalledWith(
       Buffer.from("wav"),
       { messageId: "m", fileName: "voice.wav", kind: "voice" },
@@ -153,7 +168,7 @@ describe("prepareInboundMedia", () => {
     expect(r.notes[0]).toContain("微信没有提供转写");
 
     silkToWav.mockResolvedValue(null);
-    const r2 = await prepareInboundMedia([voice()], { messageId: "m" });
+    const r2 = await prepareInboundMedia([voice()], { messageId: "m", homeMode: "direct" });
     expect(saveInboundMedia).toHaveBeenLastCalledWith(
       Buffer.alloc(100),
       { messageId: "m", fileName: "voice.silk", kind: "voice" },
@@ -169,6 +184,7 @@ describe("prepareInboundMedia", () => {
     const r = await prepareInboundMedia([img(), file()], {
       messageId: "m",
       onHint: (t) => hints.push(t),
+      homeMode: "direct",
     });
     expect(hints).toEqual(["📎 收到 2 个附件，下载中…"]);
     expect(r.images[0].mimeType).toBe("image/gif");

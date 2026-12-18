@@ -1,6 +1,6 @@
 /**
  * 把入站图片按「agent 是否支持图片」注入到 ACP prompt 里：支持就推 `{type:"image"}` 块，不支持就推一段降级文本（**不静默丢图**）。
- * brain（`acp-brain.ts` 的 `runTurn`）与 worker（`worker-acp.ts` 的 `ask`）共用，保证两边的图片能力判断与降级话术一致。
+ * brain（`brain-acp.ts` 的 `runTurn`）与 worker（`worker-acp.ts` 的 `ask`）共用，保证两边的图片能力判断与降级话术一致。
  */
 
 export interface PromptImage {

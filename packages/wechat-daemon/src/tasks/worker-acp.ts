@@ -37,6 +37,7 @@ import {
   clearAcpTurn,
   drainAcpReplay,
   endAcpTurn,
+  failPending,
   handleAcpFrame,
   isPromptStall,
   isUserStop,
@@ -283,11 +284,7 @@ export class WorkerConn {
     const why =
       reason ??
       (this.spawnError ? `进程启动失败：${this.spawnError.message}` : "worker conn killed");
-    for (const p of this.pending.values()) {
-      p.clear();
-      p.reject(new Error(why));
-    }
-    this.pending.clear();
+    failPending(this.pending, why);
     this.sessions.clear();
     this.sessionPerf.clear();
     this.sessionUsage.clear();

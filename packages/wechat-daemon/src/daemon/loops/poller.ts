@@ -15,7 +15,6 @@ import {
   rememberMessageId,
   MessageItemType,
   DEFAULT_LONGPOLL_MS,
-  type AccountData,
   type ServerState,
 } from "@wemind/wechat-ilink-core";
 import { createRepeatLog } from "../../shared/io/repeat-log.js";
@@ -31,35 +30,19 @@ import { finishPollBatch } from "../messaging/poller-batch.js";
 import { formatIdleBeat, idleBeatMsFromEnv } from "../messaging/idle-beat.js";
 import { isAuthorizedSender } from "../access.js";
 import { findRecipientTask } from "../../tasks/task-manager.js";
-import { decideInboundRoute, type MediaRoute, type PendingBatch } from "../media-route.js";
-import type { QueuedMsg } from "../daemon-context.js";
+import { decideInboundRoute } from "../media-route.js";
+import type { DaemonContext, QueuedMsg } from "../daemon-context.js";
 import type { WorkQueue } from "../queues.js";
-import type { SendPipeline } from "../messaging/send-pipeline.js";
-import type { TurnState } from "../turn/turn.js";
+import { deliverPending } from "./media-delivery.js";
 
 const log = createLogger("wechat-daemon/poll");
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
 export type PollerDeps = {
-  account: AccountData;
-  owner: string;
-  state: ServerState;
-  sends: SendPipeline;
+  ctx: DaemonContext;
   mainQueue: WorkQueue<QueuedMsg>;
   fastQueue: WorkQueue<QueuedMsg>;
-  deliverPending: (params: {
-    from: string;
-    taskId: number;
-    batch: PendingBatch;
-    head: string;
-    messageId: string;
-    onHint?: (text: string) => void;
-    onOutcome?: (ok: boolean) => void;
-  }) => Promise<string>;
-  mediaRoute: MediaRoute;
   isAllowed: (from: string) => boolean;
-  getHomeMode: () => string;
-  turnState: TurnState;
   /**
    * 回合进行中来了新消息：先试着插进**正在跑的那个回合**（返回 true = 已插，不用再入队）。
    * 只有 agent 自报支持插话时才会真的发；不支持/失败一律返回 false，照旧排队。
@@ -100,20 +83,8 @@ export function recoverInvalidCursor(state: ServerState, e: unknown): boolean {
 }
 
 export async function pollerLoop(deps: PollerDeps): Promise<void> {
-  const {
-    account,
-    owner,
-    state,
-    sends,
-    mainQueue,
-    fastQueue,
-    deliverPending,
-    mediaRoute,
-    isAllowed,
-    getHomeMode,
-    turnState,
-    trySteer,
-  } = deps;
+  const { ctx, mainQueue, fastQueue, isAllowed, trySteer } = deps;
+  const { account, owner, state, sends, mediaRoute, turn } = ctx;
   // 网络断开时 getUpdates 每 2s 失败一次；不节流会把同一行刷满 10MB 日志，把之前的线索顶进轮转文件。
   const pollErrors = createRepeatLog((line, kind) =>
     kind === "recovery" ? log.info(line) : log.error("getUpdates error:", line),
@@ -266,13 +237,8 @@ export async function pollerLoop(deps: PollerDeps): Promise<void> {
         b.count = sends.inflightCount(from);
         b.awaiting = false;
         // 「继续」且当前回合正处于「等待继续」段：换用本消息新 token 恢复，且仅作恢复信号、不入队
-        if (
-          text.trim() === "继续" &&
-          turnState.activeTurn &&
-          turnState.activeTurn.from === from &&
-          wasAwaiting
-        ) {
-          turnState.activeTurn.token = msg.context_token ?? turnState.activeTurn.token;
+        if (text.trim() === "继续" && turn.active && turn.active.from === from && wasAwaiting) {
+          turn.active.token = msg.context_token ?? turn.active.token;
           log.info("收到「继续」(等待中) → 恢复进度、重置计数、换新 token");
           continue;
         }
@@ -316,7 +282,7 @@ export async function pollerLoop(deps: PollerDeps): Promise<void> {
           hasText: !!text.trim(),
           hasCommand: !!(ctrl || tctrl || brainEscape),
           fastLane: isFastLane(text, parts.attachments.length),
-          mcpToBrain: passMcpToggleToBrain(ctrl, getHomeMode() === "direct"),
+          mcpToBrain: passMcpToggleToBrain(ctrl, ctx.homeModeAtBoot === "direct"),
         });
         if (route.kind === "buffer") {
           const { first, count, displaced } = mediaRoute.buffer(
@@ -327,7 +293,7 @@ export async function pollerLoop(deps: PollerDeps): Promise<void> {
           );
           // 队列里原来攒的是另一条任务的附件（指针换过人）：先交回原任务，绝不改归属。
           if (displaced)
-            void deliverPending({
+            void deliverPending(ctx, {
               from,
               taskId: displaced.taskId,
               batch: displaced.batch,

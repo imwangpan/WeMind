@@ -2,16 +2,45 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 
+import { createLogger } from "@wemind/wechat-ilink-core";
 import { parseJsonc } from "../agents/managed/agent-mcp.js";
 import { warnForbiddenNativeMcp } from "../agents/managed/mcp-brain.js";
 import { readHomeMode } from "../agents/config/home-mode.js";
 import { mcpAdapterFor } from "../agents/managed/mcp-adapters.js";
 import { agentEnv, authHint, prepareAgent, type ResolvedAgent } from "../agents/brain-agents.js";
-import { spawnAgent } from "../shared/process/spawn-agent.js";
-import { disposeAgentProcess } from "../shared/process/dispose-agent.js";
-import { handleReverseRequest } from "./protocol/acp-reverse.js";
-import { writeAcpFrame } from "./protocol/write-frame.js";
-import { LineDecoder } from "../shared/io/line-decoder.js";
+import { AcpProcess } from "./protocol/acp-process.js";
+import {
+  acpTurnText,
+  beginAcpTurn,
+  createAcpHost,
+  endAcpTurn,
+  failPending,
+  handleAcpFrame,
+  requestAcp,
+  type AcpHost,
+} from "./protocol/acp-connection.js";
+
+const log = createLogger("wechat-daemon/acp");
+const CLEANUP_RETRY_DELAYS_MS = [25, 50, 100, 200];
+
+/**
+ * 清理自检临时目录：Windows 上子进程句柄释放稍慢时首次 rmSync 可能 EBUSY/EPERM，短重试几次；
+ * 仍失败就记 WARN（不再静默 ignore），避免 `%TEMP%\wemind-brain-check-*` 悄悄堆积。
+ */
+async function cleanupCheckHome(home: string): Promise<void> {
+  let lastErr: unknown;
+  for (let attempt = 0; attempt <= CLEANUP_RETRY_DELAYS_MS.length; attempt++) {
+    try {
+      fs.rmSync(home, { recursive: true, force: true });
+      return;
+    } catch (e) {
+      lastErr = e;
+      if (attempt === CLEANUP_RETRY_DELAYS_MS.length) break;
+      await new Promise((resolve) => setTimeout(resolve, CLEANUP_RETRY_DELAYS_MS[attempt]));
+    }
+  }
+  log.warn(`brain-check 临时目录清理失败，已残留 ${home}: ${String(lastErr)}`);
+}
 
 /**
  * 「大脑连通性自检」：真正起一个 ACP agent 进程并跑完 initialize / session/new 握手，用来证明「这个大脑不只是找得到，而且能跑通 ACP 握手」——比单纯「文件存在」更硬的证据。
@@ -88,16 +117,27 @@ export async function checkAgent(
     }
   }
 
-  let proc: ReturnType<typeof spawnAgent>;
+  let host!: AcpHost;
+  const stderrTail: string[] = [];
+  const settleAll = (msg: string): void => failPending(host.pending, msg);
+  let proc: AcpProcess;
   try {
     prepareAgent(ag); // 与 daemon 对齐：DSH 的 session-root patch 必须在 spawn 前存在
-    proc = spawnAgent(ag, { cwd: home, env });
+    proc = new AcpProcess({
+      agent: ag,
+      cwd: home,
+      env,
+      onFrame: (frame) => handleAcpFrame(frame, host),
+      onExit: ({ code }) => settleAll(`进程已退出（code=${code}）`),
+      onError: (e) => settleAll(`无法启动：${String(e)}`),
+      onStdinError: (e) => settleAll(`stdin 写入失败：${e.message}`),
+      onStderr: (chunk) => {
+        stderrTail.push(chunk);
+        if (stderrTail.length > 20) stderrTail.shift();
+      },
+    });
   } catch (e) {
-    try {
-      fs.rmSync(home, { recursive: true, force: true });
-    } catch {
-      /* ignore */
-    }
+    await cleanupCheckHome(home);
     return {
       ok: false,
       detail: `无法启动 agent：${e instanceof Error ? e.message : String(e)}`,
@@ -105,84 +145,28 @@ export async function checkAgent(
     };
   }
 
-  const stdoutLines = new LineDecoder();
-  const answer: string[] = [];
-  let seq = 0;
-  const pending = new Map<number, (frame: any) => void>();
-  const settleAll = (msg: string): void => {
-    for (const [id, done] of pending) {
-      pending.delete(id);
-      done({ id, error: { message: msg } });
-    }
-  };
-
-  proc.stdout!.on("data", (d) => {
-    for (const line of stdoutLines.push(d)) {
-      let frame: any;
-      try {
-        frame = JSON.parse(line);
-      } catch {
-        continue;
-      }
-      // 反向请求（带 method + id）必须先应答；它与我们的请求 id 分属两个空间，数值可能撞车。
-      // 以前这里只处理「响应」，agent 一发权限请求就没人回 → `brain check` 白等 60s，误报「不可用」。
-      if (frame.method && frame.id !== undefined) {
-        handleReverseRequest(frame, (payload) =>
-          writeAcpFrame(proc.stdin, payload, (error) =>
-            settleAll(`反向请求写回失败：${error.message}`),
-          ),
-        );
-        continue;
-      }
-      if (frame.method === "session/update") {
-        const update = frame.params?.update;
-        if (
-          update?.sessionUpdate === "agent_message_chunk" &&
-          update?.content?.type === "text" &&
-          typeof update.content.text === "string"
-        )
-          answer.push(update.content.text);
-        continue;
-      }
-      if (typeof frame.id === "number" && pending.has(frame.id)) {
-        const done = pending.get(frame.id)!;
-        pending.delete(frame.id);
-        done(frame);
-      }
-    }
+  const conn = createAcpHost({
+    write: (payload, onError) => proc.write(payload, onError),
+    hasProcess: () => proc.alive,
+    noProcessMessage: "no acp process",
+    log: () => {},
+    onUnhandledWriteError: (error) => settleAll(`反向请求写回失败：${error.message}`),
   });
-  const stderrTail: string[] = [];
-  proc.stderr!.on("data", (d) => {
-    stderrTail.push(d.toString());
-    if (stderrTail.length > 20) stderrTail.shift();
-  });
-  proc.on("error", (e) => settleAll(`无法启动：${String(e)}`));
-  proc.on("exit", (code) => settleAll(`进程已退出（code=${code}）`));
-  proc.stdin.on("error", (e) => settleAll(`stdin 写入失败：${e.message}`));
+  host = conn.host;
+  try {
+    proc.spawn();
+  } catch (e) {
+    proc.dispose();
+    await cleanupCheckHome(home);
+    return {
+      ok: false,
+      detail: `无法启动 agent：${e instanceof Error ? e.message : String(e)}`,
+      ms: Date.now() - started,
+    };
+  }
 
   const req = (method: string, params: unknown): Promise<any> =>
-    new Promise((resolve, reject) => {
-      const id = ++seq;
-      const t = setTimeout(() => {
-        pending.delete(id);
-        reject(new Error(`${method} 超时（${timeoutMs}ms）`));
-      }, timeoutMs);
-      pending.set(id, (frame) => {
-        clearTimeout(t);
-        if (frame?.error)
-          reject(
-            new Error(typeof frame.error === "string" ? frame.error : JSON.stringify(frame.error)),
-          );
-        else resolve(frame?.result);
-      });
-      writeAcpFrame(proc.stdin, { jsonrpc: "2.0", id, method, params }, (error) => {
-        const done = pending.get(id);
-        if (!done) return;
-        pending.delete(id);
-        clearTimeout(t);
-        reject(new Error(`${method} 写入失败：${error.message}`));
-      });
-    });
+    requestAcp(host, method, params, timeoutMs, (m, ms) => `${m} 超时（${ms}ms）`);
 
   try {
     await req("initialize", { protocolVersion: 1, clientCapabilities: {} });
@@ -202,22 +186,27 @@ export async function checkAgent(
     }
     if (opts.deep) {
       const promptStarted = Date.now();
-      await req("session/prompt", {
-        sessionId: s.sessionId,
-        prompt: [
-          {
-            type: "text",
-            text: opts.prompt || "Reply with exactly: OK",
-          },
-        ],
-      });
-      const reply = answer.join("").trim();
-      return {
-        ok: true,
-        detail: `ACP 握手成功（initialize + session/new，sessionId=${s.sessionId}${modeNote}）${envNote}；真实 prompt 成功（${Date.now() - promptStarted}ms）${reply ? `：${reply.slice(0, 160)}` : "（没有文本回复）"}`,
-        ms: Date.now() - started,
-        reply,
-      };
+      beginAcpTurn(host.turn, s.sessionId);
+      try {
+        await req("session/prompt", {
+          sessionId: s.sessionId,
+          prompt: [
+            {
+              type: "text",
+              text: opts.prompt || "Reply with exactly: OK",
+            },
+          ],
+        });
+        const reply = acpTurnText(host.turn, s.sessionId);
+        return {
+          ok: true,
+          detail: `ACP 握手成功（initialize + session/new，sessionId=${s.sessionId}${modeNote}）${envNote}；真实 prompt 成功（${Date.now() - promptStarted}ms）${reply ? `：${reply.slice(0, 160)}` : "（没有文本回复）"}`,
+          ms: Date.now() - started,
+          reply,
+        };
+      } finally {
+        endAcpTurn(host.turn, s.sessionId);
+      }
     }
     return {
       ok: true,
@@ -248,11 +237,7 @@ export async function checkAgent(
   } finally {
     // 有些 agent 会再拉起脱离进程树的子进程并继承 stdio；只杀直接子进程时，残留管道会让 CLI 一直不退出。
     // 自检已经拿到结论，主动杀进程树、关掉管道并 unref，避免 `agent check` 成功打印后仍挂住终端。
-    disposeAgentProcess(proc);
-    try {
-      fs.rmSync(home, { recursive: true, force: true });
-    } catch {
-      /* ignore */
-    }
+    proc.dispose();
+    await cleanupCheckHome(home);
   }
 }

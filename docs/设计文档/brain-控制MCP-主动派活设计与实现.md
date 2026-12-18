@@ -497,7 +497,7 @@ If you are the brain:
 
 - 任务层：`task-store.ts` 的 `pending`/`origin`，`task-manager.ts` 的 `dispatchTask({ graceMs, origin, context })`、`beginTask()` / `cancelPendingTask()` / `taskDigest()` / `composeTaskPrompt()`。
 - 拒绝窗：`daemon/task-delegation.ts` 的 `TaskDelegation`；快车道 `isDelegationReject()` 在收件人模式之前处理。
-- brain 接入：`agents/managed/mcp-brain.ts` 的 `controlBrainServer()` / `withControlBrain()`；`acp-brain.ts` 的 `BRAIN_SYSTEM_HINT` 加派活规则。
+- brain 接入：`agents/managed/mcp-brain.ts` 的 `controlBrainServer()` / `withControlBrain()`；`brain-acp.ts` 的 `BRAIN_SYSTEM_HINT` 加派活规则。
 - 真机修正：worker 结果头部固定为 `🤖【任务 #N】` 并另起一行，避免 worker 正文的 Markdown `#` 被误认成任务编号；pi worker 的 `## Skills` / `## Extensions` 前缀由 `stripWorkerContextEcho()` 剥掉。
 - 通知收敛（2026-12-01）：daemon 不再在派发时发通知；`TaskDelegation.dispatch()` 只建 pending 并返回 `MUST_SEND_VERBATIM` 标记下方那段，brain 的最终回复是唯一出口；最终回复发出后 `armAfterReply()` 才启动 10 秒窗。这样不需要 `isDelegationAckOnly()` / `stripDelegationAck()` 这类事后抑制。
 - 控制 MCP：`wemind_task_dispatch` 增加 `context`，brain 回合内走 `TaskDelegation`，`delegation: off` 时拒绝 brain 派发。

@@ -89,7 +89,7 @@ WeMind 的大脑通过**标准 ACP**驱动，与具体 agent 无关。项目文�
 
 ### 3.3 M1 实测结果（已验证事实）
 
-用**完全复刻 `acp-brain.ts` 组帧方式**的最小客户端（换行分隔 JSON-RPC、`clientCapabilities:{}`）驱动 `opencode acp`：
+用**完全复刻 `brain-acp.ts` 组帧方式**的最小客户端（换行分隔 JSON-RPC、`clientCapabilities:{}`）驱动 `opencode acp`：
 
 | 验证项                | 结果                                                                                                     | 意义                                                     |
 | --------------------- | -------------------------------------------------------------------------------------------------------- | -------------------------------------------------------- |
@@ -98,7 +98,7 @@ WeMind 的大脑通过**标准 ACP**驱动，与具体 agent 无关。项目文�
 | `session/prompt`      | ✅ `stopReason:end_turn`，`agent_message_chunk` 流式拼出 `"OK"`                                          | 回复拼接正常                                             |
 | `session/load` + 追问 | ✅ 答出 `"PINEAPPLE"`                                                                                    | **自愈路径可用**（崩溃重建后 `session/load` 恢复上下文） |
 | 工具调用              | ✅ 出现 `tool_call` / `tool_call_update`，任务正确完成                                                   | 微信"步骤 N"进度可用                                     |
-| **反向请求**          | ✅ **全程无**（无 `fs/*`、无 `session/request_permission`）                                              | **最高风险排除**，`acp-brain.ts` 现状即够用              |
+| **反向请求**          | ✅ **全程无**（无 `fs/*`、无 `session/request_permission`）                                              | **最高风险排除**，`brain-acp.ts` 现状即够用              |
 
 其他实测事实：
 
@@ -255,7 +255,7 @@ npm run build; npm run daemon
 | `packages/wechat-daemon/src/agents/managed/agent-mcp.ts`（新）                                      | MCP 格式纯函数：`readMcpServers`/`withMcpServers`/`parseJsonc`                                                                                                   |
 | `packages/wechat-daemon/src/agents/managed/mcp-brain.ts`                                            | 按 agent 分派配置目录与 MCP 格式；opencode 继承 `model` 基底；`inheritFiles` 支持                                                                                |
 | `packages/wechat-daemon/src/agents/managed/mcp-worker.ts`                                           | 同上（worker 策略：继承全量 MCP 除 wechat）                                                                                                                      |
-| `packages/wechat-daemon/src/acp/acp-brain.ts` / `tasks/worker-acp.ts`                               | 注入配置里的 `env`（`%HOME%` → 副本）                                                                                                                            |
+| `packages/wechat-daemon/src/acp/brain-acp.ts` / `tasks/worker-acp.ts`                               | 注入配置里的 `env`（`%HOME%` → 副本）                                                                                                                            |
 | `packages/wechat-daemon/src/agents/managed/agent-mcp.test.ts` / `agents/brain-agents.test.ts`（新） | 单测                                                                                                                                                             |
 | `scripts/acp-probe.mjs`                                                                             | M1 回归 harness（当时的 `acp-smoke.mjs`/`acp-smoke2.mjs` 只硬编码 `opencode acp`，已并入通用探针后删除）                                                         |
 | `README.md` / `docs/接入方案/接入其它-ACP-Agent.md`                                                 | 文档更新                                                                                                                                                         |
@@ -324,7 +324,7 @@ npm run build; npm run daemon
 
 ### 6.2 M1 结论（v2.0.29）
 
-用完全复刻 `acp-brain.ts` 组帧方式的最小客户端（换行分隔 JSON-RPC、`clientCapabilities:{}`）驱动 `opencode acp`，逐项结果见 §3.3，摘要：
+用完全复刻 `brain-acp.ts` 组帧方式的最小客户端（换行分隔 JSON-RPC、`clientCapabilities:{}`）驱动 `opencode acp`，逐项结果见 §3.3，摘要：
 
 - `initialize` 返回 `protocolVersion:1`，`loadSession:true`、`promptCapabilities.image:true`、`mcpCapabilities.http:true` → 握手兼容、支持发图。
 - `session/new` 返回 `sessionId` 与 `configOptions`（`model` / `effort` / `mode`）。

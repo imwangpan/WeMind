@@ -121,8 +121,14 @@ describe("pruneInboundMedia", () => {
 });
 
 describe("mediaInboxDir", () => {
-  it("位于 BRAIN_HOME/media/inbound", () => {
-    expect(mediaInboxDir()).toMatch(/[\\/]media[\\/]inbound$/);
+  it("direct 模式位于账号 media/inbound", () => {
+    expect(mediaInboxDir("brain", "direct")).toMatch(/[\\/]media[\\/]inbound$/);
+    expect(mediaInboxDir("worker", "direct")).not.toContain("worker-home");
+  });
+
+  it("managed 模式按角色落到各自的 home", () => {
+    expect(mediaInboxDir("brain", "managed")).not.toBe(mediaInboxDir("brain", "direct"));
+    expect(mediaInboxDir("worker", "managed")).toMatch(/[\\/]worker-home[\\/]media[\\/]inbound$/);
   });
 });
 

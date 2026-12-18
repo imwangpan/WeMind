@@ -4,8 +4,6 @@ import {
   isSessionPaused,
   getRemainingPauseMs,
   DATA_DIR,
-  type AccountData,
-  type ServerState,
 } from "@wemind/wechat-ilink-core";
 import { switchInFlightTarget } from "../../acp/brain-switch.js";
 import { isUserStop } from "../../acp/protocol/acp-connection.js";
@@ -16,52 +14,21 @@ import {
   loadHandoff,
   takeHandoffFor,
 } from "../../sessions/handoff.js";
-import { handleMessage, type TurnState } from "../turn/turn.js";
+import { handleMessage } from "../turn/turn.js";
 import { clearTurnMarker, writeTurnMarker } from "../turn/turn-marker.js";
 import { contentlessNotice, formatQuote, parseBrainEscape } from "../daemon-routing.js";
 import { lookupQuotedMessage } from "../../history/quote-lookup.js";
-import type { QueuedMsg } from "../daemon-context.js";
-import type { MediaRoute, PendingBatch } from "../media-route.js";
+import type { DaemonContext, QueuedMsg } from "../daemon-context.js";
 import type { WorkQueue } from "../queues.js";
-import type { SendPipeline } from "../messaging/send-pipeline.js";
 import type { TaskDelegation } from "../task-delegation.js";
+import { deliverPending } from "./media-delivery.js";
 
 const log = createLogger("wechat-daemon");
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
-export type MainLoopLimits = {
-  consecLimit: number;
-  toolProgressItems: boolean;
-  heartbeatDefaultMs: number;
-  /** 某个用户此刻正在跑的任务数：每个都要留一条额度给它迟早会来的结果（默认 0）。 */
-  reservingTasks?: (to: string) => number;
-};
-
-export type PendingDeliverParams = {
-  from: string;
-  taskId: number;
-  batch: PendingBatch;
-  head: string;
-  messageId: string;
-  onHint?: (text: string) => void;
-  onOutcome?: (ok: boolean) => void;
-};
-
-export type SweepDeps = {
-  account: AccountData;
-  sends: SendPipeline;
-  state: ServerState;
-  mediaRoute: MediaRoute;
-  deliverPending: (params: PendingDeliverParams) => Promise<string>;
-};
-
 export type MainLoopDeps = {
+  ctx: DaemonContext;
   queue: WorkQueue<QueuedMsg>;
-  account: AccountData;
-  sends: SendPipeline;
-  state: ServerState;
-  turnState: TurnState;
-  limits: MainLoopLimits;
   delegation: TaskDelegation;
 };
 
@@ -72,7 +39,8 @@ export type MainLoopDeps = {
  * 「任务 Worker」（独立的受控 ACP 工作机进程池，一条任务一条 ACP 连接）是两回事，同名会让人以为是同一个东西。
  */
 export async function mainLoop(deps: MainLoopDeps): Promise<void> {
-  const { queue, account, sends, state, turnState, limits, delegation } = deps;
+  const { ctx, queue, delegation } = deps;
+  const { account, sends, state } = ctx;
   while (true) {
     if (isSessionPaused(account.botId)) {
       await sleep(Math.min(getRemainingPauseMs(account.botId), 30_000) || 30_000);
@@ -120,23 +88,9 @@ export async function mainLoop(deps: MainLoopDeps): Promise<void> {
       // 回合进行中落盘标记：被重启/崩溃打断时 finally 不会跑，启动时据此给用户一句交代。
       writeTurnMarker(DATA_DIR, { from, startedAt: new Date().toISOString() });
       const answered = await handleMessage(
-        turnState,
-        account,
-        sends,
-        token,
-        from,
-        withHandoff,
-        item.attachments,
-        item.messageId,
-        item.createTimeMs,
-        latestToken,
-        {
-          consecLimit: limits.consecLimit,
-          toolProgressItems: limits.toolProgressItems,
-          heartbeatDefaultMs: limits.heartbeatDefaultMs,
-        },
+        ctx,
+        { ...item, text: withHandoff, contextToken: token },
         delegation,
-        item.quote,
       );
       // 答成才清除：失败/被图片挡下就留着，下次还能用。
       // 切回来答话（回滚到来源大脑，或切换目标就是它）也不清除——那是它自己写的摘要，留着下次切走时用。
@@ -145,7 +99,7 @@ export async function mainLoop(deps: MainLoopDeps): Promise<void> {
         log.info(`handoff consumed by ${answeredBy}`);
     } catch (e) {
       if (isUserStop(e)) {
-        // 用户主动停止不是错误：不报「出错了」，也不重建（重建在 acp-brain 里只对 hard 做）。
+        // 用户主动停止不是错误：不报「出错了」，也不重建（重建在 brain-acp 里只对 hard 做）。
         // 已流出来的半截正文照发（标清「中断前」）：比全丢掉有用，也避免用户以为白跑了。
         log.info("handleMessage 已被用户停止:", String(e));
         const partial = e.partial.trim();
@@ -163,8 +117,8 @@ export async function mainLoop(deps: MainLoopDeps): Promise<void> {
     }
   }
 }
-export async function sweepMediaRecipients(deps: SweepDeps): Promise<void> {
-  const { account, sends, state, mediaRoute, deliverPending } = deps;
+export async function sweepMediaRecipients(ctx: DaemonContext): Promise<void> {
+  const { account, sends, state, mediaRoute } = ctx;
   for (const { userId, recipient } of mediaRoute.dueExpired()) {
     const batch = mediaRoute.takePending(userId);
     const token = state.contextTokens[`${account.botId}:${userId}`];
@@ -173,7 +127,7 @@ export async function sweepMediaRecipients(deps: SweepDeps): Promise<void> {
       const targetId = batch.taskId ?? recipient.taskId;
       const count = batch.items.length;
       let delivered = true;
-      const note = await deliverPending({
+      const note = await deliverPending(ctx, {
         from: userId,
         taskId: targetId,
         batch,

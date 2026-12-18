@@ -22,13 +22,13 @@ import {
  * 文案里的承诺必须与实现一致：恢复失败**不换当前会话记录**、删除**只删登记**（agent 侧归档不在我们手里）。
  */
 
-/** 恢复会话的实现（daemon 注入 acp-brain 的严格恢复（load）；测试注入假实现）。 */
+/** 恢复会话的实现（daemon 注入 brain-acp 的严格恢复（load）；测试注入假实现）。 */
 export type ResumeFn = (
   userId: string,
   sessionId: string,
 ) => Promise<{ ok: true } | { ok: false; problem: string }>;
 
-/** 新建会话的实现（daemon 注入 acp-brain.newSession）。 */
+/** 新建会话的实现（daemon 注入 brain-acp.newSession）。 */
 export type CreateFn = (userId: string) => Promise<void>;
 
 /** 会话操作的最小上下文：谁、哪个大脑、哪个数据目录。 */

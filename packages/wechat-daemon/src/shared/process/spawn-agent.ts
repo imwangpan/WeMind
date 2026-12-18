@@ -7,6 +7,7 @@ import {
 } from "node:child_process";
 
 import { stripVscodeDebugEnv } from "../debug-env.js";
+import { markProcessGroup } from "./kill-tree.js";
 
 /*
  * 启动 ACP agent 进程的**统一入口**。
@@ -89,21 +90,33 @@ export function spawnEnv(env: NodeJS.ProcessEnv | undefined): NodeJS.ProcessEnv 
 /**
  * 启动 agent：`shell=true` 的走「整串命令行 + shell」（见文件头注释），其余直接 spawn。
  * 默认 `windowsHide: true`（不闪控制台窗口），其余选项透传。
+ *
+ * POSIX 上默认 `detached: true`，让每个 ACP 子进程自成一个进程组：
+ * 杀进程时 `killChildProcess()` 可以直接 `process.kill(-pid, SIGKILL)` 带走整组，
+ * 不依赖同步 `ps` 快照，也不会漏掉杀树期间新派生的后代。调用方显式传 `detached: false` 可覆盖。
  */
 export function spawnAgent(
   agent: SpawnableAgent,
   opts: SpawnOptionsWithoutStdio = {},
 ): ChildProcessWithoutNullStreams {
+  const detached = opts.detached ?? process.platform !== "win32";
   const base: SpawnOptionsWithoutStdio = {
     windowsHide: true,
     ...opts,
+    detached,
     env: spawnEnv(opts.env),
   };
-  if (!agent.shell) return spawn(agent.bin, agent.args, base);
-  const shellOpts: SpawnOptionsWithoutStdio = { ...base, shell: true };
-  const env = shellEnv(process.platform, base.env);
-  if (env !== base.env) shellOpts.env = env;
-  return spawn(buildShellLine(agent.bin, agent.args), shellOpts);
+  const child = agent.shell
+    ? (() => {
+        const shellOpts: SpawnOptionsWithoutStdio = { ...base, shell: true };
+        const env = shellEnv(process.platform, base.env);
+        if (env !== base.env) shellOpts.env = env;
+        return spawn(buildShellLine(agent.bin, agent.args), shellOpts);
+      })()
+    : spawn(agent.bin, agent.args, base);
+  // 只有 POSIX 上真正以 detached 启动的子进程才拥有独立进程组；Windows 的 detached 是另一套语义。
+  if (process.platform !== "win32" && base.detached === true) markProcessGroup(child);
+  return child;
 }
 
 /**

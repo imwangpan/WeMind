@@ -571,7 +571,7 @@ wemind env capture [--key <key>] [--dry-run]
 
 禁止：`*_KEY`、`*_TOKEN`、`*_SECRET`、`*_PASSWORD`、`*_CREDENTIAL*`。POSIX 下文件 0600；Windows 下 `chmod` 是 no-op，依靠账号目录 ACL，不能把 0600 当成跨平台保证。加载时再次做模式匹配，命中就丢弃并告警。
 
-合并顺序固定为：daemon 环境 → 快照中的白名单键覆盖 → Agent 预设的 `env`（显式要求）→ `envDefaults`（仅缺省时补）。快照对白名单键是权威的；没捕获的变量继续继承 daemon。若用户不想保存任何环境信息，保持默认“继承 daemon 环境”即可。
+合并顺序固定为：daemon 当前环境（同名键优先）→ 快照（只补 daemon 未定义的键；PATH 是特例，当前 PATH 在前，快照里多出来的目录去重后追加在后）→ Agent 预设的 `env`（managed 下显式要求）→ `envDefaults`（仅缺省时补）。快照不会覆盖 daemon 当前环境里已有的同名值；没捕获的变量继续继承 daemon。若用户不想保存任何环境信息，保持默认“继承 daemon 环境”即可。
 
 为什么放在账号目录：不同账号可能使用不同的 Node 版本、代理或 locale；快照按账号隔离，daemon 重启 / 开机自启后不需要重新打开交互终端。它保存的是**环境形状**，不是密钥。API key、token、密码仍由系统环境或密钥链提供，禁止落盘。PATH 里可能含用户名或私有安装路径（不是密钥，但属于本机信息），因此 `env.json` 仍按 0600 保存。
 
@@ -580,7 +580,7 @@ wemind env capture [--key <key>] [--dry-run]
 不假设用户使用 fnm，也不假设 PATH 一定来自 shell profile。Agent 可执行文件的解析顺序：
 
 1. **显式覆盖**：`--bin` / `WEMIND_BRAIN_BIN` / 预设的 `fallbackBinPaths`（仅限已知安装器的固定位置，必须逐 Agent 记录）。
-2. **最终 PATH**：daemon 自己继承的 PATH。`env.json` 快照只补 daemon 环境里**没有**的键（`mergeEnvSnapshot()` 是「当前环境优先」），后台进程几乎总有 PATH，所以快照里的 PATH 目前用不上；这和本节的设计目标不符，已登记为审查报告的 R20，修法待定。
+2. **最终 PATH**：daemon 自己继承的 PATH 在前，`env.json` 快照里的 PATH 中多出来的目录去重后追加在后（`mergeEnvSnapshot()` 当前环境优先；其它白名单键只在 daemon 环境没有定义时才用快照补）。后台进程 PATH 不完整时，快照里捕获的 fnm/nvm 等目录仍能被找到，同时不会覆盖用户当前显式设置的 PATH。
 3. **失败要可操作**：找不到时明确提示“在能运行 `<agent> --version` 的终端执行 `wemind env capture`”，而不是让用户去猜 fnm/nvm 配置。
 
 当前 `scripts/doctor.ps1` 会打印各 Agent 的 bin 路径与 `--version` 是否成功；逐 Agent 打印“解析来源（显式 / 快照 / 继承 PATH / fallback）”的 `wemind doctor` **已取消**（2026-11-14，见 §17「已取消」），不再实现。无论用户用 fnm、nvm、Volta、asdf、mise、corepack、conda 还是手工 PATH，都走同一套 PATH / `wemind env capture` 诊断，不需要在代码里枚举。

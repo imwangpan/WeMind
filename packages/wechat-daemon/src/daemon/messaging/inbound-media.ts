@@ -7,6 +7,7 @@ import {
 
 import type { InboundAttachment } from "../daemon-routing.js";
 import type { AgentRole } from "../../agents/brain-config.js";
+import type { HomeMode } from "../../agents/config/home-mode.js";
 import { mediaInboxDir, safeMediaFileName, saveInboundMedia } from "./media-store.js";
 import { silkToWav } from "./voice.js";
 
@@ -59,11 +60,16 @@ function fmtBytes(n: number): string {
  */
 export async function prepareInboundMedia(
   attachments: InboundAttachment[],
-  opts: { messageId: string; onHint?: (text: string) => void; role?: AgentRole },
+  opts: {
+    messageId: string;
+    onHint?: (text: string) => void;
+    role?: AgentRole;
+    homeMode: HomeMode;
+  },
 ): Promise<PreparedMedia> {
   const messageId = opts.messageId;
   // managed 下角色各有自己的副本：worker 的附件必须落在 worker-home，而不是 brain-home。
-  const dir = mediaInboxDir(opts.role ?? "brain");
+  const dir = mediaInboxDir(opts.role ?? "brain", opts.homeMode);
   const imageItems = attachments
     .filter((a): a is Extract<InboundAttachment, { kind: "image" }> => a.kind === "image")
     .map((a) => a.item);

@@ -1,4 +1,4 @@
-import { describe, it, expect } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
 import type { ImageItem } from "../api/types.js";
 import {
@@ -7,12 +7,19 @@ import {
   encryptAesEcb,
   decryptAesEcb,
   classifyMediaByName,
+  downloadImage,
+  MAX_INCOMING_IMAGE_BYTES,
   readBodyWithLimit,
 } from "./image.js";
 
 const HEX32 = "00112233445566778899aabbccddeeff"; // 32 hex chars = 16 bytes
 
-function img(o: { aeskey?: string; media?: { aes_key?: string } }): ImageItem {
+afterEach(() => vi.unstubAllGlobals());
+
+function img(o: {
+  aeskey?: string;
+  media?: { aes_key?: string; full_url?: string; encrypt_query_param?: string };
+}): ImageItem {
   return o as unknown as ImageItem;
 }
 
@@ -50,6 +57,50 @@ describe("resolveKey", () => {
     // decoded 长度既非 16 也非 32
     const weird = Buffer.from("abc", "utf-8").toString("base64");
     expect(resolveKey(img({ media: { aes_key: weird } }))).toBeNull();
+  });
+});
+
+describe("downloadImage（复用通用媒体下载）", () => {
+  it("按图片上限 20MB 与 20s 超时下载并解密", async () => {
+    const key = Buffer.from(HEX32, "hex");
+    const plain = Buffer.from("hello image", "utf-8");
+    const cipher = encryptAesEcb(plain, key);
+    const fetchMock = vi.fn(async () => new Response(new Uint8Array(cipher), { status: 200 }));
+    vi.stubGlobal("fetch", fetchMock);
+    const timeoutSpy = vi.spyOn(AbortSignal, "timeout");
+    try {
+      const got = await downloadImage(
+        img({ media: { full_url: "https://cdn/img", aes_key: key.toString("base64") } }),
+      );
+      expect(got.equals(plain)).toBe(true);
+      expect(fetchMock).toHaveBeenCalledTimes(1);
+      expect(timeoutSpy).toHaveBeenCalledWith(20000);
+    } finally {
+      timeoutSpy.mockRestore();
+    }
+  });
+
+  it("缺少 URL / key 时保留原错误信息", async () => {
+    await expect(downloadImage(img({}))).rejects.toThrow("image: 无 full_url/encrypt_query_param");
+    await expect(downloadImage(img({ media: { full_url: "https://cdn/img" } }))).rejects.toThrow(
+      "image: 无法解析 aes key",
+    );
+  });
+
+  it("超过图片上限 20MB 时拒绝", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(
+        async () =>
+          new Response(Buffer.from("x"), {
+            status: 200,
+            headers: { "content-length": String(MAX_INCOMING_IMAGE_BYTES + 1) },
+          }),
+      ),
+    );
+    await expect(
+      downloadImage(img({ aeskey: HEX32, media: { full_url: "https://cdn/img" } })),
+    ).rejects.toThrow(/image: CDN 图片过大/);
   });
 });
 

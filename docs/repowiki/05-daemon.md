@@ -10,7 +10,7 @@ daemon 是 WeMind 的「完全体」：一个不依赖任何客户端、自己�
 
 <!-- BEGIN:auto daemon-files -->
 
-`src/` 是 **12 个一级目录及其二级目录**下的 186 个非测试源文件（另有 154 个与源码同目录的测试）。
+`src/` 是 **12 个一级目录及其二级目录**下的 187 个非测试源文件（另有 154 个与源码同目录的测试）。
 <!-- END:auto daemon-files -->
 
 下表按目录给出每个文件的职责。分层设计与迁移记录见 [`docs/设计文档/源码目录分层设计.md`](../设计文档/源码目录分层设计.md)。
@@ -44,7 +44,7 @@ packages/wechat-daemon/src/
 │       ├── image-reply.ts    # 从大脑回复提取图片引用并决定能否发图
 │       └── image-url.ts      # 回复里图片 URL 的识别与规整
 ├── acp/                      # 常驻大脑与协议
-│   ├── acp-brain.ts          # 常驻 ACP 进程、严格会话恢复、beginSwitch/drainTurn/warmup（→ 第 6 章）
+│   ├── brain-acp.ts          # 常驻 ACP 进程、严格会话恢复、beginSwitch/drainTurn/warmup（→ 第 6 章）
 │   ├── brain-switch.ts       # 运行时换大脑（预检/等在途回合结束/启动新大脑/回滚）（→ 第 6 章）
 │   ├── brain-check.ts        # wemind brain check 的真 ACP 握手
 │   └── protocol/             # brain / worker 共用协议层
@@ -403,7 +403,7 @@ daemon 通过两个独立的扫描定时器（`WEMIND_TASK_SCAN_MS`，默认 1s�
 
 - **先删后做**：daemon 先 `unlink` 请求文件再执行（崩了不会重启后被重放）；`controlBusy` 保证一次只处理一条。
 - **过期不执行**：请求带 `expiresAt`（CLI 的等待截止）；daemon 扫到已过期的请求只写一条「已超时、未执行」应答，不执行。`session new` / `resume` 在 ACP 操作队列里拿到执行权后还会再查一次截止——排队期间 CLI 可能已经放弃。
-- **与微信回合串行**：`askBrain` / `newSession` / `resumeSession` 在 `acp-brain.ts` 里共用一条操作队列，控制桥与微信回合不会同时碰同一个 ACP 进程；切脑的 drain 也把排队中的操作算在内。
+- **与微信回合串行**：`askBrain` / `newSession` / `resumeSession` 在 `brain-acp.ts` 里共用一条操作队列，控制桥与微信回合不会同时碰同一个 ACP 进程；切脑的 drain 也把排队中的操作算在内。
 - **应答即答复**：`{ id, at, ok, text }`，`ok = !text.startsWith("❌")`；CLI 端 `ok=false` 时置退出码 1，脚本能判成败。超时（默认 30s，`WEMIND_CONTROL_TIMEOUT_MS`）如实报「没等到回复」；`brain.switch` / `brain.handoff` 按各自的长耗时放宽（见 `controlTimeoutMs`）；`session.unpause` 是登录后的尽力而为（上限 3s），旧 daemon 不认识它也不会卡住登录。
 - **应答生命周期**：CLI 读到应答即删；daemon 每秒扫描时清掉超过 1 小时没人读的旧应答（CLI 崩溃/放弃留下的），长期运行不会无限堆积。
 - **`.bridge` 凭据**：daemon 启动时清空两个桥目录并写 `control-out/.bridge`（内容 = 自己的 pid）。CLI 据此判断对方是不是「认识桥的版本」——详见 [7. 远程任务 Worker](07-远程任务-Worker.md) §7.5。

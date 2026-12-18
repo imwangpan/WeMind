@@ -54,7 +54,7 @@ vi.mock("@wemind/wechat-ilink-core", async (importOriginal) => {
     clearSessionPause: m.clearSessionPause,
   };
 });
-vi.mock("../acp/acp-brain.js", () => ({
+vi.mock("../acp/brain-acp.js", () => ({
   askBrainTurn: m.askBrainTurn,
   brainUsageOf: m.brainUsageOf,
   newSession: m.newSession,

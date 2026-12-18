@@ -14,7 +14,8 @@ import type { MediaKind } from "@wemind/wechat-ilink-core";
 const DEFAULT_WINDOW_MINUTES = 2;
 const MAX_WINDOW_MINUTES = 30;
 
-let allowUntil = 0;
+// 放行窗口是进程内共享的可变状态；用对象承载，避免模块顶层 let。
+const allowWindow = { until: 0 };
 
 /** 开一个放行窗口（分钟数夹到 1–30），返回实际截止时间与生效分钟数。 */
 export function armSensitiveAllow(
@@ -25,23 +26,23 @@ export function armSensitiveAllow(
     Math.max(Math.floor(minutes ?? DEFAULT_WINDOW_MINUTES), 1),
     MAX_WINDOW_MINUTES,
   );
-  allowUntil = now + m * 60_000;
-  return { until: allowUntil, minutes: m };
+  allowWindow.until = now + m * 60_000;
+  return { until: allowWindow.until, minutes: m };
 }
 
 /** 当前是否在放行窗口内。 */
 export function sensitiveAllowActive(now = Date.now()): boolean {
-  return now < allowUntil;
+  return now < allowWindow.until;
 }
 
 /** 距窗口结束还有多少毫秒（未开启/已过期 → 0）。 */
 export function sensitiveAllowRemainingMs(now = Date.now()): number {
-  return Math.max(0, allowUntil - now);
+  return Math.max(0, allowWindow.until - now);
 }
 
 /** 清掉窗口（单测与 daemon 退出用）。 */
 export function resetSensitiveAllow(): void {
-  allowUntil = 0;
+  allowWindow.until = 0;
 }
 
 export const SENSITIVE_ALLOW_LIMITS = {

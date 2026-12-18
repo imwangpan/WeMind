@@ -176,7 +176,7 @@
 2. `wemind agent probe --draft`：直接产出**草稿骨架**（协议层结论已填好），agent 只补领域知识那几项。
 3. `wemind agent check <name|file>`：schema + 起进程握手，退出码与错误文案可直接回给用户。
 
-**大脑怎么知道这条路**：沿用现成的注入口（`acp/acp-brain.ts` 里那条"系统提示…**此提示只出现一次**"的机制，与 `agents/config/wechat-settings.ts` 的 `replyStyleHint()` 同族），加一行指向 `wemind agent spec`。不做每轮注入，也不往 agent 的技能目录塞文件（`direct` 下那正是不写 agent 目录的原则，会让 `direct` 与 `managed` 行为分叉）。
+**大脑怎么知道这条路**：沿用现成的注入口（`acp/brain-acp.ts` 里那条"系统提示…**此提示只出现一次**"的机制，与 `agents/config/wechat-settings.ts` 的 `replyStyleHint()` 同族），加一行指向 `wemind agent spec`。不做每轮注入，也不往 agent 的技能目录塞文件（`direct` 下那正是不写 agent 目录的原则，会让 `direct` 与 `managed` 行为分叉）。
 
 **微信侧**：不新增任何指令。用户在微信里说"帮我接入 Test Agent"就是一条普通消息，交给当前大脑；大脑用自己的文件/shell 工具跑 `agent spec` → `probe --draft` → 补字段 → `agent check` → 落盘。写完**不自动切换**大脑，回执里给一句"要切过去就说『切到 X』"。
 

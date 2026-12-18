@@ -12,7 +12,7 @@ import { maskCodeRegions } from "./markdown-code.js";
  * 从 brain 的文本回复里提取「要作为图片发送」的引用，并返回去掉这些引用后的纯文本。
  * 覆盖三种来源：
  *  A. Markdown 图片 `![alt](src)`，src 可为 http(s) URL 或本地绝对路径；
- *  B. brain 按约定输出的也是上述 Markdown 语法（见 acp-brain 注入的系统提示）；
+ *  B. brain 按约定输出的也是上述 Markdown 语法（见 brain-acp 注入的系统提示）；
  *  C. 回复中裸露的图片 URL（http(s) 且以图片扩展名结尾）。
  */
 

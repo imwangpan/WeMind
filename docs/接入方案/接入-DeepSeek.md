@@ -53,7 +53,7 @@
 
 ### 2.1 daemon 的大脑机制
 
-`acp-brain.ts` 维护一个常驻 ACP agent 子进程，只使用标准 ACP 方法：
+`brain-acp.ts` 维护一个常驻 ACP agent 子进程，只使用标准 ACP 方法：
 
 | 方法             | WeMind 的用法                                                                                                                                                  | 硬依赖                                                                                                                                    |
 | ---------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------- |
@@ -136,7 +136,7 @@
   - **实测首帧**：简单 prompt 约 2.26s；工具 prompt 首帧 1.23s、正文 3.86s；`session/update` 出现 `agent_thought_chunk` / `tool_call` / `tool_call_update` / `usage_update` / `agent_message_chunk`。
   - 未观察到 `session/request_permission` 等反向请求（本轮 3 次 prompt）。
   - stdio `mcpServers` 被 `session/new` 接受（用一个假 stdio MCP 验证）；HTTP 能力已声明。
-  - **stdout 不纯**：DSH 会输出 `[llm-deepseek-account] model listing ...` 这类非 JSON 行；当前 `acp-brain.ts` 的解析器会忽略，不影响 JSON-RPC，但排查时不要把它当协议帧。
+  - **stdout 不纯**：DSH 会输出 `[llm-deepseek-account] model listing ...` 这类非 JSON 行；当前 `brain-acp.ts` 的解析器会忽略，不影响 JSON-RPC，但排查时不要把它当协议帧。
 
 - **免审批 / 最高权限（2026-10-30）**：DSH **没有启动 flag**（`dsh --profile acp --help` 只有 `-h`），ACP 也**不声明权限配置项**（`set_config_option` 只认 `model` 与 `reasoning_effort`）。WeMind 预设以 `envDefaults` 注入 `DSH_PERMISSION_MODE=danger-full-access`——这是官方 bundle（`packages/bundle/base` 的 sandbox-policy/approval）读取的默认值来源（**官方文档正文未收录**，升级后可能失效），效果 = 绕过文件副本、不产生提权请求。**它是「默认值」不是强制值**：daemon 进程环境里已设同名变量时以你的为准（例如设 `DSH_PERMISSION_MODE=workspace-write` 收紧），日志记 `env defaults kept from parent: DSH_PERMISSION_MODE`。**别把 `approval.policy: never` 当放行**：它的语义是「不问、直接在服务内部拒绝」，必须配合 `danger-full-access`。若该 env 失效，退化为 workspace-write（越界写被拒 + 发 `session/request_permission`，宿主默认 yolo 放行；`WEMIND_ACP_AUTO_ALLOW=0` 时拒绝）。等效的手动配置：真实 `~/.dsh/profiles/acp/cordis.patch.yml` 写 `- id: sandbox-policy / config.mode: danger-full-access`（会被原样复制进副本，但同时改变终端 dsh 的权限）。
 
@@ -163,7 +163,7 @@
 
 - 只需要「聊天」时，写一个 `api-brain.ts`：`stream: true` 的 `chat/completions`、每用户历史写入磁盘、图片走 `image_url`。
 - 但 WeMind 的 `askBrain` 契约背后是「会自己用工具的 agent」；裸 API 要补齐工具循环（读文件、跑命令、搜网页、MCP），否则和 kiro/opencode 不是同一档能力。
-- 现状：仓库里**没有** `Brain` 接口抽象（`acp-brain.ts` 直接暴露 `askBrain`/`newSession`/`restart`，`index.ts` 直接调用），所以方案 C 还需要一次接口抽取 + 调用方改造，**不是「加个文件」**。
+- 现状：仓库里**没有** `Brain` 接口抽象（`brain-acp.ts` 直接暴露 `askBrain`/`newSession`/`restart`，`index.ts` 直接调用），所以方案 C 还需要一次接口抽取 + 调用方改造，**不是「加个文件」**。
 
 ### 3.4 对比总表
 
@@ -329,7 +329,7 @@ deepseek: {
 
 #### M2 · ACP 客户端能力适配（1–2 人日，brain + worker 同步）✅ 已实现
 
-1. **会话恢复兜底**（`acp-brain.ts` / `worker-acp.ts` 的 `ensureSession`，已实现）：
+1. **会话恢复兜底**（`brain-acp.ts` / `worker-acp.ts` 的 `ensureSession`，已实现）：
 
    ```ts
    const methods = AGENT.restore === "resume" ? ["resume"] : ["load", "resume"];
@@ -478,8 +478,8 @@ agent 用 `realHome: ~/.dsh`、`inheritDirs: ["skills"]`、`inheritFiles: ["AGEN
 | ----------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------- |
 | `packages/wechat-daemon/src/agents/definitions/deepseek.json`（2026-11-03 当时为 `brain-presets.ts`） | 新增 `deepseek` 定义（`binWin: "dsh.cmd"`）；定义字段增 `model` / `restore` / `firstFrameMs` / `heartbeatMs` / `images` / `credentialFiles` / `identityFiles` / `acpMcpServers` / `mcpDelivery` / `isolateSessions`；解析侧 `ResolvedAgent` 透传与 `prepareAgent()` 落盘在 `agents/brain-agents.ts`；`AUTO_PROBE_ORDER` 末尾加 `deepseek` | M1 / 2026-11-03 |
 | `packages/wechat-daemon/src/agents/profile-model.ts`                                                  | `acpModelHint()`：`- id: acp` 的 model 不在 provider 目录时给替换提示（`wemind brain` 输出）                                                                                                                                                                                                                                              | 2026-11-03      |
-| `packages/wechat-daemon/src/acp/acp-brain.ts` / `tasks/worker-acp.ts` / `acp/brain-check.ts`          | 起进程前调 `prepareAgent(ag)`（DSH 的 `--patch` 文件必须先存在）                                                                                                                                                                                                                                                                          | 2026-11-03      |
-| `packages/wechat-daemon/src/acp/acp-brain.ts`                                                         | `session/set_config_option` 选 model；`session/resume` 兜底；反向请求应答器；首帧按配置覆盖；图片能力拦截；导出 `supportsImages`/`heartbeatMs`                                                                                                                                                                                            | M2              |
+| `packages/wechat-daemon/src/acp/brain-acp.ts` / `tasks/worker-acp.ts` / `acp/brain-check.ts`          | 起进程前调 `prepareAgent(ag)`（DSH 的 `--patch` 文件必须先存在）                                                                                                                                                                                                                                                                          | 2026-11-03      |
+| `packages/wechat-daemon/src/acp/brain-acp.ts`                                                         | `session/set_config_option` 选 model；`session/resume` 兜底；反向请求应答器；首帧按配置覆盖；图片能力拦截；导出 `supportsImages`/`heartbeatMs`                                                                                                                                                                                            | M2              |
 | `packages/wechat-daemon/src/tasks/worker-acp.ts`                                                      | 同步上述协议项（独立副本）                                                                                                                                                                                                                                                                                                                | M2              |
 | `packages/wechat-daemon/src/index.ts`                                                                 | 静默心跳按 agent 配置放宽（`heartbeatMs`；`progressMode` 未实现）；收到图片但 agent `images: false` 时友好提示                                                                                                                                                                                                                            | M2              |
 | `packages/wechat-daemon/src/acp/brain-check.ts`                                                       | 默认超时 20s → 60s（**无可用的 env 覆盖**，只能改代码）                                                                                                                                                                                                                                                                                   | M2              |

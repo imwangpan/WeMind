@@ -50,7 +50,7 @@ daemon 使用 ACP 的一个**最小方法集**，但不同 agent 的可用能力
 - `packages/wechat-daemon/src/agents/definitions/*.json` —— 内置 agent 定义（本文主角的数据）；
 - `packages/wechat-daemon/src/agents/agent-registry.ts` —— 静态加载定义、展开 `~`、校验并挂代码 hook；
 - `packages/wechat-daemon/src/agents/brain-agents.ts` —— 预设解析/探测逻辑；
-- `packages/wechat-daemon/src/acp/acp-brain.ts` —— ACP 客户端（协议层；缺 load/反向请求时需要改）；
+- `packages/wechat-daemon/src/acp/brain-acp.ts` —— ACP 客户端（协议层；缺 load/反向请求时需要改）；
 - `packages/wechat-daemon/src/tasks/worker-acp.ts` —— worker 的 ACP 客户端；协议层（帧分类、超时、模型与模式、回放静默）brain 与 worker 共用 `acp/protocol/acp-connection.ts`，只有进程生命周期与会话持久化各自实现。
 
 ---
@@ -587,7 +587,7 @@ WeMind 侧的落点：找不到适配器二进制时，`agentProblem()` 会**直
 
 ## 9. 适用范围与限制
 
-- 本指南覆盖「**实现 ACP 的 agent CLI**」。这是接入成本最低的一档，但**不等于零适配**：先跑能力探针，再决定是否需要改 `acp-brain.ts` / `worker-acp.ts`。
+- 本指南覆盖「**实现 ACP 的 agent CLI**」。这是接入成本最低的一档，但**不等于零适配**：先跑能力探针，再决定是否需要改 `brain-acp.ts` / `worker-acp.ts`。
 - **能力差异清单**（接入前逐条确认）：
   - **会话恢复**：有 `session/load`？只有 `session/resume`？都没有？当前客户端会按配置里的 `restore` 选 `load`/`resume`；DSH 走 `resume`，其余 agent 先 `load`，失败再试 `resume`/`new`。会话映射按 agent 分开存（`brain-sessions.json` 键 `<agent>:<userId>`，`worker-sessions.json` 键 `<agent>:task-<编号>@<userId>`），切换大脑互不覆盖，切回原大脑仍能恢复；
   - **图片**：探针看 `initialize.promptCapabilities.image` 是否为 true？false 时带图 `session/prompt` 会报 `-32602`。**结论要写进定义里的 `images` 字段**——WeMind 运行时不读这个回包（见 §4 与 [AGENTS.md「能力以 agent 定义为准」](../../AGENTS.md)），不写就等于默认支持；
