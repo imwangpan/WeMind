@@ -12,10 +12,27 @@ import { isAlive } from "./proc-identity.js";
  *   直接 SIGKILL 整棵树，不在热路径上等 SIGTERM 宽限期；
  * - `killProcessTrees()` 给 `wemind stop` 等需要给进程清理机会的路径用，先 SIGTERM，
  *   800ms 后仍存活的再 SIGKILL。
+ *
+ * POSIX 的 ACP 子进程由 `AcpProcess` 显式以 `detached: true` 调 `spawnAgent()` 启动，自成一个进程组。
+ * `killChildProcess()` 对这些进程直接向 `-pid` 发信号，不再同步跑 `ps` 收集后代，
+ * 也不会有「先拍快照、杀之前又派生」的竞态；未标记的普通子进程仍走快照树杀兜底。
  */
 
 /** 只依赖 pid/kill 的最小接口：真实子进程、测试替身都能传。 */
 export type KillableChild = Pick<ChildProcess, "pid" | "kill">;
+
+/** 由 `spawnAgent()` 在 POSIX 上对 `detached: true` 的子进程标记：它是独立进程组的 leader。 */
+const processGroupChildren = new WeakSet<object>();
+
+/** 标记子进程为进程组 leader；由 `spawnAgent()` 在 POSIX 上调用。 */
+export function markProcessGroup(child: object): void {
+  processGroupChildren.add(child);
+}
+
+/** 仅单测用：确认子进程是否被标记为进程组 leader。 */
+export function isProcessGroupChild(child: object): boolean {
+  return processGroupChildren.has(child);
+}
 
 export type KillTreeOptions = {
   /** 仅单测用：替换平台判断。 */
@@ -30,6 +47,8 @@ export type KillTreeOptions = {
   signal?: (pid: number, signal: NodeJS.Signals) => void;
   /** 仅单测用：替换 SIGTERM 后的等待，避免真睡、也避免假 pid 永远探活为真时卡住。 */
   sleep?: (ms: number) => void;
+  /** 仅单测用：覆盖是否按进程组杀（默认看 `spawnAgent` 的标记）。 */
+  processGroup?: boolean;
   /** SIGTERM 后的等待时间；0 = 直接 SIGKILL。`killChildProcess` 默认 0，`killProcessTrees` 默认 800ms。 */
   graceMs?: number;
 };
@@ -54,6 +73,48 @@ function defaultTaskkill(pid: number): boolean {
 }
 
 /**
+ * 向进程组发信号（POSIX）。
+ *
+ * 返回是否成功把信号交给内核；失败（组已不存在 / 无权限）时由调用方兜底 `child.kill()`。
+ * `graceMs > 0` 时沿用 SIGTERM→等待→SIGKILL 的语义，供非热路径复用。
+ */
+function killProcessGroup(pid: number, opts: KillTreeOptions): boolean {
+  const signal =
+    opts.signal ??
+    ((p: number, sig: NodeJS.Signals) => {
+      process.kill(p, sig);
+    });
+  const send = (sig: NodeJS.Signals): boolean => {
+    try {
+      signal(-pid, sig);
+      return true;
+    } catch {
+      return false;
+    }
+  };
+  const graceMs = Math.max(0, opts.graceMs ?? 0);
+  if (graceMs === 0) return send("SIGKILL");
+  if (!send("SIGTERM")) return false;
+  const wait = opts.sleep ?? sleepSync;
+  const alive = opts.alive;
+  const groupAlive = (): boolean => {
+    if (alive) return alive(pid);
+    try {
+      process.kill(-pid, 0);
+      return true;
+    } catch {
+      return false;
+    }
+  };
+  for (let waited = 0; waited < graceMs; waited += TERM_POLL_MS) {
+    if (!groupAlive()) return true;
+    wait(TERM_POLL_MS);
+  }
+  if (!groupAlive()) return true;
+  return send("SIGKILL");
+}
+
+/**
  * 结束一个 ACP 子进程（连带它的进程树）。
  *
  * `taskkill` 失败（权限、进程刚退出、测试替身没有 pid）时再用 Node 的 `kill()` 兜一次底；
@@ -72,9 +133,15 @@ export function killChildProcess(
       killed = taskkill(child.pid);
     } else if (platform !== "win32" && child.pid) {
       // POSIX 的 child.kill() 只结束直接子进程，孙进程会带着继承的 stdio 活下来（管道永远不关）。
-      // ACP 回合不能优雅取消，热路径直接 SIGKILL 整棵树；`wemind stop` 才走 SIGTERM→等待→SIGKILL。
-      killProcessTrees([child.pid], { ...opts, graceMs: opts.graceMs ?? 0 });
-      killed = true;
+      // ACP 子进程由 spawnAgent 以独立进程组启动，直接杀 -pid 可原子带走整组（含杀之前刚派生的后代）；
+      // 未标记的普通子进程仍用快照树杀兜底。`wemind stop` 才走 SIGTERM→等待→SIGKILL。
+      const useGroup = opts.processGroup ?? processGroupChildren.has(child);
+      if (useGroup) {
+        killed = killProcessGroup(child.pid, { ...opts, graceMs: opts.graceMs ?? 0 });
+      } else {
+        killProcessTrees([child.pid], { ...opts, graceMs: opts.graceMs ?? 0 });
+        killed = true;
+      }
     } else {
       child.kill("SIGKILL");
       killed = true;

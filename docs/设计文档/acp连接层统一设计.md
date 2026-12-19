@@ -1,6 +1,6 @@
 # ACP 连接层统一设计（6.2）
 
-> 最后核对：2026-12-01 ｜ 状态：已实施（2026-12-01），行为不变；实施记录见 §6。目标是把「和 agent 进程说话」收敛成一套实现。
+> 最后核对：2026-12-19 ｜ 状态：已实施（2026-12-01），2026-12-19 补 brain-check 接入与连接层边界记录；实施记录见 §6。目标是把「和 agent 进程说话」收敛成一套实现。
 
 ## 0. 先看结论
 
@@ -8,7 +8,7 @@
 
 真正重复的是**协议下面那一层「进程 + 连接」**：
 
-- `acp/acp-brain.ts`：常驻一个 brain，负责热切换、自检、进程身份；
+- `acp/brain-acp.ts`：常驻一个 brain，负责热切换、自检、进程身份；
 - `tasks/worker-acp.ts`：每条连接一个进程，负责进程池复用、任务会话；
 - `acp/agent-probe.ts`：临时起一个进程做探针，超时/退出处理又是另一套；
 - `cli/process-lifecycle.ts`：停 daemon 时按进程树杀，和上面三处的 kill 逻辑各写各的。
@@ -21,7 +21,7 @@
 
 | 模块                  | 生命周期                 | 关键差异                                                                |
 | --------------------- | ------------------------ | ----------------------------------------------------------------------- |
-| `acp/acp-brain.ts`    | 常驻单进程               | `withBrainOp` 串行、热切换、`brain-sessions.json`、`waitWhileSwitching` |
+| `acp/brain-acp.ts`    | 常驻单进程               | `withBrainOp` 串行、热切换、`brain-sessions.json`、`waitWhileSwitching` |
 | `tasks/worker-acp.ts` | 每连接一进程，进程池持有 | `task-<编号>@<用户>` 会话键、复用/回收、任务 cwd                        |
 | `acp/agent-probe.ts`  | 临时进程，探完即杀       | 探针超时短、不需要会话持久化、要收集 stdout/stderr                      |
 
@@ -29,7 +29,7 @@
 
 ### 1.2 四条杀进程路径
 
-- `acp-brain.ts`：`taskkill /T /F` 或 `child.kill()`，再 `disposeAgentProcess()`；
+- `brain-acp.ts`：`taskkill /T /F` 或 `child.kill()`，再 `disposeAgentProcess()`；
 - `tasks/worker-acp.ts`：同样的 Windows/POSIX 分支，再清本连接会话；
 - `acp/agent-probe.ts`：`disposeAgentProcess()` + 超时补杀；
 - `cli/process-lifecycle.ts`：`killProcessTrees()` 先收集后代，POSIX 叶子往根 `SIGTERM`，再 `SIGKILL`；Windows `taskkill /T /F`。
@@ -103,7 +103,7 @@ export function descendantPids(pid: number): number[];
 
 ### 2.3 brain / worker / probe 怎么改
 
-- **brain**：`AcpHost` 保留；内部把 `spawn + stdout + stdin + exit` 换成 `AcpProcess`，`pending` / `sessionId` / 切换状态仍留在 `acp-brain.ts`。`reset()` 调 `AcpProcess.kill()`，不改原来的「重置后再 spawn」顺序。
+- **brain**：`AcpHost` 保留；内部把 `spawn + stdout + stdin + exit` 换成 `AcpProcess`，`pending` / `sessionId` / 切换状态仍留在 `brain-acp.ts`。`reset()` 调 `AcpProcess.kill()`，不改原来的「重置后再 spawn」顺序。
 - **worker**：同样用 `AcpProcess`；`worker-acp.ts` 只保留任务侧差异（cwd、会话键、进程池归还、`WECHAT_BRAIN_HOME` 等），不再自己写 stdin/stdout/exit；`kill()` 里先摘进程再清连接状态。
 - **probe**：`ProbeClient` 改成 `AcpProcess` + 探针专用 pending 超时；探完统一 `dispose()`，`waitForExit()` 等第一个探针真退出再起第二个。
 - **process-lifecycle**：`killProcessTrees()` 改为调 `kill-tree.ts` 的统一实现，保留「先身份校验再杀」的顺序。
@@ -155,12 +155,23 @@ export function descendantPids(pid: number): number[];
 
 修改：
 
-- `acp/acp-brain.ts`、`tasks/worker-acp.ts`、`acp/agent-probe.ts`：接入 `AcpProcess`，删各自的 spawn / LineDecoder / stdin / stdout / exit / kill；
+- `acp/brain-acp.ts`、`tasks/worker-acp.ts`、`acp/agent-probe.ts`：接入 `AcpProcess`，删各自的 spawn / LineDecoder / stdin / stdout / exit / kill；
+- `acp/brain-check.ts`（2026-12-19）：接入 `AcpProcess` + `createAcpHost` / `handleAcpFrame` / `requestAcp`，删掉手写 spawn / stdout 解析 / pending 表 / 反向请求应答；
+- `acp/protocol/acp-connection.ts`（2026-12-19）：新增 `createAcpHost`（组装 pending、回合状态、收帧计数与统一写帧）与 `failPending`（连接断开时统一 reject 在途请求），`requestAcp` 支持自定义超时文案；brain / worker / brain-check 共用 pending 清理；
+- `acp/protocol/acp-process.ts`（2026-12-19）：`alive` 兼容测试替身没有 `exitCode` 字段的情况；
 - `acp/protocol/acp-connection.ts`：新增 `writeRequestFrame`；
 - `shared/process/dispose-agent.ts`、`cli/process-lifecycle.ts`：杀进程改走 `kill-tree.ts`；
 - `acp/protocol/acp-connection.test.ts`：补 `writeRequestFrame` 用例。
 
 行为保持：pending reject 文案、brain / worker 的会话清理与进程池归还、probe 的 `[stdout 非 JSON]` 与 `[stderr]` 记录、探针两轮之间的等待、`process-lifecycle` 的身份校验顺序都没有改。
+
+brain / worker 的边界（2026-12-19 明确）：
+
+- **共用**：`AcpProcess` 负责进程 spawn / stdio / 退出 / 树杀；`acp-connection.ts` 负责帧分类、`AcpHost` pending 请求/响应、反向请求应答、回合状态与写帧失败处理；
+- **brain 自己管**：常驻单例、热切换与切换等待、按用户的会话映射、会话用量/耗时、PID 记录；
+- **worker 自己管**：每条连接一个实例、进程池复用/回收、任务会话键、任务 cwd、按会话停止与插话；
+- **probe 自己管**：临时进程、探针超时与 stdout/stderr 收集；
+- **brain-check 自己管**：临时配置副本、超时与清理，不进入 daemon 生命周期。
 
 core 导出审计：`packages/wechat-ilink-core/src/index.ts` 仍是 17 个 `export *`。逐个 `rg` 后，零外部引用的导出分两类：
 

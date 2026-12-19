@@ -2,7 +2,8 @@
  * 「允许敏感文件」的临时放行窗口：微信里发一次指令，窗口内大脑回复里的 [附件] 链接可以发 account.json 等
  * 凭证/状态文件；窗口外一律按 `isSensitiveFilePath` 拒绝。
  *
- * 状态只在本 daemon 进程内（一个账号一个 daemon），不写磁盘、不读环境：重启即失效，
+ * 每个 daemon 在 boot 时创建一个实例，并挂在 DaemonContext 上显式传给回合/控制/补发路径：
+ * 不写磁盘、不读环境，重启即失效；状态不会跨 daemon 实例或单测串扰。
  * 避免把「这一次」变成常驻开关。放行只跳过敏感名单，其余闸门（本地绝对路径、UNC/NTFS 数据流、
  * 大小上限）照旧生效。
  *
@@ -13,44 +14,13 @@ import type { MediaKind } from "@wemind/wechat-ilink-core";
 
 const DEFAULT_WINDOW_MINUTES = 2;
 const MAX_WINDOW_MINUTES = 30;
-
-let allowUntil = 0;
-
-/** 开一个放行窗口（分钟数夹到 1–30），返回实际截止时间与生效分钟数。 */
-export function armSensitiveAllow(
-  minutes?: number,
-  now = Date.now(),
-): { until: number; minutes: number } {
-  const m = Math.min(
-    Math.max(Math.floor(minutes ?? DEFAULT_WINDOW_MINUTES), 1),
-    MAX_WINDOW_MINUTES,
-  );
-  allowUntil = now + m * 60_000;
-  return { until: allowUntil, minutes: m };
-}
-
-/** 当前是否在放行窗口内。 */
-export function sensitiveAllowActive(now = Date.now()): boolean {
-  return now < allowUntil;
-}
-
-/** 距窗口结束还有多少毫秒（未开启/已过期 → 0）。 */
-export function sensitiveAllowRemainingMs(now = Date.now()): number {
-  return Math.max(0, allowUntil - now);
-}
-
-/** 清掉窗口（单测与 daemon 退出用）。 */
-export function resetSensitiveAllow(): void {
-  allowUntil = 0;
-}
+const PENDING_TTL_MS = 30 * 60_000;
+const MAX_PENDING_PER_USER = 20;
 
 export const SENSITIVE_ALLOW_LIMITS = {
   defaultMinutes: DEFAULT_WINDOW_MINUTES,
   maxMinutes: MAX_WINDOW_MINUTES,
 } as const;
-
-const PENDING_TTL_MS = 30 * 60_000;
-const MAX_PENDING_PER_USER = 20;
 
 export type PendingSensitiveAttachment = {
   /** 原始链接里的路径（补发时会重新做完整校验）。 */
@@ -60,65 +30,78 @@ export type PendingSensitiveAttachment = {
 };
 
 type PendingEntry = { item: PendingSensitiveAttachment; at: number };
-const pendingByUser = new Map<string, Map<string, PendingEntry>>();
 
-function prune(userId: string, now: number): Map<string, PendingEntry> | undefined {
-  const m = pendingByUser.get(userId);
-  if (!m) return undefined;
-  for (const [src, entry] of m) if (now - entry.at > PENDING_TTL_MS) m.delete(src);
-  if (m.size === 0) pendingByUser.delete(userId);
-  return m.size ? m : undefined;
-}
+/** 单个 daemon 实例的敏感文件放行状态：临时窗口 + 按用户分组的待补发附件。 */
+export class SensitiveAllowStore {
+  private until = 0;
+  private readonly pendingByUser = new Map<string, Map<string, PendingEntry>>();
 
-/** 记下被敏感名单拦下的附件（同一路径只留一条）；返回该用户当前待补发数量。 */
-export function rememberPendingSensitive(
-  userId: string,
-  items: PendingSensitiveAttachment[],
-  now = Date.now(),
-): number {
-  if (items.length === 0) return pendingByUser.get(userId)?.size ?? 0;
-  const m = prune(userId, now) ?? new Map<string, PendingEntry>();
-  pendingByUser.set(userId, m);
-  for (const item of items) {
-    // 同一路径重复出现时保留已有的显式类型（后一次没写标签不该把 [文件] 变回按扩展名猜）。
-    const merged: PendingSensitiveAttachment = { src: item.src };
-    const kind = item.kind ?? m.get(item.src)?.item.kind;
-    if (kind) merged.kind = kind;
-    m.set(item.src, { item: merged, at: now });
+  /** 开一个放行窗口（分钟数夹到 1–30），返回实际截止时间与生效分钟数。 */
+  arm(minutes?: number, now = Date.now()): { until: number; minutes: number } {
+    const m = Math.min(
+      Math.max(Math.floor(minutes ?? DEFAULT_WINDOW_MINUTES), 1),
+      MAX_WINDOW_MINUTES,
+    );
+    this.until = now + m * 60_000;
+    return { until: this.until, minutes: m };
   }
-  // 兜底：只留最近的 N 条，避免长期运行时无限累积。
-  while (m.size > MAX_PENDING_PER_USER) {
-    let oldestSrc: string | undefined;
-    let oldestAt = Infinity;
-    for (const [src, entry] of m)
-      if (entry.at < oldestAt) {
-        oldestAt = entry.at;
-        oldestSrc = src;
-      }
-    if (!oldestSrc) break;
-    m.delete(oldestSrc);
+
+  /** 当前是否在放行窗口内。 */
+  active(now = Date.now()): boolean {
+    return now < this.until;
   }
-  return m.size;
-}
 
-/** 取走该用户全部待补发附件（含清空）；过期的直接丢弃。 */
-export function takePendingSensitive(
-  userId: string,
-  now = Date.now(),
-): PendingSensitiveAttachment[] {
-  const m = prune(userId, now);
-  if (!m) return [];
-  const out = [...m.values()].sort((a, b) => a.at - b.at).map((entry) => entry.item);
-  pendingByUser.delete(userId);
-  return out;
-}
+  /** 距窗口结束还有多少毫秒（未开启/已过期 → 0）。 */
+  remainingMs(now = Date.now()): number {
+    return Math.max(0, this.until - now);
+  }
 
-/** 待补发数量（帮助文案与测试用）。 */
-export function pendingSensitiveCount(userId: string, now = Date.now()): number {
-  return prune(userId, now)?.size ?? 0;
-}
+  private prune(userId: string, now: number): Map<string, PendingEntry> | undefined {
+    const m = this.pendingByUser.get(userId);
+    if (!m) return undefined;
+    for (const [src, entry] of m) if (now - entry.at > PENDING_TTL_MS) m.delete(src);
+    if (m.size === 0) this.pendingByUser.delete(userId);
+    return m.size ? m : undefined;
+  }
 
-/** 清空全部待补发记录（单测与 daemon 退出用）。 */
-export function resetPendingSensitive(): void {
-  pendingByUser.clear();
+  /** 记下被敏感名单拦下的附件（同一路径只留一条）；返回该用户当前待补发数量。 */
+  rememberPending(userId: string, items: PendingSensitiveAttachment[], now = Date.now()): number {
+    if (items.length === 0) return this.pendingByUser.get(userId)?.size ?? 0;
+    const m = this.prune(userId, now) ?? new Map<string, PendingEntry>();
+    this.pendingByUser.set(userId, m);
+    for (const item of items) {
+      // 同一路径重复出现时保留已有的显式类型（后一次没写标签不该把 [文件] 变回按扩展名猜）。
+      const merged: PendingSensitiveAttachment = { src: item.src };
+      const kind = item.kind ?? m.get(item.src)?.item.kind;
+      if (kind) merged.kind = kind;
+      m.set(item.src, { item: merged, at: now });
+    }
+    // 兜底：只留最近的 N 条，避免长期运行时无限累积。
+    while (m.size > MAX_PENDING_PER_USER) {
+      let oldestSrc: string | undefined;
+      let oldestAt = Infinity;
+      for (const [src, entry] of m)
+        if (entry.at < oldestAt) {
+          oldestAt = entry.at;
+          oldestSrc = src;
+        }
+      if (!oldestSrc) break;
+      m.delete(oldestSrc);
+    }
+    return m.size;
+  }
+
+  /** 取走该用户全部待补发附件（含清空）；过期的直接丢弃。 */
+  takePending(userId: string, now = Date.now()): PendingSensitiveAttachment[] {
+    const m = this.prune(userId, now);
+    if (!m) return [];
+    const out = [...m.values()].sort((a, b) => a.at - b.at).map((entry) => entry.item);
+    this.pendingByUser.delete(userId);
+    return out;
+  }
+
+  /** 待补发数量（帮助文案与测试用）。 */
+  pendingCount(userId: string, now = Date.now()): number {
+    return this.prune(userId, now)?.size ?? 0;
+  }
 }

@@ -4,6 +4,7 @@ import path from "node:path";
 
 import { DATA_DIR } from "./account.js";
 import { withFileLock, withFileLockAsync } from "./file-lock.js";
+import { writeFileAtomic } from "./atomic-write.js";
 const log = createLogger("wechat-ilink-core/allow-from");
 
 /**
@@ -47,14 +48,12 @@ export function readAllowFrom(dir: string = DATA_DIR): string[] {
   }
 }
 
-/** 原子写：临时文件 + rename，避免写途崩溃/并发损坏这个安全闸文件。 */
+/** 原子写：统一走原子写（0600、失败清临时文件），避免写途崩溃/并发损坏这个安全闸文件。 */
 function writeAllowFrom(list: string[], dir: string = DATA_DIR): void {
-  fs.mkdirSync(dir, { recursive: true });
   const uniq = [...new Set(list.filter((x) => typeof x === "string" && !!x))];
-  const fp = filePath(dir);
-  const tmp = `${fp}.tmp-${process.pid}-${Date.now()}`;
-  fs.writeFileSync(tmp, JSON.stringify({ version: 1, allowFrom: uniq }, null, 2), "utf-8");
-  fs.renameSync(tmp, fp);
+  writeFileAtomic(filePath(dir), JSON.stringify({ version: 1, allowFrom: uniq }, null, 2), {
+    mode: 0o600,
+  });
 }
 
 /** 白名单的跨进程写锁：与账号注册表同类的「读-改-写」，两个终端并发 allow/revoke 时后写者会覆盖前者的变更。 */

@@ -1,12 +1,6 @@
 import { randomUUID } from "node:crypto";
-import {
-  createLogger,
-  MessageItemType,
-  MessageState,
-  DATA_DIR,
-  type AccountData,
-} from "@wemind/wechat-ilink-core";
-import { askBrainTurn, BRAIN_ALARM_MS, supportsImages, heartbeatMs } from "../../acp/acp-brain.js";
+import { createLogger, MessageItemType, MessageState, DATA_DIR } from "@wemind/wechat-ilink-core";
+import { askBrainTurn, BRAIN_ALARM_MS, heartbeatMs, supportsImages } from "../../acp/brain-acp.js";
 import { beginTurn, type TurnRecorder } from "../../history/recorder.js";
 import { getAgent } from "../../agents/agent-slot.js";
 import { readWechatSettings, replyStyleHint } from "../../agents/config/wechat-settings.js";
@@ -14,10 +8,10 @@ import { planImageTurn } from "../messaging/image-reply.js";
 import { setTyping } from "./turn-reply.js";
 import { sendReplyMedia } from "./reply-media.js";
 import { prepareInboundMedia } from "../messaging/inbound-media.js";
-import { planProgressEmission, shouldSendToolEnd } from "./turn-policy.js";
-import { taskDigest } from "../../tasks/task-manager.js";
+import { planProgressEmission, resolveHeartbeatMs, shouldSendToolEnd } from "./turn-policy.js";
+import { runningTaskCount, taskDigest } from "../../tasks/task-manager.js";
 import type { TaskDelegation } from "../task-delegation.js";
-import type { SendPipeline } from "../messaging/send-pipeline.js";
+import type { DaemonContext, QueuedMsg } from "../daemon-context.js";
 import {
   brainErrorMessage,
   brainFailurePlan,
@@ -29,11 +23,11 @@ import {
   toolIcon,
   toolSummary,
   type InboundAttachment,
-  type QuoteContext,
 } from "../daemon-routing.js";
 
 const log = createLogger("wechat-daemon");
-let warnedWechatSettingsProblem = "";
+
+export type { TurnState } from "../daemon-context.js";
 
 /** 附件只记元数据（种类/文件名/大小），不存二进制：记录库要比媒体目录小两个数量级。 */
 function attachmentMeta(list: InboundAttachment[], messageId: string): unknown[] | undefined {
@@ -53,40 +47,27 @@ function attachmentMeta(list: InboundAttachment[], messageId: string): unknown[]
   });
 }
 
-export type TurnState = {
-  activeTurn: { from: string; token: string | undefined; runId: string } | null;
-};
-
 /**
  * 处理一条发给大脑的消息。返回**是否真的答成了**（`brainErrorMessage` 兜底算没答成）——
  * 交接摘要的清除就靠这个返回值：只有答成了才把摘要删掉（失败留着，下次还能用）。
  */
 export async function handleMessage(
-  state: TurnState,
-  account: AccountData,
-  sends: SendPipeline,
-  ctx: string | undefined,
-  to: string,
-  text: string,
-  attachments: InboundAttachment[],
-  messageId: string,
-  createTimeMs?: number,
-  latestToken?: () => string | undefined,
-  limits: {
-    consecLimit: number;
-    toolProgressItems: boolean;
-    heartbeatDefaultMs: number;
-    /** 某个用户此刻正在跑的任务数：每个都要留一条额度给它迟早会来的结果（默认 0）。 */
-    reservingTasks?: (to: string) => number;
-  } = {
-    consecLimit: 10,
-    toolProgressItems: false,
-    heartbeatDefaultMs: 15_000,
-  },
+  ctx: DaemonContext,
+  item: QueuedMsg,
   delegation?: TaskDelegation,
-  /** 被引用消息的上下文（可选）：只记服务端下发的摘要，不存整条引用消息。 */
-  quote?: QuoteContext,
 ): Promise<boolean> {
+  const { account, sends, state, config, homeModeAtBoot: homeMode, turn: turnState } = ctx;
+  const { typingTickets, sensitiveAllow, inboundMediaPruner } = ctx;
+  const {
+    from: to,
+    text,
+    attachments,
+    messageId,
+    createTimeMs,
+    quote,
+    contextToken: ctxToken,
+  } = item;
+  const latestToken = () => state.contextTokens[`${account.botId}:${to}`];
   // 工具进度发送熔断：同一回合连续 3 次进度发送失败就不再发后续进度（答案照发不误）。
   // 服务端持续报错时每步都重试只会白白占用连发额度、刷日志，还会把留给最终答案的条数吃掉。
   // 计数器重置条件：任何进度 item 发送成功（包括工具进度、心跳、附件提示等）后清零。
@@ -106,11 +87,11 @@ export async function handleMessage(
     consecutiveProgressFailures = 0;
   };
   const msgAge = () => (createTimeMs ? `${Math.round((Date.now() - createTimeMs) / 1000)}s` : "?"); // 这条消息已存在多久（诊断用）
-  // state.activeTurn 只存当前回合的 from/token；连续发送计数用按用户、跨回合的 budgetOf(to)（不在回合开始清零）。
-  const turn = { from: to, token: ctx, runId: randomUUID() };
+  // turnState.active 只存当前回合的 from/token；连续发送计数用按用户、跨回合的 budgetOf(to)（不在回合开始清零）。
+  const turn = { from: to, token: ctxToken, runId: randomUUID() };
   const turnStartedAt = Date.now();
-  state.activeTurn = turn;
-  const cx = () => state.activeTurn?.token ?? ctx;
+  turnState.active = turn;
+  const cx = () => turnState.active?.token ?? ctxToken;
   // 定时器句柄和取消函数先声明在外面：回合任意一步抛错时，finally 都要能统一清掉。
   let ackTimer: NodeJS.Timeout | undefined;
   let secondTimer: NodeJS.Timeout | undefined;
@@ -141,11 +122,11 @@ export async function handleMessage(
     startedAt: turnStartedAt,
   });
   try {
-    await setTyping(account, to, cx(), 1);
+    await setTyping(typingTickets, account, to, cx(), 1);
     // 处理期间每 5s 续发"正在输入"（sendtyping 不计入连续消息上限），避免长任务时指示消失、用户以为卡了。
     // 客户端自动过期约 5–8s；发消息本身会顶掉 typing，送达后由 sendWithTyping 立刻补一次，这条瞬时闪烁靠补发缓解。
     keepAlive = setInterval(() => {
-      void setTyping(account, to, cx(), 1).catch(() => {});
+      void setTyping(typingTickets, account, to, cx(), 1).catch(() => {});
     }, 5000);
 
     const t0 = Date.now();
@@ -159,8 +140,12 @@ export async function handleMessage(
     // 固定提示让位于已有进度（工具/心跳/图片/重试），避免叠加；「正在输入」由 keepAlive 每 5s 续发。
     // 心跳间隔**每回合**取一次：热切换大脑后新 agent 的心跳覆盖要立刻生效（改造前是 import 期定死的常量，
     // 切到 DSH（heartbeatMs=60s）却还按旧大脑的 15s 发心跳，白占微信连发额度）。
-    const heartbeatMsValue =
-      Number(process.env.WECHAT_BRAIN_HEARTBEAT_MS) || heartbeatMs() || limits.heartbeatDefaultMs;
+    // 环境变量覆盖在启动时已快照进 config，运行期不再读 process.env。
+    const heartbeatMsValue = resolveHeartbeatMs(
+      config.heartbeatOverrideMs,
+      heartbeatMs(),
+      config.heartbeatDefaultMs,
+    );
     // iLink 限制 bot 在用户回复前连续发送的消息数（实测约 10，超出被 ret=-2 拒）。计数按用户跨回合维护(budgetOf)。
     // 当已发到「上限-2」(默认第8条)后，下一条进度改为「即将达上限」提示并进入等待，把最后一条额度留给最终答案；用户回复「继续」(或发任何消息)会重置计数恢复发送（见 poller）。
     /**
@@ -176,12 +161,7 @@ export async function handleMessage(
       if (visible) cancelAck(); // 可见进度顶替待发的即时确认；不可见 item 不能取消它
       lastProgressAt = Date.now(); // 任意帧（含不渲染的 item）都刷新心跳基线
       const b = sends.budgetOf(to);
-      const plan = planProgressEmission(
-        b,
-        limits.consecLimit,
-        opts,
-        limits.reservingTasks?.(to) ?? 0,
-      );
+      const plan = planProgressEmission(b, config.consecLimit, opts, runningTaskCount(to));
       if (plan.kind === "skip") return false; // 等待「继续」期间、或 item 额度吃紧：不发任何进度
       if (visible) {
         visibleProgressSent = true;
@@ -192,7 +172,7 @@ export async function handleMessage(
         void run()
           .then(() => {
             noteProgressSuccess();
-            return setTyping(account, to, cx(), 1);
+            return setTyping(typingTickets, account, to, cx(), 1);
           })
           .catch((e) => {
             noteProgressFailure();
@@ -282,6 +262,8 @@ export async function handleMessage(
       prepared = await prepareInboundMedia(attachments, {
         messageId,
         onHint: (t) => sendProgress(t),
+        homeMode,
+        inboundMediaPruner,
       });
     } catch (e) {
       // 下载/落盘抛错时，上面的 typing/心跳/5s/15s 定时器不能继续跑。
@@ -289,7 +271,7 @@ export async function handleMessage(
       if (heartbeat) clearInterval(heartbeat);
       cancelAck();
       cancelSecond();
-      state.activeTurn = null;
+      turnState.active = null;
       throw e;
     }
     const images = prepared.images;
@@ -304,7 +286,7 @@ export async function handleMessage(
       rec.finalize({ status: "failed", error: logMsg, sentText: msg, endedAt: Date.now() });
       cancelAck();
       cancelSecond();
-      await setTyping(account, to, cx(), 2);
+      await setTyping(typingTickets, account, to, cx(), 2);
       sends.budgetOf(to).count += 1;
       let sendFailed = false;
       try {
@@ -323,7 +305,7 @@ export async function handleMessage(
         log.info(logMsg);
       } finally {
         sends.flushDeferredTaskPushes(to, latestToken ? latestToken() : cx(), sendFailed);
-        state.activeTurn = null;
+        turnState.active = null;
       }
       return false; // 没有答成：交接摘要不能被清除
     };
@@ -412,7 +394,7 @@ export async function handleMessage(
               if (!shouldSendToolEnd(entry.startedAt, Date.now())) return;
               const desc = toolSummary(ev.kind, ev.title, ev.purpose, ev.detail);
               const text = `✅ 步骤 ${entry.step} 完成：${desc}`;
-              if (limits.toolProgressItems) {
+              if (config.toolProgressItems) {
                 emitProgress(
                   () =>
                     sends.sendItemOrdered(
@@ -445,7 +427,7 @@ export async function handleMessage(
             const nextStep = step + 1;
             const desc = toolSummary(ev.kind, ev.title, ev.purpose, ev.detail);
             const text = `${toolIcon(ev.kind)} 步骤 ${nextStep} 开始：${desc}`;
-            const emitted = limits.toolProgressItems
+            const emitted = config.toolProgressItems
               ? emitProgress(
                   () =>
                     sends.sendItemOrdered(
@@ -517,13 +499,13 @@ export async function handleMessage(
     // 微信侧回复风格：每轮现读一次 `<账号>/wechat-settings.json`，改完下一条消息即生效（不需要 reload / 新会话）。
     const wxSettings = readWechatSettings(DATA_DIR);
     if (wxSettings.problem) {
-      if (wxSettings.problem !== warnedWechatSettingsProblem) {
-        warnedWechatSettingsProblem = wxSettings.problem;
+      if (wxSettings.problem !== turnState.warnedSettingsProblem) {
+        turnState.warnedSettingsProblem = wxSettings.problem;
         log.warn(`wechat-settings: ${wxSettings.problem}`);
       }
     } else {
       // 坏→好时清掉去重串：之后再坏成同一种问题要重新告警，不能被上一次的去重吞掉。
-      warnedWechatSettingsProblem = "";
+      turnState.warnedSettingsProblem = "";
     }
     const promptText = [
       text.trim(),
@@ -556,7 +538,7 @@ export async function handleMessage(
       cancelAck();
       cancelSecond();
     }
-    await setTyping(account, to, cx(), 2);
+    await setTyping(typingTickets, account, to, cx(), 2);
     // 本回合派过后台任务：daemon 不再单独发通知，brain 的最终回复就是唯一出口。
     // 如果 brain 没把任务编号带上，补一次兜底文案；只带了编号但漏了拒绝提示，也补一句。
     const delegationDispatched = delegation?.dispatchedSince(turnStartedAt) === true;
@@ -577,7 +559,8 @@ export async function handleMessage(
       answer || "",
       sends,
       cx,
-      limits.consecLimit,
+      config.consecLimit,
+      sensitiveAllow,
     );
     let finalText = cleanedText;
     if (imageNote) finalText = finalText ? `${imageNote}\n${finalText}` : imageNote;
@@ -636,6 +619,6 @@ export async function handleMessage(
     cancelSecond();
     // 正常路径上面已收尾；这里兜底任何中途抛错（发媒体/读设置/发送）：running 行不会永远挂着。幂等。
     rec.finalize({ status: "failed", error: "回合异常中断，未走到收尾", endedAt: Date.now() });
-    state.activeTurn = null;
+    turnState.active = null;
   }
 }

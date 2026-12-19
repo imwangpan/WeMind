@@ -8,7 +8,7 @@ import {
   restartForMcpChange,
   resumeSession,
   stopActiveTurn,
-} from "../acp/acp-brain.js";
+} from "../acp/brain-acp.js";
 import { formatUsage, type Usage } from "../shared/usage.js";
 import { agentConfigFor, loadBrainConfig } from "../agents/brain-config.js";
 import {
@@ -52,7 +52,7 @@ import {
   saveHandoff,
 } from "../sessions/handoff.js";
 import { LONG_REPLY_THRESHOLD, replyBytes } from "./messaging/md-reply.js";
-import { armSensitiveAllow } from "./messaging/sensitive-allow.js";
+import type { SensitiveAllowStore } from "./messaging/sensitive-allow.js";
 import { hasActiveTask, taskPoolSummary } from "../tasks/task-manager.js";
 import { killIdle as killIdleConns } from "../tasks/worker-pool.js";
 const log = createLogger("wechat-daemon");
@@ -148,7 +148,7 @@ function agentOverview(): string {
 
 /**
  * 切对话大脑：先回 ack，启动新大脑在后台跑、结果补发（决策⑦：切换可能要几十秒，不能让用户干等等不到一句回话）。
- * 这里**不** await 整段切换——启动新大脑期间的入站消息会自己在 acp-brain 门口等新大脑就绪（有界），不会双起进程。
+ * 这里**不** await 整段切换——启动新大脑期间的入站消息会自己在 brain-acp 门口等新大脑就绪（有界），不会双起进程。
  */
 async function switchBrainAck(target: string, userId: string, ctx: ControlCtx): Promise<string> {
   const running = switchInFlightTarget();
@@ -204,13 +204,19 @@ type ControlCtx = {
   notifyFile?: (text: string) => Promise<void>;
   /** 「允许敏感文件」开窗后补发之前被拦下的附件；快车道注入，CLI 路径没有。 */
   releaseSensitive?: () => Promise<{ sent: number; failed: number }>;
+  /** 当前 daemon 的敏感文件放行状态（boot 创建，挂在 DaemonContext 上共享）。 */
+  sensitiveAllow: SensitiveAllowStore;
 };
 
 /**
  * `交接`：让当前大脑把上下文写成摘要，写入磁盘 + 回复给用户（长则另发 .md）。
  * 先回一条「在做」的提示：写摘要要走一整个模型回合（可能一两分钟），没有进度提示会让人以为卡死。
  */
-async function runHandoff(userId: string, ctx: ControlCtx, deadline?: number): Promise<string> {
+async function runHandoff(
+  userId: string,
+  ctx: Pick<ControlCtx, "owner" | "notify" | "notifyFile">,
+  deadline?: number,
+): Promise<string> {
   const before = getAgent("brain").name;
   if (!currentSessionIdOf(before, userId, DATA_DIR))
     return "ℹ️ 当前大脑还没有和你的对话记录，没什么可交接的。先聊几句再来交接。";
@@ -293,7 +299,7 @@ export async function handleControl(
       : `当前默认任务大脑：${agentLine(getAgent("worker"))}。切换用 \`切换任务大脑 <agent 名>\`。`;
   if (c.kind === "help") return renderHelp(userId === ctx.owner ? "owner" : "user", "wechat");
   if (c.kind === "allowSensitive") {
-    const { until, minutes } = armSensitiveAllow(c.minutes);
+    const { until, minutes } = ctx.sensitiveAllow.arm(c.minutes);
     const at = new Date(until).toLocaleTimeString("zh-CN", { hour12: false });
     // 先开窗再补发：之前被拦下的附件不用让大脑重新发一遍。补发出错不改变「窗口已开」这个事实。
     let extra = "";

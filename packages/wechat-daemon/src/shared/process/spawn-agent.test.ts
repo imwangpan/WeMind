@@ -110,6 +110,26 @@ describe("spawnEnv（ACP 子进程不继承 VS Code 调试引导）", () => {
 });
 
 describe("spawnAgent", () => {
+  it.skipIf(process.platform === "win32")(
+    "默认不 detached，显式 detached=true 才自成进程组",
+    () => {
+      const args = ["-e", "setTimeout(() => {}, 10000)"];
+      const plain = spawnAgent({ bin: process.execPath, args, shell: false }, { env: CLEAN_ENV });
+      const grouped = spawnAgent(
+        { bin: process.execPath, args, shell: false },
+        { env: CLEAN_ENV, detached: true },
+      );
+      try {
+        expect(() => process.kill(-plain.pid!, 0)).toThrow();
+        expect(() => process.kill(-grouped.pid!, 0)).not.toThrow();
+      } finally {
+        plain.kill();
+        grouped.kill();
+      }
+    },
+    SPAWN_TEST_TIMEOUT_MS,
+  );
+
   it(
     "shell=true 时经整串 + shell 启动，参数不丢、不触发 DEP0190",
     async () => {

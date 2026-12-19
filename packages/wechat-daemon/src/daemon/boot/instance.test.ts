@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-import { registerDaemonCleanup, setDaemonBeforeExit, type CleanupEvent } from "./instance.js";
+import { registerDaemonCleanup, type CleanupEvent } from "./instance.js";
 
 const PID_FILE = "C:/wemind/acct/daemon.pid";
 
@@ -23,7 +23,6 @@ function setup(extra: Parameters<typeof registerDaemonCleanup>[1] = {}) {
 }
 
 afterEach(() => {
-  setDaemonBeforeExit(null);
   vi.useRealTimers();
 });
 

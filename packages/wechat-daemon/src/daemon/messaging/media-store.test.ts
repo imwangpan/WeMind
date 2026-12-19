@@ -1,16 +1,15 @@
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it } from "vitest";
 
 import {
   INBOUND_MEDIA_MAX_BYTES,
   INBOUND_MEDIA_PRUNE_INTERVAL_MS,
   INBOUND_MEDIA_TTL_MS,
+  InboundMediaPruner,
   mediaInboxDir,
   pruneInboundMedia,
-  pruneInboundMediaIfDue,
-  resetInboundMediaPruneClock,
   safeMediaFileName,
   saveInboundMedia,
 } from "./media-store.js";
@@ -54,20 +53,24 @@ describe("safeMediaFileName", () => {
 describe("saveInboundMedia", () => {
   it("按 messageId-文件名保存，同名自动加 -1/-2", () => {
     const dir = tmpDir();
+    const pruner = new InboundMediaPruner();
     const a = saveInboundMedia(
       Buffer.from("a"),
       { messageId: "42", fileName: "x.txt", kind: "file" },
       dir,
+      pruner,
     );
     const b = saveInboundMedia(
       Buffer.from("b"),
       { messageId: "42", fileName: "x.txt", kind: "file" },
       dir,
+      pruner,
     );
     const c = saveInboundMedia(
       Buffer.from("c"),
       { messageId: "42", fileName: "x.txt", kind: "file" },
       dir,
+      pruner,
     );
     expect(path.basename(a)).toBe("42-x.txt");
     expect(path.basename(b)).toBe("42-1-x.txt");
@@ -77,7 +80,12 @@ describe("saveInboundMedia", () => {
 
   it("messageId 里的非法字符被替换；缺省文件名用 kind.bin", () => {
     const dir = tmpDir();
-    const file = saveInboundMedia(Buffer.from("x"), { messageId: "../a/b", kind: "voice" }, dir);
+    const file = saveInboundMedia(
+      Buffer.from("x"),
+      { messageId: "../a/b", kind: "voice" },
+      dir,
+      new InboundMediaPruner(),
+    );
     expect(path.basename(file)).toBe(".._a_b-voice.bin");
   });
 });
@@ -121,24 +129,30 @@ describe("pruneInboundMedia", () => {
 });
 
 describe("mediaInboxDir", () => {
-  it("位于 BRAIN_HOME/media/inbound", () => {
-    expect(mediaInboxDir()).toMatch(/[\\/]media[\\/]inbound$/);
+  it("direct 模式位于账号 media/inbound", () => {
+    expect(mediaInboxDir("brain", "direct")).toMatch(/[\\/]media[\\/]inbound$/);
+    expect(mediaInboxDir("worker", "direct")).not.toContain("worker-home");
+  });
+
+  it("managed 模式按角色落到各自的 home", () => {
+    expect(mediaInboxDir("brain", "managed")).not.toBe(mediaInboxDir("brain", "direct"));
+    expect(mediaInboxDir("worker", "managed")).toMatch(/[\\/]worker-home[\\/]media[\\/]inbound$/);
   });
 });
 
 describe("saveInboundMedia 写入时清理", () => {
-  beforeEach(() => resetInboundMediaPruneClock());
-
   it("写入时按 TTL 清掉过期文件，保留本次写入的文件", () => {
     const dir = tmpDir();
     const old = path.join(dir, "old.bin");
     fs.writeFileSync(old, "old");
     const t = Date.now() - 31 * 24 * 3600_000;
     fs.utimesSync(old, new Date(t), new Date(t));
+    const pruner = new InboundMediaPruner();
     const fresh = saveInboundMedia(
       Buffer.from("new"),
       { messageId: "m1", fileName: "new.bin", kind: "file" },
       dir,
+      pruner,
     );
     expect(fs.existsSync(old)).toBe(false);
     expect(fs.existsSync(fresh)).toBe(true);
@@ -146,15 +160,24 @@ describe("saveInboundMedia 写入时清理", () => {
 
   it("同一批连续写入只扫一次（写入后时钟已起好）", () => {
     const dir = tmpDir();
-    saveInboundMedia(Buffer.from("a"), { messageId: "m2", fileName: "a.bin", kind: "file" }, dir);
-    saveInboundMedia(Buffer.from("b"), { messageId: "m2", fileName: "b.bin", kind: "file" }, dir);
-    expect(pruneInboundMediaIfDue(Date.now(), dir)).toBeNull();
+    const pruner = new InboundMediaPruner();
+    saveInboundMedia(
+      Buffer.from("a"),
+      { messageId: "m2", fileName: "a.bin", kind: "file" },
+      dir,
+      pruner,
+    );
+    saveInboundMedia(
+      Buffer.from("b"),
+      { messageId: "m2", fileName: "b.bin", kind: "file" },
+      dir,
+      pruner,
+    );
+    expect(pruner.maybePrune(Date.now(), dir)).toBeNull();
   });
 });
 
-describe("pruneInboundMediaIfDue（写入/启动时的节流）", () => {
-  beforeEach(() => resetInboundMediaPruneClock());
-
+describe("InboundMediaPruner（写入/启动时的节流）", () => {
   it("默认阈值是 30 天 / 1GB", () => {
     expect(INBOUND_MEDIA_TTL_MS).toBe(30 * 24 * 3600_000);
     expect(INBOUND_MEDIA_MAX_BYTES).toBe(1024 * 1024 * 1024);
@@ -164,27 +187,35 @@ describe("pruneInboundMediaIfDue（写入/启动时的节流）", () => {
     const dir = tmpDir();
     fs.writeFileSync(path.join(dir, "a.bin"), "x");
     const t = 1_000_000;
-    expect(pruneInboundMediaIfDue(t, dir)).not.toBeNull();
-    expect(pruneInboundMediaIfDue(t + 1, dir)).toBeNull();
-    expect(pruneInboundMediaIfDue(t + INBOUND_MEDIA_PRUNE_INTERVAL_MS - 1, dir)).toBeNull();
-    expect(pruneInboundMediaIfDue(t + INBOUND_MEDIA_PRUNE_INTERVAL_MS, dir)).not.toBeNull();
+    const pruner = new InboundMediaPruner();
+    expect(pruner.maybePrune(t, dir)).not.toBeNull();
+    expect(pruner.maybePrune(t + 1, dir)).toBeNull();
+    expect(pruner.maybePrune(t + INBOUND_MEDIA_PRUNE_INTERVAL_MS - 1, dir)).toBeNull();
+    expect(pruner.maybePrune(t + INBOUND_MEDIA_PRUNE_INTERVAL_MS, dir)).not.toBeNull();
   });
 
-  it("重置时钟后下一次又会清（模拟重启）", () => {
+  it("新实例没有旧时钟（模拟重启）", () => {
     const dir = tmpDir();
     const t = 2_000_000;
-    expect(pruneInboundMediaIfDue(t, dir)).not.toBeNull();
-    resetInboundMediaPruneClock();
-    expect(pruneInboundMediaIfDue(t, dir)).not.toBeNull();
+    expect(new InboundMediaPruner().maybePrune(t, dir)).not.toBeNull();
+    expect(new InboundMediaPruner().maybePrune(t, dir)).not.toBeNull();
   });
 
   it("两个目录各有独立时钟，新目录不会被旧目录的节流压住", () => {
     const a = tmpDir();
     const b = tmpDir();
     const t = 3_000_000;
-    expect(pruneInboundMediaIfDue(t, a)).not.toBeNull();
-    expect(pruneInboundMediaIfDue(t + 1, a)).toBeNull();
-    expect(pruneInboundMediaIfDue(t + 1, b)).not.toBeNull();
-    expect(pruneInboundMediaIfDue(t + 1 + INBOUND_MEDIA_PRUNE_INTERVAL_MS, b)).not.toBeNull();
+    const pruner = new InboundMediaPruner();
+    expect(pruner.maybePrune(t, a)).not.toBeNull();
+    expect(pruner.maybePrune(t + 1, a)).toBeNull();
+    expect(pruner.maybePrune(t + 1, b)).not.toBeNull();
+    expect(pruner.maybePrune(t + 1 + INBOUND_MEDIA_PRUNE_INTERVAL_MS, b)).not.toBeNull();
+  });
+
+  it("不同实例的节流时钟互不影响", () => {
+    const dir = tmpDir();
+    const t = 4_000_000;
+    expect(new InboundMediaPruner().maybePrune(t, dir)).not.toBeNull();
+    expect(new InboundMediaPruner().maybePrune(t + 1, dir)).not.toBeNull();
   });
 });

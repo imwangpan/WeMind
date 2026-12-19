@@ -3,18 +3,29 @@ import { spawn } from "node:child_process";
 import { isAlive } from "./proc-identity.js";
 import {
   descendantPids,
+  isProcessGroupChild,
   killChildProcess,
   killProcessTree,
   killProcessTrees,
+  markProcessGroup,
 } from "./kill-tree.js";
+import { spawnAgent } from "./spawn-agent.js";
 
 const isPosix = process.platform !== "win32";
 const spawned: number[] = [];
+const detachedPids: number[] = [];
 
 afterAll(() => {
   for (const pid of spawned) {
     try {
       process.kill(pid, "SIGKILL");
+    } catch {
+      /* ignore */
+    }
+  }
+  for (const pid of detachedPids) {
+    try {
+      process.kill(-pid, "SIGKILL");
     } catch {
       /* ignore */
     }
@@ -48,6 +59,47 @@ describe("killChildProcess", () => {
     ]);
     // 不再只杀直接子进程（那样孙进程会带着管道活下来）
     expect(child.kill).not.toHaveBeenCalled();
+  });
+
+  it("POSIX 进程组：对 -pid 直接 SIGKILL，不查 ps 也不调用 child.kill", () => {
+    const child = fakeChild(1234);
+    markProcessGroup(child);
+    const signals: Array<[number, NodeJS.Signals]> = [];
+    const descendants = vi.fn(() => {
+      throw new Error("进程组路径不应查 ps");
+    });
+    killChildProcess(child, {
+      platform: "linux",
+      descendants,
+      signal: (pid, sig) => {
+        signals.push([pid, sig]);
+      },
+      sleep: () => {
+        throw new Error("ACP 热路径不应等待");
+      },
+    });
+    expect(signals).toEqual([[-1234, "SIGKILL"]]);
+    expect(descendants).not.toHaveBeenCalled();
+    expect(child.kill).not.toHaveBeenCalled();
+  });
+
+  it("POSIX 进程组传 graceMs 时对整组 SIGTERM，宽限期后再 SIGKILL", () => {
+    const child = fakeChild(1234);
+    markProcessGroup(child);
+    const signals: Array<[number, NodeJS.Signals]> = [];
+    killChildProcess(child, {
+      platform: "linux",
+      alive: () => true,
+      signal: (pid, sig) => {
+        signals.push([pid, sig]);
+      },
+      graceMs: 800,
+      sleep: () => {},
+    });
+    expect(signals).toEqual([
+      [-1234, "SIGTERM"],
+      [-1234, "SIGKILL"],
+    ]);
   });
 
   it("POSIX 传 graceMs 时仍可走 SIGTERM→SIGKILL（供需要宽限期的调用方）", () => {
@@ -107,6 +159,58 @@ describe("killChildProcess", () => {
     expect(() => killChildProcess(undefined)).not.toThrow();
   });
 });
+
+it.skipIf(!isPosix)(
+  "spawnAgent 以独立进程组启动，killChildProcess 连孙进程一起结束",
+  async () => {
+    const script = `
+        const { spawn } = require("node:child_process");
+        const child = spawn(process.execPath, ["-e", \`
+          const { spawn } = require("node:child_process");
+          const grand = spawn(process.execPath, ["-e", "setTimeout(()=>{}, 60000)"], { stdio: "ignore" });
+          process.stdout.write(String(grand.pid));
+          setTimeout(() => {}, 60000);
+        \`], { stdio: ["ignore", "pipe", "ignore"] });
+        child.stdout.on("data", (d) => process.stdout.write(d));
+        setTimeout(() => {}, 60000);
+      `;
+    const parent = spawnAgent(
+      { bin: process.execPath, args: ["-e", script], shell: false },
+      { env: { ...process.env, NODE_OPTIONS: "" } },
+    );
+    if (parent.pid) {
+      spawned.push(parent.pid);
+      detachedPids.push(parent.pid);
+    }
+    expect(isProcessGroupChild(parent)).toBe(true);
+
+    const grandchildPid = await new Promise<number>((resolve, reject) => {
+      let buf = "";
+      const timer = setTimeout(() => reject(new Error("没拿到孙进程 pid")), 10_000);
+      parent.stdout.on("data", (d) => {
+        buf += d.toString();
+        const n = Number.parseInt(buf, 10);
+        if (Number.isInteger(n) && n > 0) {
+          clearTimeout(timer);
+          resolve(n);
+        }
+      });
+      parent.on("error", reject);
+    });
+    spawned.push(grandchildPid);
+
+    const parentPid = parent.pid as number;
+    expect(isAlive(parentPid)).toBe(true);
+    expect(descendantPids(parentPid)).toContain(grandchildPid);
+
+    killChildProcess(parent);
+
+    await new Promise((r) => setTimeout(r, 300));
+    expect(isAlive(parentPid)).toBe(false);
+    expect(isAlive(grandchildPid)).toBe(false);
+  },
+  20_000,
+);
 
 it.skipIf(!isPosix)(
   "killChildProcess 也连孙进程一起结束",

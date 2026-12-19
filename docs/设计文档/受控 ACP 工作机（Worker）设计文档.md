@@ -11,7 +11,7 @@
 > **历史/设计说明（2026-10-24 补）**：文中以 `session/load` 为恢复路径；该能力并非所有 ACP agent 都有（如 DSH 只有 `session/resume`）。当前实现按 agent 能力兜底：`session/load` → `session/resume`，都接不上就**如实报错**（不假装成功、也不静默换新会话）。
 >
 > **路由说明（2026-11-02 起）**：本文的「无前缀回话续跑」是当时 MVP 设计；现在**无前缀消息默认归大脑**，回任务要显式寻址（`#<编号> 正文` / `> 正文` / `任务 …`），裸「继续」类短句也不进任务表（2026-12-09 起），续跑只认 `#<编号> 继续` 或「全部继续」，以 [repowiki/07](../repowiki/07-远程任务-Worker.md) 与 README 为准。
-> 关联：MVP 设计文档（已删除；现行设计见 [远程任务（Worker）human-in-the-loop 设计与实现.md](<远程任务（Worker）human-in-the-loop 设计与实现.md>)）、[远程任务（worker）.md](../使用指南/03-远程任务.md)、README「远程任务（worker）」、`packages/wechat-daemon/src/{worker-pool,worker-acp,task-manager,task-store,control-bridge}.ts`（2026-11-06 目录分层后分别在 `tasks/`、`ipc/` 等子目录；原 `worker-sandbox.ts` 已由 `agents/managed/mcp-worker.ts` 取代）、`acp-brain.ts`、`brain-agents.ts`。
+> 关联：MVP 设计文档（已删除；现行设计见 [远程任务（Worker）human-in-the-loop 设计与实现.md](<远程任务（Worker）human-in-the-loop 设计与实现.md>)）、[远程任务（worker）.md](../使用指南/03-远程任务.md)、README「远程任务（worker）」、`packages/wechat-daemon/src/{worker-pool,worker-acp,task-manager,task-store,control-bridge}.ts`（2026-11-06 目录分层后分别在 `tasks/`、`ipc/` 等子目录；原 `worker-sandbox.ts` 已由 `agents/managed/mcp-worker.ts` 取代）、`brain-acp.ts`、`brain-agents.ts`。
 
 ---
 
@@ -46,7 +46,7 @@ ACP（Agent Client Protocol，JSON-RPC over stdio）天生为"外部程序控制
 
 > 当前实现按 agent 能力兜底：`session/load` → `session/resume`，都接不上就如实报错。
 
-**微信大脑（`acp-brain.ts`）本身就是一个 ACP 客户端**。本方案是把同一套客户端能力复用到"第二个 agent 进程（工作机）"上。
+**微信大脑（`brain-acp.ts`）本身就是一个 ACP 客户端**。本方案是把同一套客户端能力复用到"第二个 agent 进程（工作机）"上。
 
 |                 | 交互式 kiro 窗口         | ACP 工作机进程                 |
 | --------------- | ------------------------ | ------------------------------ |
@@ -60,7 +60,7 @@ ACP（Agent Client Protocol，JSON-RPC over stdio）天生为"外部程序控制
 
 ```
                  ┌──────────────────────── daemon ────────────────────────┐
- 微信(用户) ⇄ iLink ⇄ │  poller/worker  ──►  对话大脑(brain, acp-brain)        │
+ 微信(用户) ⇄ iLink ⇄ │  poller/worker  ──►  对话大脑(brain, brain-acp)        │
                  │        │  路由：普通消息→大脑；任务指令→工作机             │
                  │        ▼                                                 │
                  │   worker-acp 客户端 ──►  工作机 agent 进程(受控 ACP)       │
@@ -72,7 +72,7 @@ ACP（Agent Client Protocol，JSON-RPC over stdio）天生为"外部程序控制
 要点：
 
 - **对话大脑** 与 **工作机** 是两个独立的 ACP 进程；对话大脑负责聊天/路由，工作机负责跑重活。
-- 二者都由 daemon 通过 ACP 客户端管理（`acp-brain` 已实现；`worker-acp` 起初复制其大部分逻辑，阶段 2 已重写为「一任务一连接」的 `WorkerConn`）。
+- 二者都由 daemon 通过 ACP 客户端管理（`brain-acp` 已实现；`worker-acp` 起初复制其大部分逻辑，阶段 2 已重写为「一任务一连接」的 `WorkerConn`）。
 - **工作机是个进程池**（阶段 2，随 1.2.0 发布）：`worker-pool.ts` 管多个 worker 进程（每任务一条独立连接），跑完**留着复用**、空闲回收，并发上限默认 3（例外：正在跑的任务被结束时**杀掉**、进程不保留；**2026-12-01 更新**：任务进入「等回复」时即 `release(conn)`，不再占连接/并发名额，该连接算空闲、可能被回收）。
 
 ---
@@ -149,12 +149,12 @@ daemon 重启 → 未完成的任务按 tasks.json 标为「待继续」，**不
 
 | 已有                                            | 复用到工作机                                                                             |
 | ----------------------------------------------- | ---------------------------------------------------------------------------------------- |
-| `acp-brain.ts` JSON-RPC 客户端 + 自愈 + 超时    | 起初直接复制为 `worker-acp.ts`（阶段 2 重写为 `WorkerConn` 类，一号任务一条连接）        |
+| `brain-acp.ts` JSON-RPC 客户端 + 自愈 + 超时    | 起初直接复制为 `worker-acp.ts`（阶段 2 重写为 `WorkerConn` 类，一号任务一条连接）        |
 | `brain-agents.ts`（agent 表/通用化）            | 工作机也可配任意 ACP agent（且可逐任务指定）                                             |
 | 进度播报 + 连续发送上限 + 「继续」 + 错误码处理 | 工作机进展回传共用                                                                       |
 | 会话持久化（`brain-sessions.json` 思路）        | `worker-sessions.json`（键为 `<agent>:task-<编号>@<userId>`，与大脑同样按 agent 分开存） |
 
-> 估算：`worker-acp.ts` 约 70% 是 acp-brain 的复制；主要新增是**任务路由**与**多会话(任务)管理**（阶段 2 又叠了**进程池**与**任务表写入磁盘**，见 `worker-pool.ts` / `task-store.ts`）。
+> 估算：`worker-acp.ts` 约 70% 是 brain-acp 的复制；主要新增是**任务路由**与**多会话(任务)管理**（阶段 2 又叠了**进程池**与**任务表写入磁盘**，见 `worker-pool.ts` / `task-store.ts`）。
 
 ---
 
@@ -191,7 +191,7 @@ daemon 重启 → 未完成的任务按 tasks.json 标为「待继续」，**不
 ## 10. 落地步骤（建议分阶段）
 
 1. **阶段 0（观察，最小）**：先做方案②的"只读进展查询"——大脑读 `~/.kiro/sessions` 的 jsonl 总结某任务进展。验证"微信看进展"链路与价值，零新进程。— **已完成（历史）**。
-2. **阶段 1（MVP 单 worker）**：`worker-acp.ts`（复制 acp-brain）+ 单任务派发/进展/追加指令 + 前缀路由 `任务：`。— **已完成（2026-06-17，真机跑通）**。
+2. **阶段 1（MVP 单 worker）**：`worker-acp.ts`（复制 brain-acp）+ 单任务派发/进展/追加指令 + 前缀路由 `任务：`。— **已完成（2026-06-17，真机跑通）**。
 3. **阶段 2（多任务/多 worker）**：任务标识、多 worker 进程、`列出任务`/`停止任务`。— **已落地**：任务**编号**按人递增、不复用、跨重启不归零；`worker-pool.ts` **进程池**（并发上限 3 / 空闲超 5min 回收 / 结束任务留着复用）；派发时**选 agent**（微信 `任务 <agent 名>：正文`、CLI `--agent`）与**默认任务大脑**（本次运行内一直生效、不写配置文件）；任务表写入磁盘 `task-store.ts`，重启后未完成任务标「待继续」、回 `#n 继续` 按 agent 能力 `session/load` → `session/resume` 续跑；`任务列表` / `结束任务 [编号]` / `结束全部任务` 与 CLI 双入口（`control-bridge.ts` / `task-inbox`）。**相关功能也随本阶段补齐**：运行时换对话大脑（`brain-switch.ts`）与完整会话管理（`session-registry.ts`），换大脑不再需要重启 daemon。
 4. **阶段 3（增强）**：worker 部署到独立/更强机器（ACP over 网络转发）、与对话大脑的意图路由、任务持久化与历史。— **未做**：跨机器 worker（ACP over 网络转发）与**任务历史归档**均未落地；意图路由仍按显式前缀（`任务` / `#编号`）。（注：任务的**当前表**持久化与重启续跑已在阶段 2 落地，这里剩的是**历史归档**。）
 
@@ -210,4 +210,4 @@ daemon 重启 → 未完成的任务按 tasks.json 标为「待继续」，**不
 
 ## 12. 一句话结论
 
-方案 C = **把"工作机"做成一个受 ACP 控制的独立 agent 进程**，复用现有 `acp-brain` 客户端 + 进度/上限/继续机制，实现"微信端双向监控与控制耗时任务"。阶段 0/1/2 **均已落地**（阶段 2 = 多任务进程池 / 任务编号 / 派发选 agent / 重启后续跑，随 1.2.0 发布）。**下一步只剩阶段 3 的未做项**：跨机器 worker（ACP over 网络转发）与任务历史归档。
+方案 C = **把"工作机"做成一个受 ACP 控制的独立 agent 进程**，复用现有 `brain-acp` 客户端 + 进度/上限/继续机制，实现"微信端双向监控与控制耗时任务"。阶段 0/1/2 **均已落地**（阶段 2 = 多任务进程池 / 任务编号 / 派发选 agent / 重启后续跑，随 1.2.0 发布）。**下一步只剩阶段 3 的未做项**：跨机器 worker（ACP over 网络转发）与任务历史归档。

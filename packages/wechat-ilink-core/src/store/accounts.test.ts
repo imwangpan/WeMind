@@ -68,6 +68,9 @@ describe("账号注册表（默认账号 / 别名）", () => {
     expect(api.getDefaultKey()).toBe("aaa");
     expect(api.listAccounts().find((a) => a.key === "aaa")?.label).toBe("aaa");
     expect(api.listAccounts().find((a) => a.key === "bbb")?.label).toBe("副号");
+    if (process.platform !== "win32") {
+      expect(fs.statSync(path.join(home, "accounts.json")).mode & 0o777).toBe(0o600);
+    }
   });
 
   it("setDefaultKey 改默认、setLabel 改别名", () => {

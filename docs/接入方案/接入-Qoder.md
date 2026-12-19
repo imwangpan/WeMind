@@ -152,7 +152,7 @@ syncSettings():
 
 兜底：daemon 进程环境里设 `QODER_PERSONAL_ACCESS_TOKEN`（PAT）也能认证，不依赖文件同步；**不写进 agent / `brain.json`**（AGENTS.md 约束 9）。**假设/待实测**：这条是按 Qoder 官方文档的变量名写的兜底建议，本项目**没有** PAT 路线的实测记录。优先用 `.auth/user` + `.auth/machine_id` 文件同步（M0–M3 全程验证过）。
 
-### 4.4 协议层（`acp-brain.ts` + `worker-acp.ts`）
+### 4.4 协议层（`brain-acp.ts` + `worker-acp.ts`）
 
 协议方法层**不改**：现有 load → resume → new 兜底、权限默认 yolo 放行（`WEMIND_ACP_AUTO_ALLOW=0` 恢复拒绝）、未知方法回 `-32601`、图片透传都直接适用。
 

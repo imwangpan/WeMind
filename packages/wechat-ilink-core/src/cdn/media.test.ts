@@ -91,6 +91,28 @@ describe("downloadMediaBuffer", () => {
     ).rejects.toThrow(/过大/);
   });
 
+  it("流式响应超限 → 与 content-length 检查一致带 label/sizeLabel 报错", async () => {
+    const stream = new ReadableStream<Uint8Array>({
+      start(controller) {
+        controller.enqueue(new Uint8Array(11));
+        controller.close();
+      },
+    });
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => new Response(stream, { status: 200 })),
+    );
+    await expect(
+      downloadMediaBuffer({
+        media: { full_url: "https://cdn/x" },
+        imageAeskey: HEX32,
+        maxBytes: 10,
+        label: "video",
+        sizeLabel: "视频",
+      }),
+    ).rejects.toThrow("video: CDN 视频过大 11");
+  });
+
   it("HTTP 非 2xx → 抛错", async () => {
     vi.stubGlobal(
       "fetch",

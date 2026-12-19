@@ -1,4 +1,4 @@
-import { createCipheriv, createDecipheriv, createHash, randomBytes } from "node:crypto";
+import { createCipheriv, createHash, randomBytes } from "node:crypto";
 
 import { getUploadUrl, sendMessage, generateId } from "../api/client.js";
 import {
@@ -9,83 +9,34 @@ import {
   type ImageItem,
   type SendMessageReq,
 } from "../api/types.js";
+import { CDN_BASE_URL } from "./common.js";
+import { downloadMediaBuffer, resolveMediaKey } from "./media.js";
 
 /**
  * 收图：从 iLink CDN 下载并 AES-128-ECB 解密图片。
  * 机制借鉴官方 Tencent/openclaw-weixin（MIT）的 cdn/pic-decrypt + cdn-url。
  */
 
-export const CDN_BASE_URL =
-  process.env.WECHAT_CDN_BASE_URL?.trim() || "https://novac2c.cdn.weixin.qq.com/c2c";
+export { CDN_BASE_URL, decryptAesEcb, readBodyWithLimit } from "./common.js";
 
-export function decryptAesEcb(ciphertext: Buffer, key: Buffer): Buffer {
-  const d = createDecipheriv("aes-128-ecb", key, null); // PKCS7 默认
-  return Buffer.concat([d.update(ciphertext), d.final()]);
-}
-
-/** 解析图片 AES key → 16 字节。aeskey 为 hex；media.aes_key 为 base64（可能是 base64(hex 字符串)）。 */
+/** 解析图片 AES key → 16 字节；保留导出，实现委托给通用 `resolveMediaKey()`。 */
 export function resolveKey(img: ImageItem): Buffer | null {
-  if (img.aeskey && /^[0-9a-fA-F]{32}$/.test(img.aeskey)) return Buffer.from(img.aeskey, "hex");
-  const b64 = img.media?.aes_key;
-  if (b64) {
-    const decoded = Buffer.from(b64, "base64");
-    if (decoded.length === 16) return decoded;
-    if (decoded.length === 32 && /^[0-9a-fA-F]{32}$/.test(decoded.toString("ascii"))) {
-      return Buffer.from(decoded.toString("ascii"), "hex");
-    }
-  }
-  return null;
+  return resolveMediaKey(img.media, img.aeskey);
 }
 
 /** 收图上限：微信压缩后的图片通常远小于此；超过就中止，避免大文件/恶意响应撑爆内存。 */
 export const MAX_INCOMING_IMAGE_BYTES = 20 * 1024 * 1024;
 
-/**
- * 读响应体，超过上限立刻取消——不把超大响应整个读进内存。
- * `content-length` 只是提示（可能缺失/撒谎），真正的闸在这里。
- */
-export async function readBodyWithLimit(
-  body: ReadableStream<Uint8Array> | null,
-  maxBytes: number,
-): Promise<Buffer> {
-  if (!body) return Buffer.alloc(0);
-  const reader = body.getReader();
-  const chunks: Buffer[] = [];
-  let total = 0;
-  try {
-    while (true) {
-      const { done, value } = await reader.read();
-      if (done) break;
-      total += value.byteLength;
-      if (total > maxBytes) {
-        await reader.cancel().catch(() => {});
-        throw new Error(`响应体过大 ${total}`);
-      }
-      chunks.push(Buffer.from(value));
-    }
-  } finally {
-    reader.releaseLock();
-  }
-  return Buffer.concat(chunks);
-}
-
 /** 下载并解密一张图片，返回明文 Buffer（失败抛错）。 */
 export async function downloadImage(img: ImageItem): Promise<Buffer> {
-  const url =
-    img.media?.full_url ||
-    (img.media?.encrypt_query_param
-      ? `${CDN_BASE_URL}/download?encrypted_query_param=${encodeURIComponent(img.media.encrypt_query_param)}`
-      : "");
-  if (!url) throw new Error("image: 无 full_url/encrypt_query_param");
-  const key = resolveKey(img);
-  if (!key) throw new Error("image: 无法解析 aes key");
-  const res = await fetch(url, { signal: AbortSignal.timeout(20000) });
-  if (!res.ok) throw new Error(`image: CDN 下载失败 ${res.status}`);
-  const declared = Number(res.headers.get("content-length"));
-  if (Number.isFinite(declared) && declared > MAX_INCOMING_IMAGE_BYTES)
-    throw new Error(`image: CDN 图片过大 ${declared}`);
-  const ciphertext = await readBodyWithLimit(res.body, MAX_INCOMING_IMAGE_BYTES);
-  return decryptAesEcb(ciphertext, key);
+  return downloadMediaBuffer({
+    media: img.media,
+    imageAeskey: img.aeskey,
+    maxBytes: MAX_INCOMING_IMAGE_BYTES,
+    label: "image",
+    sizeLabel: "图片",
+    timeoutMs: 20000,
+  });
 }
 
 // ===== 发图：AES-128-ECB 加密 + CDN 上传 + 拼 image_item 发送 =====

@@ -1,8 +1,10 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { AccountData } from "@wemind/wechat-ilink-core";
 
-import { handleMessage, type TurnState } from "./turn.js";
+import { handleMessage } from "./turn.js";
+import type { DaemonContext, QueuedMsg, TurnState } from "../daemon-context.js";
 import type { SendPipeline } from "../messaging/send-pipeline.js";
+import type { HomeMode } from "../../agents/config/home-mode.js";
 
 const m = vi.hoisted(() => ({
   askBrain: vi.fn(async () => "answer"),
@@ -25,7 +27,7 @@ const m = vi.hoisted(() => ({
   planImageTurn: vi.fn(() => ({ kind: "ok" })),
 }));
 
-vi.mock("../../acp/acp-brain.js", () => ({
+vi.mock("../../acp/brain-acp.js", () => ({
   askBrain: m.askBrain,
   askBrainTurn: m.askBrainTurn,
   BRAIN_ALARM_MS: 900_000,
@@ -60,8 +62,50 @@ function fakeSends() {
   } as unknown as SendPipeline;
 }
 
-function run(state: TurnState, sends = fakeSends()) {
-  return handleMessage(state, {} as AccountData, sends, undefined, "u1", "hi", [], "msg-1");
+function makeCtx(
+  opts: {
+    homeMode?: HomeMode;
+    sends?: SendPipeline;
+    turn?: TurnState;
+    heartbeatOverrideMs?: number;
+    heartbeatDefaultMs?: number;
+  } = {},
+): DaemonContext {
+  return {
+    account: {} as AccountData,
+    owner: "owner",
+    sends: opts.sends ?? fakeSends(),
+    state: { contextTokens: {} } as never,
+    config: {
+      consecLimit: 10,
+      toolProgressItems: false,
+      sendGapMs: 1500,
+      mediaRecipientTtlMs: 180_000,
+      mediaFlushDebounceMs: 700,
+      mediaFlushDebounceMaxMs: 3_000,
+      taskScanMs: 1000,
+      pollIdleBeatMs: 15 * 60_000,
+      heartbeatOverrideMs: opts.heartbeatOverrideMs,
+      heartbeatDefaultMs: opts.heartbeatDefaultMs ?? 15_000,
+    },
+    homeModeAtBoot: opts.homeMode ?? "direct",
+    mediaRoute: {} as never,
+    turn: opts.turn ?? { active: null, warnedSettingsProblem: "" },
+    typingTickets: {} as never,
+    sensitiveAllow: {} as never,
+    inboundMediaPruner: {} as never,
+  };
+}
+
+function run(ctx: DaemonContext, text = "hi") {
+  const item: QueuedMsg = {
+    from: "u1",
+    text,
+    attachments: [],
+    unsupportedTypes: [],
+    messageId: "msg-1",
+  };
+  return handleMessage(ctx, item);
 }
 
 beforeEach(() => {
@@ -90,7 +134,19 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  delete process.env.WECHAT_BRAIN_HEARTBEAT_MS;
   vi.useRealTimers();
+});
+
+describe("handleMessage 入站附件目录", () => {
+  it("把调用方传入的 homeMode 交给 prepareInboundMedia（不在回合里重读磁盘）", async () => {
+    const ctx = makeCtx({ homeMode: "managed" });
+    await run(ctx);
+    expect(m.prepareInboundMedia).toHaveBeenCalledWith(
+      [],
+      expect.objectContaining({ homeMode: "managed" }),
+    );
+  });
 });
 
 describe("handleMessage 回合异常收尾", () => {
@@ -98,21 +154,21 @@ describe("handleMessage 回合异常收尾", () => {
     m.readWechatSettings.mockImplementation(() => {
       throw new Error("settings boom");
     });
-    const state: TurnState = { activeTurn: null };
+    const ctx = makeCtx();
 
-    await expect(run(state)).rejects.toThrow("settings boom");
+    await expect(run(ctx)).rejects.toThrow("settings boom");
 
-    expect(state.activeTurn).toBeNull();
+    expect(ctx.turn.active).toBeNull();
     expect(vi.getTimerCount()).toBe(0);
   });
 
   it("发回复媒体抛错后 activeTurn 归零、定时器全部清掉", async () => {
     m.sendReplyMedia.mockRejectedValueOnce(new Error("media boom"));
-    const state: TurnState = { activeTurn: null };
+    const ctx = makeCtx();
 
-    await expect(run(state)).rejects.toThrow("media boom");
+    await expect(run(ctx)).rejects.toThrow("media boom");
 
-    expect(state.activeTurn).toBeNull();
+    expect(ctx.turn.active).toBeNull();
     expect(vi.getTimerCount()).toBe(0);
   });
 
@@ -126,8 +182,8 @@ describe("handleMessage 回合异常收尾", () => {
         }),
     );
     const sends = fakeSends();
-    const state: TurnState = { activeTurn: null };
-    const r = run(state, sends);
+    const ctx = makeCtx({ sends });
+    const r = run(ctx);
 
     await vi.advanceTimersByTimeAsync(6_000);
     const texts = vi.mocked(sends.sendOrdered).mock.calls.map((c) => String(c[2]));
@@ -140,14 +196,35 @@ describe("handleMessage 回合异常收尾", () => {
     delete process.env.WECHAT_BRAIN_CAP_MS;
   });
 
+  it("心跳间隔使用启动时快照的配置，不在回合里读 process.env", async () => {
+    process.env.WECHAT_BRAIN_HEARTBEAT_MS = "9999";
+    let finish: (v: {
+      text: string;
+      agent: string;
+      sessionId: string;
+      usage: undefined;
+    }) => void = () => {};
+    m.askBrainTurn.mockReset().mockImplementationOnce(() => new Promise((res) => (finish = res)));
+    const sends = fakeSends();
+    const ctx = makeCtx({ sends, heartbeatOverrideMs: 2_000 });
+    const r = run(ctx);
+
+    await vi.advanceTimersByTimeAsync(2_000);
+    const texts = vi.mocked(sends.sendOrdered).mock.calls.map((c) => String(c[2]));
+    expect(texts.some((t) => t.includes("还在思考/检索中"))).toBe(true);
+
+    finish({ text: "answer", agent: "brain", sessionId: "s1", usage: undefined });
+    await expect(r).resolves.toBeTruthy();
+  });
+
   it("最终发送抛错后 activeTurn 归零、定时器全部清掉", async () => {
     const sends = fakeSends();
     vi.mocked(sends.sendOrdered).mockRejectedValueOnce(new Error("send boom"));
-    const state: TurnState = { activeTurn: null };
+    const ctx = makeCtx({ sends });
 
-    await expect(run(state, sends)).rejects.toThrow("send boom");
+    await expect(run(ctx)).rejects.toThrow("send boom");
 
-    expect(state.activeTurn).toBeNull();
+    expect(ctx.turn.active).toBeNull();
     expect(vi.getTimerCount()).toBe(0);
   });
 });

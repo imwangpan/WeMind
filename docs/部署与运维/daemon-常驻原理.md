@@ -21,7 +21,7 @@
 > - `scripts/run-daemon.ps1` —— 源码仓库的启动/常驻外壳：默认薄壳转 `wemind start`，`-Mode shell` 保留 PowerShell 后台守护进程（源码开发者，Windows）
 > - `scripts/run-all-daemons.ps1` —— 多账号批量启动（PowerShell 路线）
 > - `packages/wechat-daemon/src/index.ts` —— daemon 本体（poller/worker 循环）
-> - `packages/wechat-daemon/src/acp/acp-brain.ts` —— 大脑 ACP 子进程
+> - `packages/wechat-daemon/src/acp/brain-acp.ts` —— 大脑 ACP 子进程
 > - `packages/wechat-daemon/src/cli/process-lifecycle.ts` —— 管理命令的进程启停（start/stop/logout/delete）
 
 ---
@@ -50,7 +50,7 @@
 | ------------------ | ------------------------- | -------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `wrapper.pid`      | ① 后台守护进程            | `watchdog-runner.ts`（builtin，含 `run-daemon.ps1` 默认的 cli 模式）/ `run-daemon.ps1 -Mode shell` | 管理命令据此停掉它（否则停了 daemon 会被立刻重拉）；兼作单实例守卫                                                                                                                                                      |
 | `daemon.pid`       | ② daemon                  | `index.ts` 启动时                                                                                  | 精确定位本账号 node 进程                                                                                                                                                                                                |
-| `brain.pid`        | ③ 大脑                    | `acp-brain.ts` spawn 后                                                                            | 区分「bot 的大脑」与用户自己日常用的 agent，便于清理                                                                                                                                                                    |
+| `brain.pid`        | ③ 大脑                    | `brain-acp.ts` spawn 后                                                                            | 区分「bot 的大脑」与用户自己日常用的 agent，便于清理                                                                                                                                                                    |
 | `workers.pid.json` | ③' worker（可能多条并存） | `worker-pool.ts` / `worker-acp.ts` spawn 后                                                        | 远程任务进程的**记录**（每条含起进程时真实用的 bin/args，供逐条身份校验；单条为对象、多条为数组）；`stop` 时一并清理（漏了会留下孤儿进程占着会话）。旧账号只有裸整数 `worker.pid`，仍按「配置算特征串」的老办法兼容读取 |
 | `pm2.app.json`     | ① 后台守护进程            | `pm2-runner.ts`（仅 `--runner pm2`）                                                               | pm2 的 app 声明（名字/重拉策略/日志/`WECHAT_ACCOUNT`）；由 `wemind start --runner pm2` 生成后 `pm2 start`                                                                                                               |
 
@@ -284,7 +284,7 @@ foreach ($key in $accounts) {
 | 现象                               | 机制层         | 表现 / 恢复                                                                        |
 | ---------------------------------- | -------------- | ---------------------------------------------------------------------------------- |
 | daemon 崩溃（含旧的静默 `code=1`） | ① 后台守护进程 | 日志 `daemon exited (code=...)` → 5s 后重拉；已加全局异常处理器从源头减少崩溃      |
-| 大脑（agent）假死/超时             | ③ acp-brain    | 杀进程 → 下条消息重建 + `session/load`/`resume` 恢复上下文                         |
+| 大脑（agent）假死/超时             | ③ brain-acp    | 杀进程 → 下条消息重建 + `session/load`/`resume` 恢复上下文                         |
 | 网络抖动 `getUpdates fetch failed` | ② poller       | try/catch + 2s 后重试，不崩                                                        |
 | 登录会话过期 `-14`                 | ② daemon       | 暂停 1 小时，等重新登录后自动恢复                                                  |
 | 重复启动 / 多实例                  | ① 单实例守卫   | builtin watchdog 的 `wrapper.pid` 守卫 / shell 模式的命名 Mutex 让重复实例直接退出 |

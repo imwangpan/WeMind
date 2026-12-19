@@ -2,7 +2,7 @@ import fs from "node:fs";
 import path from "node:path";
 
 import type { AgentRole } from "../../agents/brain-config.js";
-import { readHomeMode, type HomeMode } from "../../agents/config/home-mode.js";
+import type { HomeMode } from "../../agents/config/home-mode.js";
 import { mediaDirFor } from "../../agents/config/runtime.js";
 
 /**
@@ -57,7 +57,8 @@ export function safeMediaFileName(name: string | undefined, fallback = "attachme
 export function saveInboundMedia(
   data: Buffer,
   opts: { messageId: string; fileName?: string; kind: string },
-  dir: string = mediaInboxDir(),
+  dir: string,
+  pruner: InboundMediaPruner,
 ): string {
   fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
   const id = (opts.messageId || "msg").replace(/[^A-Za-z0-9._-]/g, "_").slice(0, 64);
@@ -72,14 +73,14 @@ export function saveInboundMedia(
       continue;
     }
     // 目录增长只发生在写入时，清理就挂在这里（放在写文件的 try 外，免得清理异常被误判成写入失败）：内部节流至少间隔 1 小时，同一批附件不会重复扫目录；清理本身 best-effort，不影响本次写入结果。
-    pruneInboundMediaIfDue(undefined, dir);
+    pruner.maybePrune(undefined, dir);
     return file;
   }
   throw new Error(`无法为附件生成唯一文件名：${name}`);
 }
 
 /** inbox 目录（绝对路径）。 */
-export function mediaInboxDir(role: AgentRole = "brain", mode: HomeMode = readHomeMode()): string {
+export function mediaInboxDir(role: AgentRole, mode: HomeMode): string {
   return mediaDirFor(role, mode);
 }
 
@@ -88,7 +89,7 @@ export function mediaInboxDir(role: AgentRole = "brain", mode: HomeMode = readHo
  * best-effort：单个文件失败只跳过，不影响消息处理。
  */
 export function pruneInboundMedia(
-  dir: string = mediaInboxDir(),
+  dir: string,
   opts: { ttlMs?: number; maxBytes?: number; now?: number } = {},
 ): { removed: number; bytes: number } {
   const ttlMs = opts.ttlMs ?? INBOUND_MEDIA_TTL_MS;
@@ -140,22 +141,20 @@ export function pruneInboundMedia(
 
 /** 清理只在「写入入站媒体」与 daemon 启动时被问到；真正清理至少间隔 1 小时，避免同一批附件重复 readdir+stat 整个目录。 */
 export const INBOUND_MEDIA_PRUNE_INTERVAL_MS = 60 * 60_000;
-/** 每个目录一份时钟：切 homeMode 后 inbound 换目录，新目录不该被旧目录的节流压住一小时。 */
-const lastPruneByDir = new Map<string, number>();
 
-/** 单测用：重置节流时钟（回到「从未清理」）。 */
-export function resetInboundMediaPruneClock(): void {
-  lastPruneByDir.clear();
-}
+/**
+ * 入站媒体清理节流：每个 daemon 创建一个实例，挂在 DaemonContext 上，启动清理与写入清理共用同一份时钟。
+ * 每个目录独立计时：切 homeMode 后 inbound 换目录，新目录不该被旧目录的节流压住一小时。
+ */
+export class InboundMediaPruner {
+  private readonly lastByDir = new Map<string, number>();
 
-/** 每个目录第一次调用必定执行（不依赖时钟纪元）；之后按间隔节流。返回 null 表示这次跳过。 */
-export function pruneInboundMediaIfDue(
-  now: number = Date.now(),
-  dir: string = mediaInboxDir(),
-): { removed: number; bytes: number } | null {
-  const key = path.resolve(dir);
-  const last = lastPruneByDir.get(key);
-  if (last !== undefined && now - last < INBOUND_MEDIA_PRUNE_INTERVAL_MS) return null;
-  lastPruneByDir.set(key, now);
-  return pruneInboundMedia(dir);
+  /** 每个目录第一次调用必定执行（不依赖时钟纪元）；之后按间隔节流。返回 null 表示这次跳过。 */
+  maybePrune(now: number = Date.now(), dir: string): { removed: number; bytes: number } | null {
+    const key = path.resolve(dir);
+    const last = this.lastByDir.get(key);
+    if (last !== undefined && now - last < INBOUND_MEDIA_PRUNE_INTERVAL_MS) return null;
+    this.lastByDir.set(key, now);
+    return pruneInboundMedia(dir);
+  }
 }

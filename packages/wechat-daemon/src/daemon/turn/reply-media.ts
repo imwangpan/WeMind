@@ -14,11 +14,9 @@ import {
   resolveImageBytes,
   type ImageFailure,
 } from "../messaging/image-reply.js";
-import {
-  rememberPendingSensitive,
-  sensitiveAllowActive,
-  takePendingSensitive,
-  type PendingSensitiveAttachment,
+import type {
+  PendingSensitiveAttachment,
+  SensitiveAllowStore,
 } from "../messaging/sensitive-allow.js";
 import type { SendPipeline } from "../messaging/send-pipeline.js";
 
@@ -30,8 +28,9 @@ export async function releasePendingSensitive(
   to: string,
   ctx: string | undefined,
   consecLimit: number,
+  sensitiveAllow: SensitiveAllowStore,
 ): Promise<{ sent: number; failed: number }> {
-  const items = takePendingSensitive(to);
+  const items = sensitiveAllow.takePending(to);
   let sent = 0;
   let failed = 0;
   for (const item of items) {
@@ -74,6 +73,7 @@ export async function sendReplyMedia(
   sends: SendPipeline,
   ctxToken: () => string | undefined,
   consecLimit: number,
+  sensitiveAllow: SensitiveAllowStore,
 ): Promise<{ text: string; mediaCount: number }> {
   // 发图：markdown ![](url/路径) 或裸图片 URL，逐个作为图片消息发出，再发剩余文本
   const { images: replyImages, text: cleaned } = extractImages(answer || "");
@@ -112,7 +112,7 @@ export async function sendReplyMedia(
     try {
       // 「允许敏感文件」窗口内跳过凭证/状态名单；其余闸门（绝对路径/UNC/数据流/大小）照旧。
       resolved = resolveAttachment(attachment, undefined, {
-        allowSensitive: sensitiveAllowActive(),
+        allowSensitive: sensitiveAllow.active(),
       });
     } catch (e) {
       log.warn("attachment rejected:", attachment.src, String(e));
@@ -144,7 +144,7 @@ export async function sendReplyMedia(
     }
   }
   if (blockedSensitive.length > 0) {
-    const n = rememberPendingSensitive(to, blockedSensitive);
+    const n = sensitiveAllow.rememberPending(to, blockedSensitive);
     log.info(
       `blocked sensitive attachments: ${blockedSensitive.length}（待补发 ${n} 条，回复「允许敏感文件」）`,
     );

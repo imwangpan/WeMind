@@ -40,6 +40,7 @@ import {
   noteAcpStartupInfo,
   drainAcpReplay,
   endAcpTurn,
+  failPending,
   handleAcpFrame,
   isExplicitAcpError,
   isPromptStall,
@@ -164,8 +165,8 @@ const host: AcpHost = {
 // 一回合是一段长异步（可能几分钟）：热切换必须先**等在跑的回合结束**，绝不在整回合上持锁。
 // 反过来，切换期间新回合要在门口等（有界），否则会与启动新大脑时**双起进程**（后台守护进程/重试也走这条路）。
 let turnDepth = 0; // 已入队/正在跑的 ACP 操作数（提问 / 新建会话 / 恢复会话）
-let stopCtl: AbortController | null = null; // 用户中断信号：只覆盖正在跑的那一回合（排队中的还没开始，不需要）
-let activeTurnUser: string | null = null; // 正在跑回合的用户：中断只能停自己的，不能误伤别人
+// 正在跑回合的停止控制器与所属用户：只覆盖当前回合；中断只能停自己的，不能误伤别人。
+let activeStop: { controller: AbortController; userId: string } | null = null;
 let opChain: Promise<void> = Promise.resolve(); // ACP 操作串行链：同一时刻只有一个操作在碰进程
 let switching = false; // 正在切换大脑
 let pendingReload = false; // 配置变更要求重启，但当前有回合在跑 → 排到最后一个回合结束（并落盘 runtime.json）
@@ -184,10 +185,10 @@ export type StopOutcome = "stopped" | "idle" | "other";
  * 与「取消整个会话」无关：会话、上下文都保留。
  */
 export function stopActiveTurn(userId: string): StopOutcome {
-  if (switching || !stopCtl) return "idle";
-  if (activeTurnUser !== userId) return "other";
+  if (switching || !activeStop) return "idle";
+  if (activeStop.userId !== userId) return "other";
   log.warn(`用户中断：停止 ${userId} 的当前回合`);
-  stopCtl.abort();
+  activeStop.controller.abort();
   return "stopped";
 }
 
@@ -284,17 +285,12 @@ function reset(reason = "acp process reset"): void {
   configFp = "";
   proc?.kill();
   writePidRecords(BRAIN_PID_FILE, []); // 没有进程 = 没有记录
-  for (const p of pending.values()) {
-    p.clear();
-    p.reject(new Error(reason));
-  }
-  pending.clear();
+  failPending(pending, reason);
   userSessions.clear();
   sessionUsage.clear();
   sessionPerf.clear();
   // 进程没了，中断信号也就没意义了：不清理会让下一回合的「停止」误 abort 一个旧控制器。
-  stopCtl = null;
-  activeTurnUser = null;
+  activeStop = null;
   clearAcpTurn(turn, host);
 }
 
@@ -583,8 +579,7 @@ async function runTurn(
     text: message || "（用户发来一张图片，请查看并回应）",
   });
   const stop = new AbortController();
-  stopCtl = stop; // 「停止」指令通过它掐掉本回合（同一时刻只有一个回合在跑）
-  activeTurnUser = userId;
+  activeStop = { controller: stop, userId }; // 「停止」指令通过它掐掉本回合（同一时刻只有一个回合在跑）
   try {
     await promptAcp(
       host,
@@ -641,10 +636,7 @@ async function runTurn(
     }
     throw e;
   } finally {
-    if (stopCtl === stop) {
-      stopCtl = null;
-      activeTurnUser = null;
-    }
+    if (activeStop?.controller === stop) activeStop = null;
     endAcpTurn(turn, sid);
   }
 }

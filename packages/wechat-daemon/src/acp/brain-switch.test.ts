@@ -39,7 +39,7 @@ const {
   restartForMcpChange,
   resumeSession,
   clearQueuedReload,
-} = await import("./acp-brain.js");
+} = await import("./brain-acp.js");
 const { markReloadPending, readReloadMarker } = await import("../agents/config/home-mode.js");
 const { getAgent, resetSlotsForTest, seedSlots, setAgent } =
   await import("../agents/agent-slot.js");
@@ -58,7 +58,7 @@ const mode = process.argv[2] || "ok";
 const log = process.env.FAKE_ACP_LOG;
 const methods = process.env.FAKE_ACP_METHODS;
 if (log) fs.appendFileSync(log, process.pid + "\\n");
-// noisy 模式模仿「把日志混进 stdout」的 agent（DSH 实测）：非 JSON 行必须被 acp-brain 忽略
+// noisy 模式模仿「把日志混进 stdout」的 agent（DSH 实测）：非 JSON 行必须被 brain-acp 忽略
 if (mode === "noisy") {
   process.stdout.write("startup banner: not json\\n");
   process.stdout.write("{broken json}\\n");

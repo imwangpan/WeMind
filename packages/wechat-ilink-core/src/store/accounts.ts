@@ -4,6 +4,7 @@ import path from "node:path";
 import os from "node:os";
 
 import { withFileLock } from "./file-lock.js";
+import { writeFileAtomic } from "./atomic-write.js";
 const log = createLogger("wechat-ilink-core/accounts");
 
 /**
@@ -72,12 +73,9 @@ export function loadRegistry(): AccountsRegistry {
   }
 }
 
-/** 原子写注册表：临时文件 + rename，避免写途崩溃/并发损坏。 */
+/** 原子写注册表：统一走原子写（0600、失败清临时文件），避免写途崩溃/并发损坏。 */
 export function saveRegistry(reg: AccountsRegistry): void {
-  fs.mkdirSync(WEMIND_ROOT, { recursive: true });
-  const tmp = `${REGISTRY_FILE}.tmp-${process.pid}-${Date.now()}`;
-  fs.writeFileSync(tmp, JSON.stringify(reg, null, 2), "utf-8");
-  fs.renameSync(tmp, REGISTRY_FILE);
+  writeFileAtomic(REGISTRY_FILE, JSON.stringify(reg, null, 2), { mode: 0o600 });
 }
 
 /**

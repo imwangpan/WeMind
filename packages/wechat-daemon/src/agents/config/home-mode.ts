@@ -19,7 +19,7 @@ export type ReloadMarker = { reason: string; at: number };
 export type HomeModeConfig = {
   version: 1;
   homeMode: HomeMode;
-  /** 仅由 acp-brain 的排队重启写入；新 daemon 启动按当前配置重建进程后清掉。 */
+  /** 仅由 brain-acp 的排队重启写入；新 daemon 启动按当前配置重建进程后清掉。 */
   pendingReload?: ReloadMarker;
 };
 

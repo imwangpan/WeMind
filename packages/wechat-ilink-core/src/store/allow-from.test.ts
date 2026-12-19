@@ -37,6 +37,9 @@ describe("allowFrom（登录者白名单，兜底安全闸）", () => {
     expect(readAllowFrom(dir)).toEqual(["u1", "u2"]);
     expect(isAllowed("u1", dir)).toBe(true);
     expect(isAllowed("u3", dir)).toBe(false);
+    if (process.platform !== "win32") {
+      expect(fs.statSync(path.join(dir, "allowFrom.json")).mode & 0o777).toBe(0o600);
+    }
 
     removeAllowFrom("u1", dir);
     expect(readAllowFrom(dir)).toEqual(["u2"]);

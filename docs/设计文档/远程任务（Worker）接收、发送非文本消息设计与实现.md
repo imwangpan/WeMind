@@ -40,7 +40,7 @@
 
 - `packages/wechat-daemon/src/daemon/daemon-routing.ts` 的 `extractInbound(msg)` 把一条入站消息拆成 `InboundParts = { text, attachments, quote?, unsupportedTypes }`；`InboundAttachment = {kind:"image",item} | {kind:"voice",item} | {kind:"file",item} | {kind:"video",item}`。
 - `index.ts` 的媒体段（约 `:512–590`）：图片 → `downloadImage()` → base64（`{data,mimeType}`）；文件 / 视频 / 无转写语音 → `downloadMediaBuffer()` + `saveInboundMedia()` 落盘 `<账号>/media/inbound`（`managed` 下的位置见 `AGENTS.md` 的「收发文件和图片」），把**绝对路径**写进 `incomingNotes`。
-- `askBrain(userId, message, onProgress?, images?, opts?)`（`packages/wechat-daemon/src/acp/acp-brain.ts`）的 `runTurn()` 组装 prompt：图片按 `ag.images` 能力决定注入 ACP `{type:"image",…}` 还是降级文本提示；`incomingNotes` 已拼进 `message`。
+- `askBrain(userId, message, onProgress?, images?, opts?)`（`packages/wechat-daemon/src/acp/brain-acp.ts`）的 `runTurn()` 组装 prompt：图片按 `ag.images` 能力决定注入 ACP `{type:"image",…}` 还是降级文本提示；`incomingNotes` 已拼进 `message`。
 - 能力位 `ResolvedAgent.images: boolean`（`packages/wechat-daemon/src/agents/brain-agents.ts`，来源 `packages/wechat-daemon/src/agents/definitions/<agent>.json` 的 `images` 字段，经 `agents/agent-registry.ts` 加载；本机同名定义见 `~/.wemind/.agents/<name>.json`）。
 
 ### 2.2 worker 路径（不支持媒体）
@@ -311,7 +311,7 @@ brain（`index.ts` `handleMessage`）与 worker（`handleFastItem` / 待投递 f
 
 ### 9.2 `packages/wechat-daemon/src/acp/prompt-media.ts`（新）
 
-把 `acp-brain.ts` `runTurn()` 里「按 `images` 能力注入 image block / 否则注入降级文本」这段抽成：
+把 `brain-acp.ts` `runTurn()` 里「按 `images` 能力注入 image block / 否则注入降级文本」这段抽成：
 
 ```ts
 export function applyMediaToPrompt(
@@ -322,7 +322,7 @@ export function applyMediaToPrompt(
 ): void;
 ```
 
-brain 与 worker 共用（默认降级文案可覆盖）。`acp-brain.ts` 改为调用它，**行为不变**（等价重构，靠现有测试兜底）。
+brain 与 worker 共用（默认降级文案可覆盖）。`brain-acp.ts` 改为调用它，**行为不变**（等价重构，靠现有测试兜底）。
 
 ### 9.3 `worker-acp.ts` 的 `ask()` 扩展
 
@@ -424,7 +424,7 @@ const BRAIN_ESCAPE =
 | ------------------------------------------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `packages/wechat-daemon/src/ipc/chat-command-specs.ts`       | `TaskCommand` 加 `{ kind:"recipient"; id }`（裸 `#N` / `发给任务 N`）；`ChatCommand` 加 `{ kind:"toBrain" }`（`回到大脑`）；`TASK_COMMAND_SPECS` / `COMMAND_SPECS` 各加一条 spec                                                                                                                |
 | `packages/wechat-daemon/src/daemon/daemon-routing.ts`        | `parseBrainEscape` 扩展到 §12.2（`问大脑` / `大脑` / `brain`）                                                                                                                                                                                                                                  |
-| `packages/wechat-daemon/src/acp/acp-brain.ts`                | `runTurn` 改用 `applyMediaToPrompt`（等价重构）                                                                                                                                                                                                                                                 |
+| `packages/wechat-daemon/src/acp/brain-acp.ts`                | `runTurn` 改用 `applyMediaToPrompt`（等价重构）                                                                                                                                                                                                                                                 |
 | `packages/wechat-daemon/src/tasks/worker-acp.ts`             | `ask()` 支持 `images`，prompt 走 `applyMediaToPrompt`；每会话首轮加一次出站约定提示（§19.8）                                                                                                                                                                                                    |
 | `packages/wechat-daemon/src/daemon/messaging/attachments.ts` | `assertLocalPath()` 改为 `export`（图片通道复用同一套闸，§19.6）                                                                                                                                                                                                                                |
 | `packages/wechat-daemon/src/daemon/messaging/image-reply.ts` | `resolveImageBytes()` 的本地分支补 realpath / 扩展名 / `isSensitiveFilePath()`（§19.6）                                                                                                                                                                                                         |
@@ -571,7 +571,7 @@ const BRAIN_ESCAPE =
 
 ### 19.8 可发现性：每会话一次的约定提示
 
-worker agent 默认不知道「写 Markdown 图片就会发出去」。（brain 侧早有另一段同作用的提示：`acp-brain.ts:78` 的 `BRAIN_SYSTEM_HINT`，由 `runTurn` 在每会话首轮推一次，内容更细，建议用 `raw.githubusercontent.com` 这类直链、避开被墙与带热链保护的图床、并说明它自己不会文生图。）`worker-acp.ts` 在**每个会话首轮**追加一次系统提示（`hintedSessions`，键 `<agent>:<sessionId>`，`worker-acp.ts:98` / `:264`），内容为「怎么写就能发」+「占连发额度、别刷屏」+「不支持语音，音频按文件发」，末尾注明「此提示只出现一次，无需理会本句」。
+worker agent 默认不知道「写 Markdown 图片就会发出去」。（brain 侧早有另一段同作用的提示：`brain-acp.ts:78` 的 `BRAIN_SYSTEM_HINT`，由 `runTurn` 在每会话首轮推一次，内容更细，建议用 `raw.githubusercontent.com` 这类直链、避开被墙与带热链保护的图床、并说明它自己不会文生图。）`worker-acp.ts` 在**每个会话首轮**追加一次系统提示（`hintedSessions`，键 `<agent>:<sessionId>`，`worker-acp.ts:98` / `:264`），内容为「怎么写就能发」+「占连发额度、别刷屏」+「不支持语音，音频按文件发」，末尾注明「此提示只出现一次，无需理会本句」。
 
 设计取舍：
 

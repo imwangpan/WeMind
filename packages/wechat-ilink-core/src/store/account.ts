@@ -3,6 +3,7 @@ import fs from "node:fs";
 import path from "node:path";
 
 import { WEMIND_ROOT } from "./accounts.js";
+import { writeFileAtomic } from "./atomic-write.js";
 import { normalizeMessageId } from "../api/message-id.js";
 import type { AccountData, ServerState, QrLoginState } from "../api/types.js";
 const log = createLogger("wechat-ilink-core/store");
@@ -23,10 +24,6 @@ const FILES = {
   state: "state.json",
   qrState: "qr_login.json",
 } as const;
-
-function ensureDir(dir: string): void {
-  fs.mkdirSync(dir, { recursive: true });
-}
 
 function readJson<T>(filePath: string): T | null {
   let raw: string;
@@ -55,37 +52,9 @@ function isNotFound(err: unknown): boolean {
   return (err as NodeJS.ErrnoException | null)?.code === "ENOENT";
 }
 
-/**
- * POSIX 下把文件收成 600。数据目录里的 `account.json` / `state.json`（含 context_token）/ `qr_login.json` 都属于凭证类，
- * 不能按默认 umask 落成 0644。在 rename **之前**收紧临时文件：rename 会保留权限位，也不存在「先 0644 再 chmod」的窗口。
- * Windows 的 chmod 是 no-op，由 `saveAccountTo()` 的明文告警兜底。
- */
-function restrictPerms(filePath: string): void {
-  if (process.platform === "win32") return;
-  try {
-    fs.chmodSync(filePath, 0o600);
-  } catch {
-    /* best-effort */
-  }
-}
-
-/** 原子写：先写临时文件再 rename 覆盖（同盘 rename 原子），避免写途崩溃/并发产生半截损坏文件。 */
+/** 原子写：凭证类文件在 rename 前收紧为 0600（Windows 由 `saveAccountTo()` 的明文告警兜底）。 */
 function writeJson(filePath: string, data: unknown): void {
-  ensureDir(path.dirname(filePath));
-  const tmp = `${filePath}.tmp-${process.pid}-${Date.now()}`;
-  try {
-    fs.writeFileSync(tmp, JSON.stringify(data, null, 2), "utf-8");
-    restrictPerms(tmp);
-    fs.renameSync(tmp, filePath);
-  } catch (e) {
-    // 写/rename 失败时清掉临时文件，避免数据目录里堆积 *.tmp-* 垃圾
-    try {
-      fs.rmSync(tmp, { force: true });
-    } catch {
-      /* best-effort */
-    }
-    throw e;
-  }
+  writeFileAtomic(filePath, JSON.stringify(data, null, 2), { mode: 0o600 });
 }
 
 export function loadAccount(dir: string = DATA_DIR): AccountData | null {

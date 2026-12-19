@@ -360,7 +360,7 @@ describe("doc-impact 规则匹配", () => {
     expect(triggered([file("A", "packages/wechat-daemon/src/tasks/worker-pool.test.ts")])).toEqual(
       [],
     );
-    expect(triggered([file("M", "packages/wechat-daemon/src/acp/acp-brain.ts")])).toEqual([
+    expect(triggered([file("M", "packages/wechat-daemon/src/acp/brain-acp.ts")])).toEqual([
       "behavior-brain",
     ]);
     expect(triggered([file("M", "packages/wechat-daemon/src/agents/brain-config.ts")])).toEqual([

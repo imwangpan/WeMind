@@ -1,6 +1,6 @@
 import { describe, it, expect } from "vitest";
 
-import { steerBrain, steerOutcomeOf, steeringCapableOf, stopActiveTurn } from "./acp-brain.js";
+import { steerBrain, steerOutcomeOf, steeringCapableOf, stopActiveTurn } from "./brain-acp.js";
 
 describe("steeringCapableOf", () => {
   it("agent 在 initialize 里自报 supported=true 才算支持", () => {

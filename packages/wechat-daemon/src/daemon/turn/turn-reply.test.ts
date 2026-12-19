@@ -66,6 +66,13 @@ describe("reply 对 ret=-2 的处理", () => {
     expect(m.sendMessage).toHaveBeenCalledTimes(2);
   });
 
+  it("发出去的是清洗后的微信安全 Markdown", async () => {
+    m.sendMessage.mockResolvedValue({ message_id: "3" });
+    await reply(account, "u1", "ctx-1", "- 项\n  续行 `x`\n  再 <tag>");
+    const text = m.sendMessage.mock.calls[0][0].body.msg.item_list[0].text_item.text;
+    expect(text).toBe("- 项 续行 `x` 再 ＜tag>");
+  });
+
   it("会话鉴权失败(-14) 不在这里重试（交给 handleSendError 冷却账号）", async () => {
     m.sendMessage.mockRejectedValue(new ILinkError("sendMessage", -14, "session timeout"));
     await expect(reply(account, "u1", "ctx-1", "hi")).rejects.toMatchObject({ code: -14 });

@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { ChatCommand } from "../ipc/chat-commands.js";
 import type { ResolvedAgent } from "../agents/brain-agents.js";
@@ -54,7 +54,7 @@ vi.mock("@wemind/wechat-ilink-core", async (importOriginal) => {
     clearSessionPause: m.clearSessionPause,
   };
 });
-vi.mock("../acp/acp-brain.js", () => ({
+vi.mock("../acp/brain-acp.js", () => ({
   askBrainTurn: m.askBrainTurn,
   brainUsageOf: m.brainUsageOf,
   newSession: m.newSession,
@@ -108,10 +108,10 @@ vi.mock("../tasks/task-manager.js", () => ({
 }));
 
 import { handleControl, handleControlRequest } from "./daemon-control.js";
-import { resetSensitiveAllow, sensitiveAllowActive } from "./messaging/sensitive-allow.js";
+import { SensitiveAllowStore } from "./messaging/sensitive-allow.js";
 
-function ctx(owner: string) {
-  return { owner, notify: vi.fn(async () => {}) };
+function ctx(owner: string, sensitiveAllow = new SensitiveAllowStore()) {
+  return { owner, notify: vi.fn(async () => {}), sensitiveAllow };
 }
 
 const req = (kind: ControlRequest["kind"], extra: Partial<ControlRequest> = {}) =>
@@ -129,8 +129,6 @@ beforeEach(() => {
   m.switchInFlightTarget.mockReturnValue(undefined);
   m.restartForMcpChange.mockResolvedValue("applied");
 });
-
-afterEach(() => resetSensitiveAllow());
 
 describe("handleControl（微信控制指令分派）", () => {
   it("help 按「登录者 / 其他发送者」裁剪：ownerOnly 指令只出现在登录者那份", async () => {
@@ -336,15 +334,24 @@ describe("handleControl（微信控制指令分派）", () => {
   });
 
   it("允许敏感文件：开窗口并如实报告分钟数；默认 2 分钟，超界夹到 30", async () => {
-    const dflt = await handleControl({ kind: "allowSensitive" }, "u1", ctx("u1"));
+    const allow = new SensitiveAllowStore();
+    const dflt = await handleControl({ kind: "allowSensitive" }, "u1", ctx("u1", allow));
     expect(dflt).toContain("已允许发送敏感文件");
     expect(dflt).toContain("窗口 2 分钟");
-    expect(sensitiveAllowActive()).toBe(true);
+    expect(allow.active()).toBe(true);
 
-    const five = await handleControl({ kind: "allowSensitive", minutes: 5 }, "u1", ctx("u1"));
+    const five = await handleControl(
+      { kind: "allowSensitive", minutes: 5 },
+      "u1",
+      ctx("u1", allow),
+    );
     expect(five).toContain("窗口 5 分钟");
 
-    const capped = await handleControl({ kind: "allowSensitive", minutes: 99 }, "u1", ctx("u1"));
+    const capped = await handleControl(
+      { kind: "allowSensitive", minutes: 99 },
+      "u1",
+      ctx("u1", allow),
+    );
     expect(capped).toContain("窗口 30 分钟");
   });
 

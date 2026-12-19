@@ -476,12 +476,54 @@ export function writeRequestFrame(
   });
 }
 
+/** 连接断开时一次性 reject 所有在途请求：brain / worker / brain-check 共用。 */
+export function failPending(pending: Map<number, AcpPending>, message: string): void {
+  for (const p of pending.values()) {
+    p.clear();
+    p.reject(new Error(message));
+  }
+  pending.clear();
+}
+
+/**
+ * 组装一条连接的最小请求/响应上下文：pending、回合状态、收帧计数与统一写帧。
+ * 只覆盖协议层；进程生命周期、会话持久化和进程池仍由各调用方自己管。
+ */
+export function createAcpHost(init: {
+  write: (payload: Record<string, unknown>, onError?: (error: Error) => void) => boolean;
+  hasProcess: () => boolean;
+  noProcessMessage: string;
+  log: (message: string, level?: "info" | "warn" | "error") => void;
+  onUnhandledWriteError?: (error: Error) => void;
+  onUsage?: (sessionId: string, usage: AcpUsage) => void;
+}): { host: AcpHost; turn: AcpTurnState; pending: Map<number, AcpPending> } {
+  const pending = new Map<number, AcpPending>();
+  const turn = newTurnState();
+  const state: AcpTransportState = { lastFrameAt: 0, frameSeq: 0 };
+  let idCounter = 0;
+  const host: AcpHost = {
+    pending,
+    turn,
+    state,
+    hasProcess: init.hasProcess,
+    noProcessMessage: init.noProcessMessage,
+    nextId: () => ++idCounter,
+    write: (payload) => {
+      writeRequestFrame({ write: init.write }, payload, pending, init.onUnhandledWriteError);
+    },
+    log: init.log,
+    ...(init.onUsage ? { onUsage: init.onUsage } : {}),
+  };
+  return { host, turn, pending };
+}
+
 /** 普通请求（initialize / session/new / load / resume / set_*）。 */
 export function requestAcp(
   host: AcpHost,
   method: string,
   params: unknown,
   timeoutMs: number,
+  timeoutText?: (method: string, timeoutMs: number) => string,
 ): Promise<any> {
   return new Promise((resolve, reject) => {
     if (!host.hasProcess()) {
@@ -492,7 +534,11 @@ export function requestAcp(
     host.log(`→ ${method}#${id}`);
     const t = setTimeout(() => {
       host.pending.delete(id);
-      reject(new Error(`${method} timeout after ${timeoutMs}ms`));
+      reject(
+        new Error(
+          timeoutText ? timeoutText(method, timeoutMs) : `${method} timeout after ${timeoutMs}ms`,
+        ),
+      );
     }, timeoutMs);
     host.pending.set(id, {
       resolve,

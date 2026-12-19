@@ -20,7 +20,7 @@
 - 大脑没装好、没登录时，微信里收不到回复，`wemind log` 里会有对应报错。
 - 同一个 daemon 只有一个“对话大脑”；任务可以另用别的 Agent（见 11.4）。
 
-**依据**：`packages/wechat-daemon/src/acp/acp-brain.ts`、`docs/ai/README.md`。
+**依据**：`packages/wechat-daemon/src/acp/brain-acp.ts`、`docs/ai/README.md`。
 
 ## 11.2 接上的条件：对方会说 ACP
 
@@ -37,7 +37,7 @@
 - 只有 HTTP 接口、没有命令行入口的（比如直接调 OpenAI/Anthropic API），目前接不了。
 - 有命令行但不会说 ACP 的，需要一个“翻译器”（ACP 适配器），比如 Claude Code 要靠 `claude-agent-acp`，Codex 要靠 `codex-acp`。
 
-**依据**：`docs/接入方案/接入其它-ACP-Agent.md` §0–§1、`packages/wechat-daemon/src/acp/acp-brain.ts`。
+**依据**：`docs/接入方案/接入其它-ACP-Agent.md` §0–§1、`packages/wechat-daemon/src/acp/brain-acp.ts`。
 
 ## 11.3 内置了哪 10 个
 

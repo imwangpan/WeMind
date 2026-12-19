@@ -40,7 +40,7 @@ core 发布时由 tsdown 内联进两个 bin 包。同一个 bot token 同时只
 3. 快车道：`fastLoop()` → `handleFastItem()`。控制指令交给 `daemon/daemon-control.ts` 的 `handleControl()`；控制桥请求走同文件的 `handleControlRequest()`，两者共用下游命令函数。任务指令交给 `task-manager.ts` 的 `dispatchTask` / `injectTask` / `stopTask`。brain 回合内派活先经过 `daemon/task-delegation.ts` 的 10 秒 pending 窗口：最终回复发出后才启动计时，用户回「拒绝」只取消最后一条。
 4. 控制 MCP：`daemon/boot/index.ts` 在 `initTasks()` 后启动 `control-mcp/server`，把 `wemind_daemon_status` / `wemind_task_*` / `wemind_help` 暴露给 brain（ACP 自动注入，或 config 型 Agent 显式 install）；stdio 客户端由 `wemind control-mcp proxy` 转发到 daemon。
 5. 大脑队列：`mainLoop()` → 必要时拼交接前缀 → `handleMessage()`：下载入站媒体（`daemon/messaging/inbound-media.ts`）→ `askBrain()` → 进度提示与重试 → `sendReplyMedia()` 发图片和文件 → 发最终文字（长文转 `.md` 文件）。
-6. ACP 层：`acp/acp-brain.ts` 负责进程与会话生命周期，`acp/protocol/acp-connection.ts` 负责帧、超时、模型与模式设置，`acp/protocol/acp-reverse.ts` 应答反向请求。
+6. ACP 层：`acp/brain-acp.ts` 负责进程与会话生命周期，`acp/protocol/acp-connection.ts` 负责帧、超时、模型与模式设置，`acp/protocol/acp-reverse.ts` 应答反向请求。
 7. 发送：全部经 `SendPipeline`（串行、最小间隔 1.5 秒、按用户记额度、挂起补发）→ core 的 `sendMessage` / `sendItem` / `sendImage` / `sendFile`。
 8. 任务：`injectTask` / `dispatchTask` → `worker-pool.acquire()` → `WorkerConn.ask()`；结果经 `setTaskPush` 回到 `daemon/loops/main-loop.ts`，同样走 `sendReplyMedia` 和 `SendPipeline`。任务快照写 `task-state.json`，任务表写 `tasks.json`。
 
@@ -81,9 +81,9 @@ core 发布时由 tsdown 内联进两个 bin 包。同一个 bot token 同时只
 
 | 项               | 默认值                                                                   | 位置                                                                         |
 | ---------------- | ------------------------------------------------------------------------ | ---------------------------------------------------------------------------- |
-| 大脑回合超时     | 首帧 25s、空闲 120s、上限 15 分钟                                        | `acp/acp-brain.ts`（`WECHAT_BRAIN_*_MS`）                                    |
+| 大脑回合超时     | 首帧 25s、空闲 120s、上限 15 分钟                                        | `acp/brain-acp.ts`（`WECHAT_BRAIN_*_MS`）                                    |
 | worker 回合超时  | 首帧 30s、空闲 180s（判卡死）；满 90 分钟只提醒、不杀                    | `tasks/worker-acp.ts`（`WEMIND_WORKER_*_MS`）                                |
-| ACP 普通请求超时 | 30s                                                                      | `acp/acp-brain.ts`、`tasks/worker-acp.ts` 的 `REQ_TIMEOUT`                   |
+| ACP 普通请求超时 | 30s                                                                      | `acp/brain-acp.ts`、`tasks/worker-acp.ts` 的 `REQ_TIMEOUT`                   |
 | 切换大脑         | 等在途回合 30s、启动新大脑 120s                                          | `acp/brain-switch.ts`                                                        |
 | 进程池           | 同时运行 3、空闲保留 2、空闲 5 分钟回收                                  | `tasks/worker-pool.ts` 的 `poolLimits()`；测试 `worker-pool.test.ts`         |
 | 发送             | 最小间隔 1.5s、连发 10 条                                                | `daemon/loops/main-loop.ts`、`daemon/turn/turn.ts`                           |

@@ -27,16 +27,6 @@ export type DaemonCleanupDeps = {
   clearTimer?: (timer: ReturnType<typeof setTimeout>) => void;
 };
 
-/**
- * 退出前要说一声（正在跑的回合会被打断）：boot 后期才有 sends，所以钩子挂在这里，
- * 不塞进 prepareBoot 的参数里。
- */
-let beforeExitHook: (() => Promise<void> | void) | null = null;
-
-export function setDaemonBeforeExit(fn: (() => Promise<void> | void) | null): void {
-  beforeExitHook = fn;
-}
-
 /** 通知最多等这么久：停机不能被「发消息」卡住（信号通道本来就不保证送达）。 */
 const BEFORE_EXIT_TIMEOUT_MS = 4000;
 
@@ -57,7 +47,7 @@ export function registerDaemonCleanup(pidFile: string, deps: DaemonCleanupDeps =
       else process.on(event, handler);
     });
   const exit = deps.exit ?? ((code: number) => process.exit(code));
-  const beforeExit = deps.beforeExit ?? (() => beforeExitHook?.());
+  const beforeExit = deps.beforeExit ?? (() => {});
   const clearTimer =
     deps.clearTimer ?? ((timer: ReturnType<typeof setTimeout>) => clearTimeout(timer));
   let cleaned = false;
@@ -113,6 +103,7 @@ function readPidFile(file: string): number | null {
 export async function prepareBoot(): Promise<{
   account: NonNullable<ReturnType<typeof loadAccount>>;
   owner: string;
+  pidFile: string;
 }> {
   // 单实例：同账号只允许一个 daemon 占用同一个 bot token。
   // `wimind start` 有 wrapper.pid 守卫；这里挡住直接 `wimind daemon` / `npm run daemon`，以及两套 runner 并存。
@@ -176,9 +167,6 @@ export async function prepareBoot(): Promise<{
   } catch {
     /* best-effort */
   }
-  // 退出时连带收掉池里的全部 worker：Windows 上子进程不会随父进程退出，漏掉就是一堆孤儿 agent 进程。
-  // （任务表不在这里改状态：下次启动统一标「已中断」——那才是它真实的处境。）
-  registerDaemonCleanup(pidFile);
   // 防御：任何未捕获的 promise 拒绝/异常（多为瞬时网络 fetch failed 或回合内 send 被拒）只记录、不退出，避免 daemon 崩溃丢掉在途回合、用户卡在心跳。此前的 code=1 崩溃即源于此类未捕获拒绝。
   process.on("unhandledRejection", (reason) => {
     log.error("unhandledRejection:", describeError(reason, import.meta.url));
@@ -186,5 +174,5 @@ export async function prepareBoot(): Promise<{
   process.on("uncaughtException", (err) => {
     log.error("uncaughtException:", describeError(err, import.meta.url));
   });
-  return { account, owner: owner ?? account.userId };
+  return { account, owner: owner ?? account.userId, pidFile };
 }

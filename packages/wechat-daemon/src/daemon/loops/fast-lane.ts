@@ -3,8 +3,6 @@ import {
   describeError,
   isSessionPaused,
   getRemainingPauseMs,
-  type AccountData,
-  type ServerState,
 } from "@wemind/wechat-ilink-core";
 import {
   dispatchTask,
@@ -21,12 +19,7 @@ import { renderTaskOverview, STATUS_LABEL } from "../../tasks/task-table.js";
 import { LONG_REPLY_THRESHOLD, replyBytes } from "../messaging/md-reply.js";
 import { isOwnerOnly } from "../../ipc/chat-command-specs.js";
 import { handleControl } from "../daemon-control.js";
-import {
-  deliveryTarget,
-  waitForSettledAttachments,
-  type MediaRoute,
-  type PendingBatch,
-} from "../media-route.js";
+import { deliveryTarget, waitForSettledAttachments, type MediaRoute } from "../media-route.js";
 import { isFlushWord } from "../messaging/inbound-media.js";
 import { parallelTaskHint } from "../turn/turn-policy.js";
 import { releasePendingSensitive } from "../turn/reply-media.js";
@@ -38,49 +31,19 @@ import {
   parseTaskControl,
 } from "../daemon-routing.js";
 import { lookupQuotedMessage } from "../../history/quote-lookup.js";
-import type { QueuedMsg } from "../daemon-context.js";
+import type { DaemonContext, QueuedMsg } from "../daemon-context.js";
 import type { WorkQueue } from "../queues.js";
-import type { SendPipeline } from "../messaging/send-pipeline.js";
-import type { TurnState } from "../turn/turn.js";
 import type { TaskDelegation } from "../task-delegation.js";
+import { armAndFlush, deliverPending, purgeMediaRouteForStopped } from "./media-delivery.js";
 
 const log = createLogger("wechat-daemon");
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
-const MEDIA_FLUSH_DEBOUNCE_MS = (() => {
-  const v = Number(process.env.WEMIND_MEDIA_FLUSH_DEBOUNCE_MS ?? 700);
-  return Number.isFinite(v) && v >= 0 ? v : 700;
-})();
-const MEDIA_FLUSH_DEBOUNCE_MAX_MS = 3_000;
-const MEDIA_RECIPIENT_TTL_MS = Number(process.env.WEMIND_MEDIA_RECIPIENT_TTL_MS) || 180_000;
 
 export type FastLaneDeps = {
-  account: AccountData;
-  sends: SendPipeline;
-  state: ServerState;
-  owner: string;
+  ctx: DaemonContext;
   queue: WorkQueue<QueuedMsg>;
   mainQueue: WorkQueue<QueuedMsg>;
-  turnState: TurnState;
-  consecLimit: number;
-  getHomeMode: () => string;
   delegation: TaskDelegation;
-  purgeMediaRouteForStopped: (from: string, id?: number | "all") => number;
-  mediaRoute: MediaRoute;
-  armAndFlush: (
-    from: string,
-    taskId: number,
-    notify: (text: string) => void | Promise<void>,
-    sticky?: boolean,
-  ) => void;
-  deliverPending: (params: {
-    from: string;
-    taskId: number;
-    batch: PendingBatch;
-    head: string;
-    messageId: string;
-    onHint?: (text: string) => void;
-    onOutcome?: (ok: boolean) => void;
-  }) => Promise<string>;
 };
 
 /** 任务推送末尾那句「不带前缀的消息归谁」：只一句、说真话（收件人会变，不能用固定文案）。 */
@@ -137,13 +100,13 @@ function describeRecipient(route: MediaRoute, from: string): string {
  * 附件归属以批次自己的 taskId 为准（指针可能已过期、15 秒清扫还没轮到），绝不静默丢。
  */
 async function leaveRecipientMode(params: {
+  ctx: DaemonContext;
   from: string;
   messageId: string;
-  route: MediaRoute;
-  deliverPending: FastLaneDeps["deliverPending"];
   headline: string;
 }): Promise<string> {
-  const { from, messageId, route, deliverPending, headline } = params;
+  const { ctx, from, messageId, headline } = params;
+  const route = ctx.mediaRoute;
   const had = route.recipient(from);
   route.clear(from);
   const batch = route.takePending(from);
@@ -151,25 +114,20 @@ async function leaveRecipientMode(params: {
   const targetId = had?.taskId ?? batch.taskId;
   if (targetId === undefined)
     return `${headline}\n（另有 ${batch.items.length} 个暂存的附件已超时，没能交出去，需要的话重新发一次。）`;
-  const extra = await deliverPending({ from, taskId: targetId, batch, head: "", messageId });
+  const extra = await deliverPending(ctx, {
+    from,
+    taskId: targetId,
+    batch,
+    head: "",
+    messageId,
+  });
   return extra ? `${headline}\n${extra}` : headline;
 }
 
 export async function handleFastItem(deps: FastLaneDeps, item: QueuedMsg): Promise<void> {
-  const {
-    account,
-    sends,
-    state,
-    owner,
-    turnState,
-    consecLimit,
-    getHomeMode,
-    delegation,
-    mediaRoute,
-    armAndFlush,
-    deliverPending,
-    purgeMediaRouteForStopped,
-  } = deps;
+  const { ctx, mainQueue, delegation } = deps;
+  const { account, sends, state, owner, turn, config, homeModeAtBoot, mediaRoute } = ctx;
+  const consecLimit = config.consecLimit;
   const from = item.from;
   const token = item.contextToken;
   const latestToken = () => state.contextTokens[`${account.botId}:${from}`];
@@ -183,7 +141,7 @@ export async function handleFastItem(deps: FastLaneDeps, item: QueuedMsg): Promi
     ctx: string | undefined = token,
     fallback: string | undefined = latestToken(),
   ): Promise<void> => {
-    if (turnState.activeTurn?.from === from && sends.budgetOf(from).count >= consecLimit - 2) {
+    if (turn.active?.from === from && sends.budgetOf(from).count >= consecLimit - 2) {
       const n = sends.deferTaskPush(from, text);
       log.info(`快车道答复让位给本回合最终答案 → 回合结束后发（累计 ${n} 条，${from}）`);
       return Promise.resolve();
@@ -196,12 +154,12 @@ export async function handleFastItem(deps: FastLaneDeps, item: QueuedMsg): Promi
     if (r.handled) {
       // 拒绝词后面如果带了附件，不能静默丢掉：取消 pending 后把附件转给大脑处理。
       if (item.attachments.length) {
-        deps.mainQueue.push({ ...item, text: "", toRecipientTaskId: undefined });
+        mainQueue.push({ ...item, text: "", toRecipientTaskId: undefined });
       }
       return; // 回执已由 TaskDelegation 发出，这里不能再发一次
     }
     // 没有 pending/刚启动的任务：按普通消息交给大脑（“拒绝”也可能只是聊天里的一个词）。
-    deps.mainQueue.push(item);
+    mainQueue.push(item);
     return;
   }
 
@@ -210,15 +168,15 @@ export async function handleFastItem(deps: FastLaneDeps, item: QueuedMsg): Promi
     const taskId = item.toRecipientTaskId;
     // 「连发几张图 + 立刻发文字」时最后几张还在路上：先等队列安静一小会儿再取，
     // 免得晚到的那张被挤到下一个回合（下一个回合往往就是「用户早就问完的问题」）。
-    if (MEDIA_FLUSH_DEBOUNCE_MS > 0 && mediaRoute.pendingCount(from) > 0) {
+    if (config.mediaFlushDebounceMs > 0 && mediaRoute.pendingCount(from) > 0) {
       const waited = await waitForSettledAttachments({
         now: Date.now,
         sleep: async (ms) => {
           await sleep(ms);
         },
         lastBufferedAt: () => mediaRoute.lastBufferedAt(from),
-        quietMs: MEDIA_FLUSH_DEBOUNCE_MS,
-        maxMs: MEDIA_FLUSH_DEBOUNCE_MAX_MS,
+        quietMs: config.mediaFlushDebounceMs,
+        maxMs: config.mediaFlushDebounceMaxMs,
       });
       if (waited > 0) log.info(`media-route: 等后到的附件 ${waited}ms（#${taskId}）`);
     }
@@ -239,7 +197,7 @@ export async function handleFastItem(deps: FastLaneDeps, item: QueuedMsg): Promi
           .join("\n");
     let r: string;
     if (batch.items.length) {
-      r = await deliverPending({
+      r = await deliverPending(ctx, {
         from,
         taskId: targetId,
         batch,
@@ -273,7 +231,7 @@ export async function handleFastItem(deps: FastLaneDeps, item: QueuedMsg): Promi
    * 退化成文本并参与「让位」判定——否则会把留给最终答案的最后一条挤掉。控制指令与任务指令共用。
    */
   const notifyFile = (text: string) => {
-    if (turnState.activeTurn?.from === from && sends.budgetOf(from).count >= consecLimit - 2)
+    if (turn.active?.from === from && sends.budgetOf(from).count >= consecLimit - 2)
       return notice(text, latestToken() ?? token, latestToken());
     sends.budgetOf(from).count += 1; // .md 也是一条消息，占同一份额度
     return sends.sendMdOrdered(from, latestToken() ?? token, text, latestToken(), (e) =>
@@ -283,7 +241,7 @@ export async function handleFastItem(deps: FastLaneDeps, item: QueuedMsg): Promi
   // 控制指令：单独处理
   const ctrl = item.text ? parseControl(item.text) : null;
   // direct 下「加载/卸载 MCP」不在 daemon 侧处理：原样交给 Agent，由它决定怎么改自己的配置。
-  if (passMcpToggleToBrain(ctrl, getHomeMode() === "direct")) {
+  if (passMcpToggleToBrain(ctrl, homeModeAtBoot === "direct")) {
     log.info("control: mcp toggle passed through to agent (direct)", JSON.stringify(ctrl));
   } else if (ctrl) {
     // owner-only（切脑/交接）：非本人 → 短提示拒绝，**不**转发给大脑（否则大脑可能替用户执行越权动作）
@@ -296,10 +254,9 @@ export async function handleFastItem(deps: FastLaneDeps, item: QueuedMsg): Promi
     // 退出收件人模式：临时档与常驻档一起清，把待投递队列里已攒的附件尽力交给原收件人后再回大脑。
     if (ctrl.kind === "toBrain") {
       const r = await leaveRecipientMode({
+        ctx,
         from,
         messageId: item.messageId,
-        route: mediaRoute,
-        deliverPending,
         headline: "🏠 好，之后的文字和附件交给大脑。",
       });
       log.info("control: toBrain ->", r.replace(/\n/g, " | "));
@@ -314,9 +271,16 @@ export async function handleFastItem(deps: FastLaneDeps, item: QueuedMsg): Promi
         owner,
         notify,
         notifyFile,
+        sensitiveAllow: ctx.sensitiveAllow,
         // 先拦截、后放行：开窗后把队列里的附件立即补发（补发失败只计数，不阻断答复）。
         releaseSensitive: () =>
-          releasePendingSensitive(sends, from, latestToken() ?? token, consecLimit),
+          releasePendingSensitive(
+            sends,
+            from,
+            latestToken() ?? token,
+            consecLimit,
+            ctx.sensitiveAllow,
+          ),
       });
     } catch (e) {
       r = "处理指令出错：" + String(e);
@@ -347,7 +311,12 @@ export async function handleFastItem(deps: FastLaneDeps, item: QueuedMsg): Promi
         if (!target) {
           // `handleControl` 的 `notify` 是控制层的两段式补发，这里是快车道：直接走 `notice` 即可。
           const notify = (text: string) => notice(text);
-          const r = await handleControl({ kind: "stopTurn" }, from, { owner, notify, notifyFile });
+          const r = await handleControl({ kind: "stopTurn" }, from, {
+            owner,
+            notify,
+            notifyFile,
+            sensitiveAllow: ctx.sensitiveAllow,
+          });
           log.info("task: stop(bare) -> brain:", r.replace(/\n/g, " | "));
           await notice(r);
           return;
@@ -368,8 +337,8 @@ export async function handleFastItem(deps: FastLaneDeps, item: QueuedMsg): Promi
         // 多条：逐个清暂存的附件（stopTask 内部逐条结束并汇总回执）
         const hadRecipient = mediaRoute.recipient(from)?.taskId;
         const dropped = Array.isArray(tcmd.ids)
-          ? tcmd.ids.reduce((n, id) => n + purgeMediaRouteForStopped(from, id), 0)
-          : purgeMediaRouteForStopped(from, tcmd.id);
+          ? tcmd.ids.reduce((n, id) => n + purgeMediaRouteForStopped(ctx, from, id), 0)
+          : purgeMediaRouteForStopped(ctx, from, tcmd.id);
         let r = stopTask(from, tcmd.ids ?? tcmd.id, undefined, {}, "end");
         if (dropped > 0) r += "\n（还有 " + dropped + " 个暂存的附件没有提交，已一并丢弃。）";
         // 收件人指针已经被 purge 清掉了：说清之后的文字/附件去哪，别让人下一条消息才发现回到大脑。
@@ -390,10 +359,9 @@ export async function handleFastItem(deps: FastLaneDeps, item: QueuedMsg): Promi
         }
         if (tcmd.off) {
           const r = await leaveRecipientMode({
+            ctx,
             from,
             messageId: item.messageId,
-            route: mediaRoute,
-            deliverPending,
             headline: "🏠 已清掉默认收件人，之后的文字和附件交给大脑。",
           });
           log.info("task: default-recipient(off) ->", r.replace(/\n/g, " | "));
@@ -409,7 +377,7 @@ export async function handleFastItem(deps: FastLaneDeps, item: QueuedMsg): Promi
         // 常驻档会盖掉临时档：说了「默认」就该立刻生效，不能让临时档还挡在前面到期。
         const temp = mediaRoute.tempRecipient(from);
         const replaced = temp && temp.taskId !== id ? temp.taskId : undefined;
-        armAndFlush(from, id, notice, true);
+        armAndFlush(ctx, from, id, notice, true);
         log.info(`task: default-recipient(#${id}) armed`);
         await notice(
           `✅ 已把 #${id} 设为默认收件人：之后你发的文字、图片、文件都交给它，直到你发「默认收件人 大脑」。` +
@@ -452,8 +420,8 @@ export async function handleFastItem(deps: FastLaneDeps, item: QueuedMsg): Promi
           await notice(`没有 #${tcmd.id} 号任务。发「任务列表」看现有编号。`);
           return;
         }
-        armAndFlush(from, t.id, notice);
-        const secs = Math.round(MEDIA_RECIPIENT_TTL_MS / 1000);
+        armAndFlush(ctx, from, t.id, notice, false);
+        const secs = Math.round(config.mediaRecipientTtlMs / 1000);
         log.info(`task: recipient(#${t.id}) armed`);
         await notice(
           `✅ 已把 #${t.id} 设为收件人：接下来 ${secs} 秒内你发的文字、图片、文件都交给它。\n` +
@@ -505,14 +473,15 @@ export async function handleFastItem(deps: FastLaneDeps, item: QueuedMsg): Promi
 
   // 裸「继续」不再在这里续跑任务（2026-12-09 收缩）：它只用于「连发上限暂停进度」的恢复，
   // 由 poller 在入队前拦下；任务续跑一律显式寻址——`#<编号> 继续` 或「全部继续」。
-  deps.mainQueue.push(item);
+  mainQueue.push(item);
 }
 /**
  * `fastQueue` 的唯一消费者：控制指令与任务指令走这里，和大脑回合并行，绝不 await 长执行。
  * 命名同 `mainLoop`——「队列消费者」不叫 worker，免得和任务 Worker（`tasks/worker-pool.ts`）混淆。
  */
 export async function fastLoop(deps: FastLaneDeps): Promise<void> {
-  const { account, sends, state } = deps;
+  const { ctx } = deps;
+  const { account, sends, state } = ctx;
   while (true) {
     if (isSessionPaused(account.botId)) {
       await sleep(Math.min(getRemainingPauseMs(account.botId), 30_000) || 30_000);
