@@ -1,5 +1,5 @@
 import { generateId, sendMessage } from "../api/client.js";
-import { MessageState, MessageType, type MessageItem, type SendMessageResp } from "../api/types.js";
+import { MessageState, MessageType, type MessageItem, type SendReceipt } from "../api/types.js";
 
 /**
  * 发送单个结构化 item（工具进度 11/12、引用/媒体等）。
@@ -16,8 +16,8 @@ export async function sendItem(params: {
   runId?: string;
   /** 是否需要 message_id；设为 true 时，空响应或 message_id 缺失会抛 EmptyMessageIdError（用于工具进度 item）。 */
   requireMessageId?: boolean;
-}): Promise<SendMessageResp> {
-  return sendMessage({
+}): Promise<SendReceipt> {
+  const resp = await sendMessage({
     baseUrl: params.baseUrl,
     token: params.token,
     body: {
@@ -34,4 +34,5 @@ export async function sendItem(params: {
     },
     requireMessageId: params.requireMessageId,
   });
+  return { messageId: resp.message_id || undefined };
 }

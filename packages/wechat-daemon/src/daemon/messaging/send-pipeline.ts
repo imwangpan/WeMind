@@ -1,4 +1,9 @@
-import { MessageState, type MessageItem, type MediaKind } from "@wemind/wechat-ilink-core";
+import {
+  MessageState,
+  type MediaKind,
+  type MessageItem,
+  type SendReceipt,
+} from "@wemind/wechat-ilink-core";
 
 import type { LeveledLog } from "../../shared/io/leveled-log.js";
 import { LONG_REPLY_THRESHOLD, replyBytes } from "./md-reply.js";
@@ -6,6 +11,15 @@ import { PENDING_PUSH_MAX_TRIES, PendingPushes } from "./pending-push.js";
 
 /** 按收件人维护的连续发送预算（service 端按「距用户上一条消息」计）。 */
 export type SendBudget = { count: number; awaiting: boolean };
+
+/** 管道的统一结构化结果：成功与否、服务端 messageId、实际发出的文本。 */
+export type SendResult = {
+  ok: boolean;
+  messageId?: string;
+  sentText?: string;
+  kind?: "text" | "md" | "image" | "file" | "video" | "item";
+  error?: unknown;
+};
 
 export type SendPipelineDeps = {
   /** 发一条文本；实现方负责 ret=-2/传输错误的重试，本类只管排队、节流与失败后的挂起。 */
@@ -18,7 +32,7 @@ export type SendPipelineDeps = {
     runId?: string,
   ) => Promise<string | undefined>;
   /** 发一张图；失败直接抛错（图片无法挂起补发）。 */
-  sendImage: (to: string, ctx: string | undefined, image: Buffer) => Promise<void>;
+  sendImage: (to: string, ctx: string | undefined, image: Buffer) => Promise<SendReceipt | void>;
   /** 发一个文件/视频；失败直接抛错（媒体无法挂起补发）。 */
   sendFile: (
     to: string,
@@ -26,7 +40,7 @@ export type SendPipelineDeps = {
     data: Buffer,
     fileName: string,
     kind: MediaKind,
-  ) => Promise<void>;
+  ) => Promise<SendReceipt | void>;
   /** 发一个结构化 item（工具进度 11/12 等）；失败时调用方可用文本回退。 */
   sendItem: (
     to: string,
@@ -35,9 +49,9 @@ export type SendPipelineDeps = {
     state?: number,
     runId?: string,
     requireMessageId?: boolean,
-  ) => Promise<void>;
+  ) => Promise<SendReceipt | void>;
   /** 把长回复作为 .md 文件发出；失败直接抛错（本类会回退为文本）。 */
-  sendFileMd: (to: string, ctx: string | undefined, text: string) => Promise<void>;
+  sendFileMd: (to: string, ctx: string | undefined, text: string) => Promise<SendReceipt | void>;
   /** 分类记录发送错误（会话过期要暂停账号等）。 */
   onSendError: (e: unknown) => void;
   /** 是否为 ret=-2 参数错误（限流或旧 token）。 */
@@ -136,10 +150,10 @@ export class SendPipeline {
     fallbackToken?: string,
     onError?: (e: unknown) => void,
     runId?: string,
-    onSentMessageId?: (messageId: string, text: string) => void,
-  ): Promise<void> {
+  ): Promise<SendResult> {
+    let result: SendResult = { ok: false, sentText: text };
     this.trackInflight(to, 1);
-    this.replyChain = this.replyChain
+    const task = this.replyChain
       .then(async () => {
         await this.waitGap();
         // 长内容统一在这里转 .md：调用方（最终答案、任务推送、指令回执、系统通知）不再各自判断阈值。
@@ -152,7 +166,10 @@ export class SendPipeline {
             "info",
             `text too long, send as md: chars=${text.length} bytes=${replyBytes(text)} threshold=${this.deps.mdThreshold}`,
           );
-          await this.deps.sendFileMd(to, ctx, text).catch(async (e) => {
+          try {
+            const receipt = await this.deps.sendFileMd(to, ctx, text);
+            result = { ok: true, messageId: receipt?.messageId, sentText: text, kind: "md" };
+          } catch (e) {
             // 不再回退发原文：能走到这里的 text 按定义就超过单条上限（16384 字节），回退必被 -2 拒，
             // 用户既拿不到文件也拿不到文本。改成直接报错 → 调用方 `holdUndelivered` 挂起，等 token 恢复后补发。
             this.deps.log(
@@ -161,60 +178,71 @@ export class SendPipeline {
             );
             this.deps.onSendError(e);
             onError?.(e);
-          });
+            result = { ok: false, sentText: text, kind: "text", error: e };
+          }
         } else {
-          await this.deps
-            .sendText(to, ctx, text, state, fallbackToken, runId)
-            .then((msgId) => {
-              // 出站消息 ID：记到引用索引，用户下次引用我们这条回复时能查到原文。
-              if (msgId) onSentMessageId?.(msgId, text);
-            })
-            .catch((e) => {
-              this.deps.onSendError(e);
-              onError?.(e);
-            });
+          try {
+            const msgId = await this.deps.sendText(to, ctx, text, state, fallbackToken, runId);
+            result = { ok: true, messageId: msgId || undefined, sentText: text, kind: "text" };
+          } catch (e) {
+            this.deps.onSendError(e);
+            onError?.(e);
+            result = { ok: false, sentText: text, kind: "text", error: e };
+          }
         }
         this.lastSendAt = this.deps.now();
       })
       // 串行链不能因为一次意外抛错而永久卡死（后续 .then 全被跳过，所有消息静默不发）
       .catch((e) => this.deps.log("error", "send chain error:", String(e)))
       .finally(() => this.trackInflight(to, -1));
-    return this.replyChain;
+    this.replyChain = task;
+    return task.then(() => result);
   }
 
   /** 媒体发送的公共串行编排：与文本共用串行链和最小间隔，失败返回 false。 */
   private async sendMediaOrdered(
     to: string,
-    sender: () => Promise<void>,
+    sender: () => Promise<SendReceipt | void>,
     label: string,
-  ): Promise<boolean> {
-    let ok = true;
+    sentText?: string,
+    kind?: SendResult["kind"],
+  ): Promise<SendResult> {
+    let result: SendResult = { ok: false, sentText, kind };
     this.trackInflight(to, 1);
     const task = this.replyChain
       .then(async () => {
         await this.waitGap();
-        await sender().catch((e) => {
-          ok = false;
+        try {
+          const receipt = await sender();
+          result = { ok: true, messageId: receipt?.messageId, sentText, kind };
+        } catch (e) {
           this.deps.onSendError(e);
-        });
+          result = { ok: false, sentText, kind, error: e };
+        }
         this.lastSendAt = this.deps.now();
       })
       .catch((e) => {
-        ok = false;
+        result = { ok: false, sentText, kind, error: e };
         this.deps.log("error", `${label} chain error:`, String(e));
       })
       .finally(() => this.trackInflight(to, -1));
     this.replyChain = task;
     await task;
-    return ok;
+    return result;
   }
 
   /**
    * 发一张图片：与文本共用串行链和最小间隔，避免图片与进度/任务推送并发乱序。
    * 返回是否发出——图片无法像文本那样挂起补发（没有可重放的文本），失败由调用方在文字里附原链接。
    */
-  sendImageOrdered(to: string, ctx: string | undefined, image: Buffer): Promise<boolean> {
-    return this.sendMediaOrdered(to, () => this.deps.sendImage(to, ctx, image), "send image");
+  sendImageOrdered(to: string, ctx: string | undefined, image: Buffer): Promise<SendResult> {
+    return this.sendMediaOrdered(
+      to,
+      () => this.deps.sendImage(to, ctx, image),
+      "send image",
+      undefined,
+      "image",
+    );
   }
 
   /** 发一个文件/视频；语义与 sendImageOrdered 相同。 */
@@ -224,11 +252,13 @@ export class SendPipeline {
     data: Buffer,
     fileName: string,
     kind: MediaKind,
-  ): Promise<boolean> {
+  ): Promise<SendResult> {
     return this.sendMediaOrdered(
       to,
       () => this.deps.sendFile(to, ctx, data, fileName, kind),
       "send file",
+      fileName,
+      kind === "video" ? "video" : "file",
     );
   }
 
@@ -244,7 +274,7 @@ export class SendPipeline {
     fallbackText?: string,
     onFallback?: () => void,
     runId?: string,
-  ): Promise<boolean> {
+  ): Promise<SendResult> {
     return this.sendMediaOrdered(
       to,
       async () => {
@@ -252,12 +282,13 @@ export class SendPipeline {
           // 真机（2026-11-09）客户端不显示用 GENERATING 发送的工具 item；官方 2.4.10 示例与实现都用 FINISH，这里对齐。
           // 文本进度仍用 GENERATING（FINISH 会结束当前发送窗口），只有结构化 item 用 FINISH。
           // 工具进度 item 必须要求服务端分配 message_id，否则客户端不渲染。
-          await this.deps.sendItem(to, ctx, item, MessageState.FINISH, runId, true);
+          const receipt = await this.deps.sendItem(to, ctx, item, MessageState.FINISH, runId, true);
+          return receipt;
         } catch (e) {
           // 回退成功就不算投递失败；真正失败由 sendMediaOrdered 统一交给 onSendError。
           if (!fallbackText) throw e;
           this.deps.log("warn", "send item failed, fallback to text:", String(e));
-          await this.deps.sendText(
+          const msgId = await this.deps.sendText(
             to,
             ctx,
             fallbackText,
@@ -267,9 +298,12 @@ export class SendPipeline {
           );
           // 只有文本真的发出去才记账：item 不占额度、不抑制固定提示，回退文本要按可见进度补上。
           onFallback?.();
+          return { messageId: msgId || undefined };
         }
       },
       "send item",
+      undefined,
+      "item",
     );
   }
 
@@ -282,7 +316,7 @@ export class SendPipeline {
     ctx: string | undefined,
     text: string,
     fallbackToken?: string,
-  ): Promise<void> {
+  ): Promise<SendResult> {
     this.budgetOf(to).count += 1;
     return this.sendOrdered(to, ctx, text, MessageState.FINISH, fallbackToken, (e) =>
       this.holdUndelivered(to, text, e, true),
@@ -296,13 +330,15 @@ export class SendPipeline {
     finalText: string,
     fallbackToken?: string,
     onError?: (e: unknown) => void,
-  ): Promise<void> {
+  ): Promise<SendResult> {
+    let result: SendResult = { ok: false, sentText: finalText };
     this.trackInflight(to, 1);
-    this.replyChain = this.replyChain
+    const task = this.replyChain
       .then(async () => {
         await this.waitGap();
         try {
-          await this.deps.sendFileMd(to, ctx, finalText);
+          const receipt = await this.deps.sendFileMd(to, ctx, finalText);
+          result = { ok: true, messageId: receipt?.messageId, sentText: finalText, kind: "md" };
         } catch (e) {
           // 同 `sendOrdered`：原文一定超单条上限，回退必被 -2 拒，直接交给调用方挂起补发。
           this.deps.log(
@@ -311,12 +347,14 @@ export class SendPipeline {
           );
           this.deps.onSendError(e);
           onError?.(e);
+          result = { ok: false, sentText: finalText, kind: "md", error: e };
         }
         this.lastSendAt = this.deps.now();
       })
       .catch((e) => this.deps.log("error", "send md chain error:", String(e)))
       .finally(() => this.trackInflight(to, -1));
-    return this.replyChain;
+    this.replyChain = task;
+    return task.then(() => result);
   }
 
   /**

@@ -236,8 +236,8 @@ export class TurnRecorder {
               turnId,
               userId: input.userId,
               body: redactSecrets(clip(input.inputText) ?? ""),
-              media:
-                input.attachments === undefined ? undefined : JSON.stringify(input.attachments),
+              quote: input.quote,
+              media: input.attachments,
               createdAt: this.startedAt,
             },
           ]);

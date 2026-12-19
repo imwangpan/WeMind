@@ -8,6 +8,8 @@ import {
   decryptAesEcb,
   classifyMediaByName,
   downloadImage,
+  sendImage,
+  sendFile,
   MAX_INCOMING_IMAGE_BYTES,
   readBodyWithLimit,
 } from "./image.js";
@@ -189,6 +191,54 @@ describe("readBodyWithLimit（超大响应不整个读进内存）", () => {
 
   it("没有响应体 → 空 Buffer", async () => {
     expect((await readBodyWithLimit(null, 10)).length).toBe(0);
+  });
+});
+
+describe("sendImage / sendFile 回执", () => {
+  function mediaFetch() {
+    return vi.fn(async (input: string | URL | Request) => {
+      const url = String(input);
+      if (url.includes("getuploadurl"))
+        return new Response(
+          JSON.stringify({ ret: 0, upload_full_url: "https://cdn.example/upload" }),
+          { status: 200 },
+        );
+      if (url === "https://cdn.example/upload")
+        return new Response(null, {
+          status: 200,
+          headers: { "x-encrypted-param": "download-param" },
+        });
+      if (url.includes("sendmessage"))
+        return new Response(JSON.stringify({ ret: 0, message_id: 123456 }), { status: 200 });
+      throw new Error(`unexpected url ${url}`);
+    });
+  }
+
+  it("sendImage 返回服务端 message_id", async () => {
+    vi.stubGlobal("fetch", mediaFetch());
+    await expect(
+      sendImage({
+        baseUrl: "https://ilink.example",
+        token: "t",
+        to: "u1",
+        image: Buffer.from("png"),
+        contextToken: "ctx",
+      }),
+    ).resolves.toEqual({ messageId: "123456" });
+  });
+
+  it("sendFile 返回服务端 message_id", async () => {
+    vi.stubGlobal("fetch", mediaFetch());
+    await expect(
+      sendFile({
+        baseUrl: "https://ilink.example",
+        token: "t",
+        to: "u1",
+        data: Buffer.from("hello"),
+        fileName: "a.txt",
+        contextToken: "ctx",
+      }),
+    ).resolves.toEqual({ messageId: "123456" });
   });
 });
 

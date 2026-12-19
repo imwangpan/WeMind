@@ -54,9 +54,9 @@ function fakeSends() {
   const budget = { count: 0, awaiting: false };
   return {
     budgetOf: () => budget,
-    sendOrdered: vi.fn(async () => {}),
-    sendItemOrdered: vi.fn(async () => {}),
-    sendMdOrdered: vi.fn(async () => {}),
+    sendOrdered: vi.fn(async () => ({ ok: true })),
+    sendItemOrdered: vi.fn(async () => ({ ok: true })),
+    sendMdOrdered: vi.fn(async () => ({ ok: true })),
     holdUndelivered: vi.fn(),
     flushDeferredTaskPushes: vi.fn(),
   } as unknown as SendPipeline;

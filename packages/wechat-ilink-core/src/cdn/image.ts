@@ -8,6 +8,7 @@ import {
   UploadMediaType,
   type ImageItem,
   type SendMessageReq,
+  type SendReceipt,
 } from "../api/types.js";
 import { CDN_BASE_URL } from "./common.js";
 import { downloadMediaBuffer, resolveMediaKey } from "./media.js";
@@ -168,7 +169,7 @@ export async function sendImage(params: {
   to: string;
   image: Buffer;
   contextToken?: string;
-}): Promise<void> {
+}): Promise<SendReceipt> {
   const { baseUrl, token, to, image, contextToken } = params;
   const { downloadParam, aeskeyHex, filesize } = await uploadMediaBytes({
     baseUrl,
@@ -193,7 +194,8 @@ export async function sendImage(params: {
       context_token: contextToken,
     },
   };
-  await sendMessage({ baseUrl, token, body: req });
+  const resp = await sendMessage({ baseUrl, token, body: req });
+  return { messageId: resp.message_id || undefined };
 }
 
 /**
@@ -209,7 +211,7 @@ export async function sendFile(params: {
   fileName: string;
   kind?: MediaKind;
   contextToken?: string;
-}): Promise<void> {
+}): Promise<SendReceipt> {
   const { baseUrl, token, to, data, fileName, contextToken } = params;
   const kind = params.kind ?? classifyMediaByName(fileName);
   const { downloadParam, aeskeyHex, filesize, rawsize } = await uploadMediaBytes({
@@ -244,5 +246,6 @@ export async function sendFile(params: {
       context_token: contextToken,
     },
   };
-  await sendMessage({ baseUrl, token, body: req });
+  const resp = await sendMessage({ baseUrl, token, body: req });
+  return { messageId: resp.message_id || undefined };
 }

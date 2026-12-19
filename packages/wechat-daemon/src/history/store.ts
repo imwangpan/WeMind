@@ -14,7 +14,7 @@ import { DatabaseSync, StatementSync } from "node:sqlite";
 import type { SQLInputValue } from "node:sqlite";
 
 /** 当前 schema 版本；升版必须在 `migrate()` 里补一条 from→to 的迁移。 */
-export const HISTORY_SCHEMA_VERSION = 2;
+export const HISTORY_SCHEMA_VERSION = 3;
 
 /** 会话短编号的起点：4 位数字好读好敲，8000 起留出视觉区分度（不像时间戳也不像任务号）。 */
 export const SHORT_ID_BASE = 8000;
@@ -84,13 +84,16 @@ export type MessageRefDirection = "in" | "out";
 export type MessageRef = {
   messageId: string;
   direction: MessageRefDirection;
-  turnId: number;
+  /** 来源回合；回合被保留策略删除后置 NULL，引用索引本身仍保留。 */
+  turnId: number | null;
   /** 引用反查时必须能按用户隔离：不与 turn 表 join，直接冗余存一份。 */
   userId?: string;
   /** 消息正文（出站只存我们发出去的文字）。 */
   body?: string;
-  /** 媒体占位（如 `[图片]`、`[文件: a.pdf]`）。 */
-  media?: string;
+  /** 本条消息自己的引用结构（入站原文引用/出站引用了谁），JSON 解析后的对象。 */
+  quote?: unknown;
+  /** 媒体结构（JSON 解析后的对象/数组，如附件字段或 `{kind,name,path,...}`）。 */
+  media?: unknown;
   createdAt: number;
 };
 
@@ -196,8 +199,33 @@ ALTER TABLE chat_message_refs ADD COLUMN user_id TEXT;
 CREATE INDEX IF NOT EXISTS idx_chat_message_refs_user ON chat_message_refs(user_id);
 `;
 
+/** v3：引用索引自洽化。消息 ID 唯一、turn 可空、user_id 必填、quote/media 为 JSON 文本。 */
+const SCHEMA_V3 = `
+CREATE TABLE IF NOT EXISTS chat_message_refs_v3 (
+  message_id TEXT NOT NULL,
+  direction TEXT NOT NULL CHECK(direction IN ('in', 'out')),
+  turn_id INTEGER REFERENCES chat_turns(id) ON DELETE SET NULL,
+  user_id TEXT NOT NULL,
+  body TEXT,
+  quote TEXT,
+  media TEXT,
+  created_at INTEGER NOT NULL,
+  PRIMARY KEY (message_id, direction)
+);
+`;
+
+const SCHEMA_V3_INDEXES = `
+CREATE INDEX IF NOT EXISTS idx_chat_message_refs_turn ON chat_message_refs(turn_id);
+CREATE INDEX IF NOT EXISTS idx_chat_message_refs_created ON chat_message_refs(created_at);
+CREATE INDEX IF NOT EXISTS idx_chat_message_refs_user ON chat_message_refs(user_id);
+`;
+
 /** 一期 schema 全量建表；后续升版在这里按 `from → to` 追加。 */
-function migrate(db: DatabaseSync, now: number): { version: number; problem?: string } {
+function migrate(
+  db: DatabaseSync,
+  now: number,
+  dbPath?: string,
+): { version: number; problem?: string } {
   const row = db.prepare("PRAGMA user_version").get() as { user_version?: number } | undefined;
   const from = Number(row?.user_version ?? 0);
   if (from > HISTORY_SCHEMA_VERSION) {
@@ -225,6 +253,48 @@ function migrate(db: DatabaseSync, now: number): { version: number; problem?: st
       name: string;
     }>;
     if (!refCols.some((c) => c.name === "user_id")) db.exec(SCHEMA_V2_USER_ID);
+  }
+  if (from < 3) {
+    if (from > 0 && dbPath && fs.existsSync(dbPath)) {
+      const backup = `${dbPath}.v${from}.${now}.bak`;
+      db.exec(`VACUUM INTO '${backup.replaceAll("'", "''")}'`);
+    }
+    db.exec("PRAGMA foreign_keys = OFF");
+    db.exec("BEGIN IMMEDIATE");
+    try {
+      db.exec(SCHEMA_V3);
+      db.exec(`
+        INSERT INTO chat_message_refs_v3(message_id, direction, turn_id, user_id, body, quote, media, created_at)
+        SELECT message_id, direction,
+          CASE WHEN joined_turn_id IS NULL THEN NULL ELSE turn_id END,
+          COALESCE(user_id, turn_user_id, ''),
+          body,
+          CASE WHEN direction = 'in' THEN turn_quote ELSE NULL END,
+          media,
+          created_at
+        FROM (
+          SELECT r.*, t.id AS joined_turn_id, t.user_id AS turn_user_id, t.quote AS turn_quote,
+            ROW_NUMBER() OVER (PARTITION BY r.message_id, r.direction ORDER BY r.created_at DESC, r.rowid DESC) AS rn
+          FROM chat_message_refs r
+          LEFT JOIN chat_turns t ON t.id = r.turn_id
+        ) WHERE rn = 1
+      `);
+      db.exec("DROP TABLE chat_message_refs");
+      db.exec("ALTER TABLE chat_message_refs_v3 RENAME TO chat_message_refs");
+      db.exec(SCHEMA_V3_INDEXES);
+      const fkViolations = db.prepare("PRAGMA foreign_key_check").all() as unknown[];
+      if (fkViolations.length > 0) throw new Error("v3 迁移后外键检查失败");
+      db.exec("COMMIT");
+    } catch (e) {
+      try {
+        db.exec("ROLLBACK");
+      } catch {
+        /* ignore */
+      }
+      db.exec("PRAGMA foreign_keys = ON");
+      throw e;
+    }
+    db.exec("PRAGMA foreign_keys = ON");
   }
   if (from !== HISTORY_SCHEMA_VERSION) db.exec(`PRAGMA user_version = ${HISTORY_SCHEMA_VERSION}`);
   return { version: HISTORY_SCHEMA_VERSION };
@@ -262,7 +332,7 @@ export class HistoryStore {
     this.db.exec("PRAGMA foreign_keys = ON");
     // 增量回收：按体积清理后文件才真的变小。必须在建表之前设，否则要先整库 VACUUM 才生效。
     this.db.exec("PRAGMA auto_vacuum = INCREMENTAL");
-    const r = migrate(this.db, now);
+    const r = migrate(this.db, now, dbPath);
     if (r.problem) this.problem = r.problem;
   }
 
@@ -439,12 +509,15 @@ export class HistoryStore {
   upsertMessageRefs(rows: MessageRef[]): void {
     if (rows.length === 0) return;
     const st = this.stmt(
-      `INSERT INTO chat_message_refs(message_id, direction, turn_id, user_id, body, media, created_at)
-       VALUES(?, ?, ?, ?, ?, ?, ?)
-       ON CONFLICT(message_id, direction, turn_id) DO UPDATE SET
+      `INSERT INTO chat_message_refs(message_id, direction, turn_id, user_id, body, quote, media, created_at)
+       VALUES(?, ?, ?, ?, ?, ?, ?, ?)
+       ON CONFLICT(message_id, direction) DO UPDATE SET
+         turn_id = COALESCE(excluded.turn_id, chat_message_refs.turn_id),
          user_id = COALESCE(excluded.user_id, chat_message_refs.user_id),
          body = COALESCE(excluded.body, chat_message_refs.body),
-         media = COALESCE(excluded.media, chat_message_refs.media)`,
+         quote = COALESCE(excluded.quote, chat_message_refs.quote),
+         media = COALESCE(excluded.media, chat_message_refs.media),
+         created_at = excluded.created_at`,
     );
     const BATCH_SIZE = 200;
     const batchCount = Math.ceil(rows.length / BATCH_SIZE);
@@ -456,10 +529,11 @@ export class HistoryStore {
           st.run(
             r.messageId,
             r.direction,
-            r.turnId,
-            r.userId ?? null,
+            r.turnId ?? null,
+            r.userId ?? "",
             r.body ?? null,
-            r.media ?? null,
+            r.quote === undefined ? null : JSON.stringify(r.quote),
+            r.media === undefined ? null : JSON.stringify(r.media),
             r.createdAt,
           );
       });
@@ -477,20 +551,21 @@ export class HistoryStore {
     const row = (
       userId
         ? this.stmt(
-            `SELECT message_id, direction, turn_id, user_id, body, media, created_at FROM chat_message_refs
-             WHERE message_id = ? AND user_id = ? AND direction IN ('in', 'out') ORDER BY created_at DESC LIMIT 1`,
+            `SELECT message_id, direction, turn_id, user_id, body, quote, media, created_at FROM chat_message_refs
+             WHERE message_id = ? AND user_id = ? ORDER BY created_at DESC LIMIT 1`,
           ).get(messageId, userId)
         : this.stmt(
-            `SELECT message_id, direction, turn_id, user_id, body, media, created_at FROM chat_message_refs
-             WHERE message_id = ? AND direction IN ('in', 'out') ORDER BY created_at DESC LIMIT 1`,
+            `SELECT message_id, direction, turn_id, user_id, body, quote, media, created_at FROM chat_message_refs
+             WHERE message_id = ? ORDER BY created_at DESC LIMIT 1`,
           ).get(messageId)
     ) as
       | {
           message_id: string;
           direction: string;
-          turn_id: number;
+          turn_id: number | null;
           user_id?: string | null;
           body?: string | null;
+          quote?: string | null;
           media?: string | null;
           created_at: number;
         }
@@ -499,18 +574,31 @@ export class HistoryStore {
     const out: MessageRef = {
       messageId: row.message_id,
       direction: row.direction,
-      turnId: Number(row.turn_id),
+      turnId: row.turn_id === null ? null : Number(row.turn_id),
       createdAt: Number(row.created_at),
     };
     if (row.user_id) out.userId = row.user_id;
     if (row.body) out.body = row.body;
-    if (row.media) out.media = row.media;
+    if (row.quote) {
+      try {
+        out.quote = JSON.parse(row.quote);
+      } catch {
+        out.quote = row.quote;
+      }
+    }
+    if (row.media) {
+      try {
+        out.media = JSON.parse(row.media);
+      } catch {
+        out.media = row.media;
+      }
+    }
     return out;
   }
 
   /** 回合收尾：一次 UPDATE 补齐输出侧字段，避免「先写后跑」留下半行需要再扫表。 */
   /** 收尾时补一条可引用消息（出站正文/入站附件占位）：单独一句，不跟 INSERT 抢事务。 */
-  addMessageRef(turnId: number, ref: Omit<MessageRef, "turnId">): void {
+  addMessageRef(turnId: number | null, ref: Omit<MessageRef, "turnId">): void {
     this.upsertMessageRefs([{ ...ref, turnId }]);
   }
 
@@ -589,14 +677,13 @@ export class HistoryStore {
       ).all(cutoffMs) as Array<{ id: number }>;
       if (ids.length === 0) return { turns: 0, events: 0 };
       const delFts = this.stmt("DELETE FROM chat_fts WHERE turn_id = ?");
-      const delRefs = this.stmt("DELETE FROM chat_message_refs WHERE turn_id = ?");
       const delTurn = this.stmt("DELETE FROM chat_turns WHERE id = ?");
       const countEvents = this.stmt("SELECT COUNT(*) AS n FROM chat_events WHERE turn_id = ?");
       let events = 0;
       for (const { id } of ids) {
         events += Number((countEvents.get(id) as { n: number } | undefined)?.n ?? 0);
         delFts.run(id);
-        delRefs.run(id);
+        // chat_message_refs.turn_id 是 ON DELETE SET NULL：引用索引保留，来源回合删掉后置空。
         delTurn.run(id);
       }
       this.stmt(
@@ -618,7 +705,6 @@ export class HistoryStore {
       ).all(limit) as Array<{ id: number }>;
       if (ids.length === 0) return { turns: 0, events: 0 };
       const delFts = this.stmt("DELETE FROM chat_fts WHERE turn_id = ?");
-      const delRefs = this.stmt("DELETE FROM chat_message_refs WHERE turn_id = ?");
       const delTurn = this.stmt("DELETE FROM chat_turns WHERE id = ?");
       const countEvents = this.stmt("SELECT COUNT(*) AS n FROM chat_events WHERE turn_id = ?");
       let events = 0;
@@ -626,7 +712,7 @@ export class HistoryStore {
         // 级联删除不计入 changes()，事件数只能先数再删。
         events += Number((countEvents.get(id) as { n: number } | undefined)?.n ?? 0);
         delFts.run(id);
-        delRefs.run(id);
+        // 引用行不随回合删除，只把 turn_id 置空。
         delTurn.run(id);
       }
       this.stmt(

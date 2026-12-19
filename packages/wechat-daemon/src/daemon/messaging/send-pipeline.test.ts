@@ -317,7 +317,7 @@ describe("SendPipeline：文件/视频与结构化进度 item", () => {
     });
     await expect(
       h.pipeline.sendFileOrdered("u1", "ctx", Buffer.from("x"), "a.bin", "file"),
-    ).resolves.toBe(false);
+    ).resolves.toMatchObject({ ok: false });
     expect(h.errors).toHaveLength(1);
   });
 
@@ -336,7 +336,7 @@ describe("SendPipeline：文件/视频与结构化进度 item", () => {
         { type: 11, tool_call_start_item: { tool_name: "read" } },
         "读取文件",
       ),
-    ).resolves.toBe(true);
+    ).resolves.toMatchObject({ ok: true });
     expect(h.items).toEqual([{ to: "u1", type: 11, ctx: "ctx" }]);
     expect(states).toEqual([MessageState.FINISH]);
     expect(h.sent).toHaveLength(0);
@@ -348,16 +348,18 @@ describe("SendPipeline：文件/视频与结构化进度 item", () => {
         throw new Error("item unsupported");
       },
     });
-    await expect(h.pipeline.sendItemOrdered("u1", "ctx", { type: 11 }, "读取文件")).resolves.toBe(
-      true,
-    );
+    await expect(
+      h.pipeline.sendItemOrdered("u1", "ctx", { type: 11 }, "读取文件"),
+    ).resolves.toMatchObject({ ok: true });
     expect(h.sent).toEqual([
       { to: "u1", text: "读取文件", state: MessageState.GENERATING, ctx: "ctx", at: 1000 },
     ]);
     expect(h.errors).toHaveLength(0); // 回退成功不算投递失败
     expect(h.logs.some((l) => l.includes("fallback to text"))).toBe(true);
 
-    await expect(h.pipeline.sendItemOrdered("u1", "ctx", { type: 12 })).resolves.toBe(false);
+    await expect(h.pipeline.sendItemOrdered("u1", "ctx", { type: 12 })).resolves.toMatchObject({
+      ok: false,
+    });
     expect(h.sent).toHaveLength(1);
     expect(h.errors).toHaveLength(1);
   });
@@ -367,7 +369,7 @@ describe("SendPipeline：文件/视频与结构化进度 item", () => {
     const ok = harness();
     await expect(
       ok.pipeline.sendItemOrdered("u1", "ctx", { type: 11 }, "读取文件", () => calls.push("ok")),
-    ).resolves.toBe(true);
+    ).resolves.toMatchObject({ ok: true });
     expect(calls).toEqual([]); // item 成功：没有可见文本，不补记账
     expect(ok.items).toHaveLength(1);
 
@@ -380,7 +382,7 @@ describe("SendPipeline：文件/视频与结构化进度 item", () => {
       fallback.pipeline.sendItemOrdered("u1", "ctx", { type: 11 }, "读取文件", () =>
         calls.push("fallback"),
       ),
-    ).resolves.toBe(true);
+    ).resolves.toMatchObject({ ok: true });
     expect(calls).toEqual(["fallback"]);
     expect(fallback.sent).toHaveLength(1);
 
@@ -396,7 +398,7 @@ describe("SendPipeline：文件/视频与结构化进度 item", () => {
       textFail.pipeline.sendItemOrdered("u1", "ctx", { type: 11 }, "读取文件", () =>
         calls.push("textFail"),
       ),
-    ).resolves.toBe(false);
+    ).resolves.toMatchObject({ ok: false });
     expect(calls).toEqual(["fallback"]); // 文本没发出去，不能记账
     expect(textFail.errors).toHaveLength(1);
 
@@ -409,7 +411,7 @@ describe("SendPipeline：文件/视频与结构化进度 item", () => {
       noText.pipeline.sendItemOrdered("u1", "ctx", { type: 12 }, undefined, () =>
         calls.push("noText"),
       ),
-    ).resolves.toBe(false);
+    ).resolves.toMatchObject({ ok: false });
     expect(calls).toEqual(["fallback"]);
     expect(noText.sent).toHaveLength(0);
   });
@@ -422,7 +424,9 @@ describe("SendPipeline：图片与 .md", () => {
         throw new Error("upload failed");
       },
     });
-    await expect(h.pipeline.sendImageOrdered("u1", "ctx", Buffer.from("x"))).resolves.toBe(false);
+    await expect(h.pipeline.sendImageOrdered("u1", "ctx", Buffer.from("x"))).resolves.toMatchObject(
+      { ok: false },
+    );
     expect(h.errors).toHaveLength(1);
   });
 

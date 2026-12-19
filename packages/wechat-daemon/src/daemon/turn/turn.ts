@@ -580,7 +580,7 @@ export async function handleMessage(
         finalSendFailed = true;
         sends.holdUndelivered(to, finalText, e, true);
       };
-      await sends.sendOrdered(
+      const finalReceipt = await sends.sendOrdered(
         to,
         cx(),
         finalText,
@@ -588,8 +588,10 @@ export async function handleMessage(
         ft,
         onError,
         turn.runId,
-        (id, sent) => rec.recordOutbound(id, sent),
       );
+      if (finalReceipt.ok && finalReceipt.messageId) {
+        rec.recordOutbound(finalReceipt.messageId, finalReceipt.sentText ?? finalText);
+      }
     }
     log.info(`replied to ${to} (msgAge=${msgAge()}): ${(answer || "").slice(0, 60)}`);
     // 聊天记录收尾：把真正发出去的文字也存一份（清洗/去尾后的版本），并归位到可 resume 的会话。

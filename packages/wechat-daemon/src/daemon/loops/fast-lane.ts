@@ -146,7 +146,7 @@ export async function handleFastItem(deps: FastLaneDeps, item: QueuedMsg): Promi
       log.info(`快车道答复让位给本回合最终答案 → 回合结束后发（累计 ${n} 条，${from}）`);
       return Promise.resolve();
     }
-    return sends.sendNotice(from, ctx, text, fallback);
+    return sends.sendNotice(from, ctx, text, fallback).then(() => undefined);
   };
   // 「拒绝」必须排在收件人模式之前：它是 brain 派活窗口的取消词，不是回给某个 worker 的正文。
   if (item.text && isDelegationReject(item.text)) {
@@ -234,9 +234,11 @@ export async function handleFastItem(deps: FastLaneDeps, item: QueuedMsg): Promi
     if (turn.active?.from === from && sends.budgetOf(from).count >= consecLimit - 2)
       return notice(text, latestToken() ?? token, latestToken());
     sends.budgetOf(from).count += 1; // .md 也是一条消息，占同一份额度
-    return sends.sendMdOrdered(from, latestToken() ?? token, text, latestToken(), (e) =>
-      sends.holdUndelivered(from, text, e, true),
-    );
+    return sends
+      .sendMdOrdered(from, latestToken() ?? token, text, latestToken(), (e) =>
+        sends.holdUndelivered(from, text, e, true),
+      )
+      .then(() => undefined);
   };
   // 控制指令：单独处理
   const ctrl = item.text ? parseControl(item.text) : null;
