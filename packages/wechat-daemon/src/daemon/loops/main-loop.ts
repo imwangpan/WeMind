@@ -8,16 +8,10 @@ import {
 import { switchInFlightTarget } from "../../acp/brain-switch.js";
 import { isUserStop } from "../../acp/protocol/acp-connection.js";
 import { getAgent } from "../../agents/agent-slot.js";
-import {
-  clearHandoff,
-  handoffPrefix,
-  loadHandoff,
-  takeHandoffFor,
-} from "../../sessions/handoff.js";
+import { clearHandoff, loadHandoff, takeHandoffFor } from "../../sessions/handoff.js";
 import { handleMessage } from "../turn/turn.js";
 import { clearTurnMarker, writeTurnMarker } from "../turn/turn-marker.js";
-import { contentlessNotice, formatQuote, parseBrainEscape } from "../daemon-routing.js";
-import { lookupQuotedMessage } from "../../history/quote-lookup.js";
+import { contentlessNotice, parseBrainEscape } from "../daemon-routing.js";
 import type { DaemonContext, QueuedMsg } from "../daemon-context.js";
 import type { WorkQueue } from "../queues.js";
 import type { TaskDelegation } from "../task-delegation.js";
@@ -57,9 +51,6 @@ export async function mainLoop(deps: MainLoopDeps): Promise<void> {
     // 2) 无前缀消息**一律给大脑**（2026-12-09 起）：裸「继续」不再自动续跑任务，
     //    任务侧一律显式寻址——`#<编号> 正文` / `> 正文` / `任务 …`，续跑用 `#<编号> 继续` 或「全部继续」。
 
-    const brainText = [formatQuote(item.quote, lookupQuotedMessage, from), brainEscape ?? item.text]
-      .filter(Boolean)
-      .join("\n");
     // 没有正文、没有媒体时（只引用，或只有不认识的 item 类型）：直接回一条明确提示，别静默丢，也别拿空 prompt /「用户发来一张图片」的兜底去问大脑。
     const emptyNotice = contentlessNotice({
       text: brainEscape ?? item.text,
@@ -80,17 +71,20 @@ export async function mainLoop(deps: MainLoopDeps): Promise<void> {
     const pending = loadHandoff(DATA_DIR);
     const goal = switchInFlightTarget() ?? getAgent("brain").name;
     const htext = takeHandoffFor(pending, goal, from);
-    const withHandoff =
-      pending && htext ? handoffPrefix(pending.fromAgent, htext) + brainText : brainText;
     if (htext)
       log.info(`handoff injected from=${pending?.fromAgent} to=${goal} chars=${htext.length}`);
     try {
       // 回合进行中落盘标记：被重启/崩溃打断时 finally 不会跑，启动时据此给用户一句交代。
       writeTurnMarker(DATA_DIR, { from, startedAt: new Date().toISOString() });
+      const rawItem =
+        brainEscape !== null
+          ? { ...item, text: brainEscape, contextToken: token }
+          : { ...item, contextToken: token };
       const answered = await handleMessage(
         ctx,
-        { ...item, text: withHandoff, contextToken: token },
+        rawItem,
         delegation,
+        pending && htext ? { handoff: { fromAgent: pending.fromAgent, text: htext } } : undefined,
       );
       // 答成才清除：失败/被图片挡下就留着，下次还能用。
       // 切回来答话（回滚到来源大脑，或切换目标就是它）也不清除——那是它自己写的摘要，留着下次切走时用。

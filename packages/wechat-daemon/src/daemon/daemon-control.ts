@@ -10,6 +10,7 @@ import {
   stopActiveTurn,
 } from "../acp/brain-acp.js";
 import { formatUsage, type Usage } from "../shared/usage.js";
+import { defaultActiveTurns } from "./turn/active-registry.js";
 import { agentConfigFor, loadBrainConfig } from "../agents/brain-config.js";
 import {
   presetAvailable,
@@ -282,7 +283,8 @@ export async function handleControl(
   if (c.kind === "brainOverview") return brainOverview(userId);
   if (c.kind === "stopTurn") {
     // 只停自己的回合：多人共用一台 daemon 时，别人发「停止」不能把正在跑的回合杀掉。
-    const r = stopActiveTurn(userId);
+    const stoppedByKernel = defaultActiveTurns.stop(`brain:${userId}`, "stop");
+    const r = stoppedByKernel ? "stopped" : stopActiveTurn(userId);
     if (r === "stopped") return "⏹️ 已停止这一轮。会话和上下文都还在，直接说下一件事就行。";
     if (r === "other") return "现在跑的是别人的回合，不能停。";
     return "现在没有正在跑的回合（排队中的消息会自动开始，想停的话把那条消息撤回来）。";

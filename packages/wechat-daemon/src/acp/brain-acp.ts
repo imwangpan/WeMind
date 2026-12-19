@@ -45,6 +45,7 @@ import {
   isExplicitAcpError,
   isPromptStall,
   isUserStop,
+  TurnStoppedError,
   newTurnState,
   promptAcp,
   requestAcp,
@@ -514,7 +515,7 @@ export async function askBrainTurn(
   message: string,
   onProgress?: (ev: ProgressEvent) => void,
   images?: Array<{ data: string; mimeType: string }>,
-  opts: { deadline?: number } = {},
+  opts: { deadline?: number; signal?: AbortSignal } = {},
 ): Promise<{
   text: string;
   agent: string;
@@ -524,8 +525,9 @@ export async function askBrainTurn(
   await waitForBrainSwitch(); // 切换进行中就先在门口等（有界）：绝不在启动新大脑时双起进程
   return withBrainOp(async () => {
     if (expired(opts.deadline)) throw new Error(EXPIRED_MSG);
+    if (opts.signal?.aborted) throw new TurnStoppedError("", "用户中断");
     const ag = getAgent("brain"); // 排队期间可能刚切过脑——轮到本操作时才取槽位
-    const r = await runTurn(ag, userId, message, onProgress, images);
+    const r = await runTurn(ag, userId, message, onProgress, images, opts.signal);
     // sessionId/usage 一并带出：聊天记录要用「能 resume 的那个会话」归档，不能靠猜。
     return {
       text: r.text,
@@ -542,6 +544,7 @@ async function runTurn(
   message: string,
   onProgress?: (ev: ProgressEvent) => void,
   images?: Array<{ data: string; mimeType: string }>,
+  signal?: AbortSignal,
   retried = false,
 ): Promise<{
   text: string;
@@ -580,6 +583,7 @@ async function runTurn(
   });
   const stop = new AbortController();
   activeStop = { controller: stop, userId }; // 「停止」指令通过它掐掉本回合（同一时刻只有一个回合在跑）
+  const turnSignal = signal ? AbortSignal.any([stop.signal, signal]) : stop.signal;
   try {
     await promptAcp(
       host,
@@ -590,7 +594,7 @@ async function runTurn(
         firstFrameMs: firstFrameMs(ag),
         toolIdleMs: PROMPT_TOOL_IDLE_MS,
         graceMs: PROMPT_GRACE_MS,
-        signal: stop.signal,
+        signal: turnSignal,
       },
     );
     const txt = acpTurnText(turn, sid);
@@ -630,9 +634,9 @@ async function runTurn(
     reset(); // 自愈：杀掉可能假死的进程，下条消息重建并 session/load 恢复
     // 超时（不是 agent 明确拒绝）时同一回合重试一次：重建进程 + session/load 恢复上下文，
     // 比「把半成品丢给用户、让他再说一遍」体验好得多。cap 超时也重试——只是别把总时长翻倍，所以只一次。
-    if (!retried && isPromptStall(e)) {
+    if (!retried && isPromptStall(e) && !signal?.aborted) {
       log.warn(`prompt 超时，重建进程并恢复会话后重试一次（${String(e)}）`);
-      return runTurn(ag, userId, message, onProgress, images, true);
+      return runTurn(ag, userId, message, onProgress, images, signal, true);
     }
     throw e;
   } finally {

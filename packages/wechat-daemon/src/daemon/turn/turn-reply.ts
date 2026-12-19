@@ -134,6 +134,13 @@ export type TurnReplyConfig = {
   pending?: PendingPushes;
   /** 补发成功后把该条从落盘清单里抹掉。 */
   pendingDrop?: (to: string, text: string) => void;
+  /** 让位/挂起补发成功后的 out ref 登记。 */
+  onInternalSent?: (info: {
+    to: string;
+    text: string;
+    messageId?: string;
+    turnId?: number;
+  }) => void;
 };
 
 /**
@@ -163,8 +170,8 @@ export function createSendPipeline(account: AccountData, config: TurnReplyConfig
         kind,
         contextToken: ctx,
       }),
-    sendItem: async (to, ctx, item, state, runId, _requireMessageId) => {
-      await sendMessageItem({
+    sendItem: (to, ctx, item, state, runId, requireMessageId) =>
+      sendMessageItem({
         baseUrl: account.baseUrl,
         token: account.botToken,
         to,
@@ -172,11 +179,11 @@ export function createSendPipeline(account: AccountData, config: TurnReplyConfig
         contextToken: ctx,
         state,
         runId: runId ?? config.getRunId(),
-      });
-    },
+        requireMessageId,
+      }),
     sendFileMd: async (to, ctx, text) => {
       const { fileName, data } = buildMdReply(text);
-      await sendFile({
+      const receipt = await sendFile({
         baseUrl: account.baseUrl,
         token: account.botToken,
         to,
@@ -186,6 +193,7 @@ export function createSendPipeline(account: AccountData, config: TurnReplyConfig
         contextToken: ctx,
       });
       log.info(`final as md file: ${fileName} (${text.length} chars)`);
+      return receipt;
     },
     onSendError: (e) => handleSendError(e, account),
     isParamError,
@@ -194,5 +202,6 @@ export function createSendPipeline(account: AccountData, config: TurnReplyConfig
     consecLimit: config.consecLimit,
     pending: config.pending,
     pendingDrop: config.pendingDrop,
+    onInternalSent: config.onInternalSent,
   });
 }

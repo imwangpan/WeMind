@@ -16,8 +16,10 @@ export function lookupQuotedMessage(userId: string, messageId: string): string |
     if (!store) return undefined;
     const ref = store.findMessageById(messageId, userId);
     if (!ref) return undefined;
-    // 附件消息：正文可能是空的，用媒体占位。
-    return ref.body || ref.media || undefined;
+    // 附件消息：正文可能是空的，用媒体描述（旧记录可能是纯文本占位）。
+    if (ref.body) return ref.body;
+    if (ref.media === undefined || ref.media === null || ref.media === "") return undefined;
+    return typeof ref.media === "string" ? ref.media : JSON.stringify(ref.media);
   } catch {
     return undefined;
   } finally {

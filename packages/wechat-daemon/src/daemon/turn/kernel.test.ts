@@ -1,0 +1,335 @@
+import { describe, expect, it, vi } from "vitest";
+
+import type {
+  DeliveryPort,
+  HistoryPort,
+  InboundMessage,
+  TurnAdapter,
+  TurnFinalizePatch,
+  TurnHandle,
+  TurnPolicy,
+  TurnRecordInput,
+  TurnSpec,
+} from "./contracts.js";
+import { BrainTurnAdapter } from "./brain-adapter.js";
+import { runTurn } from "./kernel.js";
+
+function inbound(text = "你好", messageId = "m-in"): InboundMessage {
+  return { text, messageId, source: "wechat", receivedAt: 1000 };
+}
+
+function policy(over: Partial<TurnPolicy> = {}): TurnPolicy {
+  return {
+    progress: {},
+    retry: { maxAttempts: 2, shouldRetry: () => true },
+    formatError: (e) => `错误：${e instanceof Error ? e.message : String(e)}`,
+    ...over,
+  };
+}
+
+function makeDelivery(over: Partial<DeliveryPort> = {}) {
+  const sent: { text: string; turnId?: number; opts?: unknown }[] = [];
+  const base: DeliveryPort = {
+    sendText: vi.fn(async (target, text, opts) => {
+      sent.push({ text, turnId: target.turnId, opts });
+      return { ok: true, messageId: "out-1", kind: "text" as const, body: text, sentAt: 1 };
+    }),
+    sendMarkdown: vi.fn(async (_t, text) => ({
+      ok: true,
+      kind: "md" as const,
+      body: text,
+      sentAt: 1,
+    })),
+    sendImage: vi.fn(async () => ({ ok: true, kind: "image" as const, sentAt: 1 })),
+    sendFile: vi.fn(async () => ({ ok: true, kind: "file" as const, sentAt: 1 })),
+    sendItem: vi.fn(async () => ({ ok: true, kind: "item" as const, sentAt: 1 })),
+    sendReplyMedia: vi.fn(async (_t, raw) => ({
+      sentText: raw,
+      receipts: [{ ok: true, kind: "text" as const, body: raw, sentAt: 1 }],
+      mediaCount: 0,
+    })),
+    sendNotice: vi.fn(async (_t, text) => ({
+      ok: true,
+      kind: "notice" as const,
+      body: text,
+      sentAt: 1,
+    })),
+    ...over,
+  };
+  return { delivery: base, sent };
+}
+
+function makeHistory() {
+  const records: TurnRecordInput[] = [];
+  const finalized: TurnFinalizePatch[] = [];
+  const events: unknown[] = [];
+  const refs: unknown[] = [];
+  const handle: TurnHandle & {
+    event(ev: unknown): void;
+    recordMessageRef(ref: unknown): void;
+    finalize(p: TurnFinalizePatch): void;
+    finalized: TurnFinalizePatch[];
+    events: unknown[];
+    refs: unknown[];
+  } = {
+    turnId: 42,
+    finalized,
+    events,
+    refs,
+    event(ev) {
+      events.push(ev);
+    },
+    recordMessageRef(ref) {
+      refs.push(ref);
+    },
+    recordInbound() {},
+    stop() {},
+    finalize(p) {
+      finalized.push(p);
+    },
+  };
+  const history: HistoryPort = {
+    beginTurn(input) {
+      records.push(input);
+      return handle;
+    },
+  };
+  return { history, records, finalized, events, refs };
+}
+
+function makeAdapter(over: Partial<TurnAdapter> = {}): TurnAdapter {
+  return {
+    buildPrompt: vi.fn(async () => ({ promptText: "拼好的提示", injected: "注入" })),
+    ask: vi.fn(async () => ({ text: "答完了", sessionId: "s1" })),
+    ...over,
+  };
+}
+
+function spec(over: Partial<TurnSpec> = {}): TurnSpec {
+  return {
+    kind: "brain",
+    userId: "u1",
+    agent: "brain",
+    inbound: [inbound()],
+    ...over,
+  };
+}
+
+describe("runTurn 内核", () => {
+  it("正常回合：记录入站、事件透传、结果只发一次、finalize 只调一次", async () => {
+    const { delivery, sent } = makeDelivery();
+    const hist = makeHistory();
+    const adapter = makeAdapter();
+    const active = new Map<string, TurnHandle>();
+    let unregistered = false;
+    const outcome = await runTurn(spec(), {
+      adapter,
+      policy: policy(),
+      delivery,
+      history: hist.history,
+      activeTurns: {
+        register(key, handle) {
+          active.set(key, handle);
+          return () => {
+            unregistered = true;
+            active.delete(key);
+          };
+        },
+      },
+      clock: { now: () => 5000 },
+    });
+    expect(outcome.status).toBe("ok");
+    expect(outcome.sentText).toBe("答完了");
+    expect(hist.records[0]).toMatchObject({
+      userId: "u1",
+      kind: "brain",
+      inputText: "你好",
+      inboundMsgs: 1,
+      messageId: "m-in",
+    });
+    expect(hist.records[0].inboundRefs).toHaveLength(1);
+    expect(hist.finalized).toHaveLength(1);
+    expect(hist.finalized[0]).toMatchObject({ status: "ok", sentText: "答完了", attempts: 1 });
+    expect(sent).toHaveLength(1);
+    expect(sent[0].text).toBe("答完了");
+    expect(sent[0].turnId).toBe(42);
+    expect(active.size).toBe(0);
+    expect(unregistered).toBe(true);
+    void hist.events;
+    void hist.refs;
+  });
+
+  it("ask 抛错先重试，重试成功后只 finalize 一次", async () => {
+    let calls = 0;
+    const adapter = makeAdapter({
+      ask: vi.fn(async () => {
+        calls += 1;
+        if (calls === 1) throw new Error("网络抖动");
+        return { text: "重试成功", sessionId: "s2" };
+      }),
+    });
+    const hist = makeHistory();
+    const { delivery } = makeDelivery();
+    const outcome = await runTurn(spec(), {
+      adapter,
+      policy: policy({ retry: { maxAttempts: 2, shouldRetry: () => true } }),
+      delivery,
+      history: hist.history,
+    });
+    expect(outcome.status).toBe("ok");
+    expect(outcome.sentText).toBe("重试成功");
+    expect(hist.finalized).toHaveLength(1);
+    expect(hist.finalized[0]).toMatchObject({ status: "ok", attempts: 2 });
+    expect(hist.events.some((e) => (e as { type: string }).type === "retry")).toBe(true);
+  });
+
+  it("重试耗尽：finalize failed；发送失败时不把草稿当已发出", async () => {
+    const adapter = makeAdapter({
+      ask: vi.fn(async () => {
+        throw new Error("后端挂了");
+      }),
+    });
+    const { delivery } = makeDelivery({
+      sendText: vi.fn(async () => ({
+        ok: false,
+        kind: "text" as const,
+        error: "发送失败",
+        sentAt: 1,
+      })),
+    });
+    const hist = makeHistory();
+    const outcome = await runTurn(spec(), {
+      adapter,
+      policy: policy({ retry: { maxAttempts: 2, shouldRetry: () => true } }),
+      delivery,
+      history: hist.history,
+    });
+    expect(outcome.status).toBe("failed");
+    expect(outcome.sentText).toBeUndefined();
+    expect(hist.finalized).toHaveLength(1);
+    expect(hist.finalized[0]).toMatchObject({ status: "failed", attempts: 2 });
+    expect(hist.finalized[0].sentText).toBeUndefined();
+    expect(hist.events.filter((e) => (e as { type: string }).type === "error")).toHaveLength(1);
+  });
+
+  it("stop()：取消信号、调用 adapter.stop、停止后不重试，finalize stopped", async () => {
+    const stopSpy = vi.fn(async () => {});
+    let captured: TurnHandle | undefined;
+    const adapter = makeAdapter({
+      ask: vi.fn(
+        (input: { signal: AbortSignal }) =>
+          new Promise<never>((_resolve, reject) => {
+            input.signal.addEventListener("abort", () => reject(new Error("用户停止")));
+          }),
+      ),
+      stop: stopSpy,
+    });
+    const { delivery, sent } = makeDelivery();
+    const hist = makeHistory();
+    const p = runTurn(spec(), {
+      adapter,
+      policy: policy({ retry: { maxAttempts: 3, shouldRetry: () => true } }),
+      delivery,
+      history: hist.history,
+      activeTurns: {
+        register(_key, handle) {
+          captured = handle;
+          return () => {};
+        },
+      },
+    });
+    await new Promise((r) => setTimeout(r, 0));
+    captured?.stop("用户停止");
+    const outcome = await p;
+    expect(outcome.status).toBe("stopped");
+    expect(captured?.turnId).toBe(42);
+    expect(stopSpy).toHaveBeenCalledTimes(1);
+    expect(hist.finalized).toHaveLength(1);
+    expect(hist.finalized[0].status).toBe("stopped");
+    expect(sent).toHaveLength(1);
+    expect(sent[0].text).toContain("已停止这一轮");
+    expect(hist.events.some((e) => (e as { type: string }).type === "retry")).toBe(false);
+  });
+
+  it("buildPrompt 异常：finally 路径也 finalize failed 且不重复", async () => {
+    const adapter = makeAdapter({
+      buildPrompt: vi.fn(async () => {
+        throw new Error("连不上模型");
+      }),
+    });
+    const hist = makeHistory();
+    const outcome = await runTurn(spec(), {
+      adapter,
+      policy: policy(),
+      delivery: makeDelivery().delivery,
+      history: hist.history,
+    });
+    expect(outcome.status).toBe("failed");
+    expect(hist.finalized).toHaveLength(1);
+    expect(hist.finalized[0].status).toBe("failed");
+    expect(hist.finalized[0].error).toContain("连不上模型");
+  });
+
+  it("recordInbound 把晚到的入站消息转交历史句柄", async () => {
+    let captured: TurnHandle | undefined;
+    const hist = makeHistory();
+    const adapter = makeAdapter({
+      ask: vi.fn(async (input: { signal: AbortSignal }) => {
+        captured?.recordInbound({
+          text: "插话",
+          messageId: "m-steer",
+          source: "wechat",
+          receivedAt: 1200,
+        });
+        void input;
+        return { text: "好" };
+      }),
+    });
+    await runTurn(spec(), {
+      adapter,
+      policy: policy(),
+      delivery: makeDelivery().delivery,
+      history: hist.history,
+      activeTurns: {
+        register(_key, handle) {
+          captured = handle;
+          return () => {};
+        },
+      },
+    });
+    expect(captured).toBeDefined();
+    expect(hist.refs).toEqual([
+      expect.objectContaining({
+        messageId: "m-steer",
+        direction: "in",
+        userId: "u1",
+        body: "插话",
+      }),
+    ]);
+  });
+
+  it("adapter 返回 stopped 时发送 partial 停止文案，而不是「（没有内容）」", async () => {
+    const realAdapter = new BrainTurnAdapter({ ctx: {} as never });
+    const adapter = makeAdapter({
+      ask: vi.fn(async () => ({
+        text: "",
+        status: "stopped" as const,
+        meta: { stopped: true, partial: "中断前已经写到这里" },
+      })),
+      formatOutcome: (result, spec) => realAdapter.formatOutcome(result, spec),
+    });
+    const { delivery, sent } = makeDelivery();
+    const hist = makeHistory();
+    const outcome = await runTurn(spec(), {
+      adapter,
+      policy: policy(),
+      delivery,
+      history: hist.history,
+    });
+    expect(outcome.status).toBe("stopped");
+    expect(sent).toHaveLength(1);
+    expect(sent[0].text).toContain("中断前已经写到这里");
+    expect(sent[0].text).not.toContain("（没有内容）");
+    expect(hist.finalized[0].status).toBe("stopped");
+  });
+});

@@ -43,7 +43,10 @@ vi.mock("../../agents/config/wechat-settings.js", () => ({
   readWechatSettings: m.readWechatSettings,
   replyStyleHint: () => "",
 }));
-vi.mock("../messaging/image-reply.js", () => ({ planImageTurn: m.planImageTurn }));
+vi.mock("../messaging/image-reply.js", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("../messaging/image-reply.js")>();
+  return { ...actual, planImageTurn: m.planImageTurn };
+});
 vi.mock("../messaging/inbound-media.js", () => ({
   prepareInboundMedia: m.prepareInboundMedia,
 }));
@@ -54,9 +57,9 @@ function fakeSends() {
   const budget = { count: 0, awaiting: false };
   return {
     budgetOf: () => budget,
-    sendOrdered: vi.fn(async () => {}),
-    sendItemOrdered: vi.fn(async () => {}),
-    sendMdOrdered: vi.fn(async () => {}),
+    sendOrdered: vi.fn(async () => ({ ok: true })),
+    sendItemOrdered: vi.fn(async () => ({ ok: true })),
+    sendMdOrdered: vi.fn(async () => ({ ok: true })),
     holdUndelivered: vi.fn(),
     flushDeferredTaskPushes: vi.fn(),
   } as unknown as SendPipeline;
@@ -163,8 +166,9 @@ describe("handleMessage 回合异常收尾", () => {
   });
 
   it("发回复媒体抛错后 activeTurn 归零、定时器全部清掉", async () => {
-    m.sendReplyMedia.mockRejectedValueOnce(new Error("media boom"));
-    const ctx = makeCtx();
+    const sends = fakeSends();
+    vi.mocked(sends.sendOrdered).mockRejectedValueOnce(new Error("media boom"));
+    const ctx = makeCtx({ sends });
 
     await expect(run(ctx)).rejects.toThrow("media boom");
 

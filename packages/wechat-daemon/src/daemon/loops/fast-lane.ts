@@ -24,14 +24,15 @@ import { isFlushWord } from "../messaging/inbound-media.js";
 import { parallelTaskHint } from "../turn/turn-policy.js";
 import { releasePendingSensitive } from "../turn/reply-media.js";
 import {
-  formatQuote,
   isDelegationReject,
   passMcpToggleToBrain,
   parseControl,
   parseTaskControl,
 } from "../daemon-routing.js";
-import { lookupQuotedMessage } from "../../history/quote-lookup.js";
+import type { QuoteRef } from "../turn/contracts.js";
+import type { TaskMessageMeta } from "../../tasks/task-runtime.js";
 import type { DaemonContext, QueuedMsg } from "../daemon-context.js";
+import { defaultActiveTurns } from "../turn/active-registry.js";
 import type { WorkQueue } from "../queues.js";
 import type { TaskDelegation } from "../task-delegation.js";
 import { armAndFlush, deliverPending, purgeMediaRouteForStopped } from "./media-delivery.js";
@@ -48,6 +49,21 @@ export type FastLaneDeps = {
 
 /** 任务推送末尾那句「不带前缀的消息归谁」：只一句、说真话（收件人会变，不能用固定文案）。 */
 const BRAIN_HINT = "想临时给大脑发一句就发「问大脑：…」，想一直给大脑发就发「回到大脑」。";
+
+/** 把队列里的原始入站包转成任务入站元数据：引用/附件交给回合适配器统一拼 prompt 与写历史。 */
+function taskMetaFor(item: QueuedMsg): TaskMessageMeta {
+  const quote: QuoteRef | undefined = item.quote
+    ? { messageId: item.quote.svrId, body: item.quote.body }
+    : undefined;
+  return {
+    messageId: item.messageId,
+    fromRole: "external",
+    expectsReply: false,
+    createdAt: item.createTimeMs ?? Date.now(),
+    quote,
+    attachments: item.attachments?.length ? item.attachments : undefined,
+  };
+}
 
 function tempIdleText(route: MediaRoute): string {
   return `闲置 ${Math.max(1, Math.round(route.temporaryTtlMs / 1000))} 秒会超时`;
@@ -126,7 +142,7 @@ async function leaveRecipientMode(params: {
 
 export async function handleFastItem(deps: FastLaneDeps, item: QueuedMsg): Promise<void> {
   const { ctx, mainQueue, delegation } = deps;
-  const { account, sends, state, owner, turn, config, homeModeAtBoot, mediaRoute } = ctx;
+  const { account, sends, state, owner, turn, config, homeModeAtBoot, mediaRoute, delivery } = ctx;
   const consecLimit = config.consecLimit;
   const from = item.from;
   const token = item.contextToken;
@@ -136,17 +152,25 @@ export async function handleFastItem(deps: FastLaneDeps, item: QueuedMsg): Promi
    * 就先让位——否则会把留给最终答案的最后一条挤掉（答案的 -2 在本进程已收到过消息时按限流处理、不挂起，等于静默丢）。
    * 让位的答复在回合结束（flushDeferredTaskPushes）后发；仍没额度就转挂起队列。
    */
+  const activeTurnId = (): number | undefined => defaultActiveTurns.get(`brain:${from}`)?.turnId;
   const notice = (
     text: string,
     ctx: string | undefined = token,
     fallback: string | undefined = latestToken(),
   ): Promise<void> => {
     if (turn.active?.from === from && sends.budgetOf(from).count >= consecLimit - 2) {
-      const n = sends.deferTaskPush(from, text);
+      const n = sends.deferTaskPush(from, text, activeTurnId());
       log.info(`快车道答复让位给本回合最终答案 → 回合结束后发（累计 ${n} 条，${from}）`);
       return Promise.resolve();
     }
-    return sends.sendNotice(from, ctx, text, fallback);
+    if (delivery) {
+      return delivery
+        .sendNotice({ to: from, ctx, userId: from, turnId: undefined }, text, {
+          fallbackToken: fallback,
+        })
+        .then(() => undefined);
+    }
+    return sends.sendNotice(from, ctx, text, fallback).then(() => undefined);
   };
   // 「拒绝」必须排在收件人模式之前：它是 brain 派活窗口的取消词，不是回给某个 worker 的正文。
   if (item.text && isDelegationReject(item.text)) {
@@ -190,11 +214,8 @@ export async function handleFastItem(deps: FastLaneDeps, item: QueuedMsg): Promi
       await notice("现在没有待提交的附件。");
       return;
     }
-    const head = flushOnly
-      ? ""
-      : [formatQuote(item.quote, lookupQuotedMessage, from), item.text.trim()]
-          .filter(Boolean)
-          .join("\n");
+    const head = flushOnly ? "" : item.text.trim();
+    const meta = taskMetaFor(item);
     let r: string;
     if (batch.items.length) {
       r = await deliverPending(ctx, {
@@ -203,11 +224,14 @@ export async function handleFastItem(deps: FastLaneDeps, item: QueuedMsg): Promi
         batch,
         head,
         messageId: item.messageId,
+        meta,
         // 大文件/视频下载耗时：给用户进度，别让「好了」之后一片安静。
         onHint: (t) => void notice(t),
       });
     } else {
-      r = await injectTask(from, head || item.text.trim(), targetId, undefined, {});
+      r = await injectTask(from, head || item.text.trim(), targetId, undefined, {
+        meta,
+      });
       if (r && !findRecipientTask(from, targetId)) {
         // 任务不在了：只清指着它的档位（回落常驻或回大脑），别把后来设的收件人一起清掉。
         mediaRoute.clearPointingTo(from, targetId);
@@ -233,10 +257,20 @@ export async function handleFastItem(deps: FastLaneDeps, item: QueuedMsg): Promi
   const notifyFile = (text: string) => {
     if (turn.active?.from === from && sends.budgetOf(from).count >= consecLimit - 2)
       return notice(text, latestToken() ?? token, latestToken());
+    const tok = latestToken() ?? token;
+    if (delivery) {
+      // DeliveryService.sendMarkdown 自己会记预算并登记 out ref。
+      return delivery
+        .sendMarkdown({ to: from, ctx: tok, userId: from, turnId: undefined }, text, {
+          fallbackToken: tok,
+          mustDeliver: true,
+        })
+        .then(() => undefined);
+    }
     sends.budgetOf(from).count += 1; // .md 也是一条消息，占同一份额度
-    return sends.sendMdOrdered(from, latestToken() ?? token, text, latestToken(), (e) =>
-      sends.holdUndelivered(from, text, e, true),
-    );
+    return sends
+      .sendMdOrdered(from, tok, text, tok, (e) => sends.holdUndelivered(from, text, e, true))
+      .then(() => undefined);
   };
   // 控制指令：单独处理
   const ctrl = item.text ? parseControl(item.text) : null;
@@ -430,7 +464,9 @@ export async function handleFastItem(deps: FastLaneDeps, item: QueuedMsg): Promi
         return;
       }
       case "reply": {
-        const r = await injectTask(from, tcmd.text, tcmd.id);
+        const r = await injectTask(from, tcmd.text, tcmd.id, undefined, {
+          meta: taskMetaFor(item),
+        });
         log.info(`task: inject(#${tcmd.id}):`, tcmd.text.slice(0, 40));
         if (r) await notice(r);
         return;
@@ -441,6 +477,7 @@ export async function handleFastItem(deps: FastLaneDeps, item: QueuedMsg): Promi
           // 指定的 agent **只对这条任务生效**，不改默认任务大脑：那是账号级状态（`切换任务大脑` 是 owner-only），顺手改会让「派一条任务」变成一次隐形的全局设置变更，也破坏微信与 CLI（`--agent` 只影响那一条任务）两边的对称。
           const r = dispatchTask(from, tcmd.text, {
             agentKey: tcmd.agentToken,
+            meta: taskMetaFor(item),
           });
           log.info(`task: dispatch(agent=${tcmd.agentToken}):`, r.replace(/\n/g, " | "));
           await notice(r);
@@ -451,11 +488,10 @@ export async function handleFastItem(deps: FastLaneDeps, item: QueuedMsg): Promi
         // 接着某条任务说话有两条显式通道：`#N 正文`、收件人模式下的无前缀文字（先发 `#N` 设为收件人），所以这里不需要兼任追加。
         // 不「续跑」已中断的：那是「继续」/`#n 继续` 的事，明确派发就该是新的活。
         const running = liveTasks(from);
-        const r = dispatchTask(
-          from,
-          tcmd.text,
-          tcmd.agentToken ? { agentKey: tcmd.agentToken } : {},
-        );
+        const r = dispatchTask(from, tcmd.text, {
+          ...(tcmd.agentToken ? { agentKey: tcmd.agentToken } : {}),
+          meta: taskMetaFor(item),
+        });
         log.info(
           tcmd.agentToken ? `task: dispatch(agent=${tcmd.agentToken}):` : "task: dispatch:",
           r.replace(/\n/g, " | "),

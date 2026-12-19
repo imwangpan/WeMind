@@ -273,11 +273,17 @@ export interface SendMessageReq {
 
 /** SendMessage 响应（proto 为空体；实际响应体可能带 ret/errcode 表示失败，见 sendMessage 实现）。 */
 export interface SendMessageResp {
-  /** 服务端分配的消息 ID（uint64，按字符串无损解析；目前只是预留字段，出站引用缓存尚未实现）。 */
+  /** 服务端分配的消息 ID（uint64，按字符串无损解析）。 */
   message_id?: string;
   ret?: number;
   errcode?: number;
   errmsg?: string;
+}
+
+/** 统一发送回执：所有出站发送 API 都返回它，供聊天记录登记引用索引。 */
+export interface SendReceipt {
+  /** 服务端分配的 message_id；空响应（旧服务端）时为空。 */
+  messageId?: string;
 }
 
 export interface GetUploadUrlReq {

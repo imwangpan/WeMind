@@ -24,7 +24,13 @@ import { ControlInboxRunner } from "../control-inbox-runner.js";
 import { InboundMediaPruner, mediaInboxDir } from "../messaging/media-store.js";
 import { SensitiveAllowStore } from "../messaging/sensitive-allow.js";
 import { TypingTicketStore } from "../messaging/typing-ticket.js";
-import { pruneHistory } from "../../history/recorder.js";
+import { getHistoryWriter, pruneHistory } from "../../history/recorder.js";
+import { createTaskRuntime } from "../../tasks/task-runtime.js";
+import { createHistoryPort } from "../turn/history-port.js";
+import { defaultActiveTurns } from "../turn/active-registry.js";
+import { normalizeInbound } from "../turn/inbound.js";
+import { DeliveryService } from "../turn/delivery.js";
+import type { DeliveryPort } from "../turn/contracts.js";
 import { handleControlRequest } from "../daemon-control.js";
 import { clearTurnMarker, readTurnMarker } from "../turn/turn-marker.js";
 import {
@@ -33,13 +39,7 @@ import {
   stopTask,
   resumeAllInterrupted,
   initTasks,
-  setTaskPush,
-  setTaskPushFile,
-  setTaskTyping,
-  setTaskDestination,
-  setTaskRecipient,
-  setTaskStateSink,
-  setTaskAckSink,
+  installTaskRuntime,
   type TaskStateSnapshot,
 } from "../../tasks/task-manager.js";
 import { clearTaskDirs, taskOutDir, writeTaskAck } from "../../tasks/task-inbox.js";
@@ -73,7 +73,6 @@ import { fastLoop, recipientNote } from "../loops/fast-lane.js";
 import { pollerLoop } from "../loops/poller.js";
 import { createSendPipeline, isParamError, setTyping } from "../turn/turn-reply.js";
 import { PendingPushStore } from "../messaging/pending-push-store.js";
-import { sendReplyMedia } from "../turn/reply-media.js";
 import { log } from "./context.js";
 const leveledLog = bindLogger(log);
 
@@ -189,6 +188,16 @@ export async function runDaemon(): Promise<void> {
   const restoredPending = pendingPushes.load();
   if (restoredPending > 0)
     log.info(`挂起队列已从磁盘恢复 ${restoredPending} 条（等下一条消息补发）`);
+  // Phase 2：历史记录器与统一出站口提前创建，供发送管线的补发登记使用。
+  let historyStore: import("../../history/store.js").HistoryStore | undefined;
+  let historyWriter: import("../../history/writer.js").HistoryWriter | undefined;
+  try {
+    historyWriter = getHistoryWriter();
+    historyStore = historyWriter?.storeOrUndefined();
+  } catch {
+    historyWriter = undefined;
+    historyStore = undefined;
+  }
   const sends = createSendPipeline(account, {
     minGapMs: config.sendGapMs,
     consecLimit: config.consecLimit,
@@ -196,6 +205,21 @@ export async function runDaemon(): Promise<void> {
     pending: pendingPushes,
     // 队列变了就整份重写（队列很小）；内存里已经没了的条目自然就不在盘上，重启后不会重复补发。
     pendingDrop: () => pendingPushes.save(),
+    // 挂起/让位补发发出的消息也登记 out ref（保留原回合 turnId）。
+    onInternalSent: ({ to, text, messageId, turnId }) => {
+      if (!messageId || !historyStore) return;
+      try {
+        historyStore.addMessageRef(turnId ?? null, {
+          messageId,
+          direction: "out",
+          userId: to,
+          body: text,
+          createdAt: Date.now(),
+        });
+      } catch {
+        /* best-effort */
+      }
+    },
   });
   const ctx: DaemonContext = {
     account,
@@ -210,6 +234,46 @@ export async function runDaemon(): Promise<void> {
     sensitiveAllow,
     inboundMediaPruner,
   };
+  const baseTaskDelivery = new DeliveryService({
+    pipeline: sends,
+    refs: historyStore,
+    sensitiveAllow,
+    consecLimit: config.consecLimit,
+  });
+  // 所有任务推送与任务结果都按用户串行（媒体下载可能很慢，避免后发先至）。
+  const taskReplyChains = new Map<string, Promise<void>>();
+  const runTaskSerial = <T>(to: string, fn: () => Promise<T>): Promise<T> => {
+    const prev = taskReplyChains.get(to) ?? Promise.resolve();
+    const run = prev.then(fn, fn);
+    const tail = run.then(
+      () => undefined,
+      () => undefined,
+    );
+    taskReplyChains.set(to, tail);
+    const cleanup = (): void => {
+      if (taskReplyChains.get(to) === tail) taskReplyChains.delete(to);
+    };
+    tail.then(cleanup, cleanup);
+    return run;
+  };
+  const taskDelivery: DeliveryPort = {
+    sendText: (target, text, opts) =>
+      runTaskSerial(target.to, () => baseTaskDelivery.sendText(target, text, opts)),
+    sendMarkdown: (target, text, opts) =>
+      runTaskSerial(target.to, () => baseTaskDelivery.sendMarkdown(target, text, opts)),
+    sendImage: (target, image, opts) =>
+      runTaskSerial(target.to, () => baseTaskDelivery.sendImage(target, image, opts)),
+    sendFile: (target, file, opts) =>
+      runTaskSerial(target.to, () => baseTaskDelivery.sendFile(target, file, opts)),
+    sendItem: (target, item, fallbackText, opts) =>
+      runTaskSerial(target.to, () => baseTaskDelivery.sendItem(target, item, fallbackText, opts)),
+    sendReplyMedia: (target, rawText, opts) =>
+      runTaskSerial(target.to, () => baseTaskDelivery.sendReplyMedia(target, rawText, opts)),
+    sendNotice: (target, text, opts) =>
+      runTaskSerial(target.to, () => baseTaskDelivery.sendNotice(target, text, opts)),
+  };
+  // 回合外系统通知也走统一出站口（写 turn_id=NULL 的 out ref）。
+  ctx.delivery = taskDelivery;
   const tokenFor = (to: string) => state.contextTokens[`${account.botId}:${to}`];
   // 更新结果通知：编排器写在账号目录的 apply-notice.json；由存活下来的 daemon 认领并发送。
   // 无有效 token 时走 holdUndelivered，等下一条微信消息带来新 token 再补发。
@@ -218,24 +282,25 @@ export async function runDaemon(): Promise<void> {
     if (!notice) return;
     const to = notice.to || owner;
     const tok = tokenFor(to);
-    void sends
-      .sendOrdered(to, tok, notice.text, MessageState.FINISH, tok, (e) => {
-        if (isParamError(e)) {
-          // 旧 token/限流：交给持久化挂起队列，等用户下一条消息补发。
-          sends.holdUndelivered(to, notice.text, e, true);
-          return;
-        }
-        const attempts = (notice.attempts ?? 0) + 1;
-        if (attempts >= 3) {
-          log.warn(`更新结果通知发送失败 ${attempts} 次，放弃：`, String(e));
-          return;
-        }
-        try {
-          writeApplyNotice(DATA_DIR, notice.text, notice.id, notice.to, attempts);
-          log.warn(`更新结果通知发送失败（第 ${attempts} 次），稍后重试：`, String(e));
-        } catch (writeError) {
-          log.warn("更新结果通知重试入队失败:", String(writeError));
-        }
+    void taskDelivery
+      .sendText({ to, ctx: tok, userId: to, turnId: undefined }, notice.text, {
+        state: MessageState.FINISH,
+        fallbackToken: tok,
+        mustDeliver: true,
+        onError: (e) => {
+          if (isParamError(e)) return; // 已由 mustDeliver 挂起，等用户下一条消息补发
+          const attempts = (notice.attempts ?? 0) + 1;
+          if (attempts >= 3) {
+            log.warn(`更新结果通知发送失败 ${attempts} 次，放弃：`, String(e));
+            return;
+          }
+          try {
+            writeApplyNotice(DATA_DIR, notice.text, notice.id, notice.to, attempts);
+            log.warn(`更新结果通知发送失败（第 ${attempts} 次），稍后重试：`, String(e));
+          } catch (writeError) {
+            log.warn("更新结果通知重试入队失败:", String(writeError));
+          }
+        },
       })
       .catch((e) => log.warn("更新结果通知发送失败:", String(e)));
   };
@@ -248,12 +313,16 @@ export async function runDaemon(): Promise<void> {
     clearTurnMarker(DATA_DIR);
     const staleSince = staleTurn.startedAt ? `（开始于 ${staleTurn.startedAt}）` : "";
     log.warn(`上次退出时有回合没跑完：from=${staleTurn.from}${staleSince}；已补发说明`);
-    void sends
-      .sendOrdered(
-        staleTurn.from,
-        tokenFor(staleTurn.from),
+    void taskDelivery
+      .sendText(
+        {
+          to: staleTurn.from,
+          ctx: tokenFor(staleTurn.from),
+          userId: staleTurn.from,
+          turnId: undefined,
+        },
         "⚠️ 上一条消息的处理被 daemon 重启打断了，结果没跑完，不是还在后台跑。需要的话重发一次，我接着做。",
-        MessageState.FINISH,
+        { state: MessageState.FINISH, mustDeliver: true },
       )
       .catch(() => {});
   }
@@ -262,88 +331,72 @@ export async function runDaemon(): Promise<void> {
     const active = turn.active;
     if (!active) return;
     log.warn(`daemon 退出时回合仍在跑（from=${active.from}），已通知用户`);
-    await sends
-      .sendOrdered(
-        active.from,
-        tokenFor(active.from) ?? active.token,
+    await taskDelivery
+      .sendText(
+        {
+          to: active.from,
+          ctx: tokenFor(active.from) ?? active.token,
+          userId: active.from,
+          turnId: undefined,
+        },
         "⚠️ daemon 要重启（我在改代码 / 手动重启），这一轮会中断、结果可能没跑完；重启后我会再说明一次。",
-        MessageState.GENERATING,
+        { state: MessageState.GENERATING, mustDeliver: true },
       )
       .catch(() => {});
   };
   // worker 任务推送：先按与 brain 相同的口子解析出站图片/文件/视频，再发正文；
-  // 按用户串行（媒体要下载/读盘，若并发解析，后到的短回复可能抢先发出）。
-  const taskReplyChains = new Map<string, Promise<void>>();
+  // 调用方已按用户串行，这里直接用 baseTaskDelivery，避免重复排队导致死锁。
   const sendTaskReply = async (to: string, rawText: string): Promise<void> => {
     // 每次发送时现取 token：大文件下载可能耗时几十秒，期间用户又发过消息，旧 token 可能已失效。
     const tok = (): string | undefined => state.contextTokens[`${account.botId}:${to}`];
-    const { text, mediaCount } = await sendReplyMedia(
-      to,
-      rawText,
-      sends,
-      tok,
-      config.consecLimit,
-      sensitiveAllow,
-    );
+    const target = { to, ctx: tok(), userId: to, turnId: undefined };
+    const opts = { state: MessageState.FINISH, fallbackToken: tok() };
+    const parsed = await baseTaskDelivery.sendReplyMedia(target, rawText, opts);
     // 只有媒体、没有正文时不必再发一条空消息；两者都没有才说明「没有内容」
-    const finalText = text || (mediaCount === 0 ? "（没有内容）" : "");
+    const finalText = parsed.sentText || (parsed.mediaCount === 0 ? "（没有内容）" : "");
     if (!finalText) return;
-    const b = sends.budgetOf(to);
-    // task 推送也占用连续发送额度（与 brain 回合共用 budgetOf）：task 在后台运行，可能与 brain 回合并发，若不计数，本地 budget 会低估服务端真实连续发送数 → brain 的 sendProgress 误判「还能发」→ 撞 ret=-2 限流、结果丢失。
-    // 注：task 推送是「本轮结果」（必须送达）。2026-12-11 起**不再延后**：谁先跑完谁先发（同一条串行链），额度真用完时由 holdUndelivered 挂起、下一条消息带新 token 时补发。
-    b.count += 1;
-    void sends.sendOrdered(to, tok(), finalText, MessageState.FINISH, tok(), (e) =>
-      sends.holdUndelivered(to, finalText, e, true),
-    );
+    // `sendText` 经统一出站口（含长文转 .md、预算与 out ref 登记），不再手工计数/直发。
+    await baseTaskDelivery.sendText(target, finalText, opts);
   };
-  // 长结果落成 .md 文件发出：与大脑回话同一条阈值（`WECHAT_REPLY_FILE_THRESHOLD`），走同一条串行链。
-  // 任务结果照发；只有「总额度已经用完」才退回文本（多一条消息也无济于事，交给挂起队列）。
-  setTaskPushFile(async (to, text) => {
-    if (sends.budgetOf(to).count >= config.consecLimit) return false;
-    const tok = state.contextTokens[`${account.botId}:${to}`];
-    // sendMdOrdered 内部自增额度：这里**不能**再 +1，否则一条消息算两次。
-    await sends.sendMdOrdered(to, tok, text, tok, (e) => sends.holdUndelivered(to, text, e, true));
-    return true;
+  const enqueueTaskPush = (to: string, text: string): Promise<void> =>
+    runTaskSerial(to, () => sendTaskReply(to, text));
+  const taskRuntime = createTaskRuntime({
+    dir: DATA_DIR,
+    push: enqueueTaskPush,
+    pushFile: async (to, text) => {
+      if (sends.budgetOf(to).count >= config.consecLimit) return false;
+      const tok = state.contextTokens[`${account.botId}:${to}`];
+      const receipt = await taskDelivery.sendMarkdown({ to, ctx: tok, userId: to }, text);
+      return receipt.ok;
+    },
+    typing: (to) => {
+      void setTyping(typingTickets, account, to, state.contextTokens[`${account.botId}:${to}`], 1);
+    },
+    destination: (to, id) => recipientNote(mediaRoute, to, id),
+    recipient: (to) => ({
+      temp: mediaRoute.tempRecipient(to)?.taskId,
+      sticky: mediaRoute.stickyRecipient(to)?.taskId,
+      ttlMs: mediaRoute.temporaryTtlMs,
+    }),
+    ack: (id, text) => writeTaskAck(DATA_DIR, id, text),
+    stateSink: (snap: TaskStateSnapshot) => {
+      try {
+        const tmp = `${TASK_STATE_FILE}.tmp-${process.pid}`;
+        fs.writeFileSync(tmp, JSON.stringify(snap, null, 2), "utf-8");
+        fs.renameSync(tmp, TASK_STATE_FILE);
+      } catch {
+        /* best-effort */
+      }
+    },
+    delivery: taskDelivery,
+    history: createHistoryPort(historyStore, historyWriter),
+    activeTurns: defaultActiveTurns,
   });
-  setTaskPush((to, text) => {
-    const prev = taskReplyChains.get(to) ?? Promise.resolve();
-    const next = prev.then(
-      () => sendTaskReply(to, text),
-      () => sendTaskReply(to, text),
-    );
-    taskReplyChains.set(to, next);
-    const cleanup = (): void => {
-      if (taskReplyChains.get(to) === next) taskReplyChains.delete(to);
-    };
-    next.then(cleanup, cleanup);
-  });
-  // worker 跑一轮期间持续「正在输入中」（typing 不占连续发送上限），避免长任务静默让用户以为卡了
-  setTaskTyping((to) => {
-    void setTyping(typingTickets, account, to, state.contextTokens[`${account.botId}:${to}`], 1);
-  });
-  // 任务推送末尾的「无前缀消息归谁」按当前收件人现状说：设了收件人就不再说「默认给大脑」
-  setTaskDestination((to, id) => recipientNote(mediaRoute, to, id));
-  // 「回这条任务发「#N 正文」」也要看收件人：#N 已经是收件人就直接发正文，不用再写编号
-  setTaskRecipient((to) => ({
-    temp: mediaRoute.tempRecipient(to)?.taskId,
-    sticky: mediaRoute.stickyRecipient(to)?.taskId,
-    ttlMs: mediaRoute.temporaryTtlMs,
-  }));
-  // 任务状态写入磁盘：worker 状态记录原子写 task-state.json，供本地 `manage.js task-status` 读
-  setTaskStateSink((snap: TaskStateSnapshot) => {
-    try {
-      const tmp = `${TASK_STATE_FILE}.tmp-${process.pid}`;
-      fs.writeFileSync(tmp, JSON.stringify(snap, null, 2), "utf-8");
-      fs.renameSync(tmp, TASK_STATE_FILE);
-    } catch {
-      /* best-effort */
-    }
-  });
-  setTaskAckSink((id, text) => writeTaskAck(DATA_DIR, id, text)); // 本地命令的回结果通道（`wemind task` 等着的「到底派上了没有」）
+  installTaskRuntime(taskRuntime);
   // brain 主动派活的 10 秒拒绝窗：通知由 brain 的最终回复发出；拒绝后让 brain 在当前对话继续。
   const taskDelegation = new TaskDelegation({
     notify: async (to, text) => {
-      await sendTaskReply(to, text);
+      await enqueueTaskPush(to, text);
     },
     resumeBrain: (to, prompt) => {
       // 不能直接调 handleMessage：会覆盖 activeTurn，并与正在跑的回合抢 token/runId。
@@ -485,7 +538,26 @@ export async function runDaemon(): Promise<void> {
     fastQueue,
     isAllowed: (from: string) => isAllowed(from),
     // 回合进行中收到的消息先试着插进正在跑的回合；不支持插话的 agent（如 pi-acp 0.0.34）返回 false，照旧排队。
-    trySteer: async (from, text) => (await steerBrain(from, text)) === "injected",
+    trySteer: async (from, text, queued) => {
+      const injected = (await steerBrain(from, text)) === "injected";
+      if (injected) {
+        const inbound = normalizeInbound(
+          {
+            text,
+            quote: queued.quote
+              ? { messageId: queued.quote.svrId, body: queued.quote.body }
+              : undefined,
+            attachments: queued.attachments,
+            messageId: queued.messageId,
+            source: "wechat",
+            receivedAt: queued.createTimeMs ?? Date.now(),
+          },
+          from,
+        );
+        defaultActiveTurns.get(`brain:${from}`)?.recordInbound(inbound);
+      }
+      return injected;
+    },
   }).catch(fatalLoop("poller"));
   void fastLoop({
     ctx,

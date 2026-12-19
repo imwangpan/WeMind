@@ -50,7 +50,9 @@ export async function releasePendingSensitive(
       continue;
     }
     sends.budgetOf(to).count += 1; // 与普通附件一样占一条连发额度
-    if (await sends.sendFileOrdered(to, ctx, resolved.data, resolved.fileName, resolved.kind)) {
+    if (
+      (await sends.sendFileOrdered(to, ctx, resolved.data, resolved.fileName, resolved.kind)).ok
+    ) {
       sent += 1;
       log.info(
         `sent pending attachment (${resolved.kind}${resolved.sensitiveBypassed ? "，敏感文件已临时放行" : ""}): ${resolved.fileName} ${resolved.data.length}B <- ${item.src.slice(0, 80)}`,
@@ -94,7 +96,7 @@ export async function sendReplyMedia(
       continue;
     }
     sends.budgetOf(to).count += 1; // 图片也占一条连发额度
-    if (await sends.sendImageOrdered(to, ctxToken(), buf)) {
+    if ((await sends.sendImageOrdered(to, ctxToken(), buf)).ok) {
       mediaCount += 1;
       log.info(`sent image: ${im.src.slice(0, 80)}`);
     } else {
@@ -132,7 +134,8 @@ export async function sendReplyMedia(
     }
     sends.budgetOf(to).count += 1; // 文件/视频也占一条连发额度
     if (
-      await sends.sendFileOrdered(to, ctxToken(), resolved.data, resolved.fileName, resolved.kind)
+      (await sends.sendFileOrdered(to, ctxToken(), resolved.data, resolved.fileName, resolved.kind))
+        .ok
     ) {
       mediaCount += 1;
       log.info(

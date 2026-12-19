@@ -6,6 +6,7 @@ import type { InboundMediaPruner } from "./messaging/media-store.js";
 import type { SensitiveAllowStore } from "./messaging/sensitive-allow.js";
 import type { SendPipeline } from "./messaging/send-pipeline.js";
 import type { TypingTicketStore } from "./messaging/typing-ticket.js";
+import type { DeliveryPort } from "./turn/contracts.js";
 
 /** 等待大脑处理的一条消息；poller 入队，worker 出队。 */
 export type QueuedMsg = {
@@ -64,4 +65,6 @@ export type DaemonContext = {
   typingTickets: TypingTicketStore;
   sensitiveAllow: SensitiveAllowStore;
   inboundMediaPruner: InboundMediaPruner;
+  /** 回合外通知走统一出站口（boot 注入；测试/旧调用可不传）。 */
+  delivery?: DeliveryPort;
 };

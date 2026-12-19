@@ -14,6 +14,11 @@
 
 ## [Unreleased]
 
+### Changed
+
+- 回合内核统一 brain/worker 入站、回合记录与出站回执；worker 任务运行时改为 boot 构造注入，移除模块级 setter。
+- **历史缺口补齐（Phase 4，2026-12-19）**：worker 任务回合对齐 brain——引用、入站消息号与完整附件元数据随首轮/steer/合并消息写入聊天记录（`chat_turns.quote`、`inbound_msgs`、`chat_message_refs`）；任务结果经 `DeliveryService` 发送并登记出站 ref，`sent_text` 对齐实际交付、长文 `.md`/媒体正确记录 `out_media`；`history-port` 收尾补 session upsert 与 FTS 检索行（修复真实 sessionId 回合因外键失败停在 running 的问题）；引用消息可从本地聊天记录反查原文（含 worker 消息与任务结果）。
+
 ## [2.4.2] — 2026-12-16
 
 ### Fixed

@@ -79,7 +79,7 @@ describe("sendItem", () => {
           tool_call_result_item: { status: "completed" },
         },
       }),
-    ).resolves.toEqual({});
+    ).resolves.toEqual({ messageId: undefined });
     const body = JSON.parse(seen[0]!.body) as { msg: { message_state: number } };
     expect(body.msg.message_state).toBe(MessageState.FINISH);
   });
@@ -91,7 +91,7 @@ describe("sendItem", () => {
       to: "u",
       item: { type: MessageItemType.TOOL_CALL_START },
     });
-    expect(resp.message_id).toBe("7525055299038555001");
+    expect(resp.messageId).toBe("7525055299038555001");
   });
 
   it("非 2xx 抛带状态的错误", async () => {

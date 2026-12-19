@@ -2,7 +2,7 @@
 
 > 上一页：[4. MCP Server](04-MCP-Server.md) ｜ 下一页：[6. ACP 大脑与副本](06-ACP-大脑与副本.md)
 >
-> **最后核对**：2026-12-02
+> **最后核对**：2026-12-19
 
 daemon 是 WeMind 的「完全体」：一个不依赖任何客户端、自己长轮询收消息、调用常驻 AI 大脑生成回复、自动回发的后台进程。本章聚焦 daemon 本体（`daemon/boot/index.ts` 与 `daemon/loops/`、`daemon/turn/`）的运行逻辑；大脑、worker、副本在后续章节展开。
 
@@ -10,7 +10,7 @@ daemon 是 WeMind 的「完全体」：一个不依赖任何客户端、自己�
 
 <!-- BEGIN:auto daemon-files -->
 
-`src/` 是 **12 个一级目录及其二级目录**下的 189 个非测试源文件（另有 157 个与源码同目录的测试）。
+`src/` 是 **12 个一级目录及其二级目录**下的 199 个非测试源文件（另有 163 个与源码同目录的测试）。
 <!-- END:auto daemon-files -->
 
 下表按目录给出每个文件的职责。分层设计与迁移记录见 [`docs/设计文档/源码目录分层设计.md`](../设计文档/源码目录分层设计.md)。
@@ -85,7 +85,7 @@ packages/wechat-daemon/src/
 ├── tasks/                    # 任务（worker）
 │   ├── worker-acp.ts         # 任务 worker 的 ACP 客户端（class WorkerConn）（→ 第 7 章）
 │   ├── worker-pool.ts        # worker 进程池：复用/回收/上限（→ 第 7 章）
-│   ├── task-manager.ts       # 任务表：编号/编号寻址/停止（→ 第 7 章）
+│   ├── task-runtime.ts       # 任务运行时：任务表/编号/寻址/停止（→ 第 7 章）；task-adapter.ts 接回合内核
 │   ├── task-store.ts         # 任务表写入磁盘 tasks.json（重启后续跑）（→ 第 7 章）
 │   └── task-inbox.ts         # 任务收件箱两个通道（task-inbox/ 命令 + task-out/ 答复）
 ├── sessions/                 # 会话
@@ -384,7 +384,8 @@ graph TD
 ### 消息 ID 与引用
 
 - `message_id` 是 uint64，poller 用字符串比较；`seenMessageIds` 去重环防同批/服务端重放（旧 number 游标刚迁移时环是空的，历史防重放仍靠持久化 `updatesBuf`）。MCP 形态的 `get_messages` 也走同一套 core 函数。
-- 引用只做内联：`title` + `message_item` 文本 → `[引用消息] …`；只有 `svr_id` 时「引用消息内容未缓存」。不维护消息缓存、不下载被引用的原媒体。
+- 引用优先用内联 `title` + `message_item`；只有 `svr_id` 时由 `history/quote-lookup.ts` 的 `lookupQuotedMessage()` 查本地聊天记录（brain/worker 入站与 bot 出站，含任务结果和媒体描述），命中注入正文，未命中退回「引用消息内容未缓存」。
+- 出站回执按 `message_id` 写入 `chat_message_refs`；回合内核与 `DeliveryService` 统一登记文本、图片、文件、长文 `.md`、结构化 item、任务推送与通知，worker 任务结果同样可反查；不重新下载被引用的原媒体。
 
 ## 5.8 长回复转 .md（md-reply.ts）
 

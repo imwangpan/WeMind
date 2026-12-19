@@ -1,6 +1,6 @@
 # AGENTS.md
 
-> **最后核对**：2026-12-16
+> **最后核对**：2026-12-19
 
 给 AI 协作者（也给人）的入口。文档与代码不一致时，以代码为准。
 
@@ -74,6 +74,7 @@ wemind control-mcp proxy|print-config|install|remove|status|instructions  # 本�
 4. 只有硬约束本身变了才改本文件；坑写进 `docs/ai/已知坑.md`；变更记录写进 `docs/发布与变更记录/CHANGELOG.md`。
 5. 提交前跑 `npm run verify`；`npm install` 会启用 `.githooks/pre-commit`，它只跑快速检查。
 6. 并行开发用 git worktree，放仓库根的 `.worktrees/<分支名>/`；合并或放弃后先清掉 worktree 里的 `node_modules`/`dist` 等忽略产物（Windows 先用 `cmd /c rmdir /s /q node_modules` 处理 junction），再 `git worktree remove --force`，最后 `git worktree prune` 并删分支；不要只删目录不 prune。
+7. 回合相关的共享行为（入站装配、引用、附件、出站发送与回执、聊天记录、回合进度与收尾）统一改公共回合内核（`daemon/turn/`）；brain 与 worker 只保留适配层。新增或修改这类行为时，必须同时补 brain 与 worker 的对照测试，不能只在某一条调用链上打补丁。
 
 ## 写作约定
 
