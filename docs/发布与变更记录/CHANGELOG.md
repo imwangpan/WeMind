@@ -12,12 +12,18 @@
 - **二轮审查修复（2026-12-19）**：`typing_ticket` 缺失或空票按失败退避并禁止缓存空票，并发刷新走 in-flight 合并且旧请求不覆盖新状态；恢复 `AcpProcess.alive` 的 `!child.killed`；同步心跳环境变量、daemon 清理与 TypingTicketStore 等文档。
 - **代码审查遗留项与 daemon 状态收敛（2026-12-19）**：daemon 配置改启动快照，敏感放行、输入媒体清理、类型票证等状态改为实例持有并随 daemon 上下文注入；修复启动清理注册时序、进程清理与脱离终端默认行为、iLink CDN 流式下载与大小限制、原子写和账号/白名单存储边界等遗留问题。
 
-## [Unreleased]
+## [2.5.0] — 2026-12-19
 
 ### Changed
 
 - 回合内核统一 brain/worker 入站、回合记录与出站回执；worker 任务运行时改为 boot 构造注入，移除模块级 setter。
 - **历史缺口补齐（Phase 4，2026-12-19）**：worker 任务回合对齐 brain——引用、入站消息号与完整附件元数据随首轮/steer/合并消息写入聊天记录（`chat_turns.quote`、`inbound_msgs`、`chat_message_refs`）；任务结果经 `DeliveryService` 发送并登记出站 ref，`sent_text` 对齐实际交付、长文 `.md`/媒体正确记录 `out_media`；`history-port` 收尾补 session upsert 与 FTS 检索行（修复真实 sessionId 回合因外键失败停在 running 的问题）；引用消息可从本地聊天记录反查原文（含 worker 消息与任务结果）。
+
+### Fixed
+
+- **回合评审修复（2026-12-19）**：用户停止保留中断前已生成的正文且不再重试；`-2` 仍挂起补发并只扣一次进度预算；结构化 item 回退补账；`HistoryPort` 恢复事件合并、300 条上限、4000 字截断、脱敏与收尾守卫；引用反查按用户隔离；让位/挂起补发和回合外通知带原 `turnId` 登记引用；任务结果并入串行链。
+
+## [Unreleased]
 
 ## [2.4.2] — 2026-12-16
 
