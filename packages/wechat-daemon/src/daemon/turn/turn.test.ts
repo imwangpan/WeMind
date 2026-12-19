@@ -43,7 +43,10 @@ vi.mock("../../agents/config/wechat-settings.js", () => ({
   readWechatSettings: m.readWechatSettings,
   replyStyleHint: () => "",
 }));
-vi.mock("../messaging/image-reply.js", () => ({ planImageTurn: m.planImageTurn }));
+vi.mock("../messaging/image-reply.js", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("../messaging/image-reply.js")>();
+  return { ...actual, planImageTurn: m.planImageTurn };
+});
 vi.mock("../messaging/inbound-media.js", () => ({
   prepareInboundMedia: m.prepareInboundMedia,
 }));
@@ -163,8 +166,9 @@ describe("handleMessage 回合异常收尾", () => {
   });
 
   it("发回复媒体抛错后 activeTurn 归零、定时器全部清掉", async () => {
-    m.sendReplyMedia.mockRejectedValueOnce(new Error("media boom"));
-    const ctx = makeCtx();
+    const sends = fakeSends();
+    vi.mocked(sends.sendOrdered).mockRejectedValueOnce(new Error("media boom"));
+    const ctx = makeCtx({ sends });
 
     await expect(run(ctx)).rejects.toThrow("media boom");
 

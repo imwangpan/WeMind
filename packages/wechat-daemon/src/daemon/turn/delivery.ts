@@ -1,8 +1,24 @@
 import { MessageState, type MediaKind, type MessageItem } from "@wemind/wechat-ilink-core";
 
 import type { HistoryStore } from "../../history/store.js";
-import { extractAttachments, resolveAttachment } from "../messaging/attachments.js";
-import { extractImages, resolveImageBytes } from "../messaging/image-reply.js";
+import {
+  attachmentFailureNote,
+  extractAttachments,
+  isSensitiveFileError,
+  resolveAttachment,
+  type AttachmentFailure,
+} from "../messaging/attachments.js";
+import {
+  canSendMedia,
+  extractImages,
+  imageFailureNote,
+  resolveImageBytes,
+  type ImageFailure,
+} from "../messaging/image-reply.js";
+import type {
+  PendingSensitiveAttachment,
+  SensitiveAllowStore,
+} from "../messaging/sensitive-allow.js";
 import type { SendPipeline, SendResult } from "../messaging/send-pipeline.js";
 import type {
   DeliveryPort,
@@ -17,6 +33,8 @@ export type DeliveryServiceDeps = {
   pipeline: SendPipeline;
   /** 可选：传了就在每个成功回执上自动登记 chat_message_refs（direction=out）。 */
   refs?: Pick<HistoryStore, "addMessageRef">;
+  sensitiveAllow?: Pick<SensitiveAllowStore, "active" | "rememberPending">;
+  consecLimit?: number;
   now?: () => number;
 };
 
@@ -37,11 +55,16 @@ export class DeliveryService implements DeliveryPort {
   private readonly pipeline: SendPipeline;
   private readonly refs?: Pick<HistoryStore, "addMessageRef">;
   private readonly now: () => number;
+  private readonly sensitiveAllow: Pick<SensitiveAllowStore, "active"> &
+    Partial<Pick<SensitiveAllowStore, "rememberPending">>;
+  private readonly consecLimit: number;
 
   constructor(deps: DeliveryServiceDeps) {
     this.pipeline = deps.pipeline;
     this.refs = deps.refs;
     this.now = deps.now ?? Date.now;
+    this.sensitiveAllow = deps.sensitiveAllow ?? { active: () => false, rememberPending: () => 0 };
+    this.consecLimit = deps.consecLimit ?? Number.POSITIVE_INFINITY;
   }
 
   private finish(
@@ -176,36 +199,73 @@ export class DeliveryService implements DeliveryPort {
     target: DeliveryTarget,
     rawText: string,
     opts: SendOpts = {},
-  ): Promise<{ sentText: string; receipts: DeliveryReceipt[] }> {
+  ): Promise<{ sentText: string; receipts: DeliveryReceipt[]; mediaCount: number }> {
     const receipts: DeliveryReceipt[] = [];
-    const { images, text: afterImages } = extractImages(rawText || "");
-    for (const im of images) {
+    const { images: replyImages, text: cleaned } = extractImages(rawText || "");
+    const failedImgs: ImageFailure[] = [];
+    let mediaCount = 0;
+    for (const im of replyImages) {
+      let buf: Buffer;
       try {
-        const buf = await resolveImageBytes(im.src);
-        receipts.push(await this.sendImage(target, buf, opts));
+        buf = await resolveImageBytes(im.src);
       } catch {
-        /* 下载/解析失败的媒体已在文本里保留原链接，交给后续文本发送 */
+        failedImgs.push({ src: im.src, reason: "download" });
+        continue;
       }
+      if (!canSendMedia(this.pipeline.budgetOf(target.userId).count, this.consecLimit)) {
+        failedImgs.push({ src: im.src, reason: "budget" });
+        continue;
+      }
+      this.pipeline.budgetOf(target.userId).count += 1;
+      const r = await this.sendImage(target, buf, opts);
+      receipts.push(r);
+      if (r.ok) mediaCount += 1;
+      else failedImgs.push({ src: im.src, reason: "send" });
     }
-    const { attachments, text: sentText } = extractAttachments(afterImages);
-    for (const attachment of attachments) {
+
+    const { attachments: replyAttachments, text: cleanedText } = extractAttachments(cleaned);
+    const failedAttachments: AttachmentFailure[] = [];
+    const blockedSensitive: PendingSensitiveAttachment[] = [];
+    for (const attachment of replyAttachments) {
+      let resolved;
       try {
-        const resolved = resolveAttachment(attachment, undefined);
-        receipts.push(
-          await this.sendFile(
-            target,
-            {
-              kind: resolved.kind === "video" ? "video" : "file",
-              name: resolved.fileName,
-              data: resolved.data,
-            },
-            opts,
-          ),
-        );
-      } catch {
-        /* 附件被拒绝时保留原文本（后续 Phase 2 补失败说明） */
+        resolved = resolveAttachment(attachment, undefined, {
+          allowSensitive: this.sensitiveAllow.active(),
+        });
+      } catch (e) {
+        if (isSensitiveFileError(e)) {
+          blockedSensitive.push({ src: attachment.src, kind: attachment.kind });
+          failedAttachments.push({ src: attachment.src, reason: "sensitive" });
+        } else {
+          failedAttachments.push({ src: attachment.src, reason: "read" });
+        }
+        continue;
       }
+      if (!canSendMedia(this.pipeline.budgetOf(target.userId).count, this.consecLimit)) {
+        failedAttachments.push({ src: attachment.src, reason: "budget" });
+        continue;
+      }
+      this.pipeline.budgetOf(target.userId).count += 1;
+      const r = await this.sendFile(
+        target,
+        {
+          kind: resolved.kind === "video" ? "video" : "file",
+          name: resolved.fileName,
+          data: resolved.data,
+        },
+        opts,
+      );
+      receipts.push(r);
+      if (r.ok) mediaCount += 1;
+      else failedAttachments.push({ src: attachment.src, reason: "send" });
     }
-    return { sentText, receipts };
+    if (blockedSensitive.length > 0) {
+      this.sensitiveAllow.rememberPending?.(target.userId, blockedSensitive);
+    }
+    const note = [imageFailureNote(failedImgs), attachmentFailureNote(failedAttachments)]
+      .filter(Boolean)
+      .join("\n\n");
+    const sentText = note ? [cleanedText, note].filter(Boolean).join("\n\n") : cleanedText;
+    return { sentText, receipts, mediaCount };
   }
 }

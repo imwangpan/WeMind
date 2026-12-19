@@ -7,6 +7,7 @@ import {
 } from "../messaging/inbound-media.js";
 import type { PendingBatch } from "../media-route.js";
 import type { DaemonContext } from "../daemon-context.js";
+import type { TaskMessageMeta } from "../../tasks/task-runtime.js";
 
 const log = createLogger("wechat-daemon");
 
@@ -44,12 +45,14 @@ export async function deliverPending(
     batch: PendingBatch;
     head: string;
     messageId: string;
+    /** 引用/附件等结构化入站信息（由 task-runtime 统一拼 prompt / 写历史） */
+    meta?: TaskMessageMeta;
     onHint?: (text: string) => void;
     /** 是否真的交到任务手里（调用方据此决定回执措辞：交出去了 vs 没交出去）。 */
     onOutcome?: (ok: boolean) => void;
   },
 ): Promise<string> {
-  const { from, taskId, batch, head, messageId, onHint, onOutcome } = params;
+  const { from, taskId, batch, head, messageId, meta, onHint, onOutcome } = params;
   const prepared = await prepareInboundMedia(batch.items, {
     messageId,
     onHint,
@@ -71,6 +74,14 @@ export async function deliverPending(
   let delivered = true;
   let note = await injectTask(from, text, taskId, undefined, {
     images: prepared.images.length ? prepared.images : undefined,
+    meta: meta
+      ? { ...meta, messageId: meta.messageId || messageId }
+      : {
+          messageId,
+          fromRole: "external",
+          expectsReply: false,
+          createdAt: Date.now(),
+        },
     // 返回值里既有错误也有「正在续跑」这类人话回执，不能拿「非空」当失败判据。
     onOutcome: (ok) => {
       delivered = ok;

@@ -14,6 +14,10 @@
 
 ## [Unreleased]
 
+### Changed
+
+- 回合内核统一 brain/worker 入站、回合记录与出站回执；worker 任务运行时改为 boot 构造注入，移除模块级 setter。
+
 ## [2.4.2] — 2026-12-16
 
 ### Fixed

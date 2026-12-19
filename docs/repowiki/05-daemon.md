@@ -10,7 +10,7 @@ daemon 是 WeMind 的「完全体」：一个不依赖任何客户端、自己�
 
 <!-- BEGIN:auto daemon-files -->
 
-`src/` 是 **12 个一级目录及其二级目录**下的 192 个非测试源文件（另有 160 个与源码同目录的测试）。
+`src/` 是 **12 个一级目录及其二级目录**下的 198 个非测试源文件（另有 160 个与源码同目录的测试）。
 <!-- END:auto daemon-files -->
 
 下表按目录给出每个文件的职责。分层设计与迁移记录见 [`docs/设计文档/源码目录分层设计.md`](../设计文档/源码目录分层设计.md)。
@@ -85,7 +85,7 @@ packages/wechat-daemon/src/
 ├── tasks/                    # 任务（worker）
 │   ├── worker-acp.ts         # 任务 worker 的 ACP 客户端（class WorkerConn）（→ 第 7 章）
 │   ├── worker-pool.ts        # worker 进程池：复用/回收/上限（→ 第 7 章）
-│   ├── task-manager.ts       # 任务表：编号/编号寻址/停止（→ 第 7 章）
+│   ├── task-runtime.ts       # 任务运行时：任务表/编号/寻址/停止（→ 第 7 章）；task-adapter.ts 接回合内核
 │   ├── task-store.ts         # 任务表写入磁盘 tasks.json（重启后续跑）（→ 第 7 章）
 │   └── task-inbox.ts         # 任务收件箱两个通道（task-inbox/ 命令 + task-out/ 答复）
 ├── sessions/                 # 会话

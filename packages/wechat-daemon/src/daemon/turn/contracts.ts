@@ -50,6 +50,15 @@ export type TurnSpec = {
   origin?: string;
   model?: string;
   startedAt?: number;
+  /** 实际发送目标（默认同 userId）；任务模式可能与任务归属用户不同。 */
+  to?: string;
+  /** 本轮使用的 iLink context_token；为空时由 adapter/调用方兜底。 */
+  ctxToken?: string;
+  /** 本回合唯一运行 ID，用于发送去重/诊断。 */
+  runId?: string;
+  /** 上下文交接摘要（只在 adapter 拼进 prompt，不进用户原话/入站历史）。 */
+  handoff?: { fromAgent: string; text: string };
+  fallbackToken?: string;
 };
 
 export type ReplyMedia = {
@@ -101,6 +110,11 @@ export type PreparedAttachments = {
 export type TurnAdapterContext = {
   activeTurnId?: number;
   sendProgress?: (text: string, opts?: SendOpts) => Promise<DeliveryReceipt>;
+  sendItem?: (
+    item: MessageItem,
+    fallbackText?: string,
+    opts?: SendOpts,
+  ) => Promise<DeliveryReceipt>;
 };
 
 export type TurnProgressEvent =
@@ -124,7 +138,7 @@ export type TurnProgressEvent =
 export type TurnPrompt = {
   promptText: string;
   injected?: string;
-  images?: Buffer[];
+  images?: { data: string; mimeType: string }[];
   notes?: string[];
 };
 
@@ -133,6 +147,8 @@ export type TurnAdapterResult = {
   media?: ReplyMedia[];
   usage?: { used: number; size: number };
   sessionId?: string;
+  agent?: string;
+  status?: TurnStatus;
   meta?: Record<string, unknown>;
 };
 
@@ -143,6 +159,8 @@ export type TurnOutcomeDraft = {
 };
 
 export type TurnAdapter = {
+  /** brain 的最终文本可能内嵌图片/附件 Markdown，由 DeliveryService 统一解析发送。 */
+  replyMode?: "reply-media" | "segments";
   buildPrompt(input: {
     spec: TurnSpec;
     inbound: InboundMessage[];
@@ -166,7 +184,14 @@ export type TurnPolicy = {
     heartbeatMs?: number;
     toolMinMs?: number;
     maxProgressFailures?: number;
+    /** 进度文案；未设置时用内核默认文案。 */
+    ackText?: string;
+    secondText?: string;
+    heartbeatText?: (elapsedMs: number) => string;
   };
+  /** 重试前的提示文案；返回 undefined 表示不提示。 */
+  retryNotice?: (error: unknown, attempt: number) => string | undefined;
+  /** 只按策略判定重试，不改变内核默认 maxAttempts 语义。 */
   retry: {
     maxAttempts: number;
     shouldRetry(error: unknown, attempt: number): boolean;
@@ -201,7 +226,7 @@ export type TurnRecordInput = {
   inputText: string;
   inboundMsgs?: number;
   quote?: QuoteRef;
-  attachments?: InboundAttachment[];
+  attachments?: unknown;
   messageId?: string;
   inboundRefs?: MessageRefInput[];
   origin?: string;
@@ -244,6 +269,7 @@ export type TurnDeps = {
   policy: TurnPolicy;
   delivery: DeliveryPort;
   history: HistoryPort;
+  activeTurns?: { register(key: string, handle: TurnHandle): () => void };
   clock?: { now(): number };
   logger?: { info(msg: string): void; warn(msg: string): void; error(msg: string): void };
 };
@@ -280,6 +306,6 @@ export type DeliveryPort = {
     target: DeliveryTarget,
     rawText: string,
     opts?: SendOpts,
-  ): Promise<{ sentText: string; receipts: DeliveryReceipt[] }>;
+  ): Promise<{ sentText: string; receipts: DeliveryReceipt[]; mediaCount?: number }>;
   sendNotice(target: DeliveryTarget, text: string, opts?: SendOpts): Promise<DeliveryReceipt>;
 };

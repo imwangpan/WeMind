@@ -1,6 +1,4 @@
-import { DATA_DIR } from "@wemind/wechat-ilink-core";
-
-import { HistoryWriter } from "../../history/writer.js";
+import { getHistoryWriter } from "../../history/recorder.js";
 import { redactSecrets } from "../../history/segment.js";
 import type { HistoryStore, TurnStatus } from "../../history/store.js";
 import type {
@@ -152,6 +150,6 @@ export function createHistoryPort(store?: HistoryStore): HistoryPort {
 
 /** 默认从 DATA_DIR 打开写入器；保留给组合根/测试替换。 */
 export function createDefaultHistoryPort(): HistoryPort {
-  const writer = new HistoryWriter({ dir: DATA_DIR });
+  const writer = getHistoryWriter();
   return createHistoryPort(writer.storeOrUndefined());
 }

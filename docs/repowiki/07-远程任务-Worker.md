@@ -47,7 +47,9 @@
 graph TD
     subgraph daemon
         WL["fastLoop（瞬时路由）"]
-        TM["task-manager.ts<br/>任务表 + runTask 后台循环"]
+        TM["task-runtime.ts<br/>任务表 + 后台循环"]
+     TA["task-adapter.ts<br/>回合内核适配"]
+     TM --> TA
         POOL["worker-pool.ts<br/>进程池（复用/回收/上限）"]
         WA["worker-acp.ts<br/>class WorkerConn（每实例一条连接）"]
         SB["mcp-worker.ts<br/>direct 真实配置 / WORKER_HOME 副本"]
@@ -63,7 +65,7 @@ graph TD
     SB -.准备副本.-> W2
 ```
 
-### task-manager.ts —— 任务表（多任务）
+### task-runtime.ts / task-adapter.ts —— 任务表与 worker 回合（多任务）
 
 维护 `Map<编号, Task>`，每条任务：
 
@@ -113,7 +115,7 @@ stateDiagram-v2
 
 **默认任务大脑（本次运行内一直生效）**：`worker.agent ?? agent`（配置文件里的 `worker` 段优先，否则跟对话大脑同一个）。微信 `切换任务大脑 [名]` / `/ai task`、CLI `wemind brain switch <agent 名> --worker` 可在**进程内**改它，**不写 `brain.json`**（重启回到配置值，答复里写明）；若已有空闲进程属于别的 agent，会被重启以保证后续任务用新 agent。
 
-依赖注入（task-manager 不直接碰发送层/文件，保持可测）：`setTaskPush`（推送文本，走 daemon 的 `sendOrdered` + 最新 token）、`setTaskTyping`（发打字状态）、`setTaskStateSink`（写入磁盘 `task-state.json`）。
+依赖注入（不直接碰发送层/文件，保持可测）：`boot` 创建 `TaskRuntime` 并传入 `DeliveryService`/`HistoryPort`、`push`（推送文本）、`typing`（发打字状态）、`stateSink`（写入磁盘 `task-state.json`）等回调；单测走 `task-manager.ts` 的兼容单例。
 
 ### worker-pool.ts —— 进程池
 
@@ -228,7 +230,7 @@ worker 的微信侧路由在 `fastLoop` 的任务分支（详见 [5. daemon](05-
 
 **「用户叫停」按时间戳判，不按布尔标志**：一条任务连续跑多轮，`stopping` 布尔只能回答「有人按过停止」，回答不了「按的是不是这一轮」——用户在本轮返回的那个窗口里按停止，已成功的一轮会被误标为「⏸ 已按你的要求停下」（拼接进 `lastOutput`，也跟着推送给用户）。改用 `turnStartedAt`（本轮 `conn.ask` 发起时刻）与 `stoppedAt`（收到停止的时刻）比大小：`stoppedAt >= turnStartedAt` 才算用户叫停；成功/失败/`isUserStop` 三条收尾路径都要清 `stoppedAt`。
 
-> **任务回合同样进聊天记录**：`task-manager.ts` 每轮都 `beginTurn({kind:"task", taskId, sessionRef: task.key})`，输入、输出、工具/思考事件与收尾状态写进 `chat-history/chat.db`；微信里的任务消息只是即时通知，不再当唯一归档。Agent 自己的会话库不复制。
+> **任务回合同样进聊天记录**：每轮任务回合通过统一回合内核写入 `chat-history/chat.db`（`kind="task"`，输入/输出/工具与思考事件/收尾状态），出站结果走 `DeliveryService` 登记回执；微信里的任务消息只是即时通知，不再当唯一归档。Agent 自己的会话库不复制。
 >
 > **收尾顺序保住半成品**：`catch` 里先判「用户叫停 → 保住 `partial` 输出、`status:"stopped"` 收尾」，再判任务是否已不在 `tasks` 里（`break`）。反过来先 `break` 会把已经生成的内容丢成空失败。
 
@@ -400,7 +402,7 @@ worker 指向真实目录 + 默认免审批（内置预设各用自己 agent 的
 
 ## 7.9 测试覆盖
 
-- `task-manager.test.ts`：任务表 —— 派发/waiting/回话续跑/stop、**进入 waiting 时 `release(conn)`（不占并发名额）**、**编号递增不复用**、`injectTask` 不指定编号时回一份编号清单、`任务 <agent 名>：正文` 解析与 agent 路由、指定 agent 不改默认任务大脑（回归护栏）、上限拒绝、stop 单条/全部、**provider 报错（余额不足）→ 转「待继续」、回 `#n 继续` 能续跑**、**裸「继续」不进任务（2026-12-09 收缩）**、**任务结果/中断推送末尾带 `#n 正文` 的回复提示**，**协作可发现性（摘要 80 字、消息头带发送方摘要/状态/回信命令、编号不存在列已有任务、缺少身份与超长提示）**，以及 `providerIssue()` 的分类（余额/密钥/402/模型名 → 归类；429/超时/网络 → 不归类）。
+- `task-manager.test.ts`（兼容入口回归）：任务表 —— 派发/waiting/回话续跑/stop、**进入 waiting 时 `release(conn)`（不占并发名额）**、**编号递增不复用**、`injectTask` 不指定编号时回一份编号清单、`任务 <agent 名>：正文` 解析与 agent 路由、指定 agent 不改默认任务大脑（回归护栏）、上限拒绝、stop 单条/全部、**provider 报错（余额不足）→ 转「待继续」、回 `#n 继续` 能续跑**、**裸「继续」不进任务（2026-12-09 收缩）**、**任务结果/中断推送末尾带 `#n 正文` 的回复提示**，**协作可发现性（摘要 80 字、消息头带发送方摘要/状态/回信命令、编号不存在列已有任务、缺少身份与超长提示）**，以及 `providerIssue()` 的分类（余额/密钥/402/模型名 → 归类；429/超时/网络 → 不归类）。
 - `worker-pool.test.ts`：纯策略（`planAcquire`/`planReap`）—— 复用同 agent + 同 cwd 的空闲、cwd 不同即不同身份、回收最旧腾位、上限判定、空闲阈值。
 - `pool-spawn.test.ts`：**真起进程**验池的行为——同 agent + 同 cwd 第二次任务复用同一条连接（只 spawn 一次）、换 cwd 起新进程、回收后进程消失。
 - `task-store.test.ts`：`tasks.json` 往返、损坏降级为空表、中断态标记、编号跨重启连续、`summary` 落盘/旧记录缺省/坏类型丢弃。

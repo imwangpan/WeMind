@@ -1,0 +1,436 @@
+import { readFileSync } from "node:fs";
+
+import type {
+  DeliveryReceipt,
+  DeliveryTarget,
+  InboundMessage,
+  MessageRefInput,
+  ReplyMedia,
+  SendOpts,
+  TurnAdapter,
+  TurnAdapterResult,
+  TurnDeps,
+  TurnOutcome,
+  TurnPrompt,
+  TurnRecordInput,
+  TurnSpec,
+  TurnStatus,
+} from "./contracts.js";
+import { attachmentMeta, inboundAttachments, inboundText } from "./inbound.js";
+
+export type RunTurnDeps = TurnDeps & {
+  /** 兼容旧调用：错误路径把异常抛回调用方（内核仍会先 finalize）。 */
+  rethrow?: boolean;
+  /** 活动回合 key；默认 brain:<userId> / task:<taskId>。 */
+  activeKey?: string;
+};
+
+type InternalTurn = {
+  recordInbound(msg: InboundMessage): void;
+  stop(reason?: string): void;
+};
+
+function errText(e: unknown): string {
+  return e instanceof Error ? (e.stack ?? e.message) : String(e);
+}
+
+function mediaBytes(media: ReplyMedia): Buffer | undefined {
+  if (media.data) return media.data;
+  if (!media.path) return undefined;
+  try {
+    return readFileSync(media.path);
+  } catch {
+    return undefined;
+  }
+}
+
+function buildInputRefs(spec: TurnSpec): MessageRefInput[] {
+  const refs: MessageRefInput[] = [];
+  for (const msg of spec.inbound) {
+    if (!msg.messageId) continue;
+    refs.push({
+      messageId: msg.messageId,
+      direction: "in",
+      userId: spec.userId,
+      body: msg.text,
+      quote: msg.quote,
+      media: msg.attachments?.length ? attachmentMeta(msg.attachments, msg.messageId) : undefined,
+      createdAt: msg.receivedAt,
+    });
+  }
+  return refs;
+}
+
+/**
+ * 通用回合内核：大脑与 worker 共用这一条路径。
+ * 只依赖契约/出站/历史端口，不认识 task/ACP/SendPipeline 细节。
+ */
+export async function runTurn(spec: TurnSpec, deps: RunTurnDeps): Promise<TurnOutcome> {
+  const now = deps.clock?.now ?? Date.now;
+  const startedAt = spec.startedAt ?? now();
+  const first = spec.inbound[0];
+  const recordInput: TurnRecordInput = {
+    userId: spec.userId,
+    kind: spec.kind,
+    agent: spec.agent,
+    inputText: inboundText(spec.inbound),
+    inboundMsgs: spec.inbound.length,
+    quote: first?.quote,
+    attachments: first?.attachments?.length
+      ? attachmentMeta(first.attachments, first.messageId)
+      : undefined,
+    messageId: first?.messageId,
+    origin: spec.origin,
+    taskId: spec.taskId,
+    sessionRef: spec.sessionRef,
+    model: spec.model,
+    startedAt,
+    inboundRefs: buildInputRefs(spec),
+  };
+
+  let rec = deps.history.beginTurn(recordInput);
+  let finalised = false;
+  const finalize = (patch: Parameters<typeof rec.finalize>[0]) => {
+    if (finalised) return;
+    finalised = true;
+    rec.finalize({ ...patch, endedAt: patch.endedAt ?? now() });
+  };
+
+  const receipts: DeliveryReceipt[] = [];
+  let stopped = false;
+  let stopReason: string | undefined;
+  let askAbort: AbortController | undefined;
+  let activeUnregister: (() => void) | undefined;
+  let handle: InternalTurn | undefined;
+
+  const activeKey =
+    deps.activeKey ?? (spec.taskId !== undefined ? `task:${spec.taskId}` : `brain:${spec.userId}`);
+  const targetBase = {
+    to: spec.to ?? spec.userId,
+    ctx: spec.ctxToken,
+    userId: spec.userId,
+  };
+
+  const progressTarget = (): DeliveryTarget => ({ ...targetBase, turnId: rec.turnId });
+  const sendProgress = async (text: string): Promise<void> => {
+    if (!text) return;
+    const opts: SendOpts = { state: 1, runId: spec.runId };
+    try {
+      const r = await deps.delivery.sendText(progressTarget(), text, opts);
+      receipts.push(r);
+    } catch (e) {
+      deps.logger?.warn(`progress send failed: ${String(e)}`);
+    }
+  };
+
+  handle = {
+    recordInbound(msg: InboundMessage) {
+      if (!msg.messageId) return;
+      try {
+        rec.recordMessageRef({
+          messageId: msg.messageId,
+          direction: "in",
+          userId: spec.userId,
+          body: msg.text,
+          quote: msg.quote,
+          media: msg.attachments?.length
+            ? attachmentMeta(msg.attachments, msg.messageId)
+            : undefined,
+          createdAt: msg.receivedAt,
+        });
+      } catch {
+        /* history is best-effort */
+      }
+    },
+    stop(reason?: string) {
+      stopped = true;
+      stopReason = reason;
+      askAbort?.abort(reason ?? "stopped");
+      void deps.adapter.stop?.().catch(() => {});
+    },
+  };
+
+  let timers: ReturnType<typeof setTimeout>[] = [];
+  let interval: ReturnType<typeof setInterval> | undefined;
+  const clearTimers = () => {
+    for (const t of timers) clearTimeout(t);
+    timers = [];
+    if (interval) clearInterval(interval);
+    interval = undefined;
+  };
+
+  let prompt: TurnPrompt | undefined;
+  let result: TurnAdapterResult | undefined;
+  let error: unknown;
+  let attempts = 0;
+  let timedOutStop = false;
+
+  try {
+    activeUnregister = deps.activeTurns?.register(activeKey, handle);
+    const attachments = {
+      attachments: inboundAttachments(spec.inbound),
+      images: [] as Buffer[],
+    };
+    prompt = await deps.adapter.buildPrompt({
+      spec,
+      inbound: spec.inbound,
+      attachments,
+      context: {
+        activeTurnId: rec.turnId,
+        sendProgress: async (text, opts) => {
+          const r = await deps.delivery.sendText({ ...targetBase, turnId: rec.turnId }, text, {
+            ...opts,
+            state: opts?.state ?? 1,
+            runId: opts?.runId ?? spec.runId,
+          });
+          receipts.push(r);
+          return r;
+        },
+        sendItem: (item, fallbackText, opts) =>
+          deps.delivery.sendItem(progressTarget(), item, fallbackText, {
+            state: 1,
+            runId: spec.runId,
+            ...opts,
+          }),
+      },
+    });
+    const p = deps.policy;
+    let lastProgressAt = now();
+    let secondSent = false;
+    let failures = 0;
+    const disabled = () => failures >= (p.progress.maxProgressFailures ?? 3);
+    const progress = async (text: string | undefined) => {
+      if (!text || disabled()) return;
+      try {
+        await sendProgress(text);
+        failures = 0;
+      } catch {
+        failures += 1;
+      }
+      lastProgressAt = now();
+    };
+
+    const pcfg = p.progress;
+    if (pcfg.ackMs !== undefined) {
+      const t = setTimeout(() => {
+        if (secondSent || stopped) return;
+        void progress(pcfg.ackText ?? "🤖 收到，正在处理…");
+      }, pcfg.ackMs);
+      t.unref?.();
+      timers.push(t);
+    }
+    if (pcfg.secondMs !== undefined) {
+      const t = setTimeout(() => {
+        if (secondSent || stopped) return;
+        secondSent = true;
+        void progress(pcfg.secondText ?? "⏳ 仍在处理中…");
+      }, pcfg.secondMs);
+      t.unref?.();
+      timers.push(t);
+    }
+    if (pcfg.heartbeatMs !== undefined && pcfg.heartbeatMs > 0) {
+      interval = setInterval(() => {
+        if (stopped) return;
+        if (now() - lastProgressAt < pcfg.heartbeatMs!) return;
+        const elapsed = now() - startedAt;
+        void progress(
+          pcfg.heartbeatText?.(elapsed) ?? `⏳ 仍在处理中…（已 ${Math.round(elapsed / 1000)} 秒）`,
+        );
+      }, pcfg.heartbeatMs);
+      interval.unref?.();
+    }
+
+    const onEvent = (
+      ev: Parameters<TurnAdapter["ask"]>[0]["onEvent"] extends (e: infer E) => void ? E : never,
+    ) => {
+      lastProgressAt = now();
+      rec.event(ev);
+    };
+
+    askAbort = new AbortController();
+    const maxAttempts = Math.max(1, p.retry.maxAttempts);
+    while (true) {
+      if (stopped || askAbort.signal.aborted) {
+        result = result ?? { text: "", status: "stopped" };
+        break;
+      }
+      attempts += 1;
+      try {
+        result = await deps.adapter.ask({
+          prompt,
+          onEvent: (ev) => {
+            onEvent(ev);
+            if (ev.type === "tool" && ev.phase === "end" && pcfg.toolMinMs !== undefined) {
+              // 工具结束提示由适配器/策略文案处理时不再重复；内核只负责把事件写入历史。
+            }
+          },
+          signal: askAbort.signal,
+        });
+        if (stopped || askAbort.signal.aborted) {
+          result = { ...result, status: result.status ?? "stopped" };
+        }
+        break;
+      } catch (e) {
+        const canRetry =
+          !stopped &&
+          attempts < maxAttempts &&
+          !askAbort.signal.aborted &&
+          p.retry.shouldRetry(e, attempts);
+        rec.event({ type: canRetry ? "retry" : "error", at: now(), text: errText(e) });
+        if (canRetry) {
+          const notice = p.retryNotice?.(e, attempts);
+          if (notice) await progress(notice);
+          continue;
+        }
+        error = e;
+        break;
+      }
+    }
+    clearTimers();
+
+    let draftText: string;
+    let draftMedia: ReplyMedia[] | undefined;
+    let status: TurnStatus = "ok";
+    if (error !== undefined) {
+      if (stopped) {
+        const partial =
+          typeof (error as { partial?: unknown })?.partial === "string"
+            ? (error as { partial: string }).partial
+            : "";
+        const draft = partial
+          ? `⏹️ 已停止这一轮（以下是中断前已生成的内容）\n\n${partial}`
+          : "⏹️ 已停止这一轮（会话还在，直接说下一件事就行）。";
+        draftText = draft;
+        status = "stopped";
+      } else {
+        draftText = p.formatError(error);
+        status = "failed";
+      }
+    } else {
+      const r = result ?? { text: "" };
+      const draft = deps.adapter.formatOutcome?.(r, spec) ?? { text: r.text, media: r.media };
+      draftText = draft.text ?? r.text ?? "";
+      draftMedia = draft.media ?? r.media;
+      if (draft.error) status = "failed";
+      if (r.status) status = r.status;
+      if (stopped) status = r.status ?? "stopped";
+    }
+
+    if (error === undefined && result && deps.adapter.formatOutcome) {
+      // 此时 draft 已在上面生成，保留额外 metadata 由 finalize 使用。
+    }
+
+    const target: DeliveryTarget = { ...targetBase, turnId: rec.turnId };
+    const opts: SendOpts = { state: 2, runId: spec.runId, fallbackToken: undefined };
+    let sentMedia = 0;
+    let sentText: string | undefined;
+
+    if (deps.adapter.replyMode === "reply-media" && draftText) {
+      const parsed = await deps.delivery.sendReplyMedia(target, draftText, opts);
+      receipts.push(...parsed.receipts);
+      sentMedia =
+        parsed.mediaCount ??
+        parsed.receipts.filter((r) => r.ok && (r.kind === "image" || r.kind === "file")).length;
+      draftText = parsed.sentText;
+    } else
+      for (const media of draftMedia ?? []) {
+        const bytes = mediaBytes(media);
+        if (media.kind === "image") {
+          if (!bytes) continue;
+          try {
+            const r = await deps.delivery.sendImage(target, bytes, opts);
+            receipts.push(r);
+            if (r.ok) sentMedia += 1;
+          } catch (e) {
+            if (deps.rethrow) throw e;
+            receipts.push({ ok: false, kind: "image", media, error: String(e), sentAt: now() });
+          }
+        } else {
+          const rr: ReplyMedia = bytes && !media.data ? { ...media, data: bytes } : media;
+          try {
+            const r = await deps.delivery.sendFile(target, rr, opts);
+            receipts.push(r);
+            if (r.ok) sentMedia += 1;
+          } catch (e) {
+            if (deps.rethrow) throw e;
+            receipts.push({ ok: false, kind: "file", media: rr, error: String(e), sentAt: now() });
+          }
+        }
+      }
+
+    if (draftText) {
+      if (
+        opts.fallbackToken === undefined &&
+        (spec as TurnSpec & { fallbackToken?: string }).fallbackToken
+      ) {
+        opts.fallbackToken = (spec as TurnSpec & { fallbackToken?: string }).fallbackToken;
+      }
+      try {
+        const r = await deps.delivery.sendText(target, draftText, opts);
+        receipts.push(r);
+        sentText = r.ok ? (r.body ?? draftText) : draftText;
+      } catch (e) {
+        if (deps.rethrow) throw e;
+        receipts.push({ ok: false, kind: "text", error: String(e), sentAt: now() });
+        sentText = draftText;
+      }
+    } else if (sentMedia === 0) {
+      const fallback = "（没有内容）";
+      try {
+        const r = await deps.delivery.sendText(target, fallback, opts);
+        receipts.push(r);
+        sentText = r.ok ? (r.body ?? fallback) : fallback;
+      } catch (e) {
+        if (deps.rethrow) throw e;
+        sentText = fallback;
+      }
+    }
+
+    const outcome: TurnOutcome = {
+      status,
+      sentText,
+      outMedia: sentMedia,
+      error: error !== undefined ? errText(error) : status === "failed" ? draftText : undefined,
+      usage: result?.usage,
+      sessionId: result?.sessionId,
+      receipts,
+      meta: result?.meta,
+    };
+    finalize({
+      status,
+      sessionId: result?.sessionId,
+      agent: result?.agent,
+      model: spec.model,
+      injected: prompt.injected,
+      error: outcome.error,
+      sentText,
+      outMedia: sentMedia,
+      usage: result?.usage,
+      attempts,
+      endedAt: now(),
+    });
+    return outcome;
+  } catch (e) {
+    clearTimers();
+    finalize({
+      status: stopped ? "stopped" : "failed",
+      error: errText(e),
+      injected: prompt?.injected,
+      sentText: undefined,
+      outMedia: 0,
+      attempts,
+      endedAt: now(),
+    });
+    if (deps.rethrow) throw e;
+    return {
+      status: stopped ? "stopped" : "failed",
+      error: errText(e),
+      receipts,
+      meta: undefined,
+    };
+  } finally {
+    clearTimers();
+    activeUnregister?.();
+    if (timedOutStop) handle.stop(stopReason);
+  }
+}

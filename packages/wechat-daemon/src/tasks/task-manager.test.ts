@@ -83,11 +83,7 @@ const {
   initTasks,
   resetTasksForTest,
   providerIssue,
-  setTaskPush,
-  setTaskStateSink,
-  setTaskAckSink,
-  setTaskDestination,
-  setTaskRecipient,
+  configureTaskRuntime,
   stripWorkerContextEcho,
 } = await import("./task-manager.js");
 import type { TaskRecipient, TaskStateSnapshot } from "./task-manager.js";
@@ -137,9 +133,9 @@ beforeEach(() => {
   acks = [];
   conns = [];
   idleConns = [];
-  setTaskPush((_to, t) => pushed.push(t));
-  setTaskStateSink((s) => states.push(s));
-  setTaskAckSink((id, text) => acks.push({ id, text }));
+  configureTaskRuntime({ push: (_to, t) => pushed.push(t) });
+  configureTaskRuntime({ stateSink: (s) => states.push(s) });
+  configureTaskRuntime({ ack: (id, text) => acks.push({ id, text }) });
   acquire.mockReset();
   release.mockReset();
   drop.mockReset();
@@ -160,11 +156,11 @@ afterEach(() => {
   for (const t of listTasks("u1")) stopTask("u1", t.id);
   resetTasksForTest();
   resetSlotsForTest();
-  setTaskStateSink(() => {});
-  setTaskPush(() => {});
-  setTaskAckSink(() => {});
-  setTaskDestination(() => "不带前缀的消息发给大脑。");
-  setTaskRecipient(() => ({}));
+  configureTaskRuntime({ stateSink: () => {} });
+  configureTaskRuntime({ push: () => {} });
+  configureTaskRuntime({ ack: () => {} });
+  configureTaskRuntime({ destination: () => "不带前缀的消息发给大脑。" });
+  configureTaskRuntime({ recipient: () => ({}) });
   delete process.env.WEMIND_WORKER_CAP_MS; // 报警阈值测试会改它，别漏到下一条用例
   fs.rmSync(tmpDir, { recursive: true, force: true });
 });
@@ -172,9 +168,11 @@ afterEach(() => {
 describe("推送末尾的「无前缀消息归谁」", () => {
   it("默认说给大脑；设了收件人就照实说，不再写死", async () => {
     const seen: Array<[string, number]> = [];
-    setTaskDestination((to, id) => {
-      seen.push([to, id]);
-      return "不带前缀的消息现在发给 #7（默认收件人）。";
+    configureTaskRuntime({
+      destination: (to, id) => {
+        seen.push([to, id]);
+        return "不带前缀的消息现在发给 #7（默认收件人）。";
+      },
     });
     const r = deferred();
     acquire.mockImplementationOnce(async () => {
@@ -197,7 +195,7 @@ describe("推送末尾的「无前缀消息归谁」", () => {
 describe("推送末尾的「怎么回它」按收件人改写", () => {
   const task = { id: 1, userId: "u1" } as never;
   const hints = (route: TaskRecipient, kind: "result" | "interrupted" = "result"): string => {
-    setTaskRecipient(() => route);
+    configureTaskRuntime({ recipient: () => route });
     return taskHints(task, kind);
   };
 

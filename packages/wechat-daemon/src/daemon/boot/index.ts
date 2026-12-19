@@ -24,7 +24,12 @@ import { ControlInboxRunner } from "../control-inbox-runner.js";
 import { InboundMediaPruner, mediaInboxDir } from "../messaging/media-store.js";
 import { SensitiveAllowStore } from "../messaging/sensitive-allow.js";
 import { TypingTicketStore } from "../messaging/typing-ticket.js";
-import { pruneHistory } from "../../history/recorder.js";
+import { getHistoryWriter, pruneHistory } from "../../history/recorder.js";
+import { createTaskRuntime } from "../../tasks/task-runtime.js";
+import { createHistoryPort } from "../turn/history-port.js";
+import { DeliveryService } from "../turn/delivery.js";
+import type { DeliveryPort } from "../turn/contracts.js";
+import { LONG_REPLY_THRESHOLD, replyBytes } from "../messaging/md-reply.js";
 import { handleControlRequest } from "../daemon-control.js";
 import { clearTurnMarker, readTurnMarker } from "../turn/turn-marker.js";
 import {
@@ -33,13 +38,7 @@ import {
   stopTask,
   resumeAllInterrupted,
   initTasks,
-  setTaskPush,
-  setTaskPushFile,
-  setTaskTyping,
-  setTaskDestination,
-  setTaskRecipient,
-  setTaskStateSink,
-  setTaskAckSink,
+  installTaskRuntime,
   type TaskStateSnapshot,
 } from "../../tasks/task-manager.js";
 import { clearTaskDirs, taskOutDir, writeTaskAck } from "../../tasks/task-inbox.js";
@@ -296,16 +295,40 @@ export async function runDaemon(): Promise<void> {
       sends.holdUndelivered(to, finalText, e, true),
     );
   };
-  // 长结果落成 .md 文件发出：与大脑回话同一条阈值（`WECHAT_REPLY_FILE_THRESHOLD`），走同一条串行链。
-  // 任务结果照发；只有「总额度已经用完」才退回文本（多一条消息也无济于事，交给挂起队列）。
-  setTaskPushFile(async (to, text) => {
-    if (sends.budgetOf(to).count >= config.consecLimit) return false;
-    const tok = state.contextTokens[`${account.botId}:${to}`];
-    // sendMdOrdered 内部自增额度：这里**不能**再 +1，否则一条消息算两次。
-    await sends.sendMdOrdered(to, tok, text, tok, (e) => sends.holdUndelivered(to, text, e, true));
-    return true;
+  // Phase 2：任务运行时由组合根创建，统一走 DeliveryService/HistoryPort；旧 setter 只留在兼容层给单测。
+  let historyStore: import("../../history/store.js").HistoryStore | undefined;
+  try {
+    historyStore = getHistoryWriter()?.storeOrUndefined();
+  } catch {
+    historyStore = undefined;
+  }
+  const baseTaskDelivery = new DeliveryService({
+    pipeline: sends,
+    refs: historyStore,
+    sensitiveAllow,
+    consecLimit: config.consecLimit,
   });
-  setTaskPush((to, text) => {
+  const taskDelivery: DeliveryPort = {
+    sendText: (target, text, opts) => baseTaskDelivery.sendText(target, text, opts),
+    sendMarkdown: (target, text, opts) => baseTaskDelivery.sendMarkdown(target, text, opts),
+    sendImage: (target, image, opts) => baseTaskDelivery.sendImage(target, image, opts),
+    sendFile: (target, file, opts) => baseTaskDelivery.sendFile(target, file, opts),
+    sendItem: (target, item, fallbackText, opts) =>
+      baseTaskDelivery.sendItem(target, item, fallbackText, opts),
+    sendNotice: (target, text, opts) => baseTaskDelivery.sendNotice(target, text, opts),
+    sendReplyMedia: async (target, rawText, opts) => {
+      // 保留旧行为：超长结果优先落成 .md，额度用完再退回文本/媒体解析，避免多一条消息也无济于事。
+      if (
+        replyBytes(rawText) > LONG_REPLY_THRESHOLD &&
+        sends.budgetOf(target.to).count < config.consecLimit
+      ) {
+        const receipt = await baseTaskDelivery.sendMarkdown(target, rawText, opts);
+        return { sentText: rawText, receipts: [receipt] };
+      }
+      return baseTaskDelivery.sendReplyMedia(target, rawText, opts);
+    },
+  };
+  const enqueueTaskPush = (to: string, text: string): void => {
     const prev = taskReplyChains.get(to) ?? Promise.resolve();
     const next = prev.then(
       () => sendTaskReply(to, text),
@@ -316,30 +339,42 @@ export async function runDaemon(): Promise<void> {
       if (taskReplyChains.get(to) === next) taskReplyChains.delete(to);
     };
     next.then(cleanup, cleanup);
+  };
+  const taskRuntime = createTaskRuntime({
+    dir: DATA_DIR,
+    push: enqueueTaskPush,
+    pushFile: async (to, text) => {
+      if (sends.budgetOf(to).count >= config.consecLimit) return false;
+      const tok = state.contextTokens[`${account.botId}:${to}`];
+      // sendMdOrdered 内部自增额度：这里**不能**再 +1，否则一条消息算两次。
+      await sends.sendMdOrdered(to, tok, text, tok, (e) =>
+        sends.holdUndelivered(to, text, e, true),
+      );
+      return true;
+    },
+    typing: (to) => {
+      void setTyping(typingTickets, account, to, state.contextTokens[`${account.botId}:${to}`], 1);
+    },
+    destination: (to, id) => recipientNote(mediaRoute, to, id),
+    recipient: (to) => ({
+      temp: mediaRoute.tempRecipient(to)?.taskId,
+      sticky: mediaRoute.stickyRecipient(to)?.taskId,
+      ttlMs: mediaRoute.temporaryTtlMs,
+    }),
+    ack: (id, text) => writeTaskAck(DATA_DIR, id, text),
+    stateSink: (snap: TaskStateSnapshot) => {
+      try {
+        const tmp = `${TASK_STATE_FILE}.tmp-${process.pid}`;
+        fs.writeFileSync(tmp, JSON.stringify(snap, null, 2), "utf-8");
+        fs.renameSync(tmp, TASK_STATE_FILE);
+      } catch {
+        /* best-effort */
+      }
+    },
+    delivery: taskDelivery,
+    history: createHistoryPort(historyStore),
   });
-  // worker 跑一轮期间持续「正在输入中」（typing 不占连续发送上限），避免长任务静默让用户以为卡了
-  setTaskTyping((to) => {
-    void setTyping(typingTickets, account, to, state.contextTokens[`${account.botId}:${to}`], 1);
-  });
-  // 任务推送末尾的「无前缀消息归谁」按当前收件人现状说：设了收件人就不再说「默认给大脑」
-  setTaskDestination((to, id) => recipientNote(mediaRoute, to, id));
-  // 「回这条任务发「#N 正文」」也要看收件人：#N 已经是收件人就直接发正文，不用再写编号
-  setTaskRecipient((to) => ({
-    temp: mediaRoute.tempRecipient(to)?.taskId,
-    sticky: mediaRoute.stickyRecipient(to)?.taskId,
-    ttlMs: mediaRoute.temporaryTtlMs,
-  }));
-  // 任务状态写入磁盘：worker 状态记录原子写 task-state.json，供本地 `manage.js task-status` 读
-  setTaskStateSink((snap: TaskStateSnapshot) => {
-    try {
-      const tmp = `${TASK_STATE_FILE}.tmp-${process.pid}`;
-      fs.writeFileSync(tmp, JSON.stringify(snap, null, 2), "utf-8");
-      fs.renameSync(tmp, TASK_STATE_FILE);
-    } catch {
-      /* best-effort */
-    }
-  });
-  setTaskAckSink((id, text) => writeTaskAck(DATA_DIR, id, text)); // 本地命令的回结果通道（`wemind task` 等着的「到底派上了没有」）
+  installTaskRuntime(taskRuntime);
   // brain 主动派活的 10 秒拒绝窗：通知由 brain 的最终回复发出；拒绝后让 brain 在当前对话继续。
   const taskDelegation = new TaskDelegation({
     notify: async (to, text) => {
