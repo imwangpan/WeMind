@@ -26,6 +26,7 @@ export type RunTurnDeps = TurnDeps & {
 };
 
 type InternalTurn = {
+  turnId?: number;
   recordInbound(msg: InboundMessage): void;
   stop(reason?: string): void;
 };
@@ -124,6 +125,7 @@ export async function runTurn(spec: TurnSpec, deps: RunTurnDeps): Promise<TurnOu
   };
 
   handle = {
+    turnId: rec.turnId,
     recordInbound(msg: InboundMessage) {
       if (!msg.messageId) return;
       try {

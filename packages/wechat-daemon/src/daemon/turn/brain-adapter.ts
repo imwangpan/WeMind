@@ -429,6 +429,15 @@ export class BrainTurnAdapter implements TurnAdapter {
   }
 
   formatOutcome(result: TurnAdapterResult, _spec: TurnSpec): TurnOutcomeDraft {
+    if (result.status === "stopped") {
+      const partial = typeof result.meta?.partial === "string" ? result.meta.partial : "";
+      return {
+        text: partial
+          ? `⏹️ 已停止这一轮（以下是中断前已生成的内容）\n\n${partial}`
+          : "⏹️ 已停止这一轮（会话还在，直接说下一件事就行）。",
+        error: undefined,
+      };
+    }
     const imageNote = typeof result.meta?.imageNote === "string" ? result.meta.imageNote : "";
     const inboundNote = typeof result.meta?.inboundNote === "string" ? result.meta.inboundNote : "";
     const parts: string[] = [];

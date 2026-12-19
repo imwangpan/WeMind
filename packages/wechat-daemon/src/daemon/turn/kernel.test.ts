@@ -11,6 +11,7 @@ import type {
   TurnRecordInput,
   TurnSpec,
 } from "./contracts.js";
+import { BrainTurnAdapter } from "./brain-adapter.js";
 import { runTurn } from "./kernel.js";
 
 function inbound(text = "你好", messageId = "m-in"): InboundMessage {
@@ -241,6 +242,7 @@ describe("runTurn 内核", () => {
     captured?.stop("用户停止");
     const outcome = await p;
     expect(outcome.status).toBe("stopped");
+    expect(captured?.turnId).toBe(42);
     expect(stopSpy).toHaveBeenCalledTimes(1);
     expect(hist.finalized).toHaveLength(1);
     expect(hist.finalized[0].status).toBe("stopped");
@@ -304,5 +306,30 @@ describe("runTurn 内核", () => {
         body: "插话",
       }),
     ]);
+  });
+
+  it("adapter 返回 stopped 时发送 partial 停止文案，而不是「（没有内容）」", async () => {
+    const realAdapter = new BrainTurnAdapter({ ctx: {} as never });
+    const adapter = makeAdapter({
+      ask: vi.fn(async () => ({
+        text: "",
+        status: "stopped" as const,
+        meta: { stopped: true, partial: "中断前已经写到这里" },
+      })),
+      formatOutcome: (result, spec) => realAdapter.formatOutcome(result, spec),
+    });
+    const { delivery, sent } = makeDelivery();
+    const hist = makeHistory();
+    const outcome = await runTurn(spec(), {
+      adapter,
+      policy: policy(),
+      delivery,
+      history: hist.history,
+    });
+    expect(outcome.status).toBe("stopped");
+    expect(sent).toHaveLength(1);
+    expect(sent[0].text).toContain("中断前已经写到这里");
+    expect(sent[0].text).not.toContain("（没有内容）");
+    expect(hist.finalized[0].status).toBe("stopped");
   });
 });
