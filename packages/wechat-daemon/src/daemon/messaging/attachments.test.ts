@@ -9,7 +9,6 @@ import { DATA_DIR } from "@wemind/wechat-ilink-core";
 import { ACP_AGENT_PRESETS, resetAgentRegistryCache } from "../../agents/agent-registry.js";
 import {
   attachmentFailureNote,
-  extractAttachments,
   isSensitiveFileError,
   isSensitiveFilePath,
   resolveAttachment,
@@ -25,67 +24,6 @@ function tmpDir(): string {
 
 afterEach(() => {
   for (const dir of dirs.splice(0)) fs.rmSync(dir, { recursive: true, force: true });
-});
-
-describe("extractAttachments（显式附件语法）", () => {
-  it("提取 [附件]/[文件]/[视频]，并从正文移除", () => {
-    const { attachments, text } = extractAttachments(
-      "给你 [附件](C:/tmp/a.pdf) 和 [视频](C:/tmp/b.mp4)，另见 [文件](C:/tmp/c.bin)",
-    );
-    expect(attachments.map((a) => a.kind)).toEqual([undefined, "video", "file"]);
-    expect(attachments.map((a) => a.src)).toEqual(["C:/tmp/a.pdf", "C:/tmp/b.mp4", "C:/tmp/c.bin"]);
-    expect(text).toBe("给你  和 ，另见");
-  });
-
-  it("支持尖括号包住带空格的路径", () => {
-    const { attachments } = extractAttachments("[附件](<C:/tmp/带 空格.pdf>)");
-    expect(attachments).toEqual([{ src: "C:/tmp/带 空格.pdf", kind: undefined }]);
-  });
-
-  it("尖括号路径可以包含 )；普通形式的 ) 不猜、保留原文", () => {
-    expect(extractAttachments("[附件](<C:/tmp/report (1).pdf>)").attachments).toEqual([
-      { src: "C:/tmp/report (1).pdf", kind: undefined },
-    ]);
-    const bare = "[附件](C:/tmp/report (1).pdf)";
-    expect(extractAttachments(bare)).toEqual({ attachments: [], text: bare });
-  });
-
-  it("http(s) 链接不按附件提取，保留原文", () => {
-    const src = "[附件](https://example.com/a.pdf)";
-    expect(extractAttachments(src)).toEqual({ attachments: [], text: src });
-  });
-
-  it("没有附件链接时正文原样返回（不压缩代码块空行、不 trim）", () => {
-    const src = "  示例：\n```js\n\n\nconst a = 1;\n```  ";
-    expect(extractAttachments(src)).toEqual({ attachments: [], text: src });
-  });
-
-  it("普通形式中间出现 < 时整段保留为正文，不猜路径", () => {
-    const src = "[附件](C:/tmp/a<b.pdf)";
-    expect(extractAttachments(src)).toEqual({ attachments: [], text: src });
-  });
-
-  it("同一路径只提取一次", () => {
-    const { attachments } = extractAttachments("[附件](C:/tmp/a.pdf) [附件](C:/tmp/a.pdf)");
-    expect(attachments).toHaveLength(1);
-  });
-
-  it("行内代码里的写法只是示例，不当作要发的文件（2026-11-17 真机）", () => {
-    const src = "视频写 `[视频](file:///C:/Users/x/Videos/demo.mp4)` 这样";
-    expect(extractAttachments(src)).toEqual({ attachments: [], text: src });
-  });
-
-  it("围栏代码块里的附件语法也不发", () => {
-    const src = ["```", "[文件](C:/tmp/a.pdf)", "```"].join("\n");
-    expect(extractAttachments(src).attachments).toEqual([]);
-  });
-
-  it("代码外的真附件照发，代码内的示例忽略", () => {
-    const src = ["像 `[文件](C:/tmp/示例.pdf)` 这样：", "[文件](C:/tmp/真文件.pdf)"].join("\n");
-    const { attachments, text } = extractAttachments(src);
-    expect(attachments.map((a) => a.src)).toEqual(["C:/tmp/真文件.pdf"]);
-    expect(text).toContain("`[文件](C:/tmp/示例.pdf)`");
-  });
 });
 
 describe("resolveAttachment（读取与安全闸）", () => {

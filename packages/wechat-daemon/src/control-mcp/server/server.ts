@@ -20,6 +20,8 @@ import {
 } from "./runtime.js";
 import type { ControlContext, ControlRuntime, ControlSource } from "../shared/protocol.js";
 import type { TaskDelegation } from "../../daemon/task-delegation.js";
+import type { AttachFileContext } from "../../daemon/turn/attach-file.js";
+import type { AttachFileResult } from "../shared/protocol.js";
 
 export type ControlMcpOptions = {
   owner: string;
@@ -31,6 +33,8 @@ export type ControlMcpOptions = {
   isBrainTurn?: (source: ControlSource) => boolean;
   delegationEnabled?: () => boolean;
   onTaskStopped?: (id: number | "all" | undefined) => number;
+  /** 暂存本轮要随最终回复发出的附件（wemind_attach_file）。 */
+  attachFile?: (ctx: AttachFileContext, input: unknown) => Promise<AttachFileResult>;
 };
 
 export type ControlMcpHandle = {
@@ -61,6 +65,13 @@ function createControlServer(opts: ControlMcpOptions, ctx: ControlContext): McpS
     isBrainTurn: opts.isBrainTurn ? () => opts.isBrainTurn?.(ctx.source) ?? false : undefined,
     delegationEnabled: opts.delegationEnabled,
     onTaskStopped: opts.onTaskStopped,
+    attachFile: opts.attachFile
+      ? (ctx2, input) =>
+          opts.attachFile!(
+            { source: ctx.source, owner: opts.owner, headerTaskId: ctx.taskId },
+            input,
+          )
+      : undefined,
   });
   return server;
 }

@@ -3,18 +3,10 @@ import { MessageState, type MediaKind, type MessageItem } from "@wemind/wechat-i
 import type { HistoryStore } from "../../history/store.js";
 import {
   attachmentFailureNote,
-  extractAttachments,
-  isSensitiveFileError,
-  resolveAttachment,
+  isSensitiveFilePath,
   type AttachmentFailure,
 } from "../messaging/attachments.js";
-import {
-  canSendMedia,
-  extractImages,
-  imageFailureNote,
-  resolveImageBytes,
-  type ImageFailure,
-} from "../messaging/image-reply.js";
+import { canSendMedia, imageFailureNote, type ImageFailure } from "../messaging/image-reply.js";
 import type {
   PendingSensitiveAttachment,
   SensitiveAllowStore,
@@ -27,6 +19,7 @@ import type {
   DeliveryTarget,
   ReplyMedia,
   SendOpts,
+  StagedAttachment,
 } from "./contracts.js";
 
 export type DeliveryServiceDeps = {
@@ -251,71 +244,77 @@ export class DeliveryService implements DeliveryPort {
     target: DeliveryTarget,
     rawText: string,
     opts: SendOpts = {},
+    staged: StagedAttachment[] = [],
   ): Promise<{ sentText: string; receipts: DeliveryReceipt[]; mediaCount: number }> {
     const receipts: DeliveryReceipt[] = [];
-    const { images: replyImages, text: cleaned } = extractImages(rawText || "");
     const failedImgs: ImageFailure[] = [];
+    const failedAttachments: AttachmentFailure[] = [];
+    const blockedSensitive: PendingSensitiveAttachment[] = [];
     let mediaCount = 0;
-    for (const im of replyImages) {
-      let buf: Buffer;
-      try {
-        buf = await resolveImageBytes(im.src);
-      } catch {
-        failedImgs.push({ src: im.src, reason: "download" });
+
+    const isSensitiveSource = (sourceKey: string) =>
+      !/^https?:\/\//i.test(sourceKey) && isSensitiveFilePath(sourceKey);
+
+    for (const item of staged) {
+      // 发送阶段复检敏感窗口：提交时放行、回合末窗口已过期的情况按现有规则拦下。
+      if (isSensitiveSource(item.sourceKey) && !this.sensitiveAllow.active()) {
+        blockedSensitive.push({ src: item.sourceKey, kind: item.kind });
+        failedAttachments.push({ src: item.sourceKey, reason: "sensitive" });
         continue;
       }
       if (!canSendMedia(this.pipeline.budgetOf(target.userId).count, this.consecLimit)) {
-        failedImgs.push({ src: im.src, reason: "budget" });
+        if (item.kind === "image") failedImgs.push({ src: item.sourceKey, reason: "budget" });
+        else failedAttachments.push({ src: item.sourceKey, reason: "budget" });
         continue;
       }
-      const r = await this.sendImage(target, buf, opts);
-      receipts.push(r);
-      if (r.ok) mediaCount += 1;
-      else failedImgs.push({ src: im.src, reason: "send" });
-    }
 
-    const { attachments: replyAttachments, text: cleanedText } = extractAttachments(cleaned);
-    const failedAttachments: AttachmentFailure[] = [];
-    const blockedSensitive: PendingSensitiveAttachment[] = [];
-    for (const attachment of replyAttachments) {
-      let resolved;
-      try {
-        resolved = resolveAttachment(attachment, undefined, {
-          allowSensitive: this.sensitiveAllow.active(),
-        });
-      } catch (e) {
-        if (isSensitiveFileError(e)) {
-          blockedSensitive.push({ src: attachment.src, kind: attachment.kind });
-          failedAttachments.push({ src: attachment.src, reason: "sensitive" });
-        } else {
-          failedAttachments.push({ src: attachment.src, reason: "read" });
+      if (item.kind === "image") {
+        try {
+          const r = await this.sendImage(target, item.data, opts);
+          receipts.push(r);
+          if (r.ok) mediaCount += 1;
+          else failedImgs.push({ src: item.sourceKey, reason: "send" });
+        } catch (e) {
+          receipts.push({
+            ok: false,
+            kind: "image",
+            media: { kind: "image", name: item.name, size: item.size },
+            error: String(e),
+            sentAt: this.now(),
+          });
+          failedImgs.push({ src: item.sourceKey, reason: "send" });
         }
         continue;
       }
-      if (!canSendMedia(this.pipeline.budgetOf(target.userId).count, this.consecLimit)) {
-        failedAttachments.push({ src: attachment.src, reason: "budget" });
-        continue;
+
+      try {
+        const r = await this.sendFile(
+          target,
+          { kind: item.kind === "video" ? "video" : "file", name: item.name, data: item.data },
+          opts,
+        );
+        receipts.push(r);
+        if (r.ok) mediaCount += 1;
+        else failedAttachments.push({ src: item.sourceKey, reason: "send" });
+      } catch (e) {
+        receipts.push({
+          ok: false,
+          kind: "file",
+          media: { kind: item.kind, name: item.name, size: item.size },
+          error: String(e),
+          sentAt: this.now(),
+        });
+        failedAttachments.push({ src: item.sourceKey, reason: "send" });
       }
-      const r = await this.sendFile(
-        target,
-        {
-          kind: resolved.kind === "video" ? "video" : "file",
-          name: resolved.fileName,
-          data: resolved.data,
-        },
-        opts,
-      );
-      receipts.push(r);
-      if (r.ok) mediaCount += 1;
-      else failedAttachments.push({ src: attachment.src, reason: "send" });
     }
+
     if (blockedSensitive.length > 0) {
       this.sensitiveAllow.rememberPending?.(target.userId, blockedSensitive);
     }
     const note = [imageFailureNote(failedImgs), attachmentFailureNote(failedAttachments)]
       .filter(Boolean)
       .join("\n\n");
-    const sentText = note ? [cleanedText, note].filter(Boolean).join("\n\n") : cleanedText;
+    const sentText = note ? [rawText, note].filter(Boolean).join("\n\n") : rawText;
     return { sentText, receipts, mediaCount };
   }
 }

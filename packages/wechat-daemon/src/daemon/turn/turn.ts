@@ -4,6 +4,7 @@ import { randomUUID } from "node:crypto";
 import { createLogger } from "@wemind/wechat-ilink-core";
 
 import { createHistoryPort } from "./history-port.js";
+import { brainSessionCwd } from "../../acp/brain-acp.js";
 import { DeliveryService } from "./delivery.js";
 import { BrainTurnAdapter, createBrainTurnPolicy } from "./brain-adapter.js";
 import { normalizeInbound } from "./inbound.js";
@@ -94,6 +95,7 @@ export async function handleMessage(
     fallbackToken: latestToken(),
     handoff: opts?.handoff,
     startedAt: now,
+    cwd: brainSessionCwd(to),
   };
   // 历史端口默认走单例 writer；测试可通过 resetHistoryForTest 替换。
   const history = createHistoryPort(store, writer);

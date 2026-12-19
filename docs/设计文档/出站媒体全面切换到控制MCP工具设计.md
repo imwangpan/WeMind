@@ -1,6 +1,6 @@
 # 出站媒体全面切换到控制 MCP 工具设计
 
-> **状态**：方案已确认（2026-12-19，含 6 项决策），未实施 ｜ **基线**：`main` @ `51a7229`（2026-12-19）｜ **最后核对**：2026-12-19
+> **状态**：已实施（2026-12-19，方案含 6 项决策；实现含相对路径与远程文件/视频简单下载）｜ **基线**：`main` @ `51a7229`（2026-12-19）｜ **最后核对**：2026-12-19
 >
 > **一句话**：复用现有 `wemind_control` 控制 MCP，新增 `wemind_attach_file` 工具，brain / worker 的图片、文件、视频全部通过该工具提交；不再保留 Markdown 链接兜底，拿不到控制 MCP 的 Agent 由用户配置 WeMind MCP 或更换 Agent。
 >
@@ -34,20 +34,20 @@ daemon 在发送最终回复前解析这些标记，逐个发媒体，再把剩�
 
 ### 1.3 目标与非目标
 
-| 类别 | 内容 |
-| --- | --- |
-| 目标 | brain / worker 的图片、文件、视频统一通过 `wemind_control` 的 `wemind_attach_file` 提交 |
-| 目标 | 支持本地绝对路径、相对路径、`file://` 和 http(s) URL（图片/文件/视频） |
-| 目标 | 最终回复里不再解析 Markdown 图片/附件链接；链接只作为普通文本 |
-| 目标 | 会话开始时判断该 Agent 能否拿到控制 MCP，提示可调用工具或提示用户配置 MCP |
-| 目标 | 校验前移：路径、存在性、大小、敏感名单在工具调用时立即反馈，失败可让模型纠正 |
-| 目标 | 发送顺序、连发额度、最终文字保护、失败说明、聊天记录回执保持现有语义 |
-| 目标 | 配置型 worker 通过 `from_task_id` 精确绑定到自己的任务回合 |
-| 非目标 | 不新建第二个 MCP server；不改变控制 MCP 的认证、端口、runtime 文件机制 |
-| 非目标 | 不改 `direct` 模式不写真实配置的约定；不为 direct 配置型 Agent 自动安装 MCP |
-| 非目标 | 不支持语音气泡；音频仍按文件发送 |
+| 类别   | 内容                                                                                       |
+| ------ | ------------------------------------------------------------------------------------------ |
+| 目标   | brain / worker 的图片、文件、视频统一通过 `wemind_control` 的 `wemind_attach_file` 提交    |
+| 目标   | 支持本地绝对路径、相对路径、`file://` 和 http(s) URL（图片/文件/视频）                     |
+| 目标   | 最终回复里不再解析 Markdown 图片/附件链接；链接只作为普通文本                              |
+| 目标   | 会话开始时判断该 Agent 能否拿到控制 MCP，提示可调用工具或提示用户配置 MCP                  |
+| 目标   | 校验前移：路径、存在性、大小、敏感名单在工具调用时立即反馈，失败可让模型纠正               |
+| 目标   | 发送顺序、连发额度、最终文字保护、失败说明、聊天记录回执保持现有语义                       |
+| 目标   | 配置型 worker 通过 `from_task_id` 精确绑定到自己的任务回合                                 |
+| 非目标 | 不新建第二个 MCP server；不改变控制 MCP 的认证、端口、runtime 文件机制                     |
+| 非目标 | 不改 `direct` 模式不写真实配置的约定；不为 direct 配置型 Agent 自动安装 MCP                |
+| 非目标 | 不支持语音气泡；音频仍按文件发送                                                           |
 | 非目标 | 远程 URL 下载只做首版简单实现：不设 URL 白名单/内网地址拦截/断点续传/临时文件管理/重试队列 |
-| 非目标 | 不做审批、定时任务、Claude Code Channels 等其它同类方案功能 |
+| 非目标 | 不做审批、定时任务、Claude Code Channels 等其它同类方案功能                                |
 
 ---
 
@@ -76,14 +76,14 @@ daemon 在发送最终回复前解析这些标记，逐个发媒体，再把剩�
 
 定义来源：`packages/wechat-daemon/src/agents/definitions/*.json` 与默认值 `brain-agents.ts:505`（`mcpDelivery ?? "config"`）；`homeMode` 默认 `direct`。
 
-| Agent | `acpMcpServers` | `mcpDelivery` | direct 默认 | managed |
-| --- | --- | --- | --- | --- |
-| claude-code | true | acp | 可达（session/new 注入） | 可达（session/new 注入） |
-| codex | true | acp | 可达（session/new 注入） | 可达（session/new 注入） |
-| deepseek | true | acp | 可达（session/new 注入） | 可达（session/new 注入） |
-| copilot | 默认 false | config | 默认不可达；真实配置里有 `wemind_control` 才可达 | 可达（副本写入） |
-| pi | 默认 false | config | 同上 | 同上 |
-| cline / gemini / kiro / opencode / qoder | 未声明（默认 false） | 未声明（默认 config） | 同上 | 同上 |
+| Agent                                    | `acpMcpServers`      | `mcpDelivery`         | direct 默认                                      | managed                  |
+| ---------------------------------------- | -------------------- | --------------------- | ------------------------------------------------ | ------------------------ |
+| claude-code                              | true                 | acp                   | 可达（session/new 注入）                         | 可达（session/new 注入） |
+| codex                                    | true                 | acp                   | 可达（session/new 注入）                         | 可达（session/new 注入） |
+| deepseek                                 | true                 | acp                   | 可达（session/new 注入）                         | 可达（session/new 注入） |
+| copilot                                  | 默认 false           | config                | 默认不可达；真实配置里有 `wemind_control` 才可达 | 可达（副本写入）         |
+| pi                                       | 默认 false           | config                | 同上                                             | 同上                     |
+| cline / gemini / kiro / opencode / qoder | 未声明（默认 false） | 未声明（默认 config） | 同上                                             | 同上                     |
 
 两个关键事实：
 
@@ -113,14 +113,14 @@ daemon 在发送最终回复前解析这些标记，逐个发媒体，再把剩�
 
 ### 3.1 「全面切换到 MCP 工具」具体指什么
 
-| 层面 | 切换后的行为 |
-| --- | --- |
+| 层面           | 切换后的行为                                                                         |
+| -------------- | ------------------------------------------------------------------------------------ |
 | 模型侧唯一路径 | 提示只教 `wemind_control` 的 `wemind_attach_file`；不再教 Markdown 图片/附件链接写法 |
-| 工具实现 | 复用 `wemind_control`，新增 `wemind_attach_file`；校验与暂存都在 daemon 内完成 |
-| 发送管线 | kernel 只把暂存的附件交给统一发送逻辑，不再解析最终文本里的媒体链接 |
-| 不可用场景 | 工具不可达时不降级为链接；提示 Agent 告知用户配置 WeMind MCP 或更换 Agent |
-| 旧链接 | 最终回复中的 `![](...)`、`[附件](file://...)` 等按普通文本处理，不发送媒体 |
-| 旧会话 | 重启 daemon 后提示重新注入；必要时按提示版本补发更新，避免旧提示继续教链接写法 |
+| 工具实现       | 复用 `wemind_control`，新增 `wemind_attach_file`；校验与暂存都在 daemon 内完成       |
+| 发送管线       | kernel 只把暂存的附件交给统一发送逻辑，不再解析最终文本里的媒体链接                  |
+| 不可用场景     | 工具不可达时不降级为链接；提示 Agent 告知用户配置 WeMind MCP 或更换 Agent            |
+| 旧链接         | 最终回复中的 `![](...)`、`[附件](file://...)` 等按普通文本处理，不发送媒体           |
+| 旧会话         | 重启 daemon 后提示重新注入；必要时按提示版本补发更新，避免旧提示继续教链接写法       |
 
 所以「全面切换」是**物理上只保留 MCP 一条出站媒体通道**，不是主路径切换。
 
@@ -212,19 +212,19 @@ daemon 在发送最终回复前解析这些标记，逐个发媒体，再把剩�
 
 本地文件校验复用现有函数；URL 下载使用新增的简单下载逻辑，不重写本地校验：
 
-| 检查 | 规则 | 失败错误码 |
-| --- | --- | --- |
-| 参数 | `source` 非空字符串；`kind` 在枚举内；`from_task_id` 为正整数 | `INVALID_ARGUMENT` |
-| 相对路径/非法路径 | 本地路径支持绝对路径或相对路径；相对路径先按当前回合 cwd 解析；拒绝 UNC、NTFS 数据流；拿不到 cwd 拒绝相对路径 | `UNSUPPORTED_PATH` / `RELATIVE_PATH` |
-| 文件存在 | 存在且是普通文件（不能是目录） | `FILE_NOT_FOUND` / `NOT_A_FILE` |
-| 大小 | 图片 10MB；文件/视频默认 25MB（沿用环境变量） | `TOO_LARGE` |
-| 敏感名单 | 沿用现有名单；临时放行窗口内跳过名单 | `SENSITIVE_FILE` |
-| 类型 | 本地按扩展名分类；URL 按 URL 路径/`Content-Type` 分类，`kind` 可覆盖；音频归为 `file` | `UNSUPPORTED_MEDIA` |
-| 远程 URL | 只允许 http/https；最多 3 次重定向、30 秒超时；下载失败/超时返回明确错误 | `UNSUPPORTED_URL` / `DOWNLOAD_FAILED` / `TOO_LARGE` |
-| 数量 | 单回合最多暂存 20 个（与敏感待补发队列上限一致，可调） | `TOO_MANY_FILES` |
-| worker 身份 | worker 必须能确定任务号（ACP 头或 `from_task_id`）；缺失或不一致 | `WORKER_IDENTITY_REQUIRED` / `INVALID_ARGUMENT` |
-| 回合绑定 | 必须能绑定到对应活跃 brain/task 回合 | `NO_ACTIVE_TURN` |
-| 来源 | external 会话没有微信回合可挂，拒绝 | `EXTERNAL_SESSION_UNSUPPORTED` |
+| 检查              | 规则                                                                                                          | 失败错误码                                          |
+| ----------------- | ------------------------------------------------------------------------------------------------------------- | --------------------------------------------------- |
+| 参数              | `source` 非空字符串；`kind` 在枚举内；`from_task_id` 为正整数                                                 | `INVALID_ARGUMENT`                                  |
+| 相对路径/非法路径 | 本地路径支持绝对路径或相对路径；相对路径先按当前回合 cwd 解析；拒绝 UNC、NTFS 数据流；拿不到 cwd 拒绝相对路径 | `UNSUPPORTED_PATH` / `RELATIVE_PATH`                |
+| 文件存在          | 存在且是普通文件（不能是目录）                                                                                | `FILE_NOT_FOUND` / `NOT_A_FILE`                     |
+| 大小              | 图片 10MB；文件/视频默认 25MB（沿用环境变量）                                                                 | `TOO_LARGE`                                         |
+| 敏感名单          | 沿用现有名单；临时放行窗口内跳过名单                                                                          | `SENSITIVE_FILE`                                    |
+| 类型              | 本地按扩展名分类；URL 按 URL 路径/`Content-Type` 分类，`kind` 可覆盖；音频归为 `file`                         | `UNSUPPORTED_MEDIA`                                 |
+| 远程 URL          | 只允许 http/https；最多 3 次重定向、30 秒超时；下载失败/超时返回明确错误                                      | `UNSUPPORTED_URL` / `DOWNLOAD_FAILED` / `TOO_LARGE` |
+| 数量              | 单回合最多暂存 20 个（与敏感待补发队列上限一致，可调）                                                        | `TOO_MANY_FILES`                                    |
+| worker 身份       | worker 必须能确定任务号（ACP 头或 `from_task_id`）；缺失或不一致                                              | `WORKER_IDENTITY_REQUIRED` / `INVALID_ARGUMENT`     |
+| 回合绑定          | 必须能绑定到对应活跃 brain/task 回合                                                                          | `NO_ACTIVE_TURN`                                    |
+| 来源              | external 会话没有微信回合可挂，拒绝                                                                           | `EXTERNAL_SESSION_UNSUPPORTED`                      |
 
 敏感文件的特殊处理：校验失败时同时调用 `sensitiveAllow.rememberPending(userId, [{src, kind}])`（复用现有队列），错误文案提示模型告诉用户「回复『允许敏感文件』后会自动补发」，不要在同一回合反复重试。补发仍走 `fast-lane.ts` 现有路径。
 
@@ -280,11 +280,11 @@ export type ControlToolsAvailability = {
   available: boolean;
   via: "acp" | "config-managed" | "config-installed" | "none";
   reason:
-    | "disabled"                // 对应角色的控制 MCP 开关关闭
-    | "acp-session"             // acpMcpServers === true，session/new 注入
-    | "managed-config"          // managed 副本已写入 wemind_control
-    | "direct-config-entry"     // direct 真实配置里存在 wemind_control
-    | "direct-config-missing"   // direct 配置型且没装
+    | "disabled" // 对应角色的控制 MCP 开关关闭
+    | "acp-session" // acpMcpServers === true，session/new 注入
+    | "managed-config" // managed 副本已写入 wemind_control
+    | "direct-config-entry" // direct 真实配置里存在 wemind_control
+    | "direct-config-missing" // direct 配置型且没装
     | "unknown-agent";
 };
 
@@ -355,14 +355,14 @@ export function controlToolsAvailability(
 
 控制 MCP 端点按账号运行目录隔离，鉴权时已确定 `owner`，且 `ControlToolDeps.owner` 就是 WeMind 的用户 id（现有 `listTasks(owner)`、`brainUsageOf(owner)` 都用它）。因此**收件人用户不需要再往 Agent 里注入环境变量**；工具一律只发给已认证的来源所属用户。
 
-| 场景 | 请求身份信息 | daemon 绑定 |
-| --- | --- | --- |
-| brain，ACP 投递（claude-code/codex/deepseek） | 认证来源 `source=brain`、`owner`；无 per-turn 头 | 查活跃 `brain:<owner>` 回合 |
-| brain，managed 配置投递（copilot/pi 等） | 静态条目，来源同样是 `brain`、`owner` | 同上 |
-| brain，direct + 已安装真实配置条目 | 静态条目，来源同样是 `brain`、`owner` | 同上 |
-| worker，ACP 投递 | 认证来源 `source=worker`、`owner`；会话条目 env 已有 `WEMIND_TASK_ID`（`workerSessionMcpServers(ag, rt, dir, taskId)`），proxy 带 `x-wemind-task-id` | 校验任务归属 `owner` 后查活跃 `task:<taskId>` 回合 |
-| worker，managed / direct 配置投递 | 连接跨多条任务复用，**不能**把 taskId 写进 worker 进程 env（`worker-acp.ts:467` 注释明确说明）；只有 `source=worker`、`owner`，必须由模型传 `from_task_id` | 校验任务归属 `owner` 后查活跃 `task:<from_task_id>` 回合 |
-| external（本机其它 MCP 客户端） | 无回合 | 拒绝：`EXTERNAL_SESSION_UNSUPPORTED` |
+| 场景                                          | 请求身份信息                                                                                                                                               | daemon 绑定                                              |
+| --------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------- |
+| brain，ACP 投递（claude-code/codex/deepseek） | 认证来源 `source=brain`、`owner`；无 per-turn 头                                                                                                           | 查活跃 `brain:<owner>` 回合                              |
+| brain，managed 配置投递（copilot/pi 等）      | 静态条目，来源同样是 `brain`、`owner`                                                                                                                      | 同上                                                     |
+| brain，direct + 已安装真实配置条目            | 静态条目，来源同样是 `brain`、`owner`                                                                                                                      | 同上                                                     |
+| worker，ACP 投递                              | 认证来源 `source=worker`、`owner`；会话条目 env 已有 `WEMIND_TASK_ID`（`workerSessionMcpServers(ag, rt, dir, taskId)`），proxy 带 `x-wemind-task-id`       | 校验任务归属 `owner` 后查活跃 `task:<taskId>` 回合       |
+| worker，managed / direct 配置投递             | 连接跨多条任务复用，**不能**把 taskId 写进 worker 进程 env（`worker-acp.ts:467` 注释明确说明）；只有 `source=worker`、`owner`，必须由模型传 `from_task_id` | 校验任务归属 `owner` 后查活跃 `task:<from_task_id>` 回合 |
+| external（本机其它 MCP 客户端）               | 无回合                                                                                                                                                     | 拒绝：`EXTERNAL_SESSION_UNSUPPORTED`                     |
 
 配置型 worker 的 `from_task_id` 约定与现有 `wemind_task_inject` 完全一致：任务提示首行已有「你的任务编号是 #N」；`wemind_whoami` 的 `from_task_id` 为 null 时也提示从首行读取。daemon 校验任务属于当前 `owner` 且 `task:<id>` 回合处于活跃状态；任务号不存在、不属于当前账号或回合未活跃，分别返回明确错误，不猜测、不兜底到其它回合。
 
@@ -382,7 +382,8 @@ attachFile?: (
 ) => Promise<AttachFileResult>;
 ```
 
-  `tools.ts` 负责注册 schema、把工具调用转给回调；目标解析、校验、暂存都在 daemon 层完成。`deps.owner` 直接作为收件人用户 id 传给回调，不解析用户头。
+`tools.ts` 负责注册 schema、把工具调用转给回调；目标解析、校验、暂存都在 daemon 层完成。`deps.owner` 直接作为收件人用户 id 传给回调，不解析用户头。
+
 - 绑定解析规则（`owner` 来自已认证来源，不可由请求头覆盖）：
   1. `source === "external"` → 拒绝 `EXTERNAL_SESSION_UNSUPPORTED`。
   2. `source === "brain"`：若传了 `from_task_id` → 拒绝 `INVALID_ARGUMENT`；查 `defaultActiveTurns.get("brain:" + owner)`，无则 `NO_ACTIVE_TURN`。
@@ -400,20 +401,26 @@ attachFile?: (
 
 ```ts
 export type StagedAttachment = {
-  sourceKey: string;         // 本地 realpath 或 URL，用于去重
+  sourceKey: string; // 本地 realpath 或 URL，用于去重
   kind: "image" | "file" | "video";
   name: string;
   size: number;
-  data: Buffer;              // 提交时已读入并校验
+  data: Buffer; // 提交时已读入并校验
 };
 
 export type StageAttachmentResult =
-  | { ok: true; alreadyStaged: boolean; kind: "image" | "file" | "video"; name: string; size: number }
+  | {
+      ok: true;
+      alreadyStaged: boolean;
+      kind: "image" | "file" | "video";
+      name: string;
+      size: number;
+    }
   | { ok: false; code: string; message: string; hint?: string };
 
 export type TurnHandle = {
   turnId?: number;
-  cwd?: string;              // 当前回合工作目录，用于解析相对路径
+  cwd?: string; // 当前回合工作目录，用于解析相对路径
   recordInbound(msg: InboundMessage): void;
   stop(reason?: string): void;
   // 新增：只在该回合活跃期间可调用
@@ -485,46 +492,46 @@ sendReplyMedia(
 
 ### 8.3 风险清单
 
-| 风险 | 影响 | 缓解 |
-| --- | --- | --- |
-| 静态判定说可达但 Agent 没加载工具 | 模型调不到工具，无法回传附件 | 真机验证覆盖各投递方式；提示不可用/工具缺失时让 Agent 告知用户配置 MCP；不静默降级链接 |
-| 远程 URL 下载带来 SSRF/内网访问风险 | daemon 可能被诱导访问本机或内网地址 | 首版只允许 http/https、限制重定向/超时/大小并记录 URL；不做 URL 白名单和内网拦截，作为已知残余风险；后续需要时再补 |
-| 远程文件/视频下载体积或耗时不可控 | 大文件占内存、下载超时、文件名不确定 | 沿用单文件上限（文件/视频 25MB、图片 10MB）、30 秒超时、最多 3 次重定向；下载进内存并失败即报错；不做重试队列 |
-| 相对路径按错 cwd 解析 | 读到错误文件或文件不存在 | cwd 来自当前回合实际工作目录（brain 会话 cwd / task.cwd 回退 worker cwd）；拿不到 cwd 直接报 `RELATIVE_PATH`；真机验证 brain/task 两种来源 |
-| direct 配置型 Agent 默认拿不到工具 | 用户首次使用无法发附件 | 提示里给出 `wemind control-mcp install --agent <name>`；文档与 onboarding 同步；managed 自动 |
-| 配置型 worker 没 taskId | 不知道挂哪个任务回合 | 必须传 `from_task_id`；缺失报 `WORKER_IDENTITY_REQUIRED`；校验任务归属与活跃回合；不猜活跃回合 |
-| direct 真实配置里 worker 用 brain 角色条目 | 来源错绑 brain 回合/权限偏大 | proxy 优先用进程 env `WEMIND_CONTROL_ROLE=worker` 覆盖 `--source`；测试覆盖 brain/worker 隔离 |
-| 旧会话提示仍教链接写法 | 模型继续写链接，附件发不出 | 重启 daemon 清空 `hintedSessions` 重新注入；同进程模式变化补发更新；提示版本记录 |
-| 模型习惯性写 Markdown 链接 | 链接按普通文本发出，用户收不到文件 | 提示与 guide 明确禁止；真机验证；后续可考虑在最终文本里检测并提醒（不自动发送） |
-| 暂存后回合失败/停止/崩溃 | 附件不发送或丢失 | 工具结果只承诺已接收；停止/失败丢弃暂存；崩溃随回合中断，不补发 |
-| 发送阶段敏感窗口过期 | 提交成功但发送被拦 | 发送阶段复检，按现有规则记 pending / 失败说明 |
-| 能力变化不同步 | 会话仍用旧提示 | 记录会话提示模式，变化时补发简短更新 |
-| 工具与旧链接代码并存遗留 | 链接仍被解析，架构没真正切换 | 阶段 2 删除链接解析入口并加回归测试；验收检查无出站链接解析调用 |
+| 风险                                       | 影响                                 | 缓解                                                                                                                                       |
+| ------------------------------------------ | ------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------ |
+| 静态判定说可达但 Agent 没加载工具          | 模型调不到工具，无法回传附件         | 真机验证覆盖各投递方式；提示不可用/工具缺失时让 Agent 告知用户配置 MCP；不静默降级链接                                                     |
+| 远程 URL 下载带来 SSRF/内网访问风险        | daemon 可能被诱导访问本机或内网地址  | 首版只允许 http/https、限制重定向/超时/大小并记录 URL；不做 URL 白名单和内网拦截，作为已知残余风险；后续需要时再补                         |
+| 远程文件/视频下载体积或耗时不可控          | 大文件占内存、下载超时、文件名不确定 | 沿用单文件上限（文件/视频 25MB、图片 10MB）、30 秒超时、最多 3 次重定向；下载进内存并失败即报错；不做重试队列                              |
+| 相对路径按错 cwd 解析                      | 读到错误文件或文件不存在             | cwd 来自当前回合实际工作目录（brain 会话 cwd / task.cwd 回退 worker cwd）；拿不到 cwd 直接报 `RELATIVE_PATH`；真机验证 brain/task 两种来源 |
+| direct 配置型 Agent 默认拿不到工具         | 用户首次使用无法发附件               | 提示里给出 `wemind control-mcp install --agent <name>`；文档与 onboarding 同步；managed 自动                                               |
+| 配置型 worker 没 taskId                    | 不知道挂哪个任务回合                 | 必须传 `from_task_id`；缺失报 `WORKER_IDENTITY_REQUIRED`；校验任务归属与活跃回合；不猜活跃回合                                             |
+| direct 真实配置里 worker 用 brain 角色条目 | 来源错绑 brain 回合/权限偏大         | proxy 优先用进程 env `WEMIND_CONTROL_ROLE=worker` 覆盖 `--source`；测试覆盖 brain/worker 隔离                                              |
+| 旧会话提示仍教链接写法                     | 模型继续写链接，附件发不出           | 重启 daemon 清空 `hintedSessions` 重新注入；同进程模式变化补发更新；提示版本记录                                                           |
+| 模型习惯性写 Markdown 链接                 | 链接按普通文本发出，用户收不到文件   | 提示与 guide 明确禁止；真机验证；后续可考虑在最终文本里检测并提醒（不自动发送）                                                            |
+| 暂存后回合失败/停止/崩溃                   | 附件不发送或丢失                     | 工具结果只承诺已接收；停止/失败丢弃暂存；崩溃随回合中断，不补发                                                                            |
+| 发送阶段敏感窗口过期                       | 提交成功但发送被拦                   | 发送阶段复检，按现有规则记 pending / 失败说明                                                                                              |
+| 能力变化不同步                             | 会话仍用旧提示                       | 记录会话提示模式，变化时补发简短更新                                                                                                       |
+| 工具与旧链接代码并存遗留                   | 链接仍被解析，架构没真正切换         | 阶段 2 删除链接解析入口并加回归测试；验收检查无出站链接解析调用                                                                            |
 
 ---
 
 ## 9. 改动文件清单（实施时）
 
-| 文件 / 模块 | 改动 |
-| --- | --- |
-| `packages/wechat-daemon/src/control-mcp/server/tools.ts` | 注册 `wemind_attach_file` 工具 schema（含 `from_task_id`），转发给 `deps.attachFile`；external 由 daemon 回调拒绝 |
-| `packages/wechat-daemon/src/control-mcp/server/server.ts` | `ControlMcpOptions` / `ControlToolDeps` 增加 `attachFile` 回调并透传 |
-| `packages/wechat-daemon/src/control-mcp/shared/instructions.ts` | 两份 guide 增加 `wemind_attach_file` 与 `from_task_id` 说明，删除链接媒体写法 |
-| `packages/wechat-daemon/src/control-mcp/client/proxy.ts` | `source` 优先取 `WEMIND_CONTROL_ROLE` 环境变量；保留 task 头（仅 ACP worker 会话条目有 `WEMIND_TASK_ID`） |
-| `packages/wechat-daemon/src/daemon/turn/contracts.ts` | 新增 `TurnSpec.cwd`、`StagedAttachment` / `StageAttachmentResult`；`TurnHandle.cwd`、`TurnHandle.stageAttachment`；`DeliveryPort.sendReplyMedia` 扩展 staged 参数 |
-| `packages/wechat-daemon/src/daemon/turn/kernel.ts` | 创建暂存闭包并放入 handle；finalize 只发送暂存媒体；移除最终文本链接解析；停止/异常清理 |
-| `packages/wechat-daemon/src/daemon/turn/` 下新文件 `attach-file.ts` | 目标解析、相对路径解析、URL 下载（图片复用 `resolveImageBytes`，文件/视频简单下载）、校验、敏感 pending、任务绑定到 `ActiveTurnRegistry` handle；对外暴露 `onAttachFile(ctx, input)` |
-| `packages/wechat-daemon/src/daemon/turn/reply-media.ts`、`delivery.ts` | `sendReplyMedia` 只接受 staged；统一发送/失败说明/回执；移除链接媒体参数与合并去重 |
-| `packages/wechat-daemon/src/daemon/turn/turn.ts`、`brain-adapter.ts` | 创建 brain `TurnSpec` 时传入当前 brain 会话 cwd（`session-cwd`，缺省回退 runtime cwd） |
-| `packages/wechat-daemon/src/daemon/boot/index.ts` | 组装 `onAttachFile` 并注入控制 MCP；传入 `sensitiveAllow` 与活跃回合注册表 |
-| `packages/wechat-daemon/src/agents/managed/` 下新文件 `control-availability.ts` | `controlToolsAvailability()` 能力判定 |
-| `packages/wechat-daemon/src/agents/managed/mcp-brain.ts`、`mcp-worker.ts` | 核对能力判定需要的投递模式信息（`acpMcpServers` / `mcpDelivery`）；不改用户身份 env 注入 |
-| `packages/wechat-daemon/src/acp/brain-acp.ts` | 首轮提示改为 MCP-only 两变体；会话模式变化补发更新；提供当前 brain 会话 cwd |
-| `packages/wechat-daemon/src/tasks/worker-acp.ts` | 首轮提示按能力判定选变体；保留 ACP 会话条目的 `WEMIND_TASK_ID` 与 `workerSessionMcpServers` 用法 |
-| `packages/wechat-daemon/src/tasks/task-runtime.ts` | 任务 `TurnSpec` 传 `task.cwd`（没有则 `effectiveWorkerCwd(task.cwd)`）；核对任务回执走统一 `DeliveryService` |
-| `packages/wechat-daemon/src/daemon/messaging/attachments.ts`、`image-reply.ts` | 保留校验/下载/分类函数；删除最终回复链接解析入口与裸 URL 识别入口；文件/视频 URL 下载用简单实现 |
-| 文档 | 更新控制 MCP 文档工具表、接入文档、`docs/README.md`、`llms.txt`、`待办-同类方案功能跟进.md` 对应条目状态 |
-| 测试 | 见 §10 |
+| 文件 / 模块                                                                     | 改动                                                                                                                                                                                 |
+| ------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `packages/wechat-daemon/src/control-mcp/server/tools.ts`                        | 注册 `wemind_attach_file` 工具 schema（含 `from_task_id`），转发给 `deps.attachFile`；external 由 daemon 回调拒绝                                                                    |
+| `packages/wechat-daemon/src/control-mcp/server/server.ts`                       | `ControlMcpOptions` / `ControlToolDeps` 增加 `attachFile` 回调并透传                                                                                                                 |
+| `packages/wechat-daemon/src/control-mcp/shared/instructions.ts`                 | 两份 guide 增加 `wemind_attach_file` 与 `from_task_id` 说明，删除链接媒体写法                                                                                                        |
+| `packages/wechat-daemon/src/control-mcp/client/proxy.ts`                        | `source` 优先取 `WEMIND_CONTROL_ROLE` 环境变量；保留 task 头（仅 ACP worker 会话条目有 `WEMIND_TASK_ID`）                                                                            |
+| `packages/wechat-daemon/src/daemon/turn/contracts.ts`                           | 新增 `TurnSpec.cwd`、`StagedAttachment` / `StageAttachmentResult`；`TurnHandle.cwd`、`TurnHandle.stageAttachment`；`DeliveryPort.sendReplyMedia` 扩展 staged 参数                    |
+| `packages/wechat-daemon/src/daemon/turn/kernel.ts`                              | 创建暂存闭包并放入 handle；finalize 只发送暂存媒体；移除最终文本链接解析；停止/异常清理                                                                                              |
+| `packages/wechat-daemon/src/daemon/turn/` 下新文件 `attach-file.ts`             | 目标解析、相对路径解析、URL 下载（图片复用 `resolveImageBytes`，文件/视频简单下载）、校验、敏感 pending、任务绑定到 `ActiveTurnRegistry` handle；对外暴露 `onAttachFile(ctx, input)` |
+| `packages/wechat-daemon/src/daemon/turn/reply-media.ts`、`delivery.ts`          | `sendReplyMedia` 只接受 staged；统一发送/失败说明/回执；移除链接媒体参数与合并去重                                                                                                   |
+| `packages/wechat-daemon/src/daemon/turn/turn.ts`、`brain-adapter.ts`            | 创建 brain `TurnSpec` 时传入当前 brain 会话 cwd（`session-cwd`，缺省回退 runtime cwd）                                                                                               |
+| `packages/wechat-daemon/src/daemon/boot/index.ts`                               | 组装 `onAttachFile` 并注入控制 MCP；传入 `sensitiveAllow` 与活跃回合注册表                                                                                                           |
+| `packages/wechat-daemon/src/agents/managed/` 下新文件 `control-availability.ts` | `controlToolsAvailability()` 能力判定                                                                                                                                                |
+| `packages/wechat-daemon/src/agents/managed/mcp-brain.ts`、`mcp-worker.ts`       | 核对能力判定需要的投递模式信息（`acpMcpServers` / `mcpDelivery`）；不改用户身份 env 注入                                                                                             |
+| `packages/wechat-daemon/src/acp/brain-acp.ts`                                   | 首轮提示改为 MCP-only 两变体；会话模式变化补发更新；提供当前 brain 会话 cwd                                                                                                          |
+| `packages/wechat-daemon/src/tasks/worker-acp.ts`                                | 首轮提示按能力判定选变体；保留 ACP 会话条目的 `WEMIND_TASK_ID` 与 `workerSessionMcpServers` 用法                                                                                     |
+| `packages/wechat-daemon/src/tasks/task-runtime.ts`                              | 任务 `TurnSpec` 传 `task.cwd`（没有则 `effectiveWorkerCwd(task.cwd)`）；核对任务回执走统一 `DeliveryService`                                                                         |
+| `packages/wechat-daemon/src/daemon/messaging/attachments.ts`、`image-reply.ts`  | 保留校验/下载/分类函数；删除最终回复链接解析入口与裸 URL 识别入口；文件/视频 URL 下载用简单实现                                                                                      |
+| 文档                                                                            | 更新控制 MCP 文档工具表、接入文档、`docs/README.md`、`llms.txt`、`待办-同类方案功能跟进.md` 对应条目状态                                                                             |
+| 测试                                                                            | 见 §10                                                                                                                                                                               |
 
 ---
 
@@ -575,16 +582,16 @@ sendReplyMedia(
 
 ## 11. 已确认的默认项
 
-| # | 问题 | 结论 | 说明 |
-| --- | --- | --- | --- |
-| 1 | 发送时机：回合末暂存 vs 调用即发 | **回合末暂存** | 保护最后一条文字额度与「媒体在前、文字最后」顺序；工具回执诚实写「已接收」 |
-| 2 | 同回合重复提交同一文件 | **去重（幂等）** | 避免 Agent 超时重试发两份；工具内按 `sourceKey` 去重 |
-| 3 | 附件路径安全闸门 | **沿用现有**（任意绝对路径 + 敏感名单） | 与现状一致；若收紧需另立安全决策，届时只有 MCP 一条出口也更容易统一收紧 |
-| 4 | 是否第一版支持相对路径 | **支持** | 给 `TurnSpec` 加 `cwd`：brain 当前会话 cwd，task 用 `task.cwd` 回退 worker cwd；拿不到 cwd 报 `RELATIVE_PATH` |
-| 5 | 是否第一版支持远程文件/视频 | **支持（简单实现）** | 图片复用 `resolveImageBytes`；文件/视频只做 http/https 下载、最多 3 次重定向、30 秒超时、25MB 上限；不做 SSRF 拦截/临时文件/重试队列 |
-| 6 | 不可用时是否由 daemon 主动给用户发通知 | **首版由 Agent 提示 + 文档/CLI 引导** | 不新增系统消息打扰；诊断命令与真机验证覆盖 |
-| 7 | 是否需要诊断命令展示能力判定 | **可选，放阶段 3** | `wemind agent show` / 状态输出展示「控制 MCP：可用/不可用及原因」及最近调用 |
-| 8 | 最终文本里检测到链接是否提醒用户 | **首版只当普通文本，并记录日志** | 提示已禁止；真机观察后若模型频繁回退写链接，再考虑追加提醒（不恢复发送） |
+| #   | 问题                                   | 结论                                    | 说明                                                                                                                                 |
+| --- | -------------------------------------- | --------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------ |
+| 1   | 发送时机：回合末暂存 vs 调用即发       | **回合末暂存**                          | 保护最后一条文字额度与「媒体在前、文字最后」顺序；工具回执诚实写「已接收」                                                           |
+| 2   | 同回合重复提交同一文件                 | **去重（幂等）**                        | 避免 Agent 超时重试发两份；工具内按 `sourceKey` 去重                                                                                 |
+| 3   | 附件路径安全闸门                       | **沿用现有**（任意绝对路径 + 敏感名单） | 与现状一致；若收紧需另立安全决策，届时只有 MCP 一条出口也更容易统一收紧                                                              |
+| 4   | 是否第一版支持相对路径                 | **支持**                                | 给 `TurnSpec` 加 `cwd`：brain 当前会话 cwd，task 用 `task.cwd` 回退 worker cwd；拿不到 cwd 报 `RELATIVE_PATH`                        |
+| 5   | 是否第一版支持远程文件/视频            | **支持（简单实现）**                    | 图片复用 `resolveImageBytes`；文件/视频只做 http/https 下载、最多 3 次重定向、30 秒超时、25MB 上限；不做 SSRF 拦截/临时文件/重试队列 |
+| 6   | 不可用时是否由 daemon 主动给用户发通知 | **首版由 Agent 提示 + 文档/CLI 引导**   | 不新增系统消息打扰；诊断命令与真机验证覆盖                                                                                           |
+| 7   | 是否需要诊断命令展示能力判定           | **可选，放阶段 3**                      | `wemind agent show` / 状态输出展示「控制 MCP：可用/不可用及原因」及最近调用                                                          |
+| 8   | 最终文本里检测到链接是否提醒用户       | **首版只当普通文本，并记录日志**        | 提示已禁止；真机观察后若模型频繁回退写链接，再考虑追加提醒（不恢复发送）                                                             |
 
 ---
 

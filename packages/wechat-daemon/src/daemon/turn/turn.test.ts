@@ -33,6 +33,7 @@ vi.mock("../../acp/brain-acp.js", () => ({
   BRAIN_ALARM_MS: 900_000,
   supportsImages: () => true,
   heartbeatMs: () => 15_000,
+  brainSessionCwd: () => "/tmp",
 }));
 // 记录器落到真实库会污染 DATA_DIR：单测里给一个空壳，只验证接线不报错。
 vi.mock("../../history/recorder.js", () => ({

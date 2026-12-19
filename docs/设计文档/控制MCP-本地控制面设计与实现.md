@@ -137,22 +137,26 @@ HTTP 直连仍然保留，适合明确支持 Streamable HTTP、且能接受 toke
 
 ## 4. 工具面
 
-所有工具都在 `packages/wechat-daemon/src/control-mcp/server/tools.ts` 注册，共 11 个（7 个任务/状态工具 + 4 个只读的 `wemind_agent_guide/spec/list/check`，后者见[Agent-自助接入-guide与verify设计](Agent-自助接入-guide与verify设计.md)）：
+所有工具都在 `packages/wechat-daemon/src/control-mcp/server/tools.ts` 注册，共 14 个角色可见工具（brain/external 13 个，worker 隐藏 `wemind_task_dispatch` / `wemind_task_stop`）、另有 4 个只读的 `wemind_agent_guide/spec/list/check`（后者见[Agent-自助接入-guide与verify设计](Agent-自助接入-guide与verify设计.md)）：
 
-| 工具                   | 参数                            | 行为                                                  |
-| ---------------------- | ------------------------------- | ----------------------------------------------------- |
-| `wemind_help`          | 无                              | 返回控制 MCP 的使用说明（与 MCP `instructions` 同源） |
-| `wemind_daemon_status` | 无                              | 返回版本、pid、owner、数据目录、任务数量              |
-| `wemind_task_list`     | 无                              | 返回当前账号的任务列表（文本 + JSON）                 |
-| `wemind_task_status`   | `task_id`                       | 返回单条任务的状态、轮次、cwd、最近结果               |
-| `wemind_task_dispatch` | `instruction`、`agent?`、`cwd?` | 新建一条 worker 任务；立即返回 `#N` 回执              |
-| `wemind_task_inject`   | `task_id`、`text`               | 给已有任务补充要求                                    |
-| `wemind_task_stop`     | `task_id?`（数字或 `all`）      | 结束任务；不传表示唯一那条                            |
+| 工具                   | 参数                                                 | 行为                                                                                 |
+| ---------------------- | ---------------------------------------------------- | ------------------------------------------------------------------------------------ |
+| `wemind_help`          | 无                                                   | 返回控制 MCP 的使用说明（与 MCP `instructions` 同源）                                |
+| `wemind_daemon_status` | 无                                                   | 返回版本、pid、owner、数据目录、任务数量                                             |
+| `wemind_task_list`     | 无                                                   | 返回当前账号的任务列表（文本 + JSON）                                                |
+| `wemind_task_status`   | `task_id`                                            | 返回单条任务的状态、轮次、cwd、最近结果                                              |
+| `wemind_task_dispatch` | `instruction`、`agent?`、`cwd?`                      | 新建一条 worker 任务；立即返回 `#N` 回执                                             |
+| `wemind_task_inject`   | `task_id`、`text`、`expects_reply?`、`from_task_id?` | 给已有任务补充要求 / 回执（worker 必须带任务身份）                                   |
+| `wemind_task_stop`     | `task_id?`（数字或 `all`）                           | 结束任务；不传表示唯一那条                                                           |
+| `wemind_whoami`        | 无                                                   | 返回当前控制 MCP 会话的任务身份、角色、owner                                         |
+| `wemind_attach_file`   | `source`、`kind?`、`from_task_id?`                   | 把本地/相对路径/`file://`/http(s) 文件、图片或视频暂存到当前回合，随最终回复统一发出 |
 
 约束：
 
 - `instruction` 上限 4000 字，`text` 上限 16000 字。
 - `cwd` 必须是存在的绝对目录；拒绝 UNC / 网络路径；realpath 后再校验。
+- `wemind_attach_file` 只暂存，不立即发送；成功回执明确写“已接收，将随本回合最终回复发出”，回合停止/异常/取消时丢弃暂存。单回合上限 20 个，同回合按来源与类型去重。外部会话（external）没有可绑定的微信回合，返回 `EXTERNAL_SESSION_UNSUPPORTED`；brain 按 owner 绑定，worker 按会话任务号或 `from_task_id` 绑定，必须属于当前 owner 且有活跃回合。
+- 最终回复文本里的 Markdown 图片 / 附件链接不再解析为媒体，只作为普通文本发出；出站媒体唯一入口是 `wemind_attach_file`。
 - 返回值是 `content: [{ type: "text", text }]`；以 `❌` 开头视为失败，工具结果带 `isError: true`。
 - 工具 description 用英文（给模型看），返回文案用中文（给用户看）。
 - `wemind_task_dispatch` 直接派发，不经过确认；v1 的控制面是“用户显式让 Agent 派”的入口。brain 主动派活默认也走直接派发 + 10 秒拒绝窗，见 [`brain 主动派活设计`](brain-控制MCP-主动派活设计与实现.md)。
@@ -193,7 +197,7 @@ HTTP 直连仍然保留，适合明确支持 Streamable HTTP、且能接受 toke
 
 - `protocol` 用于 proxy 与 daemon 的兼容检查；当前为 `1`。
 - `auth: false` 时 proxy 仍可发送 token，服务端忽略；`print-config` 不再输出 Authorization。
-- 文件加入附件敏感名单，避免 Agent 通过 `[附件](file://…)` 把 token 发出去。
+- 文件加入附件敏感名单，避免 Agent 通过 `wemind_attach_file` 把 token 发出去。
 - `WEMIND_CONTROL_RUNTIME` 可覆盖路径；主要给测试和多账号排查用。
 
 ### 5.4 账号发现

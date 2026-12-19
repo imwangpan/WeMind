@@ -1037,6 +1037,7 @@ export function createTaskRuntime(deps: TaskRuntimeDeps = {}) {
           sessionRef: task.key,
           origin: task.origin,
           startedAt: turnStartMs,
+          cwd: conn.effectiveCwd(),
         };
         const outcome = await runTurn(spec, {
           adapter,

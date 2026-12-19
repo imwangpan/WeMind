@@ -6,26 +6,20 @@ import { readBodyWithLimit } from "@wemind/wechat-ilink-core";
 
 import { assertLocalPath, isSensitiveFilePath } from "./attachments.js";
 import { assertPublicHttpUrl } from "./image-url.js";
-import { maskCodeRegions } from "./markdown-code.js";
 
 /**
- * 从 brain 的文本回复里提取「要作为图片发送」的引用，并返回去掉这些引用后的纯文本。
- * 覆盖三种来源：
- *  A. Markdown 图片 `![alt](src)`，src 可为 http(s) URL 或本地绝对路径；
- *  B. brain 按约定输出的也是上述 Markdown 语法（见 brain-acp 注入的系统提示）；
- *  C. 回复中裸露的图片 URL（http(s) 且以图片扩展名结尾）。
+ * 入站图片策略，以及 attach_file / 入站图片复用的下载与字节校验。
  */
 
 const IMG_EXT = /\.(png|jpe?g|gif|webp|bmp)(\?[^\s)]*)?$/i;
-const MAX_BYTES = 10 * 1024 * 1024;
-const UA =
+export const IMAGE_MAX_BYTES = 10 * 1024 * 1024;
+const MAX_BYTES = IMAGE_MAX_BYTES;
+export const MEDIA_USER_AGENT =
   "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36";
+const UA = MEDIA_USER_AGENT;
 const REDIRECT_STATUS = new Set([301, 302, 303, 307, 308]);
-const MAX_REDIRECTS = 3;
-
-export interface ExtractedImage {
-  src: string;
-}
+export const MAX_IMAGE_REDIRECTS = 3;
+const MAX_REDIRECTS = MAX_IMAGE_REDIRECTS;
 
 export type ImageFailureReason = "download" | "send" | "budget";
 
@@ -92,47 +86,6 @@ export function imageFailureNote(failures: ImageFailure[]): string {
     })
     .filter(Boolean)
     .join("\n\n");
-}
-
-export function extractImages(text: string): { images: ExtractedImage[]; text: string } {
-  const images: ExtractedImage[] = [];
-  const seen = new Set<string>();
-  const ranges: Array<[number, number]> = [];
-  const push = (src: string, start: number, end: number) => {
-    const s = src.trim();
-    if (s && !seen.has(s)) {
-      seen.add(s);
-      images.push({ src: s });
-    }
-    ranges.push([start, end]);
-  };
-
-  const raw = text ?? "";
-  // 代码围栏 / 行内代码里的写法是示例（agent 常会教用户怎么写），不能当成真要发的图。
-  const masked = maskCodeRegions(raw);
-  // A/B：Markdown 图片 ![alt](src "title"?)
-  for (const m of masked.matchAll(/!\[[^\]]*\]\(\s*<?([^)\s>]+)>?(?:\s+"[^"]*")?\s*\)/g)) {
-    const start = m.index ?? 0;
-    push(m[1], start, start + m[0].length);
-  }
-  // C：裸图片 URL（排除 markdown 链接/图片里的，即前面不是 `(`）
-  for (const m of masked.matchAll(
-    /(?<!\()(https?:\/\/[^\s)]+\.(?:png|jpe?g|gif|webp|bmp)(?:\?[^\s)]*)?)/gi,
-  )) {
-    const start = m.index ?? 0;
-    push(m[0], start, start + m[0].length);
-  }
-
-  let out = raw;
-  // 从后往前切，避免前面的删除让后面的下标失效。
-  for (const [start, end] of ranges.sort((a, b) => b[0] - a[0])) {
-    out = out.slice(0, start) + out.slice(end);
-  }
-  out = out
-    .replace(/[ \t]+\n/g, "\n")
-    .replace(/\n{3,}/g, "\n\n")
-    .trim();
-  return { images, text: out };
 }
 
 /**

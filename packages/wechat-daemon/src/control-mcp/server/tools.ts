@@ -38,7 +38,8 @@ import type { LeveledLog } from "../../shared/io/leveled-log.js";
 import type { TaskDelegation } from "../../daemon/task-delegation.js";
 import { CONTROL_MCP_GUIDE, WORKER_CONTROL_MCP_GUIDE } from "../shared/instructions.js";
 import { randomUUID } from "node:crypto";
-import type { ControlSource } from "../shared/protocol.js";
+import type { AttachFileResult, ControlSource } from "../shared/protocol.js";
+import type { AttachFileContext } from "../../daemon/turn/attach-file.js";
 
 export type ControlToolDeps = {
   owner: string;
@@ -56,6 +57,8 @@ export type ControlToolDeps = {
   delegationEnabled?: () => boolean;
   /** 结束任务后清理与它绑定的收件人指针和暂存附件；返回丢弃的附件数。 */
   onTaskStopped?: (id: number | "all" | undefined) => number;
+  /** 暂存本轮要随最终回复发出的附件（wemind_attach_file）。 */
+  attachFile?: (ctx: AttachFileContext, input: unknown) => Promise<AttachFileResult>;
 };
 
 const INSTRUCTION_MAX = 4_000;
@@ -594,6 +597,51 @@ export function registerControlTools(server: McpServer, deps: ControlToolDeps): 
       } catch (e) {
         deps.log("warn", "control-mcp: inject failed:", String(e));
         return errorResult("internal_error", `回复任务失败：${String(e)}`);
+      }
+    },
+  );
+
+  server.registerTool(
+    "wemind_attach_file",
+    {
+      title: "Attach a file, image or video to the current reply",
+      description:
+        'Stage a local file/image/video (absolute path, path relative to the current turn cwd, file://, or http(s) URL) to be sent with your final reply for this turn. This only stages: nothing is sent until the turn finishes, and staged attachments are discarded if the turn fails or is stopped. Images support up to 10 MB, files/videos up to 25 MB. Do NOT use Markdown links to send media. In a worker session that has no task id header, pass from_task_id (the "你的任务编号是 #N" line).',
+      inputSchema: z.object({
+        source: z
+          .string()
+          .trim()
+          .min(1)
+          .describe("Local absolute/relative path, file:// URL, or http(s) URL."),
+        kind: z
+          .enum(["auto", "image", "file", "video"])
+          .optional()
+          .describe("auto (default) classifies by extension/content type."),
+        from_task_id: z
+          .number()
+          .int()
+          .positive()
+          .optional()
+          .describe("Only for config-file workers without a task id header."),
+      }),
+    },
+    async (input) => {
+      if (!deps.attachFile) {
+        return errorResult("NO_ACTIVE_TURN", "当前没有可接收附件的微信回合。");
+      }
+      try {
+        const result = await deps.attachFile(
+          { source: deps.source, owner, headerTaskId: deps.fromTaskId },
+          input,
+        );
+        if (result.ok) return structuredResult(result.note, result);
+        const text = result.error.hint
+          ? `${result.error.message}\n提示：${result.error.hint}`
+          : result.error.message;
+        return structuredResult(text, result.error, true);
+      } catch (e) {
+        deps.log("warn", "control-mcp: attach_file failed:", String(e));
+        return errorResult("INTERNAL_ERROR", `暂存附件失败：${String(e)}`);
       }
     },
   );

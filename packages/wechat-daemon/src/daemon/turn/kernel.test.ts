@@ -332,4 +332,125 @@ describe("runTurn 内核", () => {
     expect(sent[0].text).not.toContain("（没有内容）");
     expect(hist.finalized[0].status).toBe("stopped");
   });
+
+  it("staged 附件：同回合去重、最多 20 个，finalize 时统一交给 sendReplyMedia", async () => {
+    let captured: TurnHandle | undefined;
+    const sendReplyMedia = vi.fn(
+      async (
+        _t: Parameters<DeliveryPort["sendReplyMedia"]>[0],
+        raw: string,
+        _o?: Parameters<DeliveryPort["sendReplyMedia"]>[2],
+        staged?: unknown[],
+      ) => ({
+        sentText: raw,
+        receipts: [
+          { ok: true, kind: "text" as const, body: raw, sentAt: 1 },
+          ...(staged ?? []).map(() => ({ ok: true, kind: "file" as const, sentAt: 1 })),
+        ],
+        mediaCount: staged?.length ?? 0,
+      }),
+    ) satisfies DeliveryPort["sendReplyMedia"];
+    const { delivery } = makeDelivery({ sendReplyMedia });
+    const hist = makeHistory();
+    const adapter = makeAdapter({
+      replyMode: "reply-media",
+      ask: vi.fn(async () => {
+        const item = {
+          sourceKey: "/tmp/a.png",
+          kind: "image" as const,
+          name: "a.png",
+          size: 1,
+          data: Buffer.from("x"),
+        };
+        expect(captured?.stageAttachment?.(item)).toMatchObject({ ok: true, alreadyStaged: false });
+        expect(captured?.stageAttachment?.(item)).toMatchObject({ ok: true, alreadyStaged: true });
+        for (let i = 1; i < 20; i++) {
+          const r = captured?.stageAttachment?.({
+            ...item,
+            sourceKey: `/tmp/${i}.png`,
+            name: `${i}.png`,
+          });
+          expect(r?.ok).toBe(true);
+        }
+        const over = captured?.stageAttachment?.({
+          ...item,
+          sourceKey: "/tmp/over.png",
+          name: "over.png",
+        });
+        expect(over).toMatchObject({ ok: false, code: "TOO_MANY_FILES" });
+        return { text: "在这" };
+      }),
+    });
+    const outcome = await runTurn(spec({ cwd: "/tmp" }), {
+      adapter,
+      policy: policy(),
+      delivery,
+      history: hist.history,
+      activeTurns: {
+        register(_key, handle) {
+          captured = handle;
+          return () => {};
+        },
+      },
+    });
+    expect(outcome.status).toBe("ok");
+    expect(captured?.cwd).toBe("/tmp");
+    expect(sendReplyMedia).toHaveBeenCalledTimes(1);
+    const staged = sendReplyMedia.mock.calls[0]?.[3] as unknown[];
+    expect(staged).toHaveLength(20);
+    expect(outcome.outMedia).toBe(20);
+  });
+
+  it("停止后丢弃已暂存附件（不再发送，并拒绝继续暂存）", async () => {
+    let captured: TurnHandle | undefined;
+    const sendReplyMedia = vi.fn(
+      async (
+        _t: Parameters<DeliveryPort["sendReplyMedia"]>[0],
+        raw: string,
+        _o?: Parameters<DeliveryPort["sendReplyMedia"]>[2],
+        _staged?: unknown[],
+      ) => ({
+        sentText: raw,
+        receipts: [{ ok: true, kind: "text" as const, body: raw, sentAt: 1 }],
+        mediaCount: 0,
+      }),
+    ) satisfies DeliveryPort["sendReplyMedia"];
+    const { delivery } = makeDelivery({ sendReplyMedia });
+    const adapter = makeAdapter({
+      replyMode: "reply-media",
+      ask: vi.fn(
+        (input: { signal: AbortSignal }) =>
+          new Promise<{ text: string; status: "stopped"; meta: { stopped: true } }>((resolve) => {
+            input.signal.addEventListener("abort", () =>
+              resolve({ text: "", status: "stopped", meta: { stopped: true } }),
+            );
+          }),
+      ),
+    });
+    const p = runTurn(spec(), {
+      adapter,
+      policy: policy(),
+      delivery,
+      history: makeHistory().history,
+      activeTurns: {
+        register(_key, handle) {
+          captured = handle;
+          return () => {};
+        },
+      },
+    });
+    await new Promise((r) => setTimeout(r, 0));
+    const item = {
+      sourceKey: "/tmp/a.png",
+      kind: "image" as const,
+      name: "a.png",
+      size: 1,
+      data: Buffer.from("x"),
+    };
+    expect(captured?.stageAttachment?.(item)?.ok).toBe(true);
+    captured?.stop("用户停止");
+    expect(captured?.stageAttachment?.(item)).toMatchObject({ ok: false, code: "NO_ACTIVE_TURN" });
+    await p;
+    expect(sendReplyMedia).not.toHaveBeenCalled();
+  });
 });

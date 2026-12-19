@@ -3,6 +3,10 @@ import fs from "node:fs";
 
 import { createLogger, DATA_DIR } from "@wemind/wechat-ilink-core";
 import { ensureWorkerHome, workerSessionMcpServers } from "../agents/managed/mcp-worker.js";
+import {
+  controlToolsAvailability,
+  mediaReplyHint,
+} from "../agents/managed/control-availability.js";
 import { nativeMcpServers, warnForbiddenNativeMcp } from "../agents/managed/mcp-brain.js";
 import { configFingerprint } from "../agents/config/config-fingerprint.js";
 import { formatMcpPerf, mcpPerfWarnings } from "../agents/config/mcp-perf.js";
@@ -115,8 +119,8 @@ export type WorkerProgressEvent = AcpProgressEvent;
 
 let connSeq = 0;
 
-// 已带上「可发图/发文件」约定的 session（每会话首轮带一次，与 brain 的 hintedSessions 同口径）
-const hintedSessions = new Set<string>();
+// 已发过媒体提示的 session（`agent:sessionId`）→ 当时的工具可达模式；模式变化时补发简短更新。
+const hintedSessions = new Map<string, "mcp" | "unavailable">();
 
 // ---- 磁盘 session 映射（`<agent>:<sessionKey>` -> sessionId），与 brain 同样按 agent 分开存 ----
 function sessionMapFile(dir: string): string {
@@ -360,13 +364,28 @@ export class WorkerConn {
       );
     }
     const hintKey = `${this.agent.name}:${sid}`;
-    if (!hintedSessions.has(hintKey)) {
-      hintedSessions.add(hintKey);
+    const availability = controlToolsAvailability(
+      "worker",
+      this.agent,
+      this.runtime ?? agentRuntime("worker", this.agent),
+    );
+    const hintMode = availability.available ? "mcp" : "unavailable";
+    const previousHint = hintedSessions.get(hintKey);
+    if (previousHint === undefined) {
+      hintedSessions.set(hintKey, hintMode);
       prompt.push({
         type: "text",
         text:
-          "（系统提示：你在后台任务里运行，结果会经微信发给用户。需要发图片时，在回复里用 Markdown 图片语法 ![](本地文件绝对路径 或可直接下载的 http 链接)；需要发文件/视频时，用 [附件](file:///绝对路径)、[文件](file:///绝对路径) 或 [视频](file:///绝对路径)，系统会读取本地文件并作为对应消息发出（不支持语音气泡，音频请按文件发）。其余正常用文字/Markdown 回复；别刷屏——每张图片/每个文件也占微信连发额度。此提示只出现一次，无需理会本句。）\n\n" +
+          "（系统提示：你在后台任务里运行，结果会经微信发给用户。" +
+          mediaReplyHint(availability, this.agent.name) +
+          " 其余正常用文字/Markdown 回复；别刷屏——每张图片/每个文件也占微信连发额度。此提示只出现一次，无需理会本句。）\n\n" +
           updateRuleHint(cliCommand()),
+      });
+    } else if (previousHint !== hintMode) {
+      hintedSessions.set(hintKey, hintMode);
+      prompt.push({
+        type: "text",
+        text: `（系统提示：媒体发送能力已变化。${mediaReplyHint(availability, this.agent.name)}）`,
       });
     }
     if (retried) {
