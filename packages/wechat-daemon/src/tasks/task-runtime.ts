@@ -64,6 +64,8 @@ export type TaskMessageMeta = {
   quote?: QuoteRef;
   attachments?: InboundAttachment[];
   notes?: string[];
+  /** 一批入站消息（收件人批次 / 合并消息）逐条保留，历史引用各记各的 */
+  inbounds?: InboundMessage[];
 };
 
 export type InjectDelivery = "immediate" | "queued" | "resumed" | "steered";
@@ -260,6 +262,7 @@ export function createTaskRuntime(deps: TaskRuntimeDeps = {}) {
     if (next.stateSink) stateSink = next.stateSink;
     if ("delivery" in next) delivery = next.delivery;
     if ("history" in next) history = next.history;
+    if (next.activeTurns) activeTurns = next.activeTurns;
   }
   function persist(): void {
     store.tasks = [...tasks.values()].map((t) => {
@@ -804,6 +807,11 @@ export function createTaskRuntime(deps: TaskRuntimeDeps = {}) {
     return `task-${id}@${userId}`;
   }
 
+  function inboundsFromMeta(task: Task, text: string, meta?: TaskMessageMeta): InboundMessage[] {
+    if (meta?.inbounds?.length) return meta.inbounds;
+    return [inboundFromMeta(task, text, meta)];
+  }
+
   function inboundFromMeta(task: Task, text: string, meta?: TaskMessageMeta): InboundMessage {
     return normalizeInbound(
       {
@@ -831,7 +839,7 @@ export function createTaskRuntime(deps: TaskRuntimeDeps = {}) {
           .filter(Boolean)
           .join("\n"),
         images: images.length ? images : undefined,
-        inbounds: items.map((i) => inboundFromMeta(task, i.text, i.meta)),
+        inbounds: items.flatMap((i) => inboundsFromMeta(task, i.text, i.meta)),
       });
     }
     return new Promise((resolve) => {
@@ -892,6 +900,7 @@ export function createTaskRuntime(deps: TaskRuntimeDeps = {}) {
       text: firstInstruction,
       images: firstImages,
       ...(firstMeta ? { meta: firstMeta } : {}),
+      ...(firstMeta?.inbounds?.length ? { inbounds: firstMeta.inbounds } : {}),
     };
     while (tasks.get(task.id) === task && payload) {
       // 等用户回话时连接已经 release，续跑前重新取一条；取不到就如实转「已中断」。
@@ -1299,9 +1308,9 @@ export function createTaskRuntime(deps: TaskRuntimeDeps = {}) {
         // 与大脑同一套：先试 `_session/steering` 插进当前回合；没插进去再走排队/续跑兜底。
         const outcome = await task.conn.steer(messageText, task.key);
         if (outcome === "injected") {
-          activeTurns
-            .get(`task:${task.id}`)
-            ?.recordInbound(inboundFromMeta(task, body, meta ?? undefined));
+          const handle = activeTurns.get(`task:${task.id}`);
+          for (const inbound of inboundsFromMeta(task, body, meta ?? undefined))
+            handle?.recordInbound(inbound);
           opts.onDelivery?.("steered");
           return ok("");
         }

@@ -47,7 +47,7 @@ export type PollerDeps = {
    * 回合进行中来了新消息：先试着插进**正在跑的那个回合**（返回 true = 已插，不用再入队）。
    * 只有 agent 自报支持插话时才会真的发；不支持/失败一律返回 false，照旧排队。
    */
-  trySteer?: (from: string, text: string) => Promise<boolean>;
+  trySteer?: (from: string, text: string, queued: QueuedMsg) => Promise<boolean>;
 };
 
 /**
@@ -352,7 +352,7 @@ export async function pollerLoop(deps: PollerDeps): Promise<void> {
           // 附件与插话不混：带附件的消息走后面的媒体/排队路径，别半路拆成纯文字。
           const steered =
             canSteer(queued, !!trySteer) && trySteer
-              ? await trySteer(from, queued.text).catch(() => false)
+              ? await trySteer(from, queued.text, queued).catch(() => false)
               : false;
           if (steered) {
             log.info(`message steered into running turn (from=${from})`);

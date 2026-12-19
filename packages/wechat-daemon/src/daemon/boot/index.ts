@@ -27,9 +27,10 @@ import { TypingTicketStore } from "../messaging/typing-ticket.js";
 import { getHistoryWriter, pruneHistory } from "../../history/recorder.js";
 import { createTaskRuntime } from "../../tasks/task-runtime.js";
 import { createHistoryPort } from "../turn/history-port.js";
+import { defaultActiveTurns } from "../turn/active-registry.js";
+import { normalizeInbound } from "../turn/inbound.js";
 import { DeliveryService } from "../turn/delivery.js";
 import type { DeliveryPort } from "../turn/contracts.js";
-import { LONG_REPLY_THRESHOLD, replyBytes } from "../messaging/md-reply.js";
 import { handleControlRequest } from "../daemon-control.js";
 import { clearTurnMarker, readTurnMarker } from "../turn/turn-marker.js";
 import {
@@ -72,7 +73,6 @@ import { fastLoop, recipientNote } from "../loops/fast-lane.js";
 import { pollerLoop } from "../loops/poller.js";
 import { createSendPipeline, isParamError, setTyping } from "../turn/turn-reply.js";
 import { PendingPushStore } from "../messaging/pending-push-store.js";
-import { sendReplyMedia } from "../turn/reply-media.js";
 import { log } from "./context.js";
 const leveledLog = bindLogger(log);
 
@@ -276,24 +276,14 @@ export async function runDaemon(): Promise<void> {
   const sendTaskReply = async (to: string, rawText: string): Promise<void> => {
     // 每次发送时现取 token：大文件下载可能耗时几十秒，期间用户又发过消息，旧 token 可能已失效。
     const tok = (): string | undefined => state.contextTokens[`${account.botId}:${to}`];
-    const { text, mediaCount } = await sendReplyMedia(
-      to,
-      rawText,
-      sends,
-      tok,
-      config.consecLimit,
-      sensitiveAllow,
-    );
+    const target = { to, ctx: tok(), userId: to, turnId: undefined };
+    const opts = { state: MessageState.FINISH, fallbackToken: tok() };
+    const parsed = await taskDelivery.sendReplyMedia(target, rawText, opts);
     // 只有媒体、没有正文时不必再发一条空消息；两者都没有才说明「没有内容」
-    const finalText = text || (mediaCount === 0 ? "（没有内容）" : "");
+    const finalText = parsed.sentText || (parsed.mediaCount === 0 ? "（没有内容）" : "");
     if (!finalText) return;
-    const b = sends.budgetOf(to);
-    // task 推送也占用连续发送额度（与 brain 回合共用 budgetOf）：task 在后台运行，可能与 brain 回合并发，若不计数，本地 budget 会低估服务端真实连续发送数 → brain 的 sendProgress 误判「还能发」→ 撞 ret=-2 限流、结果丢失。
-    // 注：task 推送是「本轮结果」（必须送达）。2026-12-11 起**不再延后**：谁先跑完谁先发（同一条串行链），额度真用完时由 holdUndelivered 挂起、下一条消息带新 token 时补发。
-    b.count += 1;
-    void sends.sendOrdered(to, tok(), finalText, MessageState.FINISH, tok(), (e) =>
-      sends.holdUndelivered(to, finalText, e, true),
-    );
+    // `sendText` 经统一出站口（含长文转 .md、预算与 out ref 登记），不再手工计数/直发。
+    await taskDelivery.sendText(target, finalText, opts);
   };
   // Phase 2：任务运行时由组合根创建，统一走 DeliveryService/HistoryPort；旧 setter 只留在兼容层给单测。
   let historyStore: import("../../history/store.js").HistoryStore | undefined;
@@ -308,26 +298,7 @@ export async function runDaemon(): Promise<void> {
     sensitiveAllow,
     consecLimit: config.consecLimit,
   });
-  const taskDelivery: DeliveryPort = {
-    sendText: (target, text, opts) => baseTaskDelivery.sendText(target, text, opts),
-    sendMarkdown: (target, text, opts) => baseTaskDelivery.sendMarkdown(target, text, opts),
-    sendImage: (target, image, opts) => baseTaskDelivery.sendImage(target, image, opts),
-    sendFile: (target, file, opts) => baseTaskDelivery.sendFile(target, file, opts),
-    sendItem: (target, item, fallbackText, opts) =>
-      baseTaskDelivery.sendItem(target, item, fallbackText, opts),
-    sendNotice: (target, text, opts) => baseTaskDelivery.sendNotice(target, text, opts),
-    sendReplyMedia: async (target, rawText, opts) => {
-      // 保留旧行为：超长结果优先落成 .md，额度用完再退回文本/媒体解析，避免多一条消息也无济于事。
-      if (
-        replyBytes(rawText) > LONG_REPLY_THRESHOLD &&
-        sends.budgetOf(target.to).count < config.consecLimit
-      ) {
-        const receipt = await baseTaskDelivery.sendMarkdown(target, rawText, opts);
-        return { sentText: rawText, receipts: [receipt] };
-      }
-      return baseTaskDelivery.sendReplyMedia(target, rawText, opts);
-    },
-  };
+  const taskDelivery: DeliveryPort = baseTaskDelivery;
   const enqueueTaskPush = (to: string, text: string): void => {
     const prev = taskReplyChains.get(to) ?? Promise.resolve();
     const next = prev.then(
@@ -346,11 +317,8 @@ export async function runDaemon(): Promise<void> {
     pushFile: async (to, text) => {
       if (sends.budgetOf(to).count >= config.consecLimit) return false;
       const tok = state.contextTokens[`${account.botId}:${to}`];
-      // sendMdOrdered 内部自增额度：这里**不能**再 +1，否则一条消息算两次。
-      await sends.sendMdOrdered(to, tok, text, tok, (e) =>
-        sends.holdUndelivered(to, text, e, true),
-      );
-      return true;
+      const receipt = await taskDelivery.sendMarkdown({ to, ctx: tok, userId: to }, text);
+      return receipt.ok;
     },
     typing: (to) => {
       void setTyping(typingTickets, account, to, state.contextTokens[`${account.botId}:${to}`], 1);
@@ -373,6 +341,7 @@ export async function runDaemon(): Promise<void> {
     },
     delivery: taskDelivery,
     history: createHistoryPort(historyStore),
+    activeTurns: defaultActiveTurns,
   });
   installTaskRuntime(taskRuntime);
   // brain 主动派活的 10 秒拒绝窗：通知由 brain 的最终回复发出；拒绝后让 brain 在当前对话继续。
@@ -520,7 +489,26 @@ export async function runDaemon(): Promise<void> {
     fastQueue,
     isAllowed: (from: string) => isAllowed(from),
     // 回合进行中收到的消息先试着插进正在跑的回合；不支持插话的 agent（如 pi-acp 0.0.34）返回 false，照旧排队。
-    trySteer: async (from, text) => (await steerBrain(from, text)) === "injected",
+    trySteer: async (from, text, queued) => {
+      const injected = (await steerBrain(from, text)) === "injected";
+      if (injected) {
+        const inbound = normalizeInbound(
+          {
+            text,
+            quote: queued.quote
+              ? { messageId: queued.quote.svrId, body: queued.quote.body }
+              : undefined,
+            attachments: queued.attachments,
+            messageId: queued.messageId,
+            source: "wechat",
+            receivedAt: queued.createTimeMs ?? Date.now(),
+          },
+          from,
+        );
+        defaultActiveTurns.get(`brain:${from}`)?.recordInbound(inbound);
+      }
+      return injected;
+    },
   }).catch(fatalLoop("poller"));
   void fastLoop({
     ctx,

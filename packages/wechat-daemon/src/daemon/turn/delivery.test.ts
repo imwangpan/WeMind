@@ -108,6 +108,34 @@ describe("DeliveryService", () => {
     );
   });
 
+  it("媒体引用入库剥离 Buffer 字节；长文回执带 markdown 元数据", async () => {
+    const { delivery, refs } = setup();
+    await delivery.sendFile(
+      { to: "u1", userId: "u1", turnId: 3 },
+      { kind: "file", name: "a.bin", data: Buffer.from("hello"), mime: "text/plain" },
+    );
+    expect(refs.addMessageRef).toHaveBeenCalledWith(
+      3,
+      expect.objectContaining({
+        media: { kind: "file", name: "a.bin", mime: "text/plain", size: 5 },
+      }),
+    );
+    expect(JSON.stringify(refs.addMessageRef.mock.calls)).not.toContain("Buffer");
+
+    const md = await delivery.sendText({ to: "u1", userId: "u1", turnId: 3 }, "长文正文", {
+      state: 2,
+    });
+    // 测试 pipeline 返回 text；md 路径由 sendMarkdown 覆盖
+    expect(md.kind).toBe("text");
+    await delivery.sendMarkdown({ to: "u1", userId: "u1", turnId: 3 }, "长文正文");
+    expect(refs.addMessageRef).toHaveBeenLastCalledWith(
+      3,
+      expect.objectContaining({
+        media: { kind: "markdown", size: Buffer.byteLength("长文正文", "utf8") },
+      }),
+    );
+  });
+
   it("图片/文件/视频/item 各自映射回执 kind 与 media", async () => {
     const { delivery, refs, pipeline } = setup();
     const img = await delivery.sendImage({ to: "u1", userId: "u1" }, Buffer.from("i"));

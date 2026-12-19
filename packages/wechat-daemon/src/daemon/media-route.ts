@@ -28,6 +28,8 @@ export interface Recipient {
 export interface PendingBatch {
   items: InboundAttachment[];
   messageIds: string[];
+  /** 按消息分组的附件（保留每条 messageId；旧数据/测试可缺省）。 */
+  parts?: Array<{ messageId?: string; items: InboundAttachment[] }>;
   /** 这批附件当初是给哪条任务攒的（收件人可能已过期被清，队列仍要知道归属）。 */
   taskId?: number;
 }
@@ -174,6 +176,7 @@ export class MediaRoute {
     const first = batch.items.length === 0;
     batch.items.push(...items);
     if (messageId) batch.messageIds.push(messageId);
+    (batch.parts ??= []).push({ messageId: messageId || undefined, items: [...items] });
     if (taskId !== undefined) batch.taskId = taskId;
     this.pending.set(userId, batch);
     this.lastBuffered.set(userId, this.now());

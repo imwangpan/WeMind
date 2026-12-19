@@ -596,6 +596,20 @@ export class HistoryStore {
     return out;
   }
 
+  /** 判断某条消息引用是否已登记（用于调 inbound_msgs 时保持幂等）。 */
+  hasMessageRef(messageId: string, direction: string): boolean {
+    return !!this.stmt(
+      `SELECT 1 FROM chat_message_refs WHERE message_id = ? AND direction = ? LIMIT 1`,
+    ).get(messageId, direction);
+  }
+
+  /** 回合进行中追加一条入站消息：同步递增 chat_turns.inbound_msgs（只增不重复）。 */
+  bumpInboundMsgs(turnId: number, delta = 1): void {
+    this.stmt(
+      `UPDATE chat_turns SET inbound_msgs = COALESCE(inbound_msgs, 0) + ? WHERE id = ?`,
+    ).run(delta, turnId);
+  }
+
   /** 回合收尾：一次 UPDATE 补齐输出侧字段，避免「先写后跑」留下半行需要再扫表。 */
   /** 收尾时补一条可引用消息（出站正文/入站附件占位）：单独一句，不跟 INSERT 抢事务。 */
   addMessageRef(turnId: number | null, ref: Omit<MessageRef, "turnId">): void {

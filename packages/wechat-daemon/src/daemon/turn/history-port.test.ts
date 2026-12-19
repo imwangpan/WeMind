@@ -104,6 +104,43 @@ describe("createHistoryPort", () => {
     expect(ref).toMatchObject({ direction: "in", turnId: turn.turnId, body: "用户原话" });
     expect(ref?.quote).toEqual({ messageId: "svr-1", body: "原话" });
     expect(ref?.media).toEqual({ kind: "image", name: "a.png" });
+    // 回合中追加的入站消息同步递增 inbound_msgs。
+    expect(row.inbound_msgs).toBe(3);
+  });
+
+  it("同一入站消息重复 recordMessageRef 不重复增加 inbound_msgs", () => {
+    const store = open();
+    const turn = createHistoryPort(store).beginTurn({
+      userId: "u1",
+      kind: "task",
+      agent: "worker",
+      inputText: "第一条",
+      inboundMsgs: 1,
+      startedAt: 1000,
+    });
+    turn.recordMessageRef({
+      messageId: "m-steer",
+      direction: "in",
+      userId: "u1",
+      body: "插话",
+      createdAt: 1100,
+    });
+    turn.recordMessageRef({
+      messageId: "m-steer",
+      direction: "in",
+      userId: "u1",
+      body: "插话重试",
+      createdAt: 1200,
+    });
+    turn.finalize({ status: "ok", sentText: "收到", endedAt: 1300 });
+    const row = store.query<any>(
+      "SELECT inbound_msgs FROM chat_turns WHERE id = ?",
+      turn.turnId!,
+    )[0];
+    expect(row.inbound_msgs).toBe(2);
+    expect(
+      store.query<any>("SELECT * FROM chat_message_refs WHERE message_id = ?", "m-steer"),
+    ).toHaveLength(1);
   });
 
   it("记录库不可用/关闭时是不抛错的空句柄", () => {

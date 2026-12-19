@@ -8,9 +8,9 @@
 
 import { createLogger, DATA_DIR } from "@wemind/wechat-ilink-core";
 
-import { loadRegistry } from "../sessions/registry-store.js";
 import { readWechatSettings } from "../agents/config/wechat-settings.js";
 import { normalizeRetention, type RetentionOptions } from "./retention.js";
+import { labelForSession } from "./session-label.js";
 import { redactSecrets, segmentText } from "./segment.js";
 import { UNBOUND_PREFIX, type EventRow, type TurnStatus } from "./store.js";
 import { HistoryWriter, type WriterHealth } from "./writer.js";
@@ -144,28 +144,6 @@ function clip(s: string | undefined): string | undefined {
 function clipEvent(s: string | undefined): string | undefined {
   if (!s) return undefined;
   return s.length <= MAX_EVENT_TEXT ? s : `${s.slice(0, MAX_EVENT_TEXT)}…`;
-}
-
-/** 会话标签：优先用用户起的名字，其次用登记表里的标题摘要；都没有就空着，由展示层退成短编号。 */
-function labelForSession(
-  sessionId: string,
-  userId: string,
-): { label?: string; title?: string; agent?: string } {
-  try {
-    const entry = loadRegistry().entries.find(
-      (e) => e.sessionId === sessionId && e.userId === userId,
-    );
-    if (!entry) return {};
-    const out: { label?: string; title?: string; agent?: string } = {
-      agent: entry.agent,
-    };
-    if (entry.name) out.label = entry.name;
-    else if (entry.title) out.label = entry.title.slice(0, 24);
-    if (entry.title) out.title = entry.title;
-    return out;
-  } catch {
-    return {};
-  }
 }
 
 /** 一轮聊天的写入句柄；`turnId` 为空表示这轮没有记录（记录关闭或库不可用）。 */

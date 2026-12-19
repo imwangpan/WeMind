@@ -2,7 +2,7 @@
 
 > 上一页：[6. ACP 大脑与副本](06-ACP-大脑与副本.md) ｜ 下一页：[8. 数据存储与多账号](08-数据存储与多账号.md)
 >
-> **最后核对**：2026-12-18
+> **最后核对**：2026-12-19
 
 除了「对话大脑」，daemon 还能把**漫长任务**交给**受控的 ACP worker 进程**跑。你在电脑上派发任务后离开，它在「需要你决策」（列方案让你选）或「中断」时把情况推到微信，你回一句就能让它续跑。这就是**远程 human-in-the-loop（人在回路）**。
 
@@ -373,7 +373,12 @@ worker 指向真实目录 + 默认免审批（内置预设各用自己 agent 的
 
 ## 7.7.1 任务回合也进聊天记录
 
-每条任务回合（`kind = "task"`）同样写进 `<账号>/chat-history/chat.db`：`task-manager.ts` 在回合开始时 `beginTurn()` 拿到 `TurnRecorder`，`worker-acp.ts` 的 `sessionIdOf(key)` 提供真实 ACP sessionId 做会话归属，事件来自同一套进度回调。任务回合和微信回合在同一个库里靠 `kind` / `task_id` 区分，UI 能混着看，也能按任务过滤；记录失败不影响任务本身。
+每条任务回合（`kind = "task"`）同样写进 `<账号>/chat-history/chat.db`，由公共回合内核与 `tasks/task-runtime.ts` / `tasks/task-adapter.ts` 接入：
+
+- 入站引用、`messageId`、附件元数据（文件名/大小/mime/语音转写/类型）经 `daemon/turn/inbound.ts` 的 `normalizeInbound()` / `attachmentMeta()` 统一整理，首轮、steer 与排队合并的多条 `InboundMessage[]` 都写入 `chat_turns.quote` 与 `chat_message_refs`（入站行）；
+- 结果经 `DeliveryService` 统一发送并登记出站 ref，`sent_text` 是实际发出的内容（含任务标签/页脚；长文 `.md` 保留全文并记 `out_media` 与 media markdown 元数据），brain/worker 共用同一套出站回执；
+- `history-port.ts` 的 `finalize` 会先 upsert worker 的真实 ACP sessionId 再写回合行和 FTS 检索行，记录失败仍不影响任务本身；事件来自同一套进度回调，任务回合和微信回合靠 `kind` / `task_id` 区分。
+- 引用消息可反查本地聊天记录：用户引用 worker 的任务结果或自己发给 worker 的消息时，`history/quote-lookup.ts` 能找回原文（查不到退回占位）。
 
 ## 7.8 配置项
 

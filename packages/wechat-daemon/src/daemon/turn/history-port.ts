@@ -1,5 +1,6 @@
 import { getHistoryWriter } from "../../history/recorder.js";
-import { redactSecrets } from "../../history/segment.js";
+import { labelForSession } from "../../history/session-label.js";
+import { redactSecrets, segmentText } from "../../history/segment.js";
 import type { HistoryStore, TurnStatus } from "../../history/store.js";
 import type {
   HistoryPort,
@@ -52,9 +53,11 @@ export function createHistoryPort(store?: HistoryStore): HistoryPort {
       let turnId: number | undefined;
       let seq = -1;
       let finalized = false;
+      let sessionIdAtBegin = "";
       try {
         if (store) {
           const sessionId = store.ensureUnboundSession(input.userId, now);
+          sessionIdAtBegin = sessionId;
           turnId = store.insertTurn({
             sessionId,
             userId: input.userId,
@@ -104,6 +107,7 @@ export function createHistoryPort(store?: HistoryStore): HistoryPort {
         recordMessageRef(ref: MessageRefInput) {
           if (turnId === undefined || !store) return;
           try {
+            const existed = store.hasMessageRef(ref.messageId, ref.direction);
             store.addMessageRef(turnId, {
               messageId: ref.messageId,
               direction: ref.direction,
@@ -113,6 +117,7 @@ export function createHistoryPort(store?: HistoryStore): HistoryPort {
               media: ref.media,
               createdAt: ref.createdAt,
             });
+            if (ref.direction === "in" && !existed) store.bumpInboundMsgs(turnId);
           } catch {
             /* history is best-effort */
           }
@@ -121,24 +126,46 @@ export function createHistoryPort(store?: HistoryStore): HistoryPort {
           if (turnId === undefined || !store || finalized) return;
           finalized = true;
           try {
+            const endedAt = patch.endedAt ?? Date.now();
+            const sentText = redact(patch.sentText);
+            let sessionId = sessionIdAtBegin;
+            if (patch.sessionId) {
+              sessionId = patch.sessionId;
+              const meta = labelForSession(sessionId, input.userId);
+              store.upsertSession({
+                sessionId,
+                label: meta.label,
+                userId: input.userId,
+                agent: patch.agent ?? input.agent,
+                title: meta.title ?? redact(input.inputText)?.replace(/\s+/g, " ").slice(0, 60),
+                createdAt: endedAt,
+                lastUsedAt: endedAt,
+              });
+            }
             store.finalizeTurn(turnId, {
               status: patch.status as TurnStatus,
-              sessionId: patch.sessionId,
+              sessionId,
               sessionRef: patch.sessionRef,
               injected: redact(patch.injected),
               agent: patch.agent,
               model: patch.model,
               error: patch.error,
-              sentText: redact(patch.sentText),
+              sentText,
               outMedia: patch.outMedia,
               usageUsed: patch.usage?.used,
               usageSize: patch.usage?.size,
               attempts: patch.attempts,
-              endedAt: patch.endedAt ?? Date.now(),
-              durationMs:
-                patch.endedAt !== undefined ? Math.max(0, patch.endedAt - now) : undefined,
-              answerChars: patch.sentText?.length,
+              endedAt,
+              durationMs: Math.max(0, endedAt - now),
+              answerChars: sentText?.length,
             });
+            store.insertSearchRow(
+              turnId,
+              sessionId,
+              segmentText(
+                `${redact(input.inputText) ?? ""}\n${redact(patch.injected) ?? ""}\n${sentText ?? ""}`,
+              ),
+            );
           } catch {
             /* history is best-effort */
           }

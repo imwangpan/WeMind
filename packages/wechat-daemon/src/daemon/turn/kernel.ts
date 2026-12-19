@@ -368,6 +368,7 @@ export async function runTurn(spec: TurnSpec, deps: RunTurnDeps): Promise<TurnOu
       try {
         const r = await deps.delivery.sendText(target, draftText, opts);
         receipts.push(r);
+        if (r.ok && r.kind === "md") sentMedia += 1;
         sentText = r.ok ? (r.body ?? draftText) : draftText;
       } catch (e) {
         if (deps.rethrow) throw e;

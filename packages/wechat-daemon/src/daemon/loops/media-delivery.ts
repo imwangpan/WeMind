@@ -8,6 +8,8 @@ import {
 import type { PendingBatch } from "../media-route.js";
 import type { DaemonContext } from "../daemon-context.js";
 import type { TaskMessageMeta } from "../../tasks/task-runtime.js";
+import { normalizeInbound } from "../turn/inbound.js";
+import type { InboundMessage } from "../turn/contracts.js";
 
 const log = createLogger("wechat-daemon");
 
@@ -67,6 +69,35 @@ export async function deliverPending(
   // 全部附件都下载失败、又没有正文时，不要再说「用户发来图片」——那会让 agent 以为图在。
   const fallback = !prepared.failures.length && !body ? mediaInstructionFallback(prepared) : "";
   const text = [body || fallback, failNote].filter(Boolean).join("\n\n");
+  // 按消息分组保留每条入站消息的 messageId/附件，历史引用与附件元数据不丢也不串。
+  const groups = batch.parts?.length
+    ? batch.parts
+    : [{ messageId: messageId || undefined, items: batch.items }];
+  let triggerIdx = groups.findIndex((g) => !!messageId && g.messageId === messageId);
+  if (triggerIdx < 0) triggerIdx = groups.length - 1;
+  const inbounds: InboundMessage[] = groups.map((g, idx) => {
+    const isTrigger = idx === triggerIdx;
+    const initializedAt = meta?.createdAt ?? Date.now();
+    return normalizeInbound(
+      {
+        text: isTrigger ? head : "",
+        quote: isTrigger ? meta?.quote : undefined,
+        attachments: g.items,
+        notes: isTrigger
+          ? [
+              ...(fallback ? [fallback] : []),
+              ...(failNote ? [failNote] : []),
+              ...(prepared.notes ?? []),
+            ]
+          : undefined,
+        messageId: g.messageId || (isTrigger ? messageId : undefined),
+        source: meta?.fromTaskId !== undefined ? "collab" : "wechat",
+        fromTaskId: meta?.fromTaskId,
+        receivedAt: initializedAt,
+      },
+      from,
+    );
+  });
   // 这条路径覆盖「换收件人 / 回到大脑 / 超时清扫 / 收件人提交」四个入口，日志必须留下痕迹，否则真机只能靠猜。
   log.info(
     `media-route: deliver to #${taskId} attachments=${batch.items.length} images=${prepared.images.length} failures=${prepared.failures.length}`,
@@ -74,14 +105,15 @@ export async function deliverPending(
   let delivered = true;
   let note = await injectTask(from, text, taskId, undefined, {
     images: prepared.images.length ? prepared.images : undefined,
-    meta: meta
-      ? { ...meta, messageId: meta.messageId || messageId }
-      : {
-          messageId,
-          fromRole: "external",
-          expectsReply: false,
-          createdAt: Date.now(),
-        },
+    meta: {
+      ...(meta ?? {
+        fromRole: "external" as const,
+        expectsReply: false,
+        createdAt: Date.now(),
+      }),
+      messageId: meta?.messageId || messageId,
+      inbounds,
+    },
     // 返回值里既有错误也有「正在续跑」这类人话回执，不能拿「非空」当失败判据。
     onOutcome: (ok) => {
       delivered = ok;

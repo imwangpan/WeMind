@@ -47,6 +47,18 @@ function kindOf(res: SendResult, fallback: DeliveryReceiptKind): DeliveryReceipt
   return fallback;
 }
 
+/** 入库只留描述字段，绝不把 Buffer 的原始字节写进 chat_message_refs.media。 */
+export function mediaForRecord(media?: ReplyMedia): ReplyMedia | undefined {
+  if (!media) return undefined;
+  const out: ReplyMedia = { kind: media.kind };
+  if (media.name !== undefined) out.name = media.name;
+  if (media.path !== undefined) out.path = media.path;
+  if (media.mime !== undefined) out.mime = media.mime;
+  const size = media.size ?? media.data?.length;
+  if (size !== undefined) out.size = size;
+  return out;
+}
+
 /**
  * 统一出站口：包住 SendPipeline，不改串行链/预算/挂起算法；
  * 入口只返回结构化 DeliveryReceipt，并按 messageId 自动登记引用索引。
@@ -87,6 +99,12 @@ export class DeliveryService implements DeliveryPort {
     return receipt;
   }
 
+  private bumpBudget(userId: string): void {
+    const fn = (this.pipeline as unknown as { budgetOf?: (to: string) => { count: number } })
+      .budgetOf;
+    if (fn) fn.call(this.pipeline, userId).count += 1;
+  }
+
   private record(target: DeliveryTarget, receipt: DeliveryReceipt): void {
     if (!receipt.ok || !receipt.messageId || !this.refs) return;
     try {
@@ -95,7 +113,7 @@ export class DeliveryService implements DeliveryPort {
         direction: "out",
         userId: target.userId,
         body: receipt.body,
-        media: receipt.media,
+        media: mediaForRecord(receipt.media),
         createdAt: receipt.sentAt,
       });
     } catch {
@@ -108,6 +126,7 @@ export class DeliveryService implements DeliveryPort {
     text: string,
     opts: SendOpts = {},
   ): Promise<DeliveryReceipt> {
+    this.bumpBudget(target.userId);
     const res = await this.pipeline.sendOrdered(
       target.to,
       target.ctx,
@@ -117,7 +136,14 @@ export class DeliveryService implements DeliveryPort {
       undefined,
       opts.runId,
     );
-    return this.finish(target, res, "text");
+    return this.finish(
+      target,
+      res,
+      "text",
+      res.ok && res.kind === "md"
+        ? { kind: "markdown", size: Buffer.byteLength(text, "utf8") }
+        : undefined,
+    );
   }
 
   async sendMarkdown(
@@ -125,6 +151,7 @@ export class DeliveryService implements DeliveryPort {
     text: string,
     opts: SendOpts = {},
   ): Promise<DeliveryReceipt> {
+    this.bumpBudget(target.userId);
     const res = await this.pipeline.sendMdOrdered(
       target.to,
       target.ctx,
@@ -132,7 +159,12 @@ export class DeliveryService implements DeliveryPort {
       opts.fallbackToken,
       undefined,
     );
-    return this.finish(target, res, "md");
+    return this.finish(
+      target,
+      res,
+      "md",
+      res.ok ? { kind: "markdown", size: Buffer.byteLength(text, "utf8") } : undefined,
+    );
   }
 
   async sendImage(
@@ -140,8 +172,9 @@ export class DeliveryService implements DeliveryPort {
     image: Buffer,
     _opts: SendOpts = {},
   ): Promise<DeliveryReceipt> {
+    this.bumpBudget(target.userId);
     const res = await this.pipeline.sendImageOrdered(target.to, target.ctx, image);
-    return this.finish(target, res, "image", { kind: "image" });
+    return this.finish(target, res, "image", { kind: "image", size: image.length });
   }
 
   async sendFile(
@@ -159,6 +192,7 @@ export class DeliveryService implements DeliveryPort {
       };
     }
     const mediaKind: MediaKind = file.kind === "video" ? "video" : "file";
+    this.bumpBudget(target.userId);
     const res = await this.pipeline.sendFileOrdered(
       target.to,
       target.ctx,
@@ -216,7 +250,6 @@ export class DeliveryService implements DeliveryPort {
         failedImgs.push({ src: im.src, reason: "budget" });
         continue;
       }
-      this.pipeline.budgetOf(target.userId).count += 1;
       const r = await this.sendImage(target, buf, opts);
       receipts.push(r);
       if (r.ok) mediaCount += 1;
@@ -245,7 +278,6 @@ export class DeliveryService implements DeliveryPort {
         failedAttachments.push({ src: attachment.src, reason: "budget" });
         continue;
       }
-      this.pipeline.budgetOf(target.userId).count += 1;
       const r = await this.sendFile(
         target,
         {
