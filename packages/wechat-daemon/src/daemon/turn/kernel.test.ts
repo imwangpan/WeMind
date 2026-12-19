@@ -451,6 +451,78 @@ describe("runTurn 内核", () => {
     captured?.stop("用户停止");
     expect(captured?.stageAttachment?.(item)).toMatchObject({ ok: false, code: "NO_ACTIVE_TURN" });
     await p;
+    expect(sendReplyMedia).toHaveBeenCalledTimes(1);
+    expect(sendReplyMedia.mock.calls[0]?.[1]).toContain("已丢弃 1 个暂存的附件");
+    expect(sendReplyMedia.mock.calls[0]?.[3]).toEqual([]);
+  });
+
+  it("单回合暂存总大小超过 500MB 时拒绝继续暂存", async () => {
+    let captured: TurnHandle | undefined;
+    let resolveAsk!: (v: { text: string }) => void;
+    const p = runTurn(spec(), {
+      adapter: makeAdapter({
+        ask: vi.fn(() => new Promise<{ text: string }>((resolve) => (resolveAsk = resolve))),
+      }),
+      policy: policy(),
+      delivery: makeDelivery().delivery,
+      history: makeHistory().history,
+      activeTurns: {
+        register(_key, handle) {
+          captured = handle;
+          return () => {};
+        },
+      },
+    });
+    await new Promise((r) => setTimeout(r, 0));
+    const big = {
+      sourceKey: "/tmp/big.bin",
+      kind: "file" as const,
+      name: "big.bin",
+      size: 300 * 1024 * 1024,
+      data: Buffer.from("x"),
+    };
+    expect(captured?.stageAttachment?.(big)?.ok).toBe(true);
+    expect(captured?.stageAttachment?.({ ...big, sourceKey: "/tmp/big2.bin" })).toMatchObject({
+      ok: false,
+      code: "TOO_LARGE",
+    });
+    resolveAsk({ text: "ok" });
+    await p;
+  });
+
+  it("回合失败时丢弃暂存并在错误文案中提示数量", async () => {
+    let captured: TurnHandle | undefined;
+    let rejectAsk!: (e: Error) => void;
+    const sendReplyMedia = vi.fn();
+    const { delivery, sent } = makeDelivery({ sendReplyMedia });
+    const p = runTurn(spec(), {
+      adapter: makeAdapter({
+        ask: vi.fn(() => new Promise<{ text: string }>((_resolve, reject) => (rejectAsk = reject))),
+      }),
+      policy: policy({ retry: { maxAttempts: 1, shouldRetry: () => false } }),
+      delivery,
+      history: makeHistory().history,
+      activeTurns: {
+        register(_key, handle) {
+          captured = handle;
+          return () => {};
+        },
+      },
+    });
+    await new Promise((r) => setTimeout(r, 0));
+    expect(
+      captured?.stageAttachment?.({
+        sourceKey: "/tmp/a.png",
+        kind: "image",
+        name: "a.png",
+        size: 1,
+        data: Buffer.from("x"),
+      })?.ok,
+    ).toBe(true);
+    rejectAsk(new Error("boom"));
+    await p;
     expect(sendReplyMedia).not.toHaveBeenCalled();
+    expect(sent.at(-1)?.text).toContain("错误：boom");
+    expect(sent.at(-1)?.text).toContain("已丢弃 1 个暂存的附件");
   });
 });

@@ -256,8 +256,15 @@ export class DeliveryService implements DeliveryPort {
       !/^https?:\/\//i.test(sourceKey) && isSensitiveFilePath(sourceKey);
 
     for (const item of staged) {
-      // 发送阶段复检敏感窗口：提交时放行、回合末窗口已过期的情况按现有规则拦下。
-      if (isSensitiveSource(item.sourceKey) && !this.sensitiveAllow.active()) {
+      const sensitiveSource = isSensitiveSource(item.sourceKey);
+      if (item.kind === "image") {
+        // 图片通道始终不放行敏感文件，即使「允许敏感文件」窗口开着。
+        if (sensitiveSource) {
+          failedImgs.push({ src: item.sourceKey, reason: "sensitive" });
+          continue;
+        }
+      } else if (sensitiveSource && !this.sensitiveAllow.active()) {
+        // 发送阶段复检敏感窗口：提交时放行、回合末窗口已过期的情况按现有规则拦下。
         blockedSensitive.push({ src: item.sourceKey, kind: item.kind });
         failedAttachments.push({ src: item.sourceKey, reason: "sensitive" });
         continue;

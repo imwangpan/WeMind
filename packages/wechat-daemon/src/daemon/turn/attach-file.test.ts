@@ -1,5 +1,4 @@
 import fs from "node:fs";
-import http from "node:http";
 import os from "node:os";
 import path from "node:path";
 
@@ -210,37 +209,32 @@ describe("onAttachFile", () => {
   });
 
   it("远程文件/视频简单下载：跟随重定向、按 Content-Disposition 命名", async () => {
-    const server = http.createServer((req, res) => {
-      if (req.url === "/redirect") {
-        res.writeHead(302, { location: "/file" });
-        res.end();
-        return;
+    const fetchMock = vi.fn(async (url: string) => {
+      if (url.endsWith("/redirect")) {
+        return new Response(null, { status: 302, headers: { location: "/file" } });
       }
-      if (req.url === "/file") {
-        res.writeHead(200, {
+      return new Response("remote-pdf", {
+        status: 200,
+        headers: {
           "content-type": "application/octet-stream",
           "content-disposition": 'attachment; filename="report.pdf"',
-        });
-        res.end("remote-pdf");
-        return;
-      }
-      res.writeHead(404);
-      res.end();
+        },
+      });
     });
-    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
-    const port = (server.address() as { port: number }).port;
+    vi.stubGlobal("fetch", fetchMock);
     try {
       const dir = tmpDir();
       const { handle, items } = fakeTurn(dir);
       const result = await onAttachFile(
         context(),
-        { source: `http://127.0.0.1:${port}/redirect` },
+        { source: "https://93.184.216.34/redirect" },
         { activeTurns: new Map([["brain:owner-1", handle]]) },
       );
       expect(result).toMatchObject({ ok: true, kind: "file", name: "report.pdf", size: 10 });
       expect(items[0]?.data.toString()).toBe("remote-pdf");
+      expect(fetchMock).toHaveBeenCalledTimes(2);
     } finally {
-      await new Promise<void>((resolve) => server.close(() => resolve()));
+      vi.unstubAllGlobals();
     }
   });
 
@@ -273,26 +267,74 @@ describe("onAttachFile", () => {
   });
 
   it("远程文件默认上限 200MB：超过报 TOO_LARGE", async () => {
-    const server = http.createServer((_req, res) => {
-      res.writeHead(200, {
-        "content-type": "application/octet-stream",
-        "content-length": String(REMOTE_MEDIA_MAX_BYTES + 1),
-      });
-      res.end();
-    });
-    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
-    const port = (server.address() as { port: number }).port;
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(
+        async () =>
+          new Response(null, {
+            status: 200,
+            headers: {
+              "content-type": "application/octet-stream",
+              "content-length": String(REMOTE_MEDIA_MAX_BYTES + 1),
+            },
+          }),
+      ),
+    );
     try {
       const { handle } = fakeTurn(undefined);
       const result = await onAttachFile(
         context(),
-        { source: `http://127.0.0.1:${port}/big.bin` },
+        { source: "https://93.184.216.34/big.bin" },
         { activeTurns: new Map([["brain:owner-1", handle]]) },
       );
       expect(result).toMatchObject({ ok: false, error: { code: "TOO_LARGE" } });
     } finally {
-      await new Promise<void>((resolve) => server.close(() => resolve()));
+      vi.unstubAllGlobals();
     }
+  });
+
+  it("远程地址拒绝本机/内网，重定向到内网也拒绝", async () => {
+    const { handle } = fakeTurn(undefined);
+    const activeTurns = new Map([["brain:owner-1", handle]]);
+    const fetchMock = vi.fn();
+    vi.stubGlobal("fetch", fetchMock);
+    try {
+      expect(
+        await onAttachFile(context(), { source: "http://127.0.0.1:8080/a.pdf" }, { activeTurns }),
+      ).toMatchObject({ ok: false, error: { code: "UNSUPPORTED_URL" } });
+      fetchMock.mockResolvedValueOnce(
+        new Response(null, { status: 302, headers: { location: "http://10.0.0.1/a.pdf" } }),
+      );
+      expect(
+        await onAttachFile(
+          context(),
+          { source: "https://93.184.216.34/redirect" },
+          { activeTurns },
+        ),
+      ).toMatchObject({ ok: false, error: { code: "UNSUPPORTED_URL" } });
+      expect(fetchMock).toHaveBeenCalledTimes(1);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it("敏感图片不能通过「允许敏感文件」放行，也不进入待补发", async () => {
+    const dir = tmpDir();
+    const file = path.join(dir, ".env.png");
+    fs.writeFileSync(file, "SECRET=1");
+    const rememberPending = vi.fn();
+    const turn = fakeTurn(dir);
+    const result = await onAttachFile(
+      context(),
+      { source: file, kind: "image" },
+      {
+        activeTurns: new Map([["brain:owner-1", turn.handle]]),
+        sensitiveAllow: { active: () => true, rememberPending },
+      },
+    );
+    expect(result).toMatchObject({ ok: false, error: { code: "SENSITIVE_FILE" } });
+    expect(rememberPending).not.toHaveBeenCalled();
+    expect(turn.items).toHaveLength(0);
   });
 
   it("不支持的 URL 协议报 UNSUPPORTED_URL", async () => {

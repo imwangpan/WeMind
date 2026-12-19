@@ -21,7 +21,7 @@ const REDIRECT_STATUS = new Set([301, 302, 303, 307, 308]);
 export const MAX_IMAGE_REDIRECTS = 3;
 const MAX_REDIRECTS = MAX_IMAGE_REDIRECTS;
 
-export type ImageFailureReason = "download" | "send" | "budget";
+export type ImageFailureReason = "download" | "send" | "budget" | "sensitive";
 
 export interface ImageFailure {
   src: string;
@@ -75,8 +75,9 @@ export function imageFailureNote(failures: ImageFailure[]): string {
     download: "没能下载下来",
     send: "没能发出去",
     budget: "因接近微信连续发送上限没发",
+    sensitive: "被敏感文件名单拦下（图片不能通过敏感放行发送）",
   };
-  const order: ImageFailureReason[] = ["download", "send", "budget"];
+  const order: ImageFailureReason[] = ["download", "send", "budget", "sensitive"];
   return order
     .map((reason) => {
       const items = failures.filter((f) => f.reason === reason).map((f) => f.src);

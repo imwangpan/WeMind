@@ -387,6 +387,15 @@ describe("控制 MCP HTTP 端点", () => {
     const client = await connect(started);
     const tools = await client.listTools();
     expect(tools.tools.map((t) => t.name).sort()).toEqual([...TOOLS].sort());
+    const attach = tools.tools.find((t) => t.name === "wemind_attach_file");
+    expect(attach?.annotations).toMatchObject({
+      readOnlyHint: false,
+      destructiveHint: false,
+      idempotentHint: true,
+    });
+    expect(JSON.stringify(attach?.inputSchema)).toContain('"additionalProperties":false');
+    expect(attach?.description).toContain("25 MB");
+    expect(attach?.description).toContain("200 MB");
     expect(client.getInstructions()).toContain("wemind_task_dispatch");
 
     const help = await client.callTool({ name: "wemind_help", arguments: {} });

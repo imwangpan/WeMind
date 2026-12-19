@@ -16,6 +16,7 @@ import {
   REMOTE_IMAGE_MAX_BYTES,
   resolveImageBytes,
 } from "../messaging/image-reply.js";
+import { assertPublicHttpUrl } from "../messaging/image-url.js";
 import type { SensitiveAllowStore } from "../messaging/sensitive-allow.js";
 import type { StagedAttachment, StageAttachmentResult, TurnHandle } from "./contracts.js";
 
@@ -122,14 +123,17 @@ function resolveLocalPath(
   requestedKind: "auto" | "image" | "file" | "video",
   deps: AttachFileDeps,
 ): ResolveResult {
+  const pKind = pendingKind(requestedKind, path.basename(absolutePath)) ?? "file";
   try {
     const resolved = resolveAttachment(
       {
         src: absolutePath,
         kind: requestedKind === "auto" ? undefined : requestedKind,
       },
-      DEFAULT_MAX_BYTES,
-      { allowSensitive: deps.sensitiveAllow?.active() ?? false },
+      // 图片先按 25MB 校验，避免超大图片先整块读进内存再判超限。
+      pKind === "image" ? IMAGE_MAX_BYTES : DEFAULT_MAX_BYTES,
+      // 敏感放行只对 file/video 生效；图片通道始终拒绝敏感文件。
+      { allowSensitive: pKind !== "image" && (deps.sensitiveAllow?.active() ?? false) },
     );
     const kind: "image" | "file" | "video" =
       requestedKind === "auto"
@@ -154,7 +158,9 @@ function resolveLocalPath(
     };
   } catch (e) {
     if (isSensitiveFileError(e)) {
-      const pKind = pendingKind(requestedKind, path.basename(absolutePath));
+      if (pKind === "image") {
+        return failResolve("SENSITIVE_FILE", "该图片在敏感名单中，不能通过图片通道发送");
+      }
       deps.sensitiveAllow?.rememberPending?.(owner, [{ src: absolutePath, kind: pKind }]);
       return failResolve(
         "SENSITIVE_FILE",
@@ -253,7 +259,7 @@ async function resolveImageUrl(url: URL): Promise<ResolveResult> {
     const msg = errorMessage(e);
     if (/过大/.test(msg)) return failResolve("TOO_LARGE", msg);
     if (/非图片/.test(msg)) return failResolve("UNSUPPORTED_MEDIA", msg);
-    if (/只允许 http|拒绝访问|只允许本地/.test(msg)) {
+    if (/只允许 http|拒绝访问|只允许本地|不是合法 URL|缺少主机/.test(msg)) {
       return failResolve("UNSUPPORTED_URL", msg);
     }
     return failResolve("DOWNLOAD_FAILED", `下载图片失败：${msg}`);
@@ -283,8 +289,11 @@ async function resolveRemote(
   let current = url;
   let res: Response | undefined;
   for (let hop = 0; ; hop++) {
-    if (current.protocol !== "http:" && current.protocol !== "https:") {
-      return failResolve("UNSUPPORTED_URL", `只允许 http/https URL：${current.toString()}`);
+    // 通用文件/视频下载与图片通道共用同一道 SSRF 闸：初始 URL 与每一跳重定向都要校验。
+    try {
+      await assertPublicHttpUrl(current.toString());
+    } catch (e) {
+      return failResolve("UNSUPPORTED_URL", errorMessage(e));
     }
     try {
       res = await fetch(current.toString(), {

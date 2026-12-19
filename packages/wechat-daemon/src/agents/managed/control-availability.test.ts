@@ -106,6 +106,16 @@ describe("controlToolsAvailability", () => {
       reason: "direct-config-entry",
     });
   });
+
+  it("配置型 worker 的 direct 会话由 ACP session 注入控制 MCP，不依赖配置文件条目", () => {
+    process.env.WEMIND_CONTROL_WORKER = "1";
+    const dir = tmpDir();
+    expect(controlToolsAvailability("worker", agent(), runtime("direct", dir))).toMatchObject({
+      available: true,
+      via: "acp",
+      reason: "acp-session",
+    });
+  });
 });
 
 describe("mediaReplyHint", () => {

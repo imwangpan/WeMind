@@ -65,6 +65,11 @@ export function controlToolsAvailability(
       : { role, available: false, via: "none", reason: "unknown-agent" };
   }
   if (ag.mcpDelivery === "config" && rt.mode === "direct") {
+    // worker 的 direct 会话会经 ACP session 追加 wemind_control（见 workerSessionMcpServers），
+    // 不依赖真实配置文件里是否有条目；brain 的 direct 配置型则不会注入，只能看真实配置。
+    if (role === "worker") {
+      return { role, available: true, via: "acp", reason: "acp-session" };
+    }
     const file = mcpConfigPath(ag, rt.configDir);
     return readControlEntry(file, ag)
       ? { role, available: true, via: "config-installed", reason: "direct-config-entry" }

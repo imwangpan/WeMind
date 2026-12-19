@@ -605,25 +605,28 @@ export function registerControlTools(server: McpServer, deps: ControlToolDeps): 
     "wemind_attach_file",
     {
       title: "Attach a file, image or video to the current reply",
+      annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true },
       description:
-        'Stage a local file/image/video (absolute path, path relative to the current turn cwd, file://, or http(s) URL) to be sent with your final reply for this turn. This only stages: nothing is sent until the turn finishes, and staged attachments are discarded if the turn fails or is stopped. Images support up to 10 MB, files/videos up to 25 MB. Do NOT use Markdown links to send media. In a worker session that has no task id header, pass from_task_id (the "你的任务编号是 #N" line).',
-      inputSchema: z.object({
-        source: z
-          .string()
-          .trim()
-          .min(1)
-          .describe("Local absolute/relative path, file:// URL, or http(s) URL."),
-        kind: z
-          .enum(["auto", "image", "file", "video"])
-          .optional()
-          .describe("auto (default) classifies by extension/content type."),
-        from_task_id: z
-          .number()
-          .int()
-          .positive()
-          .optional()
-          .describe("Only for config-file workers without a task id header."),
-      }),
+        'Stage a local file/image/video (absolute path, path relative to the current turn cwd, file://, or http(s) URL) to be sent with your final reply for this turn. This only stages: nothing is sent until the turn finishes, and staged attachments are discarded if the turn fails or is stopped (the reply notes how many were dropped). Images support up to 25 MB (local and remote); files/videos support up to 200 MB. Up to 20 attachments and 500 MB total per turn. Do NOT use Markdown links to send media. In a worker session that has no task id header, pass from_task_id (the "你的任务编号是 #N" line).',
+      inputSchema: z
+        .object({
+          source: z
+            .string()
+            .trim()
+            .min(1)
+            .describe("Local absolute/relative path, file:// URL, or http(s) URL."),
+          kind: z
+            .enum(["auto", "image", "file", "video"])
+            .optional()
+            .describe("auto (default) classifies by extension/content type."),
+          from_task_id: z
+            .number()
+            .int()
+            .positive()
+            .optional()
+            .describe("Only for config-file workers without a task id header."),
+        })
+        .strict(),
     },
     async (input) => {
       if (!deps.attachFile) {

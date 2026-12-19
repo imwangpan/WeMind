@@ -19,6 +19,11 @@ export async function releasePendingSensitive(
   let sent = 0;
   let failed = 0;
   for (const item of items) {
+    if (item.kind === "image") {
+      log.warn("pending image rejected (敏感放行只对文件/视频生效):", item.src);
+      failed += 1;
+      continue;
+    }
     let resolved;
     try {
       resolved = resolveAttachment({ src: item.src, kind: item.kind }, undefined, {
@@ -26,6 +31,11 @@ export async function releasePendingSensitive(
       });
     } catch (e) {
       log.warn("pending attachment rejected:", item.src, String(e));
+      failed += 1;
+      continue;
+    }
+    if (resolved.kind === "image") {
+      log.warn("pending image rejected (敏感放行只对文件/视频生效):", item.src);
       failed += 1;
       continue;
     }

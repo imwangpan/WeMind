@@ -28,6 +28,9 @@ export type RunTurnDeps = TurnDeps & {
   activeKey?: string;
 };
 
+/** 单回合暂存附件总大小上限，防止 20×200MB 全量 Buffer 打爆 daemon 堆内存。 */
+export const MAX_STAGED_TOTAL_BYTES = 500 * 1024 * 1024;
+
 function errText(e: unknown): string {
   return e instanceof Error ? (e.stack ?? e.message) : String(e);
 }
@@ -101,6 +104,7 @@ export async function runTurn(spec: TurnSpec, deps: RunTurnDeps): Promise<TurnOu
   let activeUnregister: (() => void) | undefined;
   let handle: TurnHandle | undefined;
   let staged: StagedAttachment[] = [];
+  let discardedStaged = 0;
   let acceptingStage = false;
 
   const stageAttachment = (item: StagedAttachment): StageAttachmentResult => {
@@ -126,6 +130,13 @@ export async function runTurn(spec: TurnSpec, deps: RunTurnDeps): Promise<TurnOu
         ok: false,
         code: "TOO_MANY_FILES",
         message: "单个回合最多暂存 20 个附件",
+      };
+    }
+    if (staged.reduce((sum, s) => sum + s.size, 0) + item.size > MAX_STAGED_TOTAL_BYTES) {
+      return {
+        ok: false,
+        code: "TOO_LARGE",
+        message: "单个回合暂存附件总大小超过上限（500 MB）",
       };
     }
     staged.push(item);
@@ -177,6 +188,7 @@ export async function runTurn(spec: TurnSpec, deps: RunTurnDeps): Promise<TurnOu
       stopped = true;
       stopReason = reason;
       acceptingStage = false;
+      discardedStaged += staged.length;
       staged = [];
       askAbort?.abort(reason ?? "stopped");
       void deps.adapter.stop?.().catch(() => {});
@@ -365,8 +377,15 @@ export async function runTurn(spec: TurnSpec, deps: RunTurnDeps): Promise<TurnOu
     let sentMedia = 0;
     let sentText: string | undefined;
     acceptingStage = false;
-    const stagedForSend = stopped ? [] : staged;
+    const shouldDiscard = stopped || status !== "ok";
+    const droppedStaged = shouldDiscard ? Math.max(discardedStaged, staged.length) : 0;
+    const stagedForSend = shouldDiscard ? [] : staged;
     staged = [];
+    if (droppedStaged > 0) {
+      draftText = [draftText, `（已丢弃 ${droppedStaged} 个暂存的附件，未发送。）`]
+        .filter(Boolean)
+        .join("\n\n");
+    }
 
     if (deps.adapter.replyMode === "reply-media" && (draftText || stagedForSend.length > 0)) {
       const parsed = await deps.delivery.sendReplyMedia(target, draftText, opts, stagedForSend);
