@@ -177,7 +177,7 @@ describe("DeliveryService", () => {
       {},
       [
         {
-          sourceKey: "C:\\secret\\.env.png",
+          sourceKey: "/secret/.env.png",
           kind: "image",
           name: ".env.png",
           size: 3,

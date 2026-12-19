@@ -1,6 +1,7 @@
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { pathToFileURL } from "node:url";
 
 import { afterEach, describe, expect, it, vi } from "vitest";
 
@@ -102,7 +103,7 @@ describe("onAttachFile", () => {
     const { handle, items } = fakeTurn(dir);
     const result = await onAttachFile(
       context(),
-      { source: `file:///${file.replace(/\\/g, "/")}`, kind: "video" },
+      { source: pathToFileURL(file).href, kind: "video" },
       { activeTurns: new Map([["brain:owner-1", handle]]) },
     );
     expect(result).toMatchObject({ ok: true, kind: "video" });
