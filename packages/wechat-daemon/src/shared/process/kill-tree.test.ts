@@ -176,7 +176,7 @@ it.skipIf(!isPosix)(
       `;
     const parent = spawnAgent(
       { bin: process.execPath, args: ["-e", script], shell: false },
-      { env: { ...process.env, NODE_OPTIONS: "" } },
+      { env: { ...process.env, NODE_OPTIONS: "" }, detached: true },
     );
     if (parent.pid) {
       spawned.push(parent.pid);
