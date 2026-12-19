@@ -549,9 +549,9 @@ const BRAIN_ESCAPE =
 
 图片通道与附件通道必须过同一组闸，否则「图片通道」会成为绕过敏感名单的后门（`![](C:\…\account.json.png)` 之类）。
 
-- **本地路径**：`assertLocalPath()` 拒 UNC（`\\server\share`、`file://host/…`）与 NTFS 数据流（`account.json::$DATA`）→ `realpath`（扩展名与敏感名单按解析后的真实路径判）→ 图片扩展名（`IMG_EXT`）→ `isSensitiveFilePath()` → 大小上限（图片 10MB）。附件通道更严：软链目标先 `assertLocalPath()`，`realpath` 后再判一次。
-- **http 图片**：`assertPublicHttpUrl()` **逐跳**校验（手动跟重定向，最多 3 跳，防 302 到 `127.0.0.1`）→ 15s 超时 → `content-type` 或扩展名 → 10MB。
-- **附件**：`resolveAttachment()` 另加「必须是绝对路径」「软链目标先判」「25MB 上限」（`DEFAULT_MAX_BYTES`）。
+- **本地路径**：`assertLocalPath()` 拒 UNC（`\\server\share`、`file://host/…`）与 NTFS 数据流（`account.json::$DATA`）→ `realpath`（扩展名与敏感名单按解析后的真实路径判）→ 图片扩展名（`IMG_EXT`）→ `isSensitiveFilePath()` → 大小上限（图片 25MB）。附件通道更严：软链目标先 `assertLocalPath()`，`realpath` 后再判一次。
+- **http 图片**：`assertPublicHttpUrl()` **逐跳**校验（手动跟重定向，最多 3 跳，防 302 到 `127.0.0.1`）→ 15s 超时 → `content-type` 或扩展名 → 25MB。
+- **附件**：`resolveAttachment()` 另加「必须是绝对路径」「软链目标先判」「200MB 上限」（`DEFAULT_MAX_BYTES`）。
 - **敏感文件**：命中 `isSensitiveFilePath()` 抛 `SensitiveFileError`，不发送，改为记进待补发队列（`rememberPendingSensitive()`）；用户回「允许敏感文件 [分钟]」（默认 2 分钟、上限 30）后补发，`sendReplyMedia()` 里用 `sensitiveAllowActive()` 放行，日志标「敏感文件已临时放行」。窗口只跳过名单，UNC / 数据流 / 大小上限照旧。
 - **已知边界**：本机代理把公网域名解析成 `198.18.x` fake-IP 时，`assertPublicHttpUrl()` 会判成内网并拒绝（2026-11-17 真机撞到 `拒绝访问本机/内网地址: img1.kuwo.cn（198.18.0.85）`）。这是既有闸，brain 路径行为相同；本地图片不受影响。
 

@@ -46,7 +46,7 @@ const REDIRECT_STATUS = new Set([301, 302, 303, 307, 308]);
 const MAX_REDIRECTS = 3;
 const DOWNLOAD_TIMEOUT_MS = 120_000;
 export const REMOTE_MEDIA_MAX_BYTES =
-  (Number(process.env.WECHAT_OUTBOUND_URL_MAX_MB) || 100) * 1024 * 1024;
+  (Number(process.env.WECHAT_OUTBOUND_URL_MAX_MB) || 200) * 1024 * 1024;
 const SUCCESS_NOTE = "已接收，将随本回合最终回复发出；未真正发送前请勿假设用户已收到";
 
 function fail(code: string, message: string, hint?: string): AttachFileResult {

@@ -12,8 +12,8 @@ import { assertPublicHttpUrl } from "./image-url.js";
  */
 
 const IMG_EXT = /\.(png|jpe?g|gif|webp|bmp)(\?[^\s)]*)?$/i;
-export const IMAGE_MAX_BYTES = 10 * 1024 * 1024;
-export const REMOTE_IMAGE_MAX_BYTES = 20 * 1024 * 1024;
+export const IMAGE_MAX_BYTES = 25 * 1024 * 1024;
+export const REMOTE_IMAGE_MAX_BYTES = 25 * 1024 * 1024;
 export const MEDIA_USER_AGENT =
   "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36";
 const UA = MEDIA_USER_AGENT;

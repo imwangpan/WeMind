@@ -14,11 +14,11 @@ import { agentSensitivePathSnapshot } from "../../agents/agent-registry.js";
  *  - 只认显式 `[附件]/[文件]/[视频]` 语法，不扫描普通链接；
  *  - 只允许本地绝对路径（file:// 或盘符/根路径），拒绝 UNC/网络路径（避免向远端主机发 SMB 认证）与 NTFS 数据流；
  *  - realpath 后拒绝凭证/状态类文件（防止提示注入把 account.json、agent 登录态发出去）；
- *  - 单文件大小上限（默认 25MB）。
+ *  - 单文件大小上限（默认 200MB）。
  */
 
 export const DEFAULT_MAX_BYTES =
-  (Number(process.env.WECHAT_OUTBOUND_FILE_MAX_MB) || 25) * 1024 * 1024;
+  (Number(process.env.WECHAT_OUTBOUND_FILE_MAX_MB) || 200) * 1024 * 1024;
 
 const SENSITIVE_NAMES = new Set([
   "account.json",

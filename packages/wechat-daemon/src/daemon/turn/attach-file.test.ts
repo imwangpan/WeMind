@@ -244,7 +244,7 @@ describe("onAttachFile", () => {
     }
   });
 
-  it("远程图片上限 20MB：超过报 TOO_LARGE", async () => {
+  it("远程图片上限 25MB：超过报 TOO_LARGE", async () => {
     vi.stubGlobal(
       "fetch",
       vi.fn(
@@ -266,13 +266,13 @@ describe("onAttachFile", () => {
         { activeTurns: new Map([["brain:owner-1", handle]]) },
       );
       expect(result).toMatchObject({ ok: false, error: { code: "TOO_LARGE" } });
-      expect(REMOTE_IMAGE_MAX_BYTES).toBe(20 * 1024 * 1024);
+      expect(REMOTE_IMAGE_MAX_BYTES).toBe(25 * 1024 * 1024);
     } finally {
       vi.unstubAllGlobals();
     }
   });
 
-  it("远程文件默认上限 100MB：超过报 TOO_LARGE", async () => {
+  it("远程文件默认上限 200MB：超过报 TOO_LARGE", async () => {
     const server = http.createServer((_req, res) => {
       res.writeHead(200, {
         "content-type": "application/octet-stream",
