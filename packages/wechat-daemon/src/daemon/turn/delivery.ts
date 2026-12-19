@@ -127,13 +127,22 @@ export class DeliveryService implements DeliveryPort {
     opts: SendOpts = {},
   ): Promise<DeliveryReceipt> {
     this.bumpBudget(target.userId);
+    const onError =
+      opts.mustDeliver || opts.onError
+        ? (e: unknown): void => {
+            if (opts.mustDeliver) {
+              this.pipeline.holdUndelivered(target.to, text, e, true, target.turnId);
+            }
+            opts.onError?.(e);
+          }
+        : undefined;
     const res = await this.pipeline.sendOrdered(
       target.to,
       target.ctx,
       text,
       opts.state ?? MessageState.FINISH,
       opts.fallbackToken,
-      undefined,
+      onError,
       opts.runId,
     );
     return this.finish(
@@ -152,12 +161,21 @@ export class DeliveryService implements DeliveryPort {
     opts: SendOpts = {},
   ): Promise<DeliveryReceipt> {
     this.bumpBudget(target.userId);
+    const onError =
+      opts.mustDeliver || opts.onError
+        ? (e: unknown): void => {
+            if (opts.mustDeliver) {
+              this.pipeline.holdUndelivered(target.to, text, e, true, target.turnId);
+            }
+            opts.onError?.(e);
+          }
+        : undefined;
     const res = await this.pipeline.sendMdOrdered(
       target.to,
       target.ctx,
       text,
       opts.fallbackToken,
-      undefined,
+      onError,
     );
     return this.finish(
       target,
@@ -214,7 +232,7 @@ export class DeliveryService implements DeliveryPort {
       target.ctx,
       item,
       fallbackText,
-      undefined,
+      () => this.bumpBudget(target.userId),
       _opts.runId,
     );
     return this.finish(target, res, "item");

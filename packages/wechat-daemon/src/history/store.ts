@@ -597,7 +597,12 @@ export class HistoryStore {
   }
 
   /** 判断某条消息引用是否已登记（用于调 inbound_msgs 时保持幂等）。 */
-  hasMessageRef(messageId: string, direction: string): boolean {
+  hasMessageRef(messageId: string, direction: string, userId?: string): boolean {
+    if (userId !== undefined) {
+      return !!this.stmt(
+        `SELECT 1 FROM chat_message_refs WHERE message_id = ? AND direction = ? AND user_id = ? LIMIT 1`,
+      ).get(messageId, direction, userId);
+    }
     return !!this.stmt(
       `SELECT 1 FROM chat_message_refs WHERE message_id = ? AND direction = ? LIMIT 1`,
     ).get(messageId, direction);

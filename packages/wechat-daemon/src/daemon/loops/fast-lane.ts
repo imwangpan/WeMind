@@ -32,6 +32,7 @@ import {
 import type { QuoteRef } from "../turn/contracts.js";
 import type { TaskMessageMeta } from "../../tasks/task-runtime.js";
 import type { DaemonContext, QueuedMsg } from "../daemon-context.js";
+import { defaultActiveTurns } from "../turn/active-registry.js";
 import type { WorkQueue } from "../queues.js";
 import type { TaskDelegation } from "../task-delegation.js";
 import { armAndFlush, deliverPending, purgeMediaRouteForStopped } from "./media-delivery.js";
@@ -141,7 +142,7 @@ async function leaveRecipientMode(params: {
 
 export async function handleFastItem(deps: FastLaneDeps, item: QueuedMsg): Promise<void> {
   const { ctx, mainQueue, delegation } = deps;
-  const { account, sends, state, owner, turn, config, homeModeAtBoot, mediaRoute } = ctx;
+  const { account, sends, state, owner, turn, config, homeModeAtBoot, mediaRoute, delivery } = ctx;
   const consecLimit = config.consecLimit;
   const from = item.from;
   const token = item.contextToken;
@@ -151,15 +152,23 @@ export async function handleFastItem(deps: FastLaneDeps, item: QueuedMsg): Promi
    * 就先让位——否则会把留给最终答案的最后一条挤掉（答案的 -2 在本进程已收到过消息时按限流处理、不挂起，等于静默丢）。
    * 让位的答复在回合结束（flushDeferredTaskPushes）后发；仍没额度就转挂起队列。
    */
+  const activeTurnId = (): number | undefined => defaultActiveTurns.get(`brain:${from}`)?.turnId;
   const notice = (
     text: string,
     ctx: string | undefined = token,
     fallback: string | undefined = latestToken(),
   ): Promise<void> => {
     if (turn.active?.from === from && sends.budgetOf(from).count >= consecLimit - 2) {
-      const n = sends.deferTaskPush(from, text);
+      const n = sends.deferTaskPush(from, text, activeTurnId());
       log.info(`快车道答复让位给本回合最终答案 → 回合结束后发（累计 ${n} 条，${from}）`);
       return Promise.resolve();
+    }
+    if (delivery) {
+      return delivery
+        .sendNotice({ to: from, ctx, userId: from, turnId: undefined }, text, {
+          fallbackToken: fallback,
+        })
+        .then(() => undefined);
     }
     return sends.sendNotice(from, ctx, text, fallback).then(() => undefined);
   };
@@ -248,11 +257,19 @@ export async function handleFastItem(deps: FastLaneDeps, item: QueuedMsg): Promi
   const notifyFile = (text: string) => {
     if (turn.active?.from === from && sends.budgetOf(from).count >= consecLimit - 2)
       return notice(text, latestToken() ?? token, latestToken());
+    const tok = latestToken() ?? token;
+    if (delivery) {
+      // DeliveryService.sendMarkdown 自己会记预算并登记 out ref。
+      return delivery
+        .sendMarkdown({ to: from, ctx: tok, userId: from, turnId: undefined }, text, {
+          fallbackToken: tok,
+          mustDeliver: true,
+        })
+        .then(() => undefined);
+    }
     sends.budgetOf(from).count += 1; // .md 也是一条消息，占同一份额度
     return sends
-      .sendMdOrdered(from, latestToken() ?? token, text, latestToken(), (e) =>
-        sends.holdUndelivered(from, text, e, true),
-      )
+      .sendMdOrdered(from, tok, text, tok, (e) => sends.holdUndelivered(from, text, e, true))
       .then(() => undefined);
   };
   // 控制指令：单独处理

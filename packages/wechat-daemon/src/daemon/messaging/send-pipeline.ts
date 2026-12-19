@@ -67,6 +67,13 @@ export type SendPipelineDeps = {
   pending?: PendingPushes;
   /** 补发出去/放弃的条目：从落盘清单里抹掉，重启后不会再重复补发。 */
   pendingDrop?: (to: string, text: string) => void;
+  /** 让位/挂起条目补发成功后的回执登记（写 chat_message_refs）。 */
+  onInternalSent?: (info: {
+    to: string;
+    text: string;
+    messageId?: string;
+    turnId?: number;
+  }) => void;
 };
 
 /**
@@ -75,14 +82,22 @@ export type SendPipelineDeps = {
  * 抽成类是为了让这些编排可以脱离真实微信网络做单测：测试只注入假的 sendText/sendImage/sendFileMd 与可控时钟。
  */
 export class SendPipeline {
-  private readonly deps: Required<Omit<SendPipelineDeps, "pending" | "pendingDrop">> & {
+  private readonly deps: Required<
+    Omit<SendPipelineDeps, "pending" | "pendingDrop" | "onInternalSent">
+  > & {
     pending: PendingPushes;
     pendingDrop?: (to: string, text: string) => void;
+    onInternalSent?: (info: {
+      to: string;
+      text: string;
+      messageId?: string;
+      turnId?: number;
+    }) => void;
   };
   private readonly budgets = new Map<string, SendBudget>();
   private readonly freshTokenUsers = new Set<string>();
   private readonly inflightSends = new Map<string, number>();
-  private readonly deferredTaskPushes = new Map<string, string[]>();
+  private readonly deferredTaskPushes = new Map<string, { text: string; turnId?: number }[]>();
   private replyChain: Promise<void> = Promise.resolve();
   private lastSendAt = 0;
 
@@ -364,11 +379,17 @@ export class SendPipeline {
    * 本进程拿到新 token 后仍可能被限流，不能因为「不是旧 token」就把答案丢掉。
    * 旧 token 的 -2 不论是否必须送达都挂起。
    */
-  holdUndelivered(to: string, text: string, e: unknown, mustDeliver = false): void {
+  holdUndelivered(
+    to: string,
+    text: string,
+    e: unknown,
+    mustDeliver = false,
+    turnId?: number,
+  ): void {
     if (!this.deps.isParamError(e)) return;
     const oldToken = !this.freshTokenUsers.has(to);
     if (!oldToken && !mustDeliver) return;
-    const n = this.deps.pending.push(to, text);
+    const n = this.deps.pending.push(to, text, 0, turnId);
     this.deps.pendingDrop?.(to, text); // 落盘
     this.deps.log(
       "warn",
@@ -377,7 +398,7 @@ export class SendPipeline {
   }
 
   /** 补发又失败：重新挂起，试够上限就放弃——防一条永远被服务端拒绝的内容每次发消息都拖着串行链。 */
-  requeueHeld(to: string, text: string, tries: number, e: unknown): void {
+  requeueHeld(to: string, text: string, tries: number, e: unknown, turnId?: number): void {
     const n = tries + 1;
     if (n >= PENDING_PUSH_MAX_TRIES) {
       this.deps.log(
@@ -387,7 +408,7 @@ export class SendPipeline {
       this.deps.pendingDrop?.(to, text); // 放弃了：从落盘清单里也抹掉
       return;
     }
-    const size = this.deps.pending.push(to, text, n);
+    const size = this.deps.pending.push(to, text, n, turnId);
     this.deps.pendingDrop?.(to, text);
     this.deps.log("warn", `补发 ${n} 次仍失败 → 重新挂起，累计 ${size} 条（${to}）`);
   }
@@ -414,20 +435,29 @@ export class SendPipeline {
     for (const item of held) {
       this.budgetOf(to).count += 1;
       void this.sendOrdered(to, token, item.text, MessageState.FINISH, token, (e) =>
-        this.requeueHeld(to, item.text, item.tries, e),
-      );
+        this.requeueHeld(to, item.text, item.tries, e, item.turnId),
+      ).then((r) => {
+        if (r.ok && r.messageId) {
+          this.deps.onInternalSent?.({
+            to,
+            text: r.sentText ?? item.text,
+            messageId: r.messageId,
+            turnId: item.turnId,
+          });
+        }
+      });
     }
   }
 
   /** 大脑回合接近连发上限时，任务推送先让出最后一条额度给最终答案。 */
-  deferTaskPush(to: string, text: string): number {
+  deferTaskPush(to: string, text: string, turnId?: number): number {
     const list = this.deferredTaskPushes.get(to) ?? [];
-    list.push(text);
+    list.push({ text, turnId });
     this.deferredTaskPushes.set(to, list);
     return list.length;
   }
 
-  takeDeferredTaskPushes(to: string): string[] {
+  takeDeferredTaskPushes(to: string): { text: string; turnId?: number }[] {
     const list = this.deferredTaskPushes.get(to);
     if (!list) return [];
     this.deferredTaskPushes.delete(to);
@@ -439,18 +469,28 @@ export class SendPipeline {
     const items = this.takeDeferredTaskPushes(to);
     if (items.length === 0) return;
     const b = this.budgetOf(to);
-    for (const text of items) {
+    for (const item of items) {
+      const text = item.text;
       if (!finalSendFailed && b.count < this.deps.consecLimit) {
         b.count += 1;
         void this.sendOrdered(to, token, text, MessageState.FINISH, token, (e) =>
-          this.holdUndelivered(to, text, e, true),
-        );
+          this.holdUndelivered(to, text, e, true, item.turnId),
+        ).then((r) => {
+          if (r.ok && r.messageId) {
+            this.deps.onInternalSent?.({
+              to,
+              text: r.sentText ?? text,
+              messageId: r.messageId,
+              turnId: item.turnId,
+            });
+          }
+        });
       } else {
         // 让位后又没额度：也走挂起队列，并且**落盘**——原来这里只 `pending.push`，
         // 重启后这条答复就没了（7055f70 修过的正是这个坑）。
         // 直接 push 而不用 holdUndelivered：后者的形状是给「发送被 -2 拒」用的，它拿 `pendingDrop` 当「落盘」调用，
         // 而 boot 里 `pendingDrop` 直接绑到 `PendingPushStore.save()`——先 push 再 save 才写得进磁盘。
-        const n = this.deps.pending.push(to, text);
+        const n = this.deps.pending.push(to, text, 0, item.turnId);
         this.deps.pendingDrop?.(to, text);
         this.deps.log(
           "info",

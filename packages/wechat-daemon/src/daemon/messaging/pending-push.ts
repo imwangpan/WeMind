@@ -9,7 +9,7 @@ export const PENDING_PUSH_LIMIT = 20;
 /** 一条推送最多补发几次（首次补发 + 失败后重挂 = 每次该用户发消息时试一次）；超过就放弃并记日志——防一条内容永远被服务端拒绝的消息每次都拖着 replyChain。 */
 export const PENDING_PUSH_MAX_TRIES = 3;
 
-export type PendingPush = { text: string; tries: number };
+export type PendingPush = { text: string; tries: number; turnId?: number };
 
 /** 大脑回合已用到「上限-2」时，任务推送让出最后一条额度给最终答案（否则会把答案挤成 ret=-2）。 */
 export function shouldDeferTaskPush(
@@ -30,9 +30,9 @@ export class PendingPushes {
   }
 
   /** 挂起一条（按收件人分开；`tries` 为已经补发失败的次数）；超过上限丢最旧的——保留最新的更可能还有用。返回该收件人当前挂起的条数。 */
-  push(to: string, text: string, tries = 0): number {
+  push(to: string, text: string, tries = 0, turnId?: number): number {
     const q = this.queues.get(to) ?? [];
-    q.push({ text, tries });
+    q.push(turnId === undefined ? { text, tries } : { text, tries, turnId });
     if (q.length > this.limit) q.splice(0, q.length - this.limit);
     this.queues.set(to, q);
     return q.length;

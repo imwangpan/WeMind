@@ -56,10 +56,13 @@ export async function handleMessage(
   turnState.active = turn;
 
   let store: import("../../history/store.js").HistoryStore | undefined;
+  let writer: import("../../history/writer.js").HistoryWriter | undefined;
   try {
     // 兼容测试对 recorder 的部分 mock：拿不到单例写入器时退化为无历史（旁路能力）。
-    store = getHistoryWriter?.()?.storeOrUndefined();
+    writer = getHistoryWriter?.();
+    store = writer?.storeOrUndefined();
   } catch {
+    writer = undefined;
     store = undefined;
   }
   const delivery = new DeliveryService({
@@ -93,7 +96,7 @@ export async function handleMessage(
     startedAt: now,
   };
   // 历史端口默认走单例 writer；测试可通过 resetHistoryForTest 替换。
-  const history = createHistoryPort(store);
+  const history = createHistoryPort(store, writer);
   let outcome;
   try {
     outcome = await runTurn(spec, {

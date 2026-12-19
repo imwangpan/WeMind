@@ -168,4 +168,111 @@ describe("createHistoryPort", () => {
     });
     expect(noop.turnId).toBeUndefined();
   });
+  it("事件合并连续片段、限制 300 条、截断超长文本并脱敏 error", () => {
+    const store = open();
+    const turn = createHistoryPort(store).beginTurn({
+      userId: "u1",
+      kind: "brain",
+      agent: "brain",
+      inputText: "长期任务",
+      startedAt: 1000,
+    });
+    turn.event({ type: "answer", at: 1100, text: "第一段" });
+    turn.event({ type: "answer", at: 1101, text: "第二段" });
+    turn.event({ type: "thinking", at: 1102, text: "x".repeat(5000) });
+    for (let i = 0; i < 305; i += 1) {
+      turn.event({
+        type: "tool",
+        at: 1200 + i,
+        toolId: `t${i}`,
+        phase: "start",
+        title: `工具${i}`,
+      });
+    }
+    turn.finalize({
+      status: "failed",
+      error: `sk-1234567890abcdef ${"e".repeat(5000)}`,
+      endedAt: 2000,
+    });
+    const events = store.query<any>(
+      "SELECT * FROM chat_events WHERE turn_id = ? ORDER BY seq",
+      turn.turnId!,
+    );
+    expect(events).toHaveLength(300);
+    expect(events[0].text).toBe("第一段第二段");
+    expect(events[1].text.length).toBeLessThanOrEqual(4001);
+    expect(events.every((e) => (e.text?.length ?? 0) <= 4001)).toBe(true);
+    const row = store.query<any>("SELECT * FROM chat_turns WHERE id = ?", turn.turnId!)[0];
+    expect(row.error.length).toBeLessThanOrEqual(4001);
+    expect(row.error).not.toContain("1234567890abcdef");
+  });
+
+  it("finalize 后晚到的 recordMessageRef 不挂到旧回合；同 message_id 按用户隔离", () => {
+    const store = open();
+    const port = createHistoryPort(store);
+    const turn1 = port.beginTurn({
+      userId: "u1",
+      kind: "brain",
+      agent: "brain",
+      inputText: "第一轮",
+      inboundMsgs: 1,
+      startedAt: 1000,
+    });
+    turn1.finalize({ status: "ok", sentText: "答完", endedAt: 2000 });
+    turn1.recordMessageRef({
+      messageId: "late-msg",
+      direction: "in",
+      userId: "u1",
+      body: "晚到",
+      createdAt: 2100,
+    });
+    expect(
+      store.query<any>("SELECT * FROM chat_message_refs WHERE message_id = ?", "late-msg"),
+    ).toHaveLength(0);
+    expect(
+      store.query<any>("SELECT inbound_msgs FROM chat_turns WHERE id = ?", turn1.turnId!)[0]
+        .inbound_msgs,
+    ).toBe(1);
+
+    const turnA = port.beginTurn({
+      userId: "u1",
+      kind: "brain",
+      agent: "brain",
+      inputText: "A",
+      inboundMsgs: 1,
+      startedAt: 3000,
+    });
+    turnA.recordMessageRef({
+      messageId: "same-id",
+      direction: "in",
+      userId: "u1",
+      body: "用户A的话",
+      createdAt: 3100,
+    });
+    const turnB = port.beginTurn({
+      userId: "u2",
+      kind: "brain",
+      agent: "brain",
+      inputText: "B",
+      inboundMsgs: 1,
+      startedAt: 3200,
+    });
+    turnB.recordMessageRef({
+      messageId: "same-id",
+      direction: "in",
+      userId: "u2",
+      body: "用户B的话",
+      createdAt: 3300,
+    });
+    // schema 仍以 (message_id, direction) 唯一；但按用户隔离后，第二个用户不会被误判为「已记录」。
+    expect(
+      store.query<any>("SELECT * FROM chat_message_refs WHERE message_id = ?", "same-id"),
+    ).toHaveLength(1);
+    expect(
+      store.query<any>("SELECT inbound_msgs FROM chat_turns WHERE id = ?", turnB.turnId!)[0]
+        .inbound_msgs,
+    ).toBe(2);
+    turnA.finalize({ status: "ok", sentText: "A", endedAt: 3400 });
+    turnB.finalize({ status: "ok", sentText: "B", endedAt: 3500 });
+  });
 });

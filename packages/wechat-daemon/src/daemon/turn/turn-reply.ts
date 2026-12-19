@@ -134,6 +134,13 @@ export type TurnReplyConfig = {
   pending?: PendingPushes;
   /** 补发成功后把该条从落盘清单里抹掉。 */
   pendingDrop?: (to: string, text: string) => void;
+  /** 让位/挂起补发成功后的 out ref 登记。 */
+  onInternalSent?: (info: {
+    to: string;
+    text: string;
+    messageId?: string;
+    turnId?: number;
+  }) => void;
 };
 
 /**
@@ -195,5 +202,6 @@ export function createSendPipeline(account: AccountData, config: TurnReplyConfig
     consecLimit: config.consecLimit,
     pending: config.pending,
     pendingDrop: config.pendingDrop,
+    onInternalSent: config.onInternalSent,
   });
 }

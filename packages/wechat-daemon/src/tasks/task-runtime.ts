@@ -1471,7 +1471,9 @@ export function createTaskRuntime(deps: TaskRuntimeDeps = {}) {
       if (stopping) {
         // 中止本轮的停止信号（`worker-acp.ts` 的 `cancelTurn`）：不杀进程、不删记录、不重建，会话保留。
         // 中止当刻就判定停下（`TurnStoppedError`），不用等 agent 回包——所以回执可以直说「已停」。
-        if (t.status === "running" && t.conn?.cancelTurn(t.key)) {
+        const viaKernel = t.status === "running" && activeTurns.stop(`task:${t.id}`, "stop");
+        const viaConn = !viaKernel && t.status === "running" && t.conn?.cancelTurn(t.key);
+        if (viaKernel || viaConn) {
           t.stopping = true;
           t.stoppedAt = Date.now();
           stopped.push(t.id);

@@ -1,7 +1,10 @@
 import { createLogger, MessageItemType } from "@wemind/wechat-ilink-core";
 import { askBrainTurn, BRAIN_ALARM_MS, heartbeatMs, supportsImages } from "../../acp/brain-acp.js";
 
-import type { AcpProgressEvent as BrainTurnEvent } from "../../acp/protocol/acp-connection.js";
+import {
+  isUserStop,
+  type AcpProgressEvent as BrainTurnEvent,
+} from "../../acp/protocol/acp-connection.js";
 import { getAgent } from "../../agents/agent-slot.js";
 import { readWechatSettings, replyStyleHint } from "../../agents/config/wechat-settings.js";
 import { setTyping } from "./turn-reply.js";
@@ -14,7 +17,7 @@ import { runningTaskCount, taskDigest } from "../../tasks/task-manager.js";
 import type { TaskDelegation } from "../task-delegation.js";
 import type { DaemonContext } from "../daemon-context.js";
 import { brainErrorMessage, brainFailurePlan, toolIcon, toolSummary } from "../daemon-routing.js";
-import { inboundAttachments, formatQuoteRef, inboundText } from "./inbound.js";
+import { formatQuoteRef, inboundText } from "./inbound.js";
 import type {
   InboundMessage,
   TurnAdapter,
@@ -43,6 +46,7 @@ export class BrainTurnAdapter implements TurnAdapter {
   private readonly delegation?: TaskDelegation;
   private spec?: TurnSpec;
   private promptInjected?: string;
+  private stopped = false;
   private rejectText?: string;
   private rejectLog?: string;
   private prepared?: Prepared;
@@ -68,19 +72,41 @@ export class BrainTurnAdapter implements TurnAdapter {
     const { ctx } = this;
     const { homeModeAtBoot: homeMode, inboundMediaPruner, turn: turnState } = ctx;
     const to = input.spec.to ?? input.spec.userId;
-    const messageId = input.inbound[0]?.messageId ?? "";
-    const rawAttachments = inboundAttachments(input.inbound);
     const onHint = (t: string) => {
       void input.context.sendProgress?.(t).catch(() => {});
     };
-    const prepared = await prepareInboundMedia(rawAttachments, {
-      messageId,
-      onHint,
-      homeMode,
-      inboundMediaPruner,
-    });
+    const prepared = {
+      images: [] as Prepared["images"],
+      notes: [] as string[],
+      failures: [] as string[],
+      imageCount: 0,
+      otherCount: 0,
+    };
+    const withAttachments = input.inbound.filter((msg) => msg.attachments?.length);
+    const mediaGroups = withAttachments.length
+      ? withAttachments
+      : [
+          {
+            messageId: input.inbound[0]?.messageId,
+            attachments: [] as NonNullable<InboundMessage["attachments"]>,
+          },
+        ];
+    for (const msg of mediaGroups) {
+      const part = await prepareInboundMedia(msg.attachments ?? [], {
+        messageId: msg.messageId ?? "",
+        onHint,
+        homeMode,
+        inboundMediaPruner,
+      });
+      prepared.images.push(...part.images);
+      prepared.notes.push(...part.notes);
+      prepared.failures.push(...part.failures);
+      prepared.imageCount += part.imageCount;
+      prepared.otherCount += part.otherCount;
+    }
     this.prepared = prepared;
-    const incomingNotes = prepared.notes;
+    const inboundNotes = input.inbound.flatMap((m) => m.notes ?? []);
+    const incomingNotes = [...inboundNotes, ...prepared.notes];
     const images = prepared.images;
     const hasTextOrOther = !!text.trim() || incomingNotes.length > 0;
     const plan = planImageTurn(
@@ -118,10 +144,11 @@ export class BrainTurnAdapter implements TurnAdapter {
     } else {
       turnState.warnedSettingsProblem = "";
     }
-    const quote = input.inbound[0]?.quote;
     const injectedParts: string[] = [];
-    const quoteText = formatQuoteRef(quote);
-    if (quoteText) injectedParts.push(quoteText);
+    for (const msg of input.inbound) {
+      const quoteText = formatQuoteRef(msg.quote);
+      if (quoteText) injectedParts.push(quoteText);
+    }
     if (input.spec.handoff?.text) {
       injectedParts.push(handoffPrefix(input.spec.handoff.fromAgent, input.spec.handoff.text));
     }
@@ -148,6 +175,7 @@ export class BrainTurnAdapter implements TurnAdapter {
     const spec = this.spec;
     const context = this.adapterContext;
     if (!spec || !context) throw new Error("BrainTurnAdapter.ask called before buildPrompt");
+    this.stopped = false;
     if (this.rejectText) {
       return {
         text: this.rejectText,
@@ -194,7 +222,6 @@ export class BrainTurnAdapter implements TurnAdapter {
           });
       };
       if (planP.kind === "pause") {
-        b.count += 1;
         b.awaiting = true;
         sendWithTyping(async () => {
           const r = await context.sendProgress?.(
@@ -205,7 +232,7 @@ export class BrainTurnAdapter implements TurnAdapter {
         });
         return false;
       }
-      if (planP.countsBudget) b.count += 1;
+      // 预算只在 DeliveryService 真正发出时记一次，避免同一条进度被算两份。
       void visible;
       sendWithTyping(send);
       return true;
@@ -224,11 +251,13 @@ export class BrainTurnAdapter implements TurnAdapter {
     const toolStatus = (status?: string) =>
       status === "completed" || status === "failed" || status === "blocked" ? status : "unknown";
     let step = 0;
+    let partialText = "";
     let lastToolStartAt = 0;
     const toolSteps = new Map<string, { step: number; startedAt: number }>();
 
     const attempt = async (): Promise<Awaited<ReturnType<typeof askBrainTurn>>> => {
       answerStartedRef.value = false;
+      partialText = "";
       let alarmLevel = 0;
       const alarmFrom = Date.now();
       const alarmTimer = setInterval(() => {
@@ -332,12 +361,14 @@ export class BrainTurnAdapter implements TurnAdapter {
               input.onEvent({ type: "thinking", at: now, text: ev.text });
             } else if (ev.type === "answer") {
               answerStartedRef.value = true;
+              partialText += ev.text;
               input.onEvent({ type: "answer", at: now, text: ev.text });
             } else if (ev.type === "activity") {
               input.onEvent({ type: "activity", at: now });
             }
           },
           imgs,
+          { signal: input.signal },
         );
       } finally {
         clearInterval(alarmTimer);
@@ -354,6 +385,13 @@ export class BrainTurnAdapter implements TurnAdapter {
         r = await attempt();
       } catch (e) {
         setTyping(typingTickets, account, to, cx(), 2).catch(() => {});
+        if (isUserStop(e) || this.stopped || input.signal.aborted) {
+          return {
+            text: "",
+            status: "stopped",
+            meta: { stopped: true, partial: partialText },
+          };
+        }
         throw e;
       }
       await setTyping(typingTickets, account, to, cx(), 2);
@@ -384,6 +422,10 @@ export class BrainTurnAdapter implements TurnAdapter {
     } finally {
       clearInterval(keepAlive);
     }
+  }
+
+  async stop(): Promise<void> {
+    this.stopped = true;
   }
 
   formatOutcome(result: TurnAdapterResult, _spec: TurnSpec): TurnOutcomeDraft {

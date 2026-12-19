@@ -188,6 +188,16 @@ export async function runDaemon(): Promise<void> {
   const restoredPending = pendingPushes.load();
   if (restoredPending > 0)
     log.info(`挂起队列已从磁盘恢复 ${restoredPending} 条（等下一条消息补发）`);
+  // Phase 2：历史记录器与统一出站口提前创建，供发送管线的补发登记使用。
+  let historyStore: import("../../history/store.js").HistoryStore | undefined;
+  let historyWriter: import("../../history/writer.js").HistoryWriter | undefined;
+  try {
+    historyWriter = getHistoryWriter();
+    historyStore = historyWriter?.storeOrUndefined();
+  } catch {
+    historyWriter = undefined;
+    historyStore = undefined;
+  }
   const sends = createSendPipeline(account, {
     minGapMs: config.sendGapMs,
     consecLimit: config.consecLimit,
@@ -195,6 +205,21 @@ export async function runDaemon(): Promise<void> {
     pending: pendingPushes,
     // 队列变了就整份重写（队列很小）；内存里已经没了的条目自然就不在盘上，重启后不会重复补发。
     pendingDrop: () => pendingPushes.save(),
+    // 挂起/让位补发发出的消息也登记 out ref（保留原回合 turnId）。
+    onInternalSent: ({ to, text, messageId, turnId }) => {
+      if (!messageId || !historyStore) return;
+      try {
+        historyStore.addMessageRef(turnId ?? null, {
+          messageId,
+          direction: "out",
+          userId: to,
+          body: text,
+          createdAt: Date.now(),
+        });
+      } catch {
+        /* best-effort */
+      }
+    },
   });
   const ctx: DaemonContext = {
     account,
@@ -209,6 +234,46 @@ export async function runDaemon(): Promise<void> {
     sensitiveAllow,
     inboundMediaPruner,
   };
+  const baseTaskDelivery = new DeliveryService({
+    pipeline: sends,
+    refs: historyStore,
+    sensitiveAllow,
+    consecLimit: config.consecLimit,
+  });
+  // 所有任务推送与任务结果都按用户串行（媒体下载可能很慢，避免后发先至）。
+  const taskReplyChains = new Map<string, Promise<void>>();
+  const runTaskSerial = <T>(to: string, fn: () => Promise<T>): Promise<T> => {
+    const prev = taskReplyChains.get(to) ?? Promise.resolve();
+    const run = prev.then(fn, fn);
+    const tail = run.then(
+      () => undefined,
+      () => undefined,
+    );
+    taskReplyChains.set(to, tail);
+    const cleanup = (): void => {
+      if (taskReplyChains.get(to) === tail) taskReplyChains.delete(to);
+    };
+    tail.then(cleanup, cleanup);
+    return run;
+  };
+  const taskDelivery: DeliveryPort = {
+    sendText: (target, text, opts) =>
+      runTaskSerial(target.to, () => baseTaskDelivery.sendText(target, text, opts)),
+    sendMarkdown: (target, text, opts) =>
+      runTaskSerial(target.to, () => baseTaskDelivery.sendMarkdown(target, text, opts)),
+    sendImage: (target, image, opts) =>
+      runTaskSerial(target.to, () => baseTaskDelivery.sendImage(target, image, opts)),
+    sendFile: (target, file, opts) =>
+      runTaskSerial(target.to, () => baseTaskDelivery.sendFile(target, file, opts)),
+    sendItem: (target, item, fallbackText, opts) =>
+      runTaskSerial(target.to, () => baseTaskDelivery.sendItem(target, item, fallbackText, opts)),
+    sendReplyMedia: (target, rawText, opts) =>
+      runTaskSerial(target.to, () => baseTaskDelivery.sendReplyMedia(target, rawText, opts)),
+    sendNotice: (target, text, opts) =>
+      runTaskSerial(target.to, () => baseTaskDelivery.sendNotice(target, text, opts)),
+  };
+  // 回合外系统通知也走统一出站口（写 turn_id=NULL 的 out ref）。
+  ctx.delivery = taskDelivery;
   const tokenFor = (to: string) => state.contextTokens[`${account.botId}:${to}`];
   // 更新结果通知：编排器写在账号目录的 apply-notice.json；由存活下来的 daemon 认领并发送。
   // 无有效 token 时走 holdUndelivered，等下一条微信消息带来新 token 再补发。
@@ -217,24 +282,25 @@ export async function runDaemon(): Promise<void> {
     if (!notice) return;
     const to = notice.to || owner;
     const tok = tokenFor(to);
-    void sends
-      .sendOrdered(to, tok, notice.text, MessageState.FINISH, tok, (e) => {
-        if (isParamError(e)) {
-          // 旧 token/限流：交给持久化挂起队列，等用户下一条消息补发。
-          sends.holdUndelivered(to, notice.text, e, true);
-          return;
-        }
-        const attempts = (notice.attempts ?? 0) + 1;
-        if (attempts >= 3) {
-          log.warn(`更新结果通知发送失败 ${attempts} 次，放弃：`, String(e));
-          return;
-        }
-        try {
-          writeApplyNotice(DATA_DIR, notice.text, notice.id, notice.to, attempts);
-          log.warn(`更新结果通知发送失败（第 ${attempts} 次），稍后重试：`, String(e));
-        } catch (writeError) {
-          log.warn("更新结果通知重试入队失败:", String(writeError));
-        }
+    void taskDelivery
+      .sendText({ to, ctx: tok, userId: to, turnId: undefined }, notice.text, {
+        state: MessageState.FINISH,
+        fallbackToken: tok,
+        mustDeliver: true,
+        onError: (e) => {
+          if (isParamError(e)) return; // 已由 mustDeliver 挂起，等用户下一条消息补发
+          const attempts = (notice.attempts ?? 0) + 1;
+          if (attempts >= 3) {
+            log.warn(`更新结果通知发送失败 ${attempts} 次，放弃：`, String(e));
+            return;
+          }
+          try {
+            writeApplyNotice(DATA_DIR, notice.text, notice.id, notice.to, attempts);
+            log.warn(`更新结果通知发送失败（第 ${attempts} 次），稍后重试：`, String(e));
+          } catch (writeError) {
+            log.warn("更新结果通知重试入队失败:", String(writeError));
+          }
+        },
       })
       .catch((e) => log.warn("更新结果通知发送失败:", String(e)));
   };
@@ -247,12 +313,16 @@ export async function runDaemon(): Promise<void> {
     clearTurnMarker(DATA_DIR);
     const staleSince = staleTurn.startedAt ? `（开始于 ${staleTurn.startedAt}）` : "";
     log.warn(`上次退出时有回合没跑完：from=${staleTurn.from}${staleSince}；已补发说明`);
-    void sends
-      .sendOrdered(
-        staleTurn.from,
-        tokenFor(staleTurn.from),
+    void taskDelivery
+      .sendText(
+        {
+          to: staleTurn.from,
+          ctx: tokenFor(staleTurn.from),
+          userId: staleTurn.from,
+          turnId: undefined,
+        },
         "⚠️ 上一条消息的处理被 daemon 重启打断了，结果没跑完，不是还在后台跑。需要的话重发一次，我接着做。",
-        MessageState.FINISH,
+        { state: MessageState.FINISH, mustDeliver: true },
       )
       .catch(() => {});
   }
@@ -261,56 +331,35 @@ export async function runDaemon(): Promise<void> {
     const active = turn.active;
     if (!active) return;
     log.warn(`daemon 退出时回合仍在跑（from=${active.from}），已通知用户`);
-    await sends
-      .sendOrdered(
-        active.from,
-        tokenFor(active.from) ?? active.token,
+    await taskDelivery
+      .sendText(
+        {
+          to: active.from,
+          ctx: tokenFor(active.from) ?? active.token,
+          userId: active.from,
+          turnId: undefined,
+        },
         "⚠️ daemon 要重启（我在改代码 / 手动重启），这一轮会中断、结果可能没跑完；重启后我会再说明一次。",
-        MessageState.GENERATING,
+        { state: MessageState.GENERATING, mustDeliver: true },
       )
       .catch(() => {});
   };
   // worker 任务推送：先按与 brain 相同的口子解析出站图片/文件/视频，再发正文；
-  // 按用户串行（媒体要下载/读盘，若并发解析，后到的短回复可能抢先发出）。
-  const taskReplyChains = new Map<string, Promise<void>>();
+  // 调用方已按用户串行，这里直接用 baseTaskDelivery，避免重复排队导致死锁。
   const sendTaskReply = async (to: string, rawText: string): Promise<void> => {
     // 每次发送时现取 token：大文件下载可能耗时几十秒，期间用户又发过消息，旧 token 可能已失效。
     const tok = (): string | undefined => state.contextTokens[`${account.botId}:${to}`];
     const target = { to, ctx: tok(), userId: to, turnId: undefined };
     const opts = { state: MessageState.FINISH, fallbackToken: tok() };
-    const parsed = await taskDelivery.sendReplyMedia(target, rawText, opts);
+    const parsed = await baseTaskDelivery.sendReplyMedia(target, rawText, opts);
     // 只有媒体、没有正文时不必再发一条空消息；两者都没有才说明「没有内容」
     const finalText = parsed.sentText || (parsed.mediaCount === 0 ? "（没有内容）" : "");
     if (!finalText) return;
     // `sendText` 经统一出站口（含长文转 .md、预算与 out ref 登记），不再手工计数/直发。
-    await taskDelivery.sendText(target, finalText, opts);
+    await baseTaskDelivery.sendText(target, finalText, opts);
   };
-  // Phase 2：任务运行时由组合根创建，统一走 DeliveryService/HistoryPort；旧 setter 只留在兼容层给单测。
-  let historyStore: import("../../history/store.js").HistoryStore | undefined;
-  try {
-    historyStore = getHistoryWriter()?.storeOrUndefined();
-  } catch {
-    historyStore = undefined;
-  }
-  const baseTaskDelivery = new DeliveryService({
-    pipeline: sends,
-    refs: historyStore,
-    sensitiveAllow,
-    consecLimit: config.consecLimit,
-  });
-  const taskDelivery: DeliveryPort = baseTaskDelivery;
-  const enqueueTaskPush = (to: string, text: string): void => {
-    const prev = taskReplyChains.get(to) ?? Promise.resolve();
-    const next = prev.then(
-      () => sendTaskReply(to, text),
-      () => sendTaskReply(to, text),
-    );
-    taskReplyChains.set(to, next);
-    const cleanup = (): void => {
-      if (taskReplyChains.get(to) === next) taskReplyChains.delete(to);
-    };
-    next.then(cleanup, cleanup);
-  };
+  const enqueueTaskPush = (to: string, text: string): Promise<void> =>
+    runTaskSerial(to, () => sendTaskReply(to, text));
   const taskRuntime = createTaskRuntime({
     dir: DATA_DIR,
     push: enqueueTaskPush,
@@ -340,14 +389,14 @@ export async function runDaemon(): Promise<void> {
       }
     },
     delivery: taskDelivery,
-    history: createHistoryPort(historyStore),
+    history: createHistoryPort(historyStore, historyWriter),
     activeTurns: defaultActiveTurns,
   });
   installTaskRuntime(taskRuntime);
   // brain 主动派活的 10 秒拒绝窗：通知由 brain 的最终回复发出；拒绝后让 brain 在当前对话继续。
   const taskDelegation = new TaskDelegation({
     notify: async (to, text) => {
-      await sendTaskReply(to, text);
+      await enqueueTaskPush(to, text);
     },
     resumeBrain: (to, prompt) => {
       // 不能直接调 handleMessage：会覆盖 activeTurn，并与正在跑的回合抢 token/runId。

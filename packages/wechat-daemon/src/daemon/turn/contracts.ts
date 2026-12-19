@@ -98,6 +98,10 @@ export type SendOpts = {
   runId?: string;
   /** 文本过长转 .md 的阈值覆盖。 */
   mdThreshold?: number;
+  /** 必须送达（最终答案/任务结果/系统通知）：-2 失败时进持久化挂起队列。 */
+  mustDeliver?: boolean;
+  /** 发送失败时的额外回调（重试入队等）；mustDeliver 的挂起由 DeliveryService 自己处理。 */
+  onError?: (e: unknown) => void;
 };
 
 export type PreparedAttachments = {

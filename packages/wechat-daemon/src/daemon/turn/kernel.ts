@@ -321,7 +321,12 @@ export async function runTurn(spec: TurnSpec, deps: RunTurnDeps): Promise<TurnOu
     }
 
     const target: DeliveryTarget = { ...targetBase, turnId: rec.turnId };
-    const opts: SendOpts = { state: 2, runId: spec.runId, fallbackToken: undefined };
+    const opts: SendOpts = {
+      state: 2,
+      runId: spec.runId,
+      fallbackToken: undefined,
+      mustDeliver: true,
+    };
     let sentMedia = 0;
     let sentText: string | undefined;
 
@@ -369,18 +374,17 @@ export async function runTurn(spec: TurnSpec, deps: RunTurnDeps): Promise<TurnOu
         const r = await deps.delivery.sendText(target, draftText, opts);
         receipts.push(r);
         if (r.ok && r.kind === "md") sentMedia += 1;
-        sentText = r.ok ? (r.body ?? draftText) : draftText;
+        if (r.ok) sentText = r.body ?? draftText;
       } catch (e) {
         if (deps.rethrow) throw e;
         receipts.push({ ok: false, kind: "text", error: String(e), sentAt: now() });
-        sentText = draftText;
       }
     } else if (sentMedia === 0) {
       const fallback = "（没有内容）";
       try {
         const r = await deps.delivery.sendText(target, fallback, opts);
         receipts.push(r);
-        sentText = r.ok ? (r.body ?? fallback) : fallback;
+        if (r.ok) sentText = r.body ?? fallback;
       } catch (e) {
         if (deps.rethrow) throw e;
         sentText = fallback;

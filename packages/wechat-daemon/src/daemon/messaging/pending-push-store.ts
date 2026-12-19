@@ -38,7 +38,13 @@ export class PendingPushStore extends PendingPushes {
         for (const item of list ?? []) {
           if (typeof item?.text !== "string") continue;
           const tries = Number(item.tries);
-          super.push(to, item.text, Number.isFinite(tries) ? tries : 0);
+          const tid = Number(item.turnId);
+          super.push(
+            to,
+            item.text,
+            Number.isFinite(tries) ? tries : 0,
+            Number.isFinite(tid) ? tid : undefined,
+          );
           n += 1;
         }
       }
@@ -70,8 +76,8 @@ export class PendingPushStore extends PendingPushes {
   }
 
   /** 队列变了：写盘后返回条数（兼作 push 的返回值）。 */
-  pushAndSave(to: string, text: string, tries = 0): number {
-    const n = this.push(to, text, tries);
+  pushAndSave(to: string, text: string, tries = 0, turnId?: number): number {
+    const n = this.push(to, text, tries, turnId);
     this.save();
     return n;
   }

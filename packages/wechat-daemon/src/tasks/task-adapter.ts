@@ -101,6 +101,10 @@ export class TaskTurnAdapter implements TurnAdapter {
     }
   }
 
+  async stop(): Promise<void> {
+    this.o.conn.cancelTurn(this.o.sessionKey);
+  }
+
   formatOutcome(result: TurnAdapterResult, _spec: TurnSpec): TurnOutcomeDraft {
     const meta = (result.meta ?? {}) as {
       stopped?: boolean;
