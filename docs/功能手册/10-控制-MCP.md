@@ -2,9 +2,9 @@
 
 > 最后核对：2026-12-07
 
-**一句话**：让本机别的 AI（或大脑自己）通过 MCP 接口，管这台机器上正在跑的 WeMind 任务。
+**一句话**：让本机别的 AI（或大脑自己）通过 MCP 接口，管这台机器上正在跑的 WeMind 任务；还可以把要发到微信的文件/图片/视频暂存到当前回合。
 
-**不是什么**：它**不收也不发**微信消息；那是 `@wemind/wechat-mcp` 的活。两个包别装混。
+**不是什么**：它不**直接收发**微信消息；那是 `@wemind/wechat-mcp` 的活。`wemind_attach_file` 只暂存媒体，由 daemon 随当前回合最终回复统一发出。两个包别装混。
 
 ## 10.1 它能干什么
 
@@ -16,6 +16,7 @@
 | 给任务补话（等回复/运行中）        | 直接操作文件系统          |
 | 停一条或全部任务                   |                           |
 | 让 worker 查看任务并给别的任务补话 | worker 派新任务或结束任务 |
+| 暂存要回传到微信的图片/文件/视频   | 直接发微信消息            |
 
 **边界**：
 
@@ -72,7 +73,7 @@ wemind control-mcp remove --agent pi         # 卸载
 
 **依据**：`packages/wechat-daemon/src/cli/subcommands/cli-control-mcp.ts:USAGE`、`packages/wechat-daemon/src/control-mcp/config-install.ts`。
 
-**worker 的自动注入**：daemon 给 ACP worker 建会话时，会额外下发一个带 `--source worker` 的 `wemind_control`；配置文件型 worker 在 `managed` 副本里也会拿到同样的条目。worker 只看得到 `wemind_help`、`wemind_daemon_status`、`wemind_whoami`、`wemind_task_list`、`wemind_task_status`、`wemind_task_inject`；派发/结束工具不会出现在工具列表里。`WEMIND_CONTROL_WORKER=0` 或 `WEMIND_CONTROL_MCP=0` 可以关掉这条注入，关闭后 worker 仍可用 JSON CLI 给已有任务发消息。
+**worker 的自动注入**：daemon 给 ACP worker 建会话时，会额外下发一个带 `--source worker` 的 `wemind_control`；配置文件型 worker 在 `managed` 副本里也会拿到同样的条目。worker 只看得到 `wemind_help`、`wemind_daemon_status`、`wemind_whoami`、`wemind_task_list`、`wemind_task_status`、`wemind_task_inject`、`wemind_attach_file`；派发/结束工具不会出现在工具列表里。`WEMIND_CONTROL_WORKER=0` 或 `WEMIND_CONTROL_MCP=0` 可以关掉这条注入，关闭后 worker 仍可用 JSON CLI 给已有任务发消息（但无法回传媒体）。
 
 ## 10.3 工具（按角色）
 
@@ -86,9 +87,14 @@ wemind control-mcp remove --agent pi         # 卸载
 | `wemind_task_dispatch` | `instruction`、`context?`、`agent?`、`cwd?`                           | 派一条后台任务，返回 `#N`                                   | 否（隐藏）  |
 | `wemind_task_inject`   | `task_id`、`text`（上限 16000 字）、`expects_reply?`、`from_task_id?` | 给任务补话：等你回复→立即交付；运行中→排队进下一轮          | 是          |
 | `wemind_task_stop`     | `task_id` 或 `"all"`                                                  | 停一条或全部                                                | 否（隐藏）  |
+| `wemind_attach_file`   | `source`、`kind?`（`auto`/`image`/`file`/`video`）、`from_task_id?`   | 暂存图片/文件/视频，随当前回合最终回复统一发到微信          | 是          |
 
 **边界**：
 
+- `wemind_attach_file` 只暂存，不立即发送：成功回执是“已接收，将随本回合最终回复发出”。同回合最多 20 个、同来源去重；回合停止/取消/异常时丢弃暂存。
+- `source` 支持本地绝对路径、相对当前回合工作目录的路径、`file://` 和 `http(s)` URL；`external` 会话拒绝；brain 绑 `brain:<owner>`，worker 按会话任务号或 `from_task_id` 绑定（配置型 worker 必填），必须属于当前 owner 且有活跃回合。
+- 大小上限：本地图片 25MB、本地文件/视频 200MB；远程图片 25MB、远程文件/视频默认 200MB（`WECHAT_OUTBOUND_URL_MAX_MB`）。远程下载为简单 http(s)（最多 3 重定向、图片 15s / 文件视频 120s 超时、内存）；敏感文件可被“允许敏感文件”放行（文件/视频类，图片不放行），被拦时返回 `SENSITIVE_FILE` 并记入待补发。
+- 最终回复文本里的 Markdown 图片 / 裸链接 / `[附件]` 写法不再解析为媒体，只作为普通文本发送。
 - `wemind_task_dispatch` 的 `instruction` 要**写全**：worker 看不到你当前的对话；需要背景就放 `context`（有长度上限）。
 - `cwd` 必须是已存在的绝对路径，否则直接报错。
 - `wemind_task_inject` 对三种状态都有效：等你回复 → 立即交付；运行中 → 按序排队，当前这步做完后作为下一条 prompt 生效（回执「已记下…等当前这步做完就处理」）；已中断 → 按续跑处理。任务不存在会报“没有 #N 号任务”。

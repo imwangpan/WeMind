@@ -125,7 +125,9 @@ import {
   type InboundAttachment,
   type InboundMessage,
   type QuoteRef,
+  type ReplyMedia,
   type SendOpts,
+  type StagedAttachment,
   type TurnSpec,
 } from "../daemon/turn/contracts.js";
 import { normalizeInbound } from "../daemon/turn/inbound.js";
@@ -229,15 +231,39 @@ export function createTaskRuntime(deps: TaskRuntimeDeps = {}) {
       push(target.to, text);
       return ok("text", text);
     };
+    const sendImage = async (_t: DeliveryTarget, _image: Buffer): Promise<DeliveryReceipt> =>
+      ok("image", undefined);
+    const sendFile = async (_t: DeliveryTarget, file: ReplyMedia): Promise<DeliveryReceipt> =>
+      ok("file", file.name);
     return {
       sendText,
       sendMarkdown: sendText,
-      sendImage: async (_t, _image) => ok("image", undefined),
-      sendFile: async (_t, file) => ok("file", file.name),
+      sendImage,
+      sendFile,
       sendItem: async (_t, _item, fallbackText) => ok("item", fallbackText),
-      sendReplyMedia: async (target, rawText, opts) => {
+      sendReplyMedia: async (
+        target: DeliveryTarget,
+        rawText: string,
+        opts?: SendOpts,
+        staged: StagedAttachment[] = [],
+      ) => {
+        const receipts: DeliveryReceipt[] = [];
+        let mediaCount = 0;
+        for (const item of staged) {
+          const receipt =
+            item.kind === "image"
+              ? await sendImage(target, item.data)
+              : await sendFile(target, {
+                  kind: item.kind === "video" ? "video" : "file",
+                  name: item.name,
+                  data: item.data,
+                });
+          receipts.push(receipt);
+          if (receipt.ok) mediaCount += 1;
+        }
         const receipt = await sendText(target, rawText, opts);
-        return { sentText: rawText, receipts: [receipt] };
+        receipts.push(receipt);
+        return { sentText: rawText, receipts, mediaCount };
       },
       sendNotice: async (target, text) => {
         push(target.to, text);
@@ -1037,6 +1063,7 @@ export function createTaskRuntime(deps: TaskRuntimeDeps = {}) {
           sessionRef: task.key,
           origin: task.origin,
           startedAt: turnStartMs,
+          cwd: conn.effectiveCwd(),
         };
         const outcome = await runTurn(spec, {
           adapter,

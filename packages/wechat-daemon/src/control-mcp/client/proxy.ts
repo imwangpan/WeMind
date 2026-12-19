@@ -50,11 +50,17 @@ export type ControlProxy = {
  * 懒连接：daemon 重启后 token 会变，下一次请求重新读 runtime 文件并重连；tools/list 可安全重试一次，
  * tools/call 失败只重置连接、由调用方重试，避免网络中断后自动重放导致重复派发任务。
  */
+function envControlRole(): ControlSource | undefined {
+  const raw = process.env.WEMIND_CONTROL_ROLE;
+  return raw === "brain" || raw === "worker" ? raw : undefined;
+}
+
 export async function startProxy(
   loadBackend: () => ControlBackend | Promise<ControlBackend>,
   transport: Transport = new StdioServerTransport(),
   source: ControlSource = "external",
 ): Promise<ControlProxy> {
+  const resolvedSource = envControlRole() ?? source;
   const server = new Server(
     { name: "wemind_control_proxy", version: CLI_VERSION },
     { capabilities: { tools: {} }, instructions: CONTROL_MCP_GUIDE },
@@ -75,7 +81,7 @@ export async function startProxy(
     if (client) return client;
     if (!connecting) {
       connecting = Promise.resolve(loadBackend())
-        .then((backend) => connectBackend(backend, source))
+        .then((backend) => connectBackend(backend, resolvedSource))
         .then(async (next) => {
           if (closed) {
             await next.close().catch(() => undefined);

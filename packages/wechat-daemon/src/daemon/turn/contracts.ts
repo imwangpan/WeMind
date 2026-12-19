@@ -59,6 +59,8 @@ export type TurnSpec = {
   /** 上下文交接摘要（只在 adapter 拼进 prompt，不进用户原话/入站历史）。 */
   handoff?: { fromAgent: string; text: string };
   fallbackToken?: string;
+  /** 当前回合工作目录；用于解析 wemind_attach_file 的相对路径。 */
+  cwd?: string;
 };
 
 export type ReplyMedia = {
@@ -278,10 +280,33 @@ export type TurnDeps = {
   logger?: { info(msg: string): void; warn(msg: string): void; error(msg: string): void };
 };
 
+export type StagedAttachment = {
+  /** 本地 realpath 或规范化 URL，用于同回合去重。 */
+  sourceKey: string;
+  kind: "image" | "file" | "video";
+  name: string;
+  size: number;
+  data: Buffer;
+};
+
+export type StageAttachmentResult =
+  | {
+      ok: true;
+      alreadyStaged: boolean;
+      kind: "image" | "file" | "video";
+      name: string;
+      size: number;
+    }
+  | { ok: false; code: string; message: string; hint?: string };
+
 export type TurnHandle = {
   turnId?: number;
+  /** 当前回合工作目录（用于相对路径解析）。 */
+  cwd?: string;
   recordInbound(msg: InboundMessage): void;
   stop(reason?: string): void;
+  /** 仅在该回合活跃期间可调用；只暂存，回合末统一发送。 */
+  stageAttachment?(item: StagedAttachment): StageAttachmentResult;
 };
 
 export type TurnOutcome = {
@@ -310,6 +335,7 @@ export type DeliveryPort = {
     target: DeliveryTarget,
     rawText: string,
     opts?: SendOpts,
+    staged?: StagedAttachment[],
   ): Promise<{ sentText: string; receipts: DeliveryReceipt[]; mediaCount?: number }>;
   sendNotice(target: DeliveryTarget, text: string, opts?: SendOpts): Promise<DeliveryReceipt>;
 };

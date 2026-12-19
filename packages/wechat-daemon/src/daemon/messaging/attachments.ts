@@ -5,7 +5,6 @@ import { fileURLToPath } from "node:url";
 import { DATA_DIR, classifyMediaByName, type MediaKind } from "@wemind/wechat-ilink-core";
 
 import { agentSensitivePathSnapshot } from "../../agents/agent-registry.js";
-import { maskCodeRegions } from "./markdown-code.js";
 
 /**
  * 出站附件：brain 用显式 Markdown 链接 `[附件](file:///abs/path)` / `[文件](...)` / `[视频](...)`
@@ -15,10 +14,11 @@ import { maskCodeRegions } from "./markdown-code.js";
  *  - 只认显式 `[附件]/[文件]/[视频]` 语法，不扫描普通链接；
  *  - 只允许本地绝对路径（file:// 或盘符/根路径），拒绝 UNC/网络路径（避免向远端主机发 SMB 认证）与 NTFS 数据流；
  *  - realpath 后拒绝凭证/状态类文件（防止提示注入把 account.json、agent 登录态发出去）；
- *  - 单文件大小上限（默认 25MB）。
+ *  - 单文件大小上限（默认 200MB）。
  */
 
-const DEFAULT_MAX_BYTES = (Number(process.env.WECHAT_OUTBOUND_FILE_MAX_MB) || 25) * 1024 * 1024;
+export const DEFAULT_MAX_BYTES =
+  (Number(process.env.WECHAT_OUTBOUND_FILE_MAX_MB) || 200) * 1024 * 1024;
 
 const SENSITIVE_NAMES = new Set([
   "account.json",
@@ -165,73 +165,27 @@ export function isSensitiveFileError(e: unknown): e is SensitiveFileError {
   );
 }
 
+/**
+ * 出站附件请求：路径与类型已由 attach_file 解析；这里只做本地安全校验。
+ */
 export type ExtractedAttachment = {
   src: string;
-  /** 由链接标签决定的类型；`附件` 交给扩展名判断。 */
+  /** 显式指定的类型；auto 交给扩展名判断。 */
   kind?: MediaKind;
 };
-
-/**
- * 从 brain 回复里提取显式附件链接，并返回去掉这些链接后的文本。
- * 先解析尖括号形式 `[附件](<路径>)`（路径里可以有括号），再解析普通形式；普通形式不允许括号。
- */
-export function extractAttachments(text: string): {
-  attachments: ExtractedAttachment[];
-  text: string;
-} {
-  const attachments: ExtractedAttachment[] = [];
-  const seen = new Set<string>();
-  const ranges: Array<[number, number]> = [];
-  const raw = text ?? "";
-  // 只在正文里找：代码围栏/行内代码里的写法是示例（agent 常会教用户怎么写）。
-  const masked = maskCodeRegions(raw);
-  const collect = (input: string, re: RegExp): void => {
-    for (const m of input.matchAll(re)) {
-      const start = m.index ?? 0;
-      const src = (m[2] ?? "").trim();
-      // 出站附件只接受本地绝对路径；http(s) 链接保留在正文里，避免误把网页当文件。
-      if (!src || /^https?:/i.test(src)) continue;
-      const label: string = m[1];
-      const kind: MediaKind | undefined =
-        label === "视频" ? "video" : label === "文件" ? "file" : undefined;
-      const key = `${kind ?? "auto"}:${src}`;
-      if (!seen.has(key)) {
-        seen.add(key);
-        attachments.push({ src, kind });
-      }
-      ranges.push([start, start + m[0].length]);
-    }
-  };
-  collect(masked, /\[(附件|文件|视频)\]\(\s*<([^>\n]+)>\s*\)/g);
-  // 普通形式整段排除 `<` 与 `(`：残缺的尖括号语法、以及含 `)` 的路径都保留为正文，
-  // 避免把 `report (1).pdf` 截成 `report (1` 后发错文件。这类路径必须写成 `<...>`。
-  collect(masked, /\[(附件|文件|视频)\]\(\s*([^<()\n][^<()\n]*?)\s*\)/g);
-  // 没有附件链接时原样返回：下面的清理只用于「移除链接后留下的空行」，不该改动正文里的 Markdown 代码块空行或首尾空白。
-  if (attachments.length === 0) return { attachments: [], text: raw };
-  let out = raw;
-  // 从后往前切，避免前面的删除让后面的下标失效。
-  for (const [start, end] of ranges.sort((a, b) => b[0] - a[0])) {
-    out = out.slice(0, start) + out.slice(end);
-  }
-  return {
-    attachments,
-    text: out
-      .replace(/[ \t]+\n/g, "\n")
-      .replace(/\n{3,}/g, "\n\n")
-      .trim(),
-  };
-}
 
 export type ResolvedAttachment = {
   data: Buffer;
   fileName: string;
   kind: MediaKind;
+  /** 解析后的真实路径，用于 attach_file 去重与发送阶段复检。 */
+  realPath: string;
   /** 命中了敏感名单、但被「允许敏感文件」窗口放行（调用方据此记日志，便于事后审计）。 */
   sensitiveBypassed?: boolean;
 };
 
 /** file:// URL 只接受空 host；localhost 会被 WHATWG URL 规范化为空 host（等价 file:///），带其它 host 的写法一律按网络路径拒绝（Windows 上 fileURLToPath 会解析成 UNC）。 */
-function localFilePath(src: string): string {
+export function localFilePath(src: string): string {
   if (!/^file:/i.test(src)) return src;
   let url: URL;
   try {
@@ -296,6 +250,7 @@ export function resolveAttachment(
     data: fs.readFileSync(real),
     fileName,
     kind,
+    realPath: real,
     sensitiveBypassed: sensitive && opts.allowSensitive === true,
   };
 }

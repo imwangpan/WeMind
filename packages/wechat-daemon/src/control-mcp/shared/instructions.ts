@@ -5,7 +5,7 @@
  * `wemind control-mcp instructions`。写给 Agent 看，保持短、可执行，不写实现细节。
  */
 export const CONTROL_MCP_GUIDE = `WeMind control MCP controls a WeMind daemon already running on this machine.
-It does NOT receive or send WeChat messages. It only manages the daemon owner's background tasks.
+It does NOT receive WeChat messages. It manages the daemon owner's background tasks and lets the active turn stage images, files and videos for its final reply.
 
 Prerequisites
 - The daemon must be running: \`wemind start\` (or \`wemind start --all\`).
@@ -21,7 +21,7 @@ Tools
 - \`wemind_task_dispatch\`: start a WeMind background worker task and return its task id. A \`context\` field can pass the part of the chat the worker needs; the worker never sees the full conversation. A WeMind background task survives the current turn, appears in \`wemind_task_list\` as #N, and has a 10-second reject window. It is different from a temporary subtask or sub-agent you may run inside the current turn; that temporary work does not create a WeMind #N task.
 - \`wemind_task_inject\`: send text into an existing task. Waiting for a reply → delivered at once; still running → queued in order and used as the next prompt after the current turn; interrupted → resumes the task.
 - \`wemind_task_stop\`: stop one task, or all tasks with \`task_id: "all"\`.
-- \`wemind_agent_guide\` / \`wemind_agent_spec\` / \`wemind_agent_list\` / \`wemind_agent_check\`: read-only onboarding helpers for wiring an ACP agent into WeMind. They never spawn, install or switch the brain; run the printed CLI commands for that.
+- \`wemind_attach_file\`: stage an image, file or video to be sent with this turn's final reply. Pass \`source\` (absolute path, relative path resolved against the current turn's working directory, \`file://\` URI, or http/https URL) and optional \`kind\` (\`auto\` default, \`image\`, \`file\`, \`video\`). Do not pass \`from_task_id\` in a brain turn. The tool only stages: \`staged: true\` means accepted, not delivered yet; media is sent when the turn ends. Up to 20 attachments per turn; already staged duplicates are ignored.\n- \`wemind_agent_guide\` / \`wemind_agent_spec\` / \`wemind_agent_list\` / \`wemind_agent_check\`: read-only onboarding helpers for wiring an ACP agent into WeMind. They never spawn, install or switch the brain; run the printed CLI commands for that.
 - \`wemind_help\`: print this guide again.
 
 Collaboration messages
@@ -44,6 +44,7 @@ Brain turn rules
 - Always pass a short \`context\` when the worker needs facts from this chat; never assume it can see the conversation.
 - After dispatch, the block below the tool result's \`MUST_SEND_VERBATIM:\` marker is the user-facing message. Include it exactly in your final reply; keep #N and the reject rule. If you have a temporary subtask/sub-agent capability, it belongs to the current turn and is not a WeMind #N task; do not describe it as one. If the user replies 「拒绝」 within 10 seconds the task is cancelled and you should continue inline.
 - \`delegation: off\` means the user turned off brain auto-dispatch; do not dispatch from a brain turn then.
+- To send an image, file or video to the user, call \`wemind_attach_file\`; do not write Markdown image or attachment links (they are sent as plain text, not media).
 
 Do not use this server for trivial chat, for reading WeChat messages, or for tasks that depend on the current conversation. Use \`@wemind/wechat-mcp\` only when you want to be the WeChat bot itself; it cannot run while the daemon is running.
 
@@ -81,7 +82,7 @@ Tools available to a worker
 - \`wemind_task_status\`: read one task by id, including its goal summary, status, turns, working directory, and recent output.
 - \`wemind_task_inject\`: send text into an existing task. Pass an explicit \`task_id\`. If your \`WEMIND_TASK_ID\` is not set (for example a config-file worker), read your task id from the first task prompt (「你的任务编号是 #N」) and pass it as \`from_task_id\` so the recipient can reply; \`wemind_whoami\` only sees this MCP process env and returns null there. \`expects_reply: true\` requires a sender identity.
 - \`wemind_agent_guide\` / \`wemind_agent_spec\` / \`wemind_agent_list\` / \`wemind_agent_check\`: read-only agent onboarding helpers (no spawn, install or brain switch).
-- \`wemind_help\`: print this guide again.
+- \`wemind_attach_file\`: stage an image, file or video to be sent with this task turn's final reply. Pass \`source\` (absolute path, relative path resolved against your task working directory, \`file://\` URI, or http/https URL) and optional \`kind\` (\`auto\` default, \`image\`, \`file\`, \`video\`). If your \`WEMIND_TASK_ID\` is not set (for example a config-file worker), also pass \`from_task_id\` with your own task id from the task prompt (\`你的任务编号是 #N\`); otherwise omit it. The tool only stages (\`staged: true\` means accepted, not delivered); media is sent when the turn ends. Up to 20 attachments per turn; duplicates are ignored. Never use Markdown image/attachment links to send media.\n- \`wemind_help\`: print this guide again.
 
 How to collaborate
 0. If you received a collaboration message, call \`wemind_task_status\` for its sender first. The header shows the sender as \`#N（<goal summary> · <agent> · <status>）\`; the second line gives the shortest reply form.

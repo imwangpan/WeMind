@@ -27,3 +27,16 @@ export type ControlContext = {
   /** 控制 MCP 来自哪条 worker 任务；brain/external 通常没有。 */
   taskId?: number;
 };
+
+/** wemind_attach_file 的返回值；成功只代表已暂存，不代表已发送。 */
+export type AttachFileResult =
+  | {
+      ok: true;
+      staged: true;
+      kind: "image" | "file" | "video";
+      name: string;
+      size: number;
+      alreadyStaged: boolean;
+      note: string;
+    }
+  | { ok: false; error: { code: string; message: string; hint?: string } };

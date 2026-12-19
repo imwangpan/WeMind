@@ -6,7 +6,7 @@
 >
 > 不适用：让 Agent 直接收发微信。那种场景用 [`@wemind/wechat-mcp`](接入其它-ACP-Agent.md) 的 `wemind-mcp`，它自己长轮询微信，不需要 daemon。两种形态共用同一个 bot token 时**只能二选一**。
 >
-> 只想查七个工具怎么用、边界是什么：看[功能手册 10](../功能手册/10-控制-MCP.md)。本文只讲“怎么把它接上”。
+> 只想查工具怎么用、边界是什么：看[功能手册 10](../功能手册/10-控制-MCP.md)。本文只讲“怎么把它接上”。
 
 ## 1. 它是什么
 
@@ -149,21 +149,27 @@ wemind control-mcp remove --agent pi
 
 ## 5. 工具
 
-| 工具                   | 参数                                                      | 返回 / 行为                                                                                                                      |
-| ---------------------- | --------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------- |
-| `wemind_help`          | 无                                                        | 返回本页的使用说明（前提、接法、工具、委派流程）                                                                                 |
-| `wemind_daemon_status` | 无                                                        | daemon 版本、pid、登录者、数据目录、任务计数                                                                                     |
-| `wemind_task_list`     | 无                                                        | 文本任务表 + JSON；含编号、agent、状态、轮次、cwd、最近结果                                                                      |
-| `wemind_task_status`   | `task_id`                                                 | 单条任务详情                                                                                                                     |
-| `wemind_task_dispatch` | `instruction`，可选 `context` / `agent` / `cwd`           | 返回 `task_id` 和 `MUST_SEND_VERBATIM` 标记下方那段；brain 回合内先进入 10 秒 `pending`，外部 MCP 立即执行；结果仍推给微信登录者 |
-| `wemind_task_inject`   | `task_id` + `text`，可选 `expects_reply` / `from_task_id` | 给任务补话：等你回复 → 立即交付；运行中 → 排队进下一轮；已中断 → 续跑；worker 必须带自己的任务身份                               |
-| `wemind_task_stop`     | 可选 `task_id`（数字或 `"all"`）                          | 结束一条/全部；正在跑的任务会被杀，等回复的任务保留给池复用                                                                      |
-| `wemind_agent_guide`   | 可选 `format`（`text`/`json`）                            | 返回本机接入指南（同 `agent guide`，含本机命令前缀与给 Agent 的一句话模板）                                                      |
-| `wemind_agent_spec`    | 可选 `format`（`markdown`/`json`）                        | 返回自定义 Agent 定义的字段表（`agent spec` 的 MCP 版；`json` 含 JSON Schema）                                                   |
-| `wemind_agent_list`    | 无                                                        | 列出本机 Agent 定义：来源（内置/本机/包）、可用性、最近一条探测记录                                                              |
-| `wemind_agent_check`   | `target`（已安装的定义名，或 `.json` 文件路径）           | 只做 schema 校验与定义摘要，**不 spawn 进程**（避免 MCP 调用卡住）                                                               |
+| 工具                   | 参数                                                                   | 返回 / 行为                                                                                                                      |
+| ---------------------- | ---------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------- |
+| `wemind_help`          | 无                                                                     | 返回本页的使用说明（前提、接法、工具、委派流程）                                                                                 |
+| `wemind_whoami`        | 无                                                                     | 返回当前控制 MCP 的 `from_task_id`、`can_dispatch`、`owner`、`source`                                                            |
+| `wemind_daemon_status` | 无                                                                     | daemon 版本、pid、登录者、数据目录、任务计数                                                                                     |
+| `wemind_task_list`     | 无                                                                     | 文本任务表 + JSON；含编号、agent、状态、轮次、cwd、最近结果                                                                      |
+| `wemind_task_status`   | `task_id`                                                              | 单条任务详情                                                                                                                     |
+| `wemind_task_dispatch` | `instruction`，可选 `context` / `agent` / `cwd`                        | 返回 `task_id` 和 `MUST_SEND_VERBATIM` 标记下方那段；brain 回合内先进入 10 秒 `pending`，外部 MCP 立即执行；结果仍推给微信登录者 |
+| `wemind_task_inject`   | `task_id` + `text`，可选 `expects_reply` / `from_task_id`              | 给任务补话：等你回复 → 立即交付；运行中 → 排队进下一轮；已中断 → 续跑；worker 必须带自己的任务身份                               |
+| `wemind_task_stop`     | 可选 `task_id`（数字或 `"all"`）                                       | 结束一条/全部；正在跑的任务会被杀，等回复的任务保留给池复用                                                                      |
+| `wemind_attach_file`   | `source`，可选 `kind`（`auto`/`image`/`file`/`video`）/ `from_task_id` | 把本地/相对路径/`file://`/http(s) 文件、图片或视频暂存到当前回合，随最终回复统一发出；仅暂存，停止/异常时丢弃                    |
+| `wemind_agent_guide`   | 可选 `format`（`text`/`json`）                                         | 返回本机接入指南（同 `agent guide`，含本机命令前缀与给 Agent 的一句话模板）                                                      |
+| `wemind_agent_spec`    | 可选 `format`（`markdown`/`json`）                                     | 返回自定义 Agent 定义的字段表（`agent spec` 的 MCP 版；`json` 含 JSON Schema）                                                   |
+| `wemind_agent_list`    | 无                                                                     | 列出本机 Agent 定义：来源（内置/本机/包）、可用性、最近一条探测记录                                                              |
+| `wemind_agent_check`   | `target`（已安装的定义名，或 `.json` 文件路径）                        | 只做 schema 校验与定义摘要，**不 spawn 进程**（避免 MCP 调用卡住）                                                               |
 
 四个 `wemind_agent_*` 工具是只读的：写盘与换脑仍走 CLI（`agent add` / `brain switch`），MCP 不提供。
+
+`wemind_attach_file` 是当前唯一的出站媒体入口：最终回复里的 Markdown 图片 / 附件链接不再解析。`source` 支持本地绝对/相对路径（相对当前回合 cwd）、`file://`、`http(s)` URL；单回合最多 20 个，同来源去重。`external` 会话拒绝；brain 绑定 `brain:<owner>` 活跃回合；worker 用会话任务号或 `from_task_id` 绑定（配置型 worker 必填），必须属于当前 owner。敏感文件返回 `SENSITIVE_FILE` 并记入待补发；成功只表示“已接收，将随最终回复发出”，不是已发送。
+
+控制 MCP 的进程角色优先级：`WEMIND_CONTROL_ROLE=brain|worker`（daemon 注入的 stdio proxy 自带）优先于启动参数和 `x-wemind-source`；`WEMIND_TASK_ID` 仍会作为 `x-wemind-task-id` 传给 daemon。
 
 `instruction` 上限 4000 字，给已有任务补话的 `text` 上限 16000 字。worker **看不到当前对话**，所以指令要自包含：目标、输入、输出位置、验收标准；需要少量聊天背景时用 `context`（同样上限 4000 字），不要整段粘贴聊天记录。`cwd` 必须是已存在的绝对目录；UNC/网络路径会被拒绝。
 

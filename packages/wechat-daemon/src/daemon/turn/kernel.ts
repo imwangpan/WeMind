@@ -7,9 +7,12 @@ import type {
   MessageRefInput,
   ReplyMedia,
   SendOpts,
+  StageAttachmentResult,
+  StagedAttachment,
   TurnAdapter,
   TurnAdapterResult,
   TurnDeps,
+  TurnHandle,
   TurnOutcome,
   TurnPrompt,
   TurnRecordInput,
@@ -25,11 +28,8 @@ export type RunTurnDeps = TurnDeps & {
   activeKey?: string;
 };
 
-type InternalTurn = {
-  turnId?: number;
-  recordInbound(msg: InboundMessage): void;
-  stop(reason?: string): void;
-};
+/** 单回合暂存附件总大小上限，防止 20×200MB 全量 Buffer 打爆 daemon 堆内存。 */
+export const MAX_STAGED_TOTAL_BYTES = 500 * 1024 * 1024;
 
 function errText(e: unknown): string {
   return e instanceof Error ? (e.stack ?? e.message) : String(e);
@@ -102,7 +102,46 @@ export async function runTurn(spec: TurnSpec, deps: RunTurnDeps): Promise<TurnOu
   let stopReason: string | undefined;
   let askAbort: AbortController | undefined;
   let activeUnregister: (() => void) | undefined;
-  let handle: InternalTurn | undefined;
+  let handle: TurnHandle | undefined;
+  let staged: StagedAttachment[] = [];
+  let discardedStaged = 0;
+  let acceptingStage = false;
+
+  const stageAttachment = (item: StagedAttachment): StageAttachmentResult => {
+    if (!acceptingStage) {
+      return {
+        ok: false,
+        code: "NO_ACTIVE_TURN",
+        message: "当前回合已结束，不能继续暂存附件",
+      };
+    }
+    const dup = staged.find((s) => s.sourceKey === item.sourceKey && s.kind === item.kind);
+    if (dup) {
+      return {
+        ok: true,
+        alreadyStaged: true,
+        kind: dup.kind,
+        name: dup.name,
+        size: dup.size,
+      };
+    }
+    if (staged.length >= 20) {
+      return {
+        ok: false,
+        code: "TOO_MANY_FILES",
+        message: "单个回合最多暂存 20 个附件",
+      };
+    }
+    if (staged.reduce((sum, s) => sum + s.size, 0) + item.size > MAX_STAGED_TOTAL_BYTES) {
+      return {
+        ok: false,
+        code: "TOO_LARGE",
+        message: "单个回合暂存附件总大小超过上限（500 MB）",
+      };
+    }
+    staged.push(item);
+    return { ok: true, alreadyStaged: false, kind: item.kind, name: item.name, size: item.size };
+  };
 
   const activeKey =
     deps.activeKey ?? (spec.taskId !== undefined ? `task:${spec.taskId}` : `brain:${spec.userId}`);
@@ -126,6 +165,7 @@ export async function runTurn(spec: TurnSpec, deps: RunTurnDeps): Promise<TurnOu
 
   handle = {
     turnId: rec.turnId,
+    cwd: spec.cwd,
     recordInbound(msg: InboundMessage) {
       if (!msg.messageId) return;
       try {
@@ -147,9 +187,13 @@ export async function runTurn(spec: TurnSpec, deps: RunTurnDeps): Promise<TurnOu
     stop(reason?: string) {
       stopped = true;
       stopReason = reason;
+      acceptingStage = false;
+      discardedStaged += staged.length;
+      staged = [];
       askAbort?.abort(reason ?? "stopped");
       void deps.adapter.stop?.().catch(() => {});
     },
+    stageAttachment,
   };
 
   let timers: ReturnType<typeof setTimeout>[] = [];
@@ -168,7 +212,8 @@ export async function runTurn(spec: TurnSpec, deps: RunTurnDeps): Promise<TurnOu
   let timedOutStop = false;
 
   try {
-    activeUnregister = deps.activeTurns?.register(activeKey, handle);
+    acceptingStage = true;
+    activeUnregister = deps.activeTurns?.register(activeKey, handle!);
     const attachments = {
       attachments: inboundAttachments(spec.inbound),
       images: [] as Buffer[],
@@ -331,16 +376,30 @@ export async function runTurn(spec: TurnSpec, deps: RunTurnDeps): Promise<TurnOu
     };
     let sentMedia = 0;
     let sentText: string | undefined;
+    acceptingStage = false;
+    const shouldDiscard = stopped || status !== "ok";
+    const droppedStaged = shouldDiscard ? Math.max(discardedStaged, staged.length) : 0;
+    const stagedForSend = shouldDiscard ? [] : staged;
+    staged = [];
+    if (droppedStaged > 0) {
+      draftText = [draftText, `（已丢弃 ${droppedStaged} 个暂存的附件，未发送。）`]
+        .filter(Boolean)
+        .join("\n\n");
+    }
 
-    if (deps.adapter.replyMode === "reply-media" && draftText) {
-      const parsed = await deps.delivery.sendReplyMedia(target, draftText, opts);
+    if (deps.adapter.replyMode === "reply-media" && (draftText || stagedForSend.length > 0)) {
+      const parsed = await deps.delivery.sendReplyMedia(target, draftText, opts, stagedForSend);
       receipts.push(...parsed.receipts);
       sentMedia =
         parsed.mediaCount ??
         parsed.receipts.filter((r) => r.ok && (r.kind === "image" || r.kind === "file")).length;
       draftText = parsed.sentText;
-    } else
-      for (const media of draftMedia ?? []) {
+    } else {
+      const pendingMedia: ReplyMedia[] = [
+        ...stagedForSend.map((s) => ({ kind: s.kind, name: s.name, data: s.data })),
+        ...(draftMedia ?? []),
+      ];
+      for (const media of pendingMedia) {
         const bytes = mediaBytes(media);
         if (media.kind === "image") {
           if (!bytes) continue;
@@ -364,6 +423,7 @@ export async function runTurn(spec: TurnSpec, deps: RunTurnDeps): Promise<TurnOu
           }
         }
       }
+    }
 
     if (draftText) {
       if (
@@ -419,6 +479,8 @@ export async function runTurn(spec: TurnSpec, deps: RunTurnDeps): Promise<TurnOu
     return outcome;
   } catch (e) {
     clearTimers();
+    acceptingStage = false;
+    staged = [];
     finalize({
       status: stopped ? "stopped" : "failed",
       error: errText(e),
@@ -438,6 +500,6 @@ export async function runTurn(spec: TurnSpec, deps: RunTurnDeps): Promise<TurnOu
   } finally {
     clearTimers();
     activeUnregister?.();
-    if (timedOutStop) handle.stop(stopReason);
+    if (timedOutStop) handle?.stop(stopReason);
   }
 }

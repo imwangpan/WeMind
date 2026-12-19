@@ -28,6 +28,7 @@ import { getHistoryWriter, pruneHistory } from "../../history/recorder.js";
 import { createTaskRuntime } from "../../tasks/task-runtime.js";
 import { createHistoryPort } from "../turn/history-port.js";
 import { defaultActiveTurns } from "../turn/active-registry.js";
+import { onAttachFile } from "../turn/attach-file.js";
 import { normalizeInbound } from "../turn/inbound.js";
 import { DeliveryService } from "../turn/delivery.js";
 import type { DeliveryPort } from "../turn/contracts.js";
@@ -267,8 +268,10 @@ export async function runDaemon(): Promise<void> {
       runTaskSerial(target.to, () => baseTaskDelivery.sendFile(target, file, opts)),
     sendItem: (target, item, fallbackText, opts) =>
       runTaskSerial(target.to, () => baseTaskDelivery.sendItem(target, item, fallbackText, opts)),
-    sendReplyMedia: (target, rawText, opts) =>
-      runTaskSerial(target.to, () => baseTaskDelivery.sendReplyMedia(target, rawText, opts)),
+    sendReplyMedia: (target, rawText, opts, staged) =>
+      runTaskSerial(target.to, () =>
+        baseTaskDelivery.sendReplyMedia(target, rawText, opts, staged),
+      ),
     sendNotice: (target, text, opts) =>
       runTaskSerial(target.to, () => baseTaskDelivery.sendNotice(target, text, opts)),
   };
@@ -347,16 +350,12 @@ export async function runDaemon(): Promise<void> {
   // worker 任务推送：先按与 brain 相同的口子解析出站图片/文件/视频，再发正文；
   // 调用方已按用户串行，这里直接用 baseTaskDelivery，避免重复排队导致死锁。
   const sendTaskReply = async (to: string, rawText: string): Promise<void> => {
-    // 每次发送时现取 token：大文件下载可能耗时几十秒，期间用户又发过消息，旧 token 可能已失效。
+    // 每次发送时现取 token：期间用户又发过消息，旧 token 可能已失效。
     const tok = (): string | undefined => state.contextTokens[`${account.botId}:${to}`];
     const target = { to, ctx: tok(), userId: to, turnId: undefined };
     const opts = { state: MessageState.FINISH, fallbackToken: tok() };
-    const parsed = await baseTaskDelivery.sendReplyMedia(target, rawText, opts);
-    // 只有媒体、没有正文时不必再发一条空消息；两者都没有才说明「没有内容」
-    const finalText = parsed.sentText || (parsed.mediaCount === 0 ? "（没有内容）" : "");
-    if (!finalText) return;
-    // `sendText` 经统一出站口（含长文转 .md、预算与 out ref 登记），不再手工计数/直发。
-    await baseTaskDelivery.sendText(target, finalText, opts);
+    // MCP-only：最终正文里的链接不再解析成媒体；只有空文本才补一句。
+    await baseTaskDelivery.sendText(target, rawText || "（没有内容）", opts);
   };
   const enqueueTaskPush = (to: string, text: string): Promise<void> =>
     runTaskSerial(to, () => sendTaskReply(to, text));
@@ -493,6 +492,11 @@ export async function runDaemon(): Promise<void> {
       isBrainTurn: (source) => source === "brain",
       delegationEnabled: () => readWechatSettings(DATA_DIR).settings.delegation === "auto",
       onTaskStopped: (id) => purgeMediaRouteForStopped(ctx, owner, id),
+      attachFile: (attachCtx, input) =>
+        onAttachFile(attachCtx, input, {
+          activeTurns: defaultActiveTurns,
+          sensitiveAllow,
+        }),
     });
   } catch (e) {
     log.warn("控制 MCP 启动失败（不影响微信）:", describeError(e, import.meta.url));

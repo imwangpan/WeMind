@@ -162,6 +162,35 @@ describe("DeliveryService", () => {
     expect(refs.addMessageRef).toHaveBeenCalledTimes(3);
   });
 
+  it("敏感图片即使敏感放行窗口开着也不发送、不进待补发", async () => {
+    const pipeline = makePipeline({ budgetOf: vi.fn(() => ({ count: 0 })) });
+    const rememberPending = vi.fn();
+    const delivery = new DeliveryService({
+      pipeline,
+      refs: { addMessageRef: vi.fn() } as never,
+      sensitiveAllow: { active: () => true, rememberPending },
+      now: () => 1234,
+    });
+    const result = await delivery.sendReplyMedia(
+      { to: "u1", ctx: "ctx", userId: "u1", turnId: 5 },
+      "正文",
+      {},
+      [
+        {
+          sourceKey: "C:\\secret\\.env.png",
+          kind: "image",
+          name: ".env.png",
+          size: 3,
+          data: Buffer.from("abc"),
+        },
+      ],
+    );
+    expect(result.mediaCount).toBe(0);
+    expect(pipeline.sendImageOrdered).not.toHaveBeenCalled();
+    expect(rememberPending).not.toHaveBeenCalled();
+    expect(result.sentText).toContain("敏感");
+  });
+
   it("文件无内容时不发请求、返回失败回执", async () => {
     const { delivery, pipeline, refs } = setup();
     const receipt = await delivery.sendFile(
