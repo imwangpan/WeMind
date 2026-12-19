@@ -530,7 +530,7 @@ sendReplyMedia(
 | `packages/wechat-daemon/src/tasks/worker-acp.ts`                                | 首轮提示按能力判定选变体；保留 ACP 会话条目的 `WEMIND_TASK_ID` 与 `workerSessionMcpServers` 用法                                                                                     |
 | `packages/wechat-daemon/src/tasks/task-runtime.ts`                              | 任务 `TurnSpec` 传 `task.cwd`（没有则 `effectiveWorkerCwd(task.cwd)`）；核对任务回执走统一 `DeliveryService`                                                                         |
 | `packages/wechat-daemon/src/daemon/messaging/attachments.ts`、`image-reply.ts`  | 保留校验/下载/分类函数；删除最终回复链接解析入口与裸 URL 识别入口；文件/视频 URL 下载用简单实现                                                                                      |
-| 文档                                                                            | 更新控制 MCP 文档工具表、接入文档、`docs/README.md`、`llms.txt`、`待办-同类方案功能跟进.md` 对应条目状态                                                                             |
+| 文档                                                                            | 更新控制 MCP 文档工具表、接入文档、`docs/README.md`、`llms.txt` 等对应条目状态                                                                                                       |
 | 测试                                                                            | 见 §10                                                                                                                                                                               |
 
 ---
