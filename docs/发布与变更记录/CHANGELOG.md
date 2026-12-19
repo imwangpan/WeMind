@@ -23,6 +23,22 @@
 
 - **回合评审修复（2026-12-19）**：用户停止保留中断前已生成的正文且不再重试；`-2` 仍挂起补发并只扣一次进度预算；结构化 item 回退补账；`HistoryPort` 恢复事件合并、300 条上限、4000 字截断、脱敏与收尾守卫；引用反查按用户隔离；让位/挂起补发和回合外通知带原 `turnId` 登记引用；任务结果并入串行链。
 
+## [2.6.0] — 2026-12-20
+
+### Added
+
+- **出站媒体统一走控制 MCP 工具（2026-12-20）**：新增 `wemind_attach_file`，brain 与 worker 回合中的图片/文件/视频统一由工具暂存、回合结束发送；支持绝对/相对路径（按会话 cwd）、`file://`、公网 http(s) URL，图片 25MB、文件/视频本地 200MB、远程默认 200MB（`WECHAT_OUTBOUND_URL_MAX_MB`，120 秒超时），单回合最多 20 个、总大小 500MB；同回合重复暂存去重，停止/失败丢弃暂存并提示；远程地址与重定向逐跳拒绝本机/内网。
+- **控制 MCP 能力自检与提示切换**：新增 `control-availability.ts` 判定当前 brain/worker 是否拿到 `wemind_attach_file`（ACP 会话、managed 配置、direct 配置），首轮提示与能力变化提示自动切换；不可用时指导执行 `wemind control-mcp install --agent <agent>`。工具绑定活跃回合与任务身份，配置型 worker 用 `from_task_id`。
+- **回合内核暂存附件**：`TurnSpec`/`TurnHandle`/`DeliveryPort` 增加 cwd 与暂存附件契约，brain/worker 任务适配器、boot 串行投递和 legacy 投递路径全部接入；工具返回明确「仅暂存、未发送」。
+
+### Changed
+
+- **移除最终回复链接解析**：最终文本里的 Markdown 图片、`[附件](file://…)`/`[视频](file://…)` 约定和裸图片 URL 不再解析发送，只发送 `wemind_attach_file` 暂存附件；敏感文件拦截继续生效，敏感放行只对文件/视频，图片不可放行；敏感补发跳过图片，远程图片失败原因区分敏感拦截。
+
+### Fixed
+
+- **出站媒体边界修复**：经 #78 评审修复远程地址与重定向逐跳拒绝内网、敏感图片不经放行窗口/补发队列、单回合总大小上限、停止/失败丢弃暂存并提示、工具 annotations 与 strict schema。
+
 ## [Unreleased]
 
 ## [2.4.2] — 2026-12-16
