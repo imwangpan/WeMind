@@ -93,7 +93,7 @@ wemind control-mcp remove --agent pi         # 卸载
 
 - `wemind_attach_file` 只暂存，不立即发送：成功回执是“已接收，将随本回合最终回复发出”。同回合最多 20 个、同来源去重；回合停止/取消/异常时丢弃暂存。
 - `source` 支持本地绝对路径、相对当前回合工作目录的路径、`file://` 和 `http(s)` URL；`external` 会话拒绝；brain 绑 `brain:<owner>`，worker 按会话任务号或 `from_task_id` 绑定（配置型 worker 必填），必须属于当前 owner 且有活跃回合。
-- 图片上限 10MB，文件/视频上限 25MB；远程下载为简单 http(s)（最多 3 重定向、30s 超时、内存）；敏感文件可被“允许敏感文件”放行（文件/视频类，图片不放行），被拦时返回 `SENSITIVE_FILE` 并记入待补发。
+- 大小上限：本地图片 10MB、本地文件/视频 25MB；远程图片 20MB、远程文件/视频默认 100MB（`WECHAT_OUTBOUND_URL_MAX_MB`）。远程下载为简单 http(s)（最多 3 重定向、图片 15s / 文件视频 120s 超时、内存）；敏感文件可被“允许敏感文件”放行（文件/视频类，图片不放行），被拦时返回 `SENSITIVE_FILE` 并记入待补发。
 - 最终回复文本里的 Markdown 图片 / 裸链接 / `[附件]` 写法不再解析为媒体，只作为普通文本发送。
 - `wemind_task_dispatch` 的 `instruction` 要**写全**：worker 看不到你当前的对话；需要背景就放 `context`（有长度上限）。
 - `cwd` 必须是已存在的绝对路径，否则直接报错。

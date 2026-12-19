@@ -10,7 +10,12 @@ import {
   localFilePath,
   resolveAttachment,
 } from "../messaging/attachments.js";
-import { IMAGE_MAX_BYTES, MEDIA_USER_AGENT, resolveImageBytes } from "../messaging/image-reply.js";
+import {
+  IMAGE_MAX_BYTES,
+  MEDIA_USER_AGENT,
+  REMOTE_IMAGE_MAX_BYTES,
+  resolveImageBytes,
+} from "../messaging/image-reply.js";
 import type { SensitiveAllowStore } from "../messaging/sensitive-allow.js";
 import type { StagedAttachment, StageAttachmentResult, TurnHandle } from "./contracts.js";
 
@@ -39,7 +44,9 @@ type ResolveResult =
 const KIND_VALUES = new Set(["auto", "image", "file", "video"]);
 const REDIRECT_STATUS = new Set([301, 302, 303, 307, 308]);
 const MAX_REDIRECTS = 3;
-const DOWNLOAD_TIMEOUT_MS = 30_000;
+const DOWNLOAD_TIMEOUT_MS = 120_000;
+export const REMOTE_MEDIA_MAX_BYTES =
+  (Number(process.env.WECHAT_OUTBOUND_URL_MAX_MB) || 100) * 1024 * 1024;
 const SUCCESS_NOTE = "已接收，将随本回合最终回复发出；未真正发送前请勿假设用户已收到";
 
 function fail(code: string, message: string, hint?: string): AttachFileResult {
@@ -227,9 +234,9 @@ function urlFileName(url: URL): string | undefined {
 
 async function resolveImageUrl(url: URL): Promise<ResolveResult> {
   try {
-    const data = await resolveImageBytes(url.toString());
-    if (data.length > IMAGE_MAX_BYTES) {
-      return failResolve("TOO_LARGE", `图片过大 ${data.length} > ${IMAGE_MAX_BYTES}`);
+    const data = await resolveImageBytes(url.toString(), REMOTE_IMAGE_MAX_BYTES);
+    if (data.length > REMOTE_IMAGE_MAX_BYTES) {
+      return failResolve("TOO_LARGE", `图片过大 ${data.length} > ${REMOTE_IMAGE_MAX_BYTES}`);
     }
     const name = urlFileName(url) ?? defaultRemoteName("image");
     return {
@@ -324,7 +331,7 @@ async function resolveRemote(
       : contentType.startsWith("video/")
         ? "video"
         : pathKind);
-  const maxBytes = kind === "image" ? IMAGE_MAX_BYTES : DEFAULT_MAX_BYTES;
+  const maxBytes = kind === "image" ? REMOTE_IMAGE_MAX_BYTES : REMOTE_MEDIA_MAX_BYTES;
   const declared = Number(res.headers.get("content-length"));
   if (Number.isFinite(declared) && declared > maxBytes) {
     try {

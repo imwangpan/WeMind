@@ -63,6 +63,21 @@ describe("resolveImageBytes 的 URL 安全闸", () => {
     );
   });
 
+  it("resolveImageBytes 支持按调用方上限校验", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(
+        async () =>
+          new Response(new Uint8Array(20), {
+            status: 200,
+            headers: { "content-type": "image/png", "content-length": "20" },
+          }),
+      ),
+    );
+    await expect(resolveImageBytes("https://93.184.216.34/a.png", 10)).rejects.toThrow(/过大/);
+    await expect(resolveImageBytes("https://93.184.216.34/a.png", 20)).resolves.toHaveLength(20);
+  });
+
   it("重定向到内网地址：拒绝，且不再对目标发起第二次请求", async () => {
     const calls: string[] = [];
     vi.stubGlobal(

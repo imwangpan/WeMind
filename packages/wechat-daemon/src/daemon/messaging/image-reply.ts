@@ -13,7 +13,7 @@ import { assertPublicHttpUrl } from "./image-url.js";
 
 const IMG_EXT = /\.(png|jpe?g|gif|webp|bmp)(\?[^\s)]*)?$/i;
 export const IMAGE_MAX_BYTES = 10 * 1024 * 1024;
-const MAX_BYTES = IMAGE_MAX_BYTES;
+export const REMOTE_IMAGE_MAX_BYTES = 20 * 1024 * 1024;
 export const MEDIA_USER_AGENT =
   "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36";
 const UA = MEDIA_USER_AGENT;
@@ -112,15 +112,18 @@ async function downloadImage(url: string): Promise<Response> {
 }
 
 /** 把图片引用解析成字节：http(s) 下载，或本地文件读取。带大小/类型校验。 */
-export async function resolveImageBytes(src: string): Promise<Buffer> {
+export async function resolveImageBytes(
+  src: string,
+  maxBytes: number = IMAGE_MAX_BYTES,
+): Promise<Buffer> {
   if (/^https?:\/\//i.test(src)) {
     const res = await downloadImage(src);
     if (!res.ok) throw new Error(`下载图片失败 ${res.status}`);
     const ct = res.headers.get("content-type") || "";
     if (!ct.startsWith("image/") && !IMG_EXT.test(src)) throw new Error(`非图片内容(${ct})`);
     const declared = Number(res.headers.get("content-length"));
-    if (Number.isFinite(declared) && declared > MAX_BYTES) throw new Error(`图片过大 ${declared}`);
-    return readBodyWithLimit(res.body, MAX_BYTES);
+    if (Number.isFinite(declared) && declared > maxBytes) throw new Error(`图片过大 ${declared}`);
+    return readBodyWithLimit(res.body, maxBytes);
   }
   const raw = src.startsWith("file://") ? fileURLToPath(src) : src;
   // 图片通道同样不能成为绕过敏感名单的后门（软链/硬链、UNC、NTFS 数据流都要先判）。
@@ -136,6 +139,6 @@ export async function resolveImageBytes(src: string): Promise<Buffer> {
     throw new Error(`拒绝发送敏感文件（图片通道同样受限）: ${path.basename(p)}`);
   const stat = fs.statSync(p);
   if (!stat.isFile()) throw new Error("不是文件");
-  if (stat.size > MAX_BYTES) throw new Error(`图片过大 ${stat.size}`);
+  if (stat.size > maxBytes) throw new Error(`图片过大 ${stat.size}`);
   return fs.readFileSync(p);
 }

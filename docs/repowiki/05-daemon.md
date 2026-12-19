@@ -378,7 +378,7 @@ graph TD
 - **能力判定与提示**：`agents/managed/control-availability.ts` 的 `controlToolsAvailability()` 判断 brain/worker 当前 agent 是否拿得到 `wemind_control`（ACP 注入、managed 副本、direct 显式配置），首轮系统提示按可用/不可用两种文案注入（`brain-acp.ts`/`worker-acp.ts`，`hintedSessions` 为 `sessionId → "mcp"|"unavailable"`，状态变化补发短提示）。
 - **绑定与安全**：`external` 会话拒绝（`EXTERNAL_SESSION_UNSUPPORTED`）；brain 绑定 `brain:<owner>` 活跃回合；worker 先用 ACP 会话头任务号，配置型 worker 必填 `from_task_id`，任务必须存在且属于当前 owner。同回合最多 20 个、按 `sourceKey+kind` 去重。
 - **解析规则**：`source` 支持本地绝对路径、相对当前回合 cwd 的路径（`TurnSpec.cwd`：brain 用会话 cwd、task 用任务 cwd/worker cwd，拿不到报 `RELATIVE_PATH`）、`file://`、`http(s)` URL。本地路径拒绝 UNC、`file://host`、NTFS 数据流，符号链接按 realpath 复查；敏感文件返回 `SENSITIVE_FILE` 并 `rememberPending`。
-- **远程与大小**：图片复用 `resolveImageBytes`（公网校验、3 跳、15s、10MB）；文件/视频首版简单下载（http/https、3 重定向、30s、25MB、内存缓冲、按 URL/Content-Disposition 取名）。文件/视频上限 `WECHAT_OUTBOUND_FILE_MAX_MB=25MB`，图片 10MB。
+- **远程与大小**：图片复用 `resolveImageBytes`（公网校验、3 跳、15s、本地 10MB / 远程 20MB）；文件/视频首版简单下载（http/https、3 重定向、120s、默认 100MB、内存缓冲、按 URL/Content-Disposition 取名）。本地文件/视频上限 `WECHAT_OUTBOUND_FILE_MAX_MB=25MB`，远程文件/视频上限 `WECHAT_OUTBOUND_URL_MAX_MB=100MB`。
 - **发送与失败**：暂存的媒体先发（图片 → 文件/视频 → 文字），失败/额度不足归并附注写进最终文本（`attachmentFailureNote`/`imageFailureNote`）；回合停止/取消/异常时丢弃暂存并提示丢弃数量。敏感窗口内按 `kind=file/video` 放行，图片不放行；「允许敏感文件」由 `releasePendingSensitive` 自动补发，窗口与队列只在当前 daemon 进程内存。
 - **发语音**：不做。微信语音回复需要 TTS + SILK，且体验通常不如文本；大脑要表达「语音」时按文件发。
 - **发工具进度**：默认发文本「步骤 N」。结构化 item（`TOOL_CALL_START=11` / `TOOL_CALL_RESULT=12`）需 `WECHAT_TOOL_PROGRESS_ITEMS=1` 才启用；代码已对齐官方 2.4.10（`FINISH` + 本回合 `run_id`，不占连发额度、不顶替固定提示；回退文本计额度），但**微信客户端目前不渲染**（服务端 200/空响应/不分配 `message_id`，多家第三方实测一致），所以默认关闭。等微信端开放后改回默认开启即可。真机异常见 [`docs/ai/已知坑.md`](../ai/已知坑.md) 的「工具进度 item」条。

@@ -5,7 +5,8 @@ import path from "node:path";
 
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-import { onAttachFile, type AttachFileDeps } from "./attach-file.js";
+import { onAttachFile, REMOTE_MEDIA_MAX_BYTES, type AttachFileDeps } from "./attach-file.js";
+import { REMOTE_IMAGE_MAX_BYTES } from "../messaging/image-reply.js";
 import type { StagedAttachment, TurnHandle } from "./contracts.js";
 
 const dirs: string[] = [];
@@ -238,6 +239,57 @@ describe("onAttachFile", () => {
       );
       expect(result).toMatchObject({ ok: true, kind: "file", name: "report.pdf", size: 10 });
       expect(items[0]?.data.toString()).toBe("remote-pdf");
+    } finally {
+      await new Promise<void>((resolve) => server.close(() => resolve()));
+    }
+  });
+
+  it("远程图片上限 20MB：超过报 TOO_LARGE", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(
+        async () =>
+          new Response(null, {
+            status: 200,
+            headers: {
+              "content-type": "image/png",
+              "content-length": String(REMOTE_IMAGE_MAX_BYTES + 1),
+            },
+          }),
+      ),
+    );
+    try {
+      const { handle } = fakeTurn(undefined);
+      const result = await onAttachFile(
+        context(),
+        { source: "https://93.184.216.34/big.png" },
+        { activeTurns: new Map([["brain:owner-1", handle]]) },
+      );
+      expect(result).toMatchObject({ ok: false, error: { code: "TOO_LARGE" } });
+      expect(REMOTE_IMAGE_MAX_BYTES).toBe(20 * 1024 * 1024);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it("远程文件默认上限 100MB：超过报 TOO_LARGE", async () => {
+    const server = http.createServer((_req, res) => {
+      res.writeHead(200, {
+        "content-type": "application/octet-stream",
+        "content-length": String(REMOTE_MEDIA_MAX_BYTES + 1),
+      });
+      res.end();
+    });
+    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+    const port = (server.address() as { port: number }).port;
+    try {
+      const { handle } = fakeTurn(undefined);
+      const result = await onAttachFile(
+        context(),
+        { source: `http://127.0.0.1:${port}/big.bin` },
+        { activeTurns: new Map([["brain:owner-1", handle]]) },
+      );
+      expect(result).toMatchObject({ ok: false, error: { code: "TOO_LARGE" } });
     } finally {
       await new Promise<void>((resolve) => server.close(() => resolve()));
     }
