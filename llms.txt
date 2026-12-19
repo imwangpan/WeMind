@@ -71,6 +71,7 @@
 - [docs/设计文档/worker协作可发现性设计.md](docs/设计文档/worker协作可发现性设计.md): 任务摘要、协作消息头身份、失败提示、协作提示对齐与 task-whoami
 - [docs/设计文档/远程任务（Worker）human-in-the-loop 设计与实现.md](<docs/设计文档/远程任务（Worker）human-in-the-loop 设计与实现.md>): 远程任务的路由、状态机、进程池、会话恢复
 - [docs/设计文档/远程任务（Worker）接收、发送非文本消息设计与实现.md](<docs/设计文档/远程任务（Worker）接收、发送非文本消息设计与实现.md>): 收件人模式与出站媒体
+- [docs/设计文档/出站媒体全面切换到控制MCP工具设计.md](<docs/设计文档/出站媒体全面切换到控制MCP工具设计.md>): 控制 MCP 的 wemind_attach_file 工具、能力判定、任务绑定与移除链接通道
 - [docs/设计文档/Agent-接入配置化与插件化设计与实现.md](docs/设计文档/Agent-接入配置化与插件化设计与实现.md): agent 定义、adapter 边界、自助接入
 - [docs/设计文档/Agent-自助接入-guide与verify设计.md](docs/设计文档/Agent-自助接入-guide与verify设计.md): guide/verify、命令前缀、只读接入工具
 - [docs/设计文档/TUI-与本地管理界面设计方案.md](docs/设计文档/TUI-与本地管理界面设计方案.md): 本地 TUI 运维面板、对话面板预留、本地 API、原生按需分发
