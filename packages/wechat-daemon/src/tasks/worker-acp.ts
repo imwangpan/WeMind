@@ -296,13 +296,83 @@ export class WorkerConn {
     log.info(`${this.id}(${this.agent.name}) killed`);
   }
 
-  /** 丢弃某个会话（内存 + 磁盘上的当前会话记录）：任务结束用，下个任务全新开始。
+  /** 丢弃某个会话（内存 + 磁盘上的当前会话记录）：需要彻底忘掉会话时用。
    * 磁盘写入失败只记日志、绝不抛：调用方要无条件把连接还给进程池。 */
   dropSession(key: string): void {
     const sid = this.sessions.get(key);
     if (sid) this.sessionUsage.delete(sid);
     this.sessions.delete(key);
     dropSessionRecord(this.agent, key);
+  }
+
+  /** 只断开内存里的绑定，保留磁盘上的会话映射和 cwd：任务结束/连接归还时用，之后还能按任务恢复。 */
+  detachSession(key: string): void {
+    const sid = this.sessions.get(key);
+    if (sid) this.sessionUsage.delete(sid);
+    this.sessions.delete(key);
+  }
+
+  /**
+   * 按历史会话编号接回一条已结束任务的会话：只做 load/resume，**绝不新建空会话**。
+   * 成功后才写回磁盘映射（旧任务结束前可能已把映射清掉，所以必须补写），失败直接抛原因。
+   */
+  async restoreSession(key: string, sessionId: string): Promise<string> {
+    const existing = this.sessions.get(key);
+    if (existing === sessionId) return existing;
+    await this.ensureProcess();
+    const mcpServers = workerSessionMcpServers(this.agent, this.runtime, DATA_DIR, this.taskId);
+    const mapKey = sessionKey(this.agent.name, key);
+    const savedCwd = getSessionCwd(this.agent.name, sessionId);
+    const cwd = usableSessionCwd(savedCwd, this.effectiveCwd(), sessionId);
+    const methods: Array<"load" | "resume"> =
+      this.agent.restore === "resume" ? ["resume"] : ["load", "resume"];
+    const failures: string[] = [];
+    for (const method of methods) {
+      let establishMs = 0;
+      try {
+        const tEstablish = Date.now();
+        const restored = await requestAcp(
+          this.host,
+          `session/${method}`,
+          { sessionId, cwd, mcpServers },
+          RESTORE_TIMEOUT,
+        );
+        establishMs = Date.now() - tEstablish;
+        await drainAcpReplay(this.host, this.agent);
+        await applyAcpModel(this.host, this.agent, sessionId, REQ_TIMEOUT);
+        await applyAcpSessionMode(
+          this.host,
+          this.agent,
+          sessionId,
+          availableAcpModes(restored),
+          REQ_TIMEOUT,
+        );
+        // 先写磁盘映射再改内存：旧任务的历史会话在旧逻辑下可能没有映射了，这里补上。
+        const fresh = loadSessionMap(this.agent);
+        fresh[mapKey] = sessionId;
+        saveSessionMap(fresh);
+        setSessionCwd(this.agent.name, sessionId, cwd);
+        this.sessions.set(key, sessionId);
+        const perf = {
+          mcpCount: mcpServers.length,
+          nativeMcpCount: Object.keys(nativeMcpServers(this.agent)).length,
+          sessionNewMs: establishMs,
+        };
+        this.sessionPerf.set(sessionId, perf);
+        log.info(
+          `${this.id} restoreSession/${method} ok ${sessionId} mcp=[${mcpServers.map((s: any) => s.name).join(",")}] ${formatMcpPerf(perf)}`,
+        );
+        for (const warning of mcpPerfWarnings(perf)) log.warn(`${this.id} ${warning}`);
+        return sessionId;
+      } catch (e) {
+        failures.push(String(e));
+        log.warn(`${this.id} restoreSession/${method} failed (${String(e)})`);
+      }
+    }
+    const why = failures.some(isRestoreTimeout)
+      ? `恢复超时：${Math.round(RESTORE_TIMEOUT / 1000)} 秒内没有响应，会话还在（可调 WEMIND_WORKER_LOAD_MS 后重试）`
+      : "该 agent 不支持恢复、或这条会话已被它自己清理";
+    throw new Error(`接不上原会话 ${sessionId}（${why}）。`);
   }
 
   /** 某任务会话最近一次 agent 自报的用量（包括 `session/new` 之后、恢复会话回放时推来的帧）；没有 → undefined。 */

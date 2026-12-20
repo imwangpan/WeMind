@@ -330,6 +330,21 @@ describe("任务指令", () => {
     expect(parseTaskCommand("/task-end all")).toEqual({ kind: "end", id: "all" });
   });
 
+  it("恢复已结束任务：按编号直接恢复，其余当关键词列候选", () => {
+    expect(parseTaskCommand("恢复任务")).toEqual({ kind: "restore" });
+    expect(parseTaskCommand("恢复任务 12")).toEqual({ kind: "restore", id: 12 });
+    expect(parseTaskCommand("恢复任务 #12")).toEqual({ kind: "restore", id: 12 });
+    expect(parseTaskCommand("恢复任务 登录")).toEqual({ kind: "restore", query: "登录" });
+    expect(parseTaskCommand("/task-restore 12")).toEqual({ kind: "restore", id: 12 });
+    expect(parseTaskCommand("/task-restore 支付 回调")).toEqual({
+      kind: "restore",
+      query: "支付 回调",
+    });
+    // 单独 `#12` 不归恢复，仍走原来的收件人逻辑
+    expect(parseTaskCommand("#12")).toEqual({ kind: "recipient", id: 12 });
+    expect(parseTaskCommand("恢复任务 1 2")).toEqual({ kind: "restore", query: "1 2" });
+  });
+
   it("停止任务：只停这一轮（/stop 家族，支持 #编号）", () => {
     // 不带编号的 `停止任务` / `/stop` = 停当前收件人（没收件人就停大脑），见快车道分流
     expect(parseTaskCommand("停止任务")).toEqual({ kind: "stop", bare: true });
@@ -425,6 +440,7 @@ describe("任务指令", () => {
       "task.result",
       "task.resumeAll",
       "task.stop",
+      "task.restore",
       "task.end",
     ]);
   });
@@ -487,6 +503,7 @@ describe("renderHelp：按角色裁剪", () => {
       'wemind task-reply <编号> "正文" [<key|label>]',
       "wemind task-list [<key|label>]",
       "wemind task-stop [编号…|全部] [<key|label>]",
+      "wemind task-restore <编号|关键词> [<key|label>]",
       "wemind task-end [编号…|全部] [<key|label>]",
     ])
       expect(cli).toContain(s);

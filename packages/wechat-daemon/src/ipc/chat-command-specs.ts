@@ -106,7 +106,9 @@ export type TaskCommand =
   /** 「任务」：任务条数 + 常用指令。 */
   | { kind: "overview" }
   /** 把「待继续」的任务全部恢复运行。 */
-  | { kind: "resumeAll" };
+  | { kind: "resumeAll" }
+  /** 恢复已结束任务：带编号直接恢复，带关键词（或不带）只列候选。 */
+  | { kind: "restore"; id?: number; query?: string };
 
 /** owner-only 的指令：非登录者发送 → 短提示拒绝，**不**转发给大脑（避免大脑替用户执行越权动作）。 */
 export const OWNER_ONLY_KINDS: ReadonlySet<ChatCommand["kind"]> = new Set([
@@ -677,6 +679,32 @@ export const TASK_COMMAND_SPECS: CommandSpec<TaskCommand>[] = [
       // 裸「停止/停下/中断」归大脑那一轮（brain.stopTurn）；带编号的 `停止 3` / `停止 #3` / `停止3` 才是停后台任务。
       const bare = s.match(/^(?:停止|停下|中断)\s*#?\s*(\d+)$/);
       return bare ? { kind: "stop", id: Number(bare[1]) } : null;
+    },
+  },
+  {
+    id: "task.restore",
+    section: "task",
+    zh: "恢复任务 <编号|关键词>",
+    slash: "/task-restore <编号|关键词>",
+    cli: "wemind task-restore <编号|关键词> [<key|label>]",
+    brief:
+      "恢复已结束的任务：带编号直接接回原会话（状态变为「等你回复」，不自动运行）；带关键词或不带编号只列出候选",
+    variants: [
+      "恢复任务 <编号>",
+      "恢复任务 #<编号>",
+      "恢复任务 <关键词>",
+      "恢复任务",
+      "/task-restore <编号|关键词>",
+    ],
+    match: (t) => {
+      const s = foldWidth(t).trim();
+      const m = s.match(/^(?:恢复任务|\/task-restore)(?:\s+([\s\S]+))?$/i);
+      if (!m) return null;
+      const arg = (m[1] ?? "").trim();
+      if (!arg) return { kind: "restore" };
+      const id = arg.match(/^#?\s*(\d+)$/);
+      if (id) return { kind: "restore", id: Number(id[1]) };
+      return { kind: "restore", query: arg };
     },
   },
   {

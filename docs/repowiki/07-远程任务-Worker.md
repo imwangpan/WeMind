@@ -236,6 +236,17 @@ worker 的微信侧路由在 `fastLoop` 的任务分支（详见 [5. daemon](05-
 
 **「继续」的含义**（2026-12-09 收缩后只剩一层半）：**裸「继续」只恢复连续发送上限的等待段**（`budgetOf.awaiting`，不入队）；**续跑「待继续」（`interrupted`）的任务一律显式寻址**——`#n 继续` 或「全部继续」。`waiting` 不在此列：它上一轮已经跑完，`#n 继续` 只是把「继续」当正文发过去。
 
+### 恢复已结束的任务（2026-12-20）
+
+结束任务仍然会杀进程并从 `tasks.json` 删记录；但任务回合已经写进聊天记录库（`chat.db` 的 `chat_turns`，`kind='task'`），所以可以从历史里把任务接回来。来源不是 `tasks.json`：历史保留策略清掉或用户关闭历史后，旧任务就找不回来。
+
+- 微信发「恢复任务 `<编号>`」直接恢复；「恢复任务 `<关键词>`」或不带参数只列出候选，候选不会自动挑一条；单独发 `#编号` 仍然只是设为收件人，不触发恢复。
+- 编号恢复会先校验原 agent 仍可用、从 `session-cwd.json` 取 cwd（`usableSessionCwd` 兜底），再 `acquire` 连接并 `conn.restoreSession()` 走 `session/load` 校验原会话。成功后才写回任务表：沿用原编号、`status:"waiting"`（列表显示「等你回复」）、`turns`/`summary`/`lastOutput`/`origin`/`cwd` 从历史带回，并标 `restored:true`。
+- **不自动运行**：恢复成功后任务停在「等你回复」，用户下一条直接发内容即可续跑。下一条消息的隐藏背景说明改用中性文案「这条任务之前已结束，现在从历史恢复；先根据上下文确认进度，再处理下面这条消息。」，不沿用「上一轮没跑完」或「daemon 重启过」。
+- 恢复失败（agent 不可用、会话接不上、池满等）不写任务表、不改原记录，如实报错。
+- 候选检索在 `history/task-restore-search.ts`：按 `task_id` 聚合 `chat_turns`，排除仍在任务表里的编号；无关键词按最近结束排序，有关键词按整词/双字片段覆盖打分。候选展示编号、agent、轮数、时间、任务摘要和最近片段。
+- 本地入口：`wemind task-restore <编号|关键词> [<key|label>]`；控制 MCP：`wemind_task_restore`（`task_id?` / `query?`，worker 不可见）。
+
 ## 7.5 双入口：task-inbox（派活） 与 控制桥（会话/大脑）
 
 除微信外，worker 任务还有一个**本地终端入口**，与微信并列管同一任务。适合开任务时贴长描述/指定工作目录，或专注电脑工作不想掏手机时。
@@ -310,6 +321,7 @@ graph LR
 | `task-reply <编号> "<内容>" [<key\|label>] [--from <编号>] [--expects-reply] [--request-id <id>] [--json]` | 回复/发话给任务；worker 用 `--from` 声明发送方任务；带 `--from`/`--request-id`/`--expects-reply` 时自动走 daemon 任务 API |
 | `task-stop [<编号…\|全部\|all>] [<key\|label>] [--json]`                                                   | 只叫停这一轮（中止本轮信号 → 发 `session/cancel`，当刻判停、不重建进程；不删记录、不动收件人与暂存；不给编号 = 唯一那条） |
 | `task-end [<编号…\|全部\|all>] [<key\|label>] [--json]`                                                    | 结束任务（杀进程 + 删记录；多个编号可写 `1,3` / `2-5`；JSON 模式会清理实际结束任务的媒体/暂存）                           |
+| `task-restore [<编号\|关键词>] [<key\|label>]`                                                             | 恢复已结束的任务：带编号直接接回原会话（不自动运行，状态变为「等你回复」）；带关键词或不带只列候选（从聊天记录里找）      |
 | `brain switch <agent 名\|auto> [--worker]`                                                                 | 热切换对话大脑 / 设默认任务大脑                                                                                           |
 | `session list\|new\|resume\|rename\|delete\|current [<key\|label>]`                                        | 会话管理（走控制桥；省略账号 = 默认账号）                                                                                 |
 | `brain handoff`                                                                                            | 生成交接摘要                                                                                                              |

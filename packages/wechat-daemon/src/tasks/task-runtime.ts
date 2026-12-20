@@ -9,7 +9,14 @@ import type { Usage } from "../shared/usage.js";
 import { acquire, drop, release, poolSummary } from "./worker-pool.js";
 import { STATUS_ICON, STATUS_LABEL, since } from "./task-table.js";
 import { formatUsage } from "../shared/usage.js";
-import { dropSessionRecord, PROMPT_ALARM_MS, type WorkerConn } from "./worker-acp.js";
+import { effectiveWorkerCwd, PROMPT_ALARM_MS, type WorkerConn } from "./worker-acp.js";
+import { getSessionCwd, usableSessionCwd } from "../agents/config/session-cwd.js";
+import { openHistoryForRead } from "../history/query.js";
+import {
+  findEndedTaskById,
+  searchEndedTasks,
+  type EndedTaskCandidate,
+} from "../history/task-restore-search.js";
 import { LONG_REPLY_THRESHOLD } from "../daemon/messaging/md-reply.js";
 import {
   emptyTaskStore,
@@ -114,6 +121,8 @@ export type Task = {
   onHeldCancel?: () => void;
   /** 本轮已发到第几级「跑得久」报警（1 = 满阈值，2 = 满两倍阈值）。内存态，不进 tasks.json。 */
   alarm?: 0 | 1 | 2;
+  /** 从聊天记录恢复出来的任务：下一条消息用「历史恢复」版中性提示，不冒充中断或重启。 */
+  restored?: boolean;
 };
 
 /** 同一任务的消息投递串行化：先到的插话/排队决定顺序，后到的不越过它。 */
@@ -1109,9 +1118,9 @@ export function createTaskRuntime(deps: TaskRuntimeDeps = {}) {
     // 收尾：连接还给进程池（活着才有复用价值；被 stop 时可能已经死了，release 会就地清掉空壳）。
     // 当前会话记录只在「任务真的结束」（已被 stop、不在表里）时清掉：回到「已中断」的任务要留着它，用户重述进展后还能再试。
     if (task.conn === conn) {
-      // 收尾无论如何都要把连接还给池：dropSession 写盘失败也不能让 entries 永远 busy、池耗尽。
+      // 收尾只断开内存绑定，保留磁盘会话映射/cwd：任务结束后仍可按历史恢复，连接也能安全还给池。
       try {
-        if (tasks.get(task.id) !== task) conn.dropSession(task.key);
+        if (typeof conn.detachSession === "function") conn.detachSession(task.key);
       } finally {
         release(conn);
         task.conn = undefined;
@@ -1193,7 +1202,7 @@ export function createTaskRuntime(deps: TaskRuntimeDeps = {}) {
     task: Task,
     instruction: string,
     images?: PromptImage[],
-    mode: "resume" | "restart" = "resume",
+    mode: "resume" | "restart" | "restored" = "resume",
     meta?: TaskMessageMeta,
   ): ResumeResult {
     const got = resolveTaskAgent(task.agent);
@@ -1210,7 +1219,10 @@ export function createTaskRuntime(deps: TaskRuntimeDeps = {}) {
     const prefix =
       mode === "restart"
         ? "（daemon 重启过，会话已从磁盘接回；接着处理下面这条消息。）"
-        : `（这条任务上一轮没跑完就中断了，现在续跑；上下文按会话恢复。动手前先核对上一步是否已经产生副作用，避免重复。）${recapForResume(task.lastOutput)}`;
+        : mode === "restored"
+          ? "（这条任务之前已结束，现在从历史恢复；先根据上下文确认进度，再处理下面这条消息。）"
+          : `（这条任务上一轮没跑完就中断了，现在续跑；上下文按会话恢复。动手前先核对上一步是否已经产生副作用，避免重复。）${recapForResume(task.lastOutput)}`;
+    task.restored = false;
     // 续跑提示是系统附注，不是用户原话：有 meta 时放进 notes，历史里 input_text 仍只存原话。
     const resumeMeta: TaskMessageMeta | undefined = meta
       ? { ...meta, notes: [prefix, ...(meta.notes ?? [])] }
@@ -1221,6 +1233,12 @@ export function createTaskRuntime(deps: TaskRuntimeDeps = {}) {
       return {
         ok: true,
         text: `⏳ 正在接回 #${task.id} 号任务的会话（${got.ag.name}）。`,
+      };
+    }
+    if (mode === "restored") {
+      return {
+        ok: true,
+        text: `⏳ 正在按 #${task.id} 号任务继续（${got.ag.name}）。`,
       };
     }
     return {
@@ -1316,7 +1334,7 @@ export function createTaskRuntime(deps: TaskRuntimeDeps = {}) {
     const messageText = meta?.fromTaskId
       ? `[协作消息 ${meta.messageId} 来自 ${senderLabel}]\n${replyLine}\n${body}`
       : body;
-    const resume = (mode?: "restart"): string => {
+    const resume = (mode?: "restart" | "restored"): string => {
       const r = resumeTask(task, messageText, opts.images, mode, meta);
       if (!r.ok) {
         opts.onFailure?.("internal_error");
@@ -1355,10 +1373,10 @@ export function createTaskRuntime(deps: TaskRuntimeDeps = {}) {
         return ok("");
       }
       if (task.status === "waiting") {
-        // 重启后等待中的任务没有内存里的回调，也没有循环在跑：直接把消息塞进 pendingInjects 会永远没人取。
-        // 这里拉进程 + 恢复会话后再发（上一轮已完成，所以是 restart 版前言，不吓唬它）。
+        // 恢复出来或重启后等待中的任务没有内存里的回调，也没有循环在跑：拉进程 + 恢复会话后再发。
+        // 恢复出来的任务用中性「历史恢复」提示，不冒充中断/重启。
         opts.onDelivery?.("resumed");
-        return resume("restart");
+        return resume(task.restored ? "restored" : "restart");
       }
       (task.pendingInjects ??= []).push({
         text: messageText,
@@ -1519,18 +1537,14 @@ export function createTaskRuntime(deps: TaskRuntimeDeps = {}) {
       }
       const conn = t.conn;
       if (conn) {
-        // 同上：dropSession 抛错也必须继续 release/drop，否则正在跑的任务没被力杀、进程与工具调用继续跑。
+        // 结束任务只断开内存绑定：磁盘上的会话映射和 cwd 保留，之后可按聊天记录恢复。
         try {
-          conn.dropSession(t.key);
+          if (typeof conn.detachSession === "function") conn.detachSession(t.key);
         } finally {
           if (wasWaiting) release(conn); // 等回复的任务进程是干净的 → 留着复用
           else drop(conn); // 正在跑的那条：回合没法「优雅取消」，只能杀掉（正在做的动作就此作罢）
           t.conn = undefined;
         }
-      } else if (t.ag) {
-        // 等回复时连接已经还回进程池（没有连接对象）；会话记录仍要清，否则下次同名 key 会接上旧上下文。
-        // 清理函数自己只记日志不抛：连接早已归还，不能因为写盘失败把「结束任务」也搞崩。
-        dropSessionRecord(t.ag, t.key, storeDir);
       }
     }
     persist();
@@ -1675,6 +1689,171 @@ export function createTaskRuntime(deps: TaskRuntimeDeps = {}) {
     return parts.join("\n");
   }
 
+  function renderEndedCandidates(
+    query: string | undefined,
+    candidates: EndedTaskCandidate[],
+    total: number,
+  ): string {
+    const q = query?.trim();
+    const lines = [
+      q
+        ? `找到 ${total} 条可能匹配「${taskSummary(q, 40)}」的已结束任务：`
+        : `最近结束的 ${total} 条任务（聊天记录里找到的）：`,
+    ];
+    for (const c of candidates) {
+      const age = c.lastAt ? `${since(Date.now() - c.lastAt)}前` : "";
+      lines.push(`#${c.taskId} · ${c.agent} · ${c.turns} 轮${age ? ` · ${age}` : ""}`);
+      lines.push(`  ${taskSummary(c.summary, 90)}`);
+      const latest = c.snippet.replace(/\s+/g, " ").trim();
+      if (latest && latest !== c.summary.replace(/\s+/g, " ").trim())
+        lines.push(`  最近：${taskSummary(latest, 70)}`);
+    }
+    lines.push(
+      candidates.length
+        ? `恢复哪条：发「恢复任务 <编号>」（例如：恢复任务 ${candidates[0]!.taskId}）。`
+        : "",
+    );
+    if (total > candidates.length)
+      lines.push(`还有 ${total - candidates.length} 条没显示，换更具体的关键词再搜。`);
+    return lines.filter(Boolean).join("\n");
+  }
+
+  /** 校验并恢复一条已结束任务：只接回原会话，不自动运行，状态停在「等你回复」。 */
+  async function restoreEndedCandidate(
+    to: string,
+    cand: EndedTaskCandidate,
+    ackId?: string,
+  ): Promise<string> {
+    const done = (r: string, _ok = true): string => {
+      ackIf(ackId, r);
+      return r;
+    };
+    const existing = tasks.get(cand.taskId);
+    if (existing && existing.userId === to) {
+      return done(
+        `#${cand.taskId} 还在任务列表里（${STATUS_LABEL[existing.status]}），直接发消息就行，不用恢复。`,
+      );
+    }
+    const got = resolveTaskAgent(cand.agent);
+    if (!got.ok) {
+      return done(`❌ 恢复失败：原 agent「${cand.agent}」现在用不了（${got.problem}）。`, false);
+    }
+    let cwd: string;
+    try {
+      const saved = getSessionCwd(got.ag.name, cand.sessionId);
+      cwd = usableSessionCwd(saved, effectiveWorkerCwd(), cand.sessionId);
+    } catch (e) {
+      return done(
+        `❌ 恢复 #${cand.taskId} 号任务失败：${e instanceof Error ? e.message : String(e)}`,
+        false,
+      );
+    }
+    const key = taskKeyOf(cand.taskId, to);
+    let conn: WorkerConn | undefined;
+    try {
+      const acquired = await acquire(got.ag, cand.taskId, cwd);
+      if (!acquired.ok) {
+        return done(`❌ 恢复 #${cand.taskId} 号任务失败：${acquired.problem}`, false);
+      }
+      conn = acquired.conn;
+      conn.setCwd(cwd);
+      await conn.restoreSession(key, cand.sessionId);
+    } catch (e) {
+      return done(
+        `❌ 恢复 #${cand.taskId} 号任务失败：${e instanceof Error ? e.message : String(e)}`,
+        false,
+      );
+    } finally {
+      if (conn) release(conn);
+    }
+    const task: Task = {
+      id: cand.taskId,
+      userId: to,
+      agent: got.ag.name,
+      key,
+      status: "waiting",
+      turns: cand.turns,
+      startedAt: cand.startedAt || Date.now(),
+      summary: taskSummary(cand.summary, 80),
+      cwd,
+      ag: got.ag,
+      restored: true,
+    };
+    if (cand.snippet.trim()) task.lastOutput = cand.snippet.trim();
+    if (
+      cand.origin === "brain" ||
+      cand.origin === "user" ||
+      cand.origin === "mcp" ||
+      cand.origin === "cli"
+    )
+      task.origin = cand.origin;
+    tasks.set(task.id, task);
+    persist();
+    emitState();
+    log.info(`task ${task.id} restored (session=${cand.sessionId}, agent=${task.agent})`);
+    return done(
+      `✅ 已恢复 #${task.id} 号任务（${task.agent}）。\n状态：等你回复。原会话已校验接回，不会自动运行；直接发消息就能接着做。`,
+    );
+  }
+
+  /**
+   * 恢复已结束任务：带编号直接恢复；带关键词（或不带）只列候选，不自动挑一条。
+   * 候选来自聊天记录库；单独 `#编号` 仍走「设收件人」，不经过这里。
+   */
+  async function restoreTask(
+    to: string,
+    id?: number,
+    query?: string,
+    ackId?: string,
+  ): Promise<string> {
+    const done = (r: string, _ok = true): string => {
+      ackIf(ackId, r);
+      return r;
+    };
+    if (id !== undefined) {
+      const existing = tasks.get(id);
+      if (existing && existing.userId === to)
+        return done(
+          `#${id} 还在任务列表里（${STATUS_LABEL[existing.status]}），直接发消息就行，不用恢复。`,
+        );
+    }
+    const hist = openHistoryForRead(DATA_DIR);
+    if (!hist) return done("❌ 还没有聊天记录，找不到可恢复的已结束任务。", false);
+    try {
+      if (id !== undefined) {
+        const cand = findEndedTaskById(hist, to, id);
+        if (!cand)
+          return done(
+            `❌ 没有找到 #${id} 号已结束任务的记录。发「恢复任务 <关键词>」搜一搜，或「任务列表」看现有编号。`,
+            false,
+          );
+        return await restoreEndedCandidate(to, cand, ackId);
+      }
+      const q = query?.trim();
+      const activeIds = [...tasks.values()].filter((t) => t.userId === to).map((t) => t.id);
+      const res = searchEndedTasks(hist, {
+        userId: to,
+        ...(q ? { query: q } : {}),
+        activeTaskIds: activeIds,
+      });
+      if (!res.candidates.length) {
+        return done(
+          q
+            ? `❌ 没有找到匹配「${taskSummary(q, 40)}」的已结束任务。可以换更短的关键词，或发「恢复任务」看最近结束的任务。`
+            : "❌ 聊天记录里还没有已结束的任务可恢复。",
+          false,
+        );
+      }
+      return done(renderEndedCandidates(q, res.candidates, res.total));
+    } finally {
+      try {
+        hist.close();
+      } catch {
+        /* 只读句柄关不掉无妨 */
+      }
+    }
+  }
+
   return {
     configure,
     initTasks,
@@ -1707,5 +1886,6 @@ export function createTaskRuntime(deps: TaskRuntimeDeps = {}) {
     stopTask,
     resetTasksForTest,
     resumeAllInterrupted,
+    restoreTask,
   };
 }

@@ -13,6 +13,7 @@ import {
   renderTaskList,
   renderTaskResult,
   resumeAllInterrupted,
+  restoreTask,
   stopTask,
 } from "../../tasks/task-manager.js";
 import { renderTaskOverview, STATUS_LABEL } from "../../tasks/task-table.js";
@@ -444,6 +445,12 @@ export async function handleFastItem(deps: FastLaneDeps, item: QueuedMsg): Promi
       case "resumeAll": {
         const r = await resumeAllInterrupted(from);
         log.info("task: resume-all ->", r.replace(/\n/g, " | "));
+        await notice(r);
+        return;
+      }
+      case "restore": {
+        const r = await restoreTask(from, tcmd.id, tcmd.query);
+        log.info(`task: restore(${tcmd.id ?? tcmd.query ?? "recent"}) ->`, r.replace(/\n/g, " | "));
         await notice(r);
         return;
       }

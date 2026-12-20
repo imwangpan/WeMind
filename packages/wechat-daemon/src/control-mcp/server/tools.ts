@@ -10,6 +10,7 @@ import {
   injectTask,
   listTasks,
   renderTaskList,
+  restoreTask,
   stopTask,
   taskNotFoundMessage,
   type Task,
@@ -650,6 +651,40 @@ export function registerControlTools(server: McpServer, deps: ControlToolDeps): 
   );
 
   if (!isWorker) {
+    server.registerTool(
+      "wemind_task_restore",
+      {
+        title: "Restore an ended WeMind task",
+        description:
+          'Restore a previously ended task from chat history. Pass task_id to reconnect its original agent session directly: it appears again with status "等你回复" and does not run until you send it a message. Omit task_id or pass query to list matching ended tasks (candidates only, never auto-picks); then call again with the chosen task_id. Ended tasks are removed from wemind_task_list, so this is the way back. CLI equivalent: wemind task-restore <id|keyword>.',
+        inputSchema: z.object({
+          task_id: z
+            .number()
+            .int()
+            .positive()
+            .optional()
+            .describe("Ended task id to restore. Omit with query (or alone) to list candidates."),
+          query: z
+            .string()
+            .trim()
+            .min(1)
+            .optional()
+            .describe("Keyword to search ended tasks; only lists candidates, never restores."),
+        }),
+      },
+      async ({ task_id, query }) => {
+        try {
+          const text = await restoreTask(owner, task_id, query);
+          const failed = text.startsWith("❌");
+          return failed
+            ? errorResult("task_not_found", text, text)
+            : structuredResult(text, { text });
+        } catch (e) {
+          deps.log("warn", "control-mcp: restore failed:", String(e));
+          return errorResult("internal_error", `恢复任务失败：${String(e)}`);
+        }
+      },
+    );
     server.registerTool(
       "wemind_task_stop",
       {

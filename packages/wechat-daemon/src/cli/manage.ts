@@ -32,6 +32,7 @@ import {
   cmdTaskList,
   cmdTaskReply,
   cmdTaskResumeAll,
+  cmdTaskRestore,
   cmdTaskStatus,
   cmdTaskEnd,
   cmdTaskStop,
@@ -310,6 +311,13 @@ export async function runManage(argv: string[]): Promise<void> {
     case "task-resume-all":
       print(await cmdTaskResumeAll(rest[0]));
       break;
+    case "task-restore": {
+      const [first, second] = rest;
+      const idMatch = first?.match(/^[#＃]?(\d+)$/);
+      if (idMatch) print(await cmdTaskRestore(Number(idMatch[1]), undefined, second));
+      else print(await cmdTaskRestore(undefined, first || undefined, first ? second : undefined));
+      break;
+    }
     case "task-list": {
       const parsed = parseTaskJsonArgs(rest);
       const argError = taskJsonParseError(parsed);

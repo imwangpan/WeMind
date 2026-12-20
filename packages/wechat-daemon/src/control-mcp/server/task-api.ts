@@ -8,6 +8,7 @@ import {
   findRecipientTask,
   injectTask,
   listTasks,
+  restoreTask,
   stopTask,
   taskNotFoundMessage,
   type Task,
@@ -23,6 +24,7 @@ import type {
   TaskApiStopData,
   TaskApiListData,
   TaskApiShowData,
+  TaskApiRestoreData,
 } from "../shared/task-api.js";
 import type { ControlSource } from "../shared/protocol.js";
 
@@ -181,12 +183,16 @@ export async function handleTaskApi(
   }
   const req = body as Record<string, unknown>;
   const action = typeof req.action === "string" ? req.action : "";
-  if (!["list", "show", "reply", "dispatch", "stop"].includes(action)) {
+  if (!["list", "show", "reply", "dispatch", "stop", "restore"].includes(action)) {
     return failure(deps, "invalid_argument", `不认识的任务操作：${action || "（空）"}`);
   }
-  if (action === "dispatch" || action === "stop") {
+  if (action === "dispatch" || action === "stop" || action === "restore") {
     if (deps.source === "worker") {
-      return failure(deps, "task_forbidden", "worker 不能派发或结束任务；请把需求发给已有任务。");
+      return failure(
+        deps,
+        "task_forbidden",
+        "worker 不能派发、恢复或结束任务；请把需求发给已有任务。",
+      );
     }
   }
   if (action === "list") {
@@ -371,6 +377,15 @@ export async function handleTaskApi(
     );
     remember(key, fingerprint, response);
     return response;
+  }
+
+  if (action === "restore") {
+    const taskId = int(req.taskId);
+    if (req.taskId !== undefined && !taskId)
+      return failure(deps, "invalid_argument", "taskId 必须是正整数。");
+    const query = typeof req.query === "string" ? req.query.trim() : undefined;
+    const text = await restoreTask(deps.owner, taskId, query || undefined);
+    return success<TaskApiRestoreData>({ text });
   }
 
   if (action === "stop") {

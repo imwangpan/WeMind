@@ -34,6 +34,10 @@ function setup() {
       calls.push(`resumeAll:${ackId ?? ""}`);
       return "ok";
     },
+    restore: (_owner, id, query, ackId) => {
+      calls.push(`restore:${id ?? ""}:${query ?? ""}:${ackId ?? ""}`);
+      return "ok";
+    },
     writeAck: (id, text) => acks.push({ id, text }),
     log: () => {},
   };

@@ -89,3 +89,5 @@ export const resetTasksForTest: typeof defaultRuntime.resetTasksForTest = (...ar
   defaultRuntime.resetTasksForTest(...args);
 export const resumeAllInterrupted: typeof defaultRuntime.resumeAllInterrupted = (...args) =>
   defaultRuntime.resumeAllInterrupted(...args);
+export const restoreTask: typeof defaultRuntime.restoreTask = (...args) =>
+  defaultRuntime.restoreTask(...args);

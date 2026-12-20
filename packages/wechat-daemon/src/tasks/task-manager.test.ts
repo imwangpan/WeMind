@@ -21,6 +21,22 @@ vi.mock("./worker-pool.js", () => ({
   killAll: () => killAll(),
   poolSummary: () => [],
 }));
+const { openHistoryForRead, findEndedTaskById, searchEndedTasks } = vi.hoisted(() => ({
+  openHistoryForRead: vi.fn(),
+  findEndedTaskById: vi.fn(),
+  searchEndedTasks: vi.fn(),
+}));
+vi.mock("../history/query.js", () => ({
+  openHistoryForRead: (...a: unknown[]) => openHistoryForRead(...a),
+}));
+vi.mock("../history/task-restore-search.js", () => ({
+  findEndedTaskById: (...a: unknown[]) => findEndedTaskById(...a),
+  searchEndedTasks: (...a: unknown[]) => searchEndedTasks(...a),
+}));
+vi.mock("../agents/config/session-cwd.js", () => ({
+  getSessionCwd: () => "/saved-cwd",
+  usableSessionCwd: (saved: string | undefined, fallback: string) => saved ?? fallback,
+}));
 
 /** 假连接：ask 由用例逐次控制（deferred），其余方法记个调用。 */
 function fakeConn(name = "kiro") {
@@ -46,6 +62,10 @@ function fakeConn(name = "kiro") {
     dropSession(k: string) {
       this.sessions.push(k);
     },
+    detachSession(k: string) {
+      this.sessions.push(k);
+    },
+    restoreSession: vi.fn(async (_key: string, sessionId: string) => sessionId),
     cancelled: [] as string[],
     steer: vi.fn(async (_text: string, _key: string): Promise<string> => "unsupported"),
     cancelTurn(k: string) {
@@ -78,6 +98,7 @@ const {
   renderTaskResult,
   taskHints,
   resumeAllInterrupted,
+  restoreTask,
   recapForResume,
   collabHint,
   initTasks,
@@ -139,6 +160,9 @@ beforeEach(() => {
   acquire.mockReset();
   release.mockReset();
   drop.mockReset();
+  openHistoryForRead.mockReset();
+  findEndedTaskById.mockReset();
+  searchEndedTasks.mockReset();
   // 模拟进程池：release 后进入空闲，下一次 acquire 优先复用（R1：waiting 时释放连接）。
   release.mockImplementation((c: ReturnType<typeof fakeConn>) => {
     idleConns.push(c);
@@ -1571,7 +1595,7 @@ describe("本地命令的答复（daemon 说了才算）", () => {
 });
 
 describe("结束任务时的收尾容错", () => {
-  it("等回复的任务：连接在 waiting 时就已归还，结束任务不再二次 release，会话记录仍被清掉", async () => {
+  it("等回复的任务：连接在 waiting 时就已归还，结束任务不再二次 release，会话映射保留", async () => {
     const r1 = deferred();
     acquire.mockImplementationOnce(async () => {
       const c = fakeConn();
@@ -1586,7 +1610,7 @@ describe("结束任务时的收尾容错", () => {
     const conn = conns[0];
     expect(release).toHaveBeenCalledTimes(1);
     expect(release).toHaveBeenCalledWith(conn); // 进入 waiting 之前就还了，不是等到「结束任务」
-    // 会话记录写在任务表所在目录：连接已归还，结束任务仍要按 task.key 清掉它
+    // 会话映射写在任务表所在目录：结束任务不再清掉它，之后可凭聊天记录恢复
     const mapFile = path.join(tmpDir, "worker-sessions.json");
     fs.writeFileSync(mapFile, JSON.stringify({ "kiro:task-1@u1": "sess-1" }));
     conn.dropSession = vi.fn((_k: string) => {
@@ -1596,10 +1620,10 @@ describe("结束任务时的收尾容错", () => {
     expect(release).toHaveBeenCalledTimes(1); // 不重复 release
     expect(drop).not.toHaveBeenCalled();
     expect(hasActiveTask("u1")).toBe(false);
-    expect(JSON.parse(fs.readFileSync(mapFile, "utf-8"))).toEqual({});
+    expect(JSON.parse(fs.readFileSync(mapFile, "utf-8"))).toEqual({ "kiro:task-1@u1": "sess-1" });
   });
 
-  it("正在跑的任务：dropSession 抛错也力杀（drop 不被跳过）", async () => {
+  it("正在跑的任务：detachSession 抛错也力杀（drop 不被跳过）", async () => {
     acquire.mockImplementationOnce(async () => {
       const c = fakeConn();
       conns.push(c);
@@ -1609,7 +1633,7 @@ describe("结束任务时的收尾容错", () => {
     dispatchTask("u1", "长任务");
     await vi.waitFor(() => expect(conns[0]?.ask).toHaveBeenCalledTimes(1));
     const conn = conns[0];
-    conn.dropSession = vi.fn((_k: string) => {
+    conn.detachSession = vi.fn((_k: string) => {
       throw new Error("ENOSPC: session-cwd.json");
     });
     expect(() => stopTask("u1", 1)).toThrow(/ENOSPC/);
@@ -1969,5 +1993,133 @@ describe("协作可发现性（摘要、消息头、错误提示）", () => {
       "没有 #99 号任务。现有：#1（任务1）、#2（任务2）、#3（任务3）、#4（任务4）、#5（任务5）等 6 条，用 task-list 看全部。",
     );
     expect(msg).not.toContain("#6");
+  });
+});
+
+describe("恢复已结束任务", () => {
+  const candidate = {
+    taskId: 12,
+    sessionId: "sess-12",
+    agent: "kiro",
+    origin: "user",
+    summary: "修复登录失败",
+    snippet: "测试已经通过",
+    startedAt: 1_700_000_000_000,
+    lastAt: 1_700_000_001_000,
+    turns: 3,
+  };
+
+  it("按编号恢复：接回原会话、释放连接，状态停在「等你回复」且不自动运行", async () => {
+    openHistoryForRead.mockReturnValue({} as never);
+    findEndedTaskById.mockReturnValue(candidate);
+
+    const text = await restoreTask("u1", 12);
+    expect(text).toContain("✅ 已恢复 #12 号任务（kiro）");
+    expect(text).toContain("状态：等你回复");
+    expect(text).toContain("不会自动运行");
+    expect(findEndedTaskById).toHaveBeenCalledWith({}, "u1", 12);
+
+    const conn = conns[0]!;
+    expect(conn.restoreSession).toHaveBeenCalledWith("task-12@u1", "sess-12");
+    expect(conn.cwd).toBe("/saved-cwd");
+    expect(release).toHaveBeenCalledWith(conn);
+    expect(conn.ask).not.toHaveBeenCalled();
+
+    const tasks = listTasks("u1");
+    expect(tasks).toHaveLength(1);
+    expect(tasks[0]).toMatchObject({
+      id: 12,
+      agent: "kiro",
+      status: "waiting",
+      restored: true,
+      summary: "修复登录失败",
+      lastOutput: "测试已经通过",
+    });
+  });
+
+  it("恢复后下一条消息用中性「历史恢复」提示，不冒充中断或重启", async () => {
+    openHistoryForRead.mockReturnValue({} as never);
+    findEndedTaskById.mockReturnValue(candidate);
+    await restoreTask("u1", 12);
+    const conn = conns[0]!;
+    const turn = deferred();
+    conn.ask.mockReturnValueOnce(turn.promise);
+
+    const reply = await injectTask("u1", "接着做", 12);
+    expect(reply).toContain("正在按 #12 号任务继续");
+    await vi.waitFor(() => expect(conn.ask).toHaveBeenCalledTimes(1));
+    const prompt = String(conn.ask.mock.calls[0]![0]);
+    expect(prompt).toContain("这条任务之前已结束，现在从历史恢复");
+    expect(prompt).toContain("接着做");
+    expect(prompt).not.toContain("上一轮没跑完");
+    expect(prompt).not.toContain("daemon 重启过");
+
+    turn.resolve("完成了");
+    await vi.waitFor(() => expect(listTasks("u1")[0]!.status).toBe("waiting"));
+  });
+
+  it("原会话接不上时报错，不写入任务表，也不留下假任务", async () => {
+    openHistoryForRead.mockReturnValue({} as never);
+    findEndedTaskById.mockReturnValue(candidate);
+    acquire.mockImplementationOnce(async () => {
+      const c = fakeConn();
+      c.restoreSession.mockRejectedValueOnce(new Error("接不上原会话 sess-12"));
+      conns.push(c);
+      return { ok: true, conn: c };
+    });
+
+    const text = await restoreTask("u1", 12);
+    expect(text).toContain("❌ 恢复 #12 号任务失败");
+    expect(text).toContain("接不上原会话 sess-12");
+    expect(listTasks("u1")).toEqual([]);
+    expect(release).toHaveBeenCalledWith(conns[0]);
+  });
+
+  it("关键词只列候选、不自动恢复，并提示怎么选", async () => {
+    openHistoryForRead.mockReturnValue({} as never);
+    searchEndedTasks.mockReturnValue({
+      candidates: [candidate],
+      total: 2,
+      query: "登录",
+    });
+
+    const text = await restoreTask("u1", undefined, "登录");
+    expect(text).toContain("找到 2 条可能匹配「登录」的已结束任务");
+    expect(text).toContain("#12 · kiro · 3 轮");
+    expect(text).toContain("修复登录失败");
+    expect(text).toContain("恢复任务 12");
+    expect(text).toContain("还有 1 条没显示");
+    expect(findEndedTaskById).not.toHaveBeenCalled();
+    expect(listTasks("u1")).toEqual([]);
+    expect(searchEndedTasks).toHaveBeenCalledWith(
+      {},
+      expect.objectContaining({ userId: "u1", query: "登录", activeTaskIds: [] }),
+    );
+  });
+
+  it("还在任务表里的编号直接提示，不走恢复", async () => {
+    const turn = deferred();
+    acquire.mockImplementationOnce(async () => {
+      const c = fakeConn();
+      c.ask.mockReturnValueOnce(turn.promise);
+      conns.push(c);
+      return { ok: true, conn: c };
+    });
+    dispatchTask("u1", "正在跑的任务");
+    await vi.waitFor(() => expect(conns[0]?.ask).toHaveBeenCalled());
+    openHistoryForRead.mockReturnValue({} as never);
+
+    const text = await restoreTask("u1", 1);
+    expect(text).toContain("#1 还在任务列表里");
+    expect(findEndedTaskById).not.toHaveBeenCalled();
+    turn.resolve("完成");
+    await vi.waitFor(() => expect(listTasks("u1")[0]!.status).toBe("waiting"));
+  });
+
+  it("没有聊天记录库时明确报错", async () => {
+    openHistoryForRead.mockReturnValue(undefined);
+    const text = await restoreTask("u1", undefined, "登录");
+    expect(text).toContain("❌ 还没有聊天记录");
+    expect(text).toContain("找不到可恢复的已结束任务");
   });
 });

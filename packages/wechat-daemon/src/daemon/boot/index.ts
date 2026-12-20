@@ -39,6 +39,7 @@ import {
   injectTask,
   stopTask,
   resumeAllInterrupted,
+  restoreTask,
   initTasks,
   installTaskRuntime,
   type TaskStateSnapshot,
@@ -428,6 +429,11 @@ export async function runDaemon(): Promise<void> {
       return stopTask(to, id, ackId, {}, mode);
     },
     writeAck: (ackId: string | undefined, text: string) => writeTaskAck(DATA_DIR, ackId, text),
+    restore: async (to: string, id?: number, query?: string, ackId?: string) => {
+      const r = await restoreTask(to, id, query, ackId);
+      log.info(`task: restore(local ${id ?? query ?? "recent"}) ->`, r.replace(/\n/g, " | "));
+      return r;
+    },
     // 本地 `wemind task-resume-all`：与微信「全部继续」走同一个实现，回执写回 task-out/
     resumeAll: async (to: string, ackId?: string) => {
       const r = await resumeAllInterrupted(to);

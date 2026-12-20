@@ -87,6 +87,7 @@ wemind control-mcp remove --agent pi         # 卸载
 | `wemind_task_dispatch` | `instruction`、`context?`、`agent?`、`cwd?`                           | 派一条后台任务，返回 `#N`                                   | 否（隐藏）  |
 | `wemind_task_inject`   | `task_id`、`text`（上限 16000 字）、`expects_reply?`、`from_task_id?` | 给任务补话：等你回复→立即交付；运行中→排队进下一轮          | 是          |
 | `wemind_task_stop`     | `task_id` 或 `"all"`                                                  | 停一条或全部                                                | 否（隐藏）  |
+| `wemind_task_restore`  | `task_id?`、`query?`                                                  | 恢复已结束任务；只给 `query` 或不给参数只列候选             | 否（隐藏）  |
 | `wemind_attach_file`   | `source`、`kind?`（`auto`/`image`/`file`/`video`）、`from_task_id?`   | 暂存图片/文件/视频，随当前回合最终回复统一发到微信          | 是          |
 
 **边界**：
@@ -135,6 +136,8 @@ wemind_task_status 3      → 看 #3 的详情
 wemind_task_inject 3 "用方案 B"
 wemind_task_stop 3
 wemind_task_stop "all"
+wemind_task_restore 3          → 恢复已结束的 #3（只接回原会话，不自动运行）
+wemind_task_restore "登录"     → 按关键词搜已结束任务，只列候选
 ```
 
 **你会看到**：`wemind_task_list` 返回微信里那张任务表（同样的列），外加一份 JSON 方便程序处理。
@@ -143,7 +146,8 @@ wemind_task_stop "all"
 
 - `stop` 一个正在跑的任务会**杀进程**；一个“等你回复”的任务只是保留下来，供进程池复用。
 - 停任务时如果还有暂存的附件没提交，会一并丢弃，并在结果里告诉你丢了几个。
-- 这些操作和微信里发 `任务列表`/`结束任务` 是同一套底层逻辑，效果一致。
+- 这些操作和微信里发 `任务列表`/`结束任务`/`恢复任务` 是同一套底层逻辑，效果一致。
+- `restore` 带编号直接接回原会话（状态变为「等你回复」，不自动运行）；带关键词或不带编号只列候选，不会自动挑一条。
 - worker 需要看结果时，用 `task-show <id> --json`，不要假设对方会自动回传。
 
 **依据**：`packages/wechat-daemon/src/control-mcp/server/tools.ts:wemind_task_stop`、`packages/wechat-daemon/src/tasks/task-manager.ts:stopTask`。

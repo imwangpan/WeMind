@@ -20,6 +20,8 @@ export type TaskInboxOps = {
   ) => string;
   /** 把停在半路（待继续）的任务全部拉起来并行跑；返回给用户的回执文本。 */
   resumeAll: (owner: string, ackId?: string) => string | Promise<string>;
+  /** 恢复已结束任务：带编号直接恢复，带关键词只列候选。 */
+  restore: (owner: string, id?: number, query?: string, ackId?: string) => string | Promise<string>;
   writeAck: (ackId: string | undefined, text: string) => void;
   log: LeveledLog;
 };
@@ -51,6 +53,7 @@ export async function scanTaskInbox(
       agent?: string;
       id?: number | string;
       ids?: unknown;
+      query?: string;
       ack?: string;
       expiresAt?: number;
     };
@@ -116,6 +119,15 @@ export async function scanTaskInbox(
             0,
             60,
           ),
+        );
+      } else if (cmd.kind === "restore") {
+        const id = Number(cmd.id) > 0 ? Number(cmd.id) : undefined;
+        const query = typeof cmd.query === "string" ? cmd.query : undefined;
+        const ackId = cmd.ack === undefined ? undefined : String(cmd.ack);
+        ops.log(
+          "info",
+          "local task restore:",
+          (await ops.restore(owner, id, query, ackId)).slice(0, 80),
         );
       } else if (cmd.kind === "stop" || cmd.kind === "end") {
         const ids = Array.isArray(cmd.ids)

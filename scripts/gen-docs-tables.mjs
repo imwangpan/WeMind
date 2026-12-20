@@ -214,6 +214,10 @@ const CLI_NOTES = {
     usage: "task-end <编号|all> [<key|label>] [--json]",
     desc: "结束任务（杀进程 + 删记录，连「待继续」的一起清）",
   },
+  "task-restore": {
+    usage: "task-restore [编号|关键词] [<key|label>]",
+    desc: "恢复已结束的任务：带编号直接接回原会话；带关键词或不带编号只列候选",
+  },
 };
 
 /**
@@ -460,6 +464,7 @@ const CLI_GROUPS = [
       "task-whoami",
       "task-stop",
       "task-end",
+      "task-restore",
       "chat",
     ],
   ],

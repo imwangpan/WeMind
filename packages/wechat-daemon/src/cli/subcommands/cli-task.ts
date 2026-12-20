@@ -205,6 +205,26 @@ export async function cmdTaskResumeAll(sel?: string): Promise<string> {
   return await taskOutcome(key, ackId, "已提交「待继续」的全部任务，能不能起来看随后的推送。");
 }
 
+/**
+ * `task-restore`：带编号恢复已结束任务（接回原会话，状态变为「等你回复」，不自动运行）；
+ * 带关键词或不带参数只列出候选。与其它任务命令一样经 `task-inbox/` 交给 daemon 执行。
+ */
+export async function cmdTaskRestore(id?: number, query?: string, sel?: string): Promise<string> {
+  const key = pickKey(sel);
+  requireDaemonAlive(key);
+  const ackId = writeTaskCmd(key, {
+    kind: "restore",
+    ...(id !== undefined ? { id } : {}),
+    ...(query ? { query } : {}),
+  });
+  const fallback = id
+    ? `已请求恢复 #${id} 号任务。`
+    : query
+      ? `已查找包含「${query}」的已结束任务。`
+      : "已查找最近的已结束任务。";
+  return await taskOutcome(key, ackId, fallback);
+}
+
 type WmTaskRow = {
   id: number;
   userId: string;

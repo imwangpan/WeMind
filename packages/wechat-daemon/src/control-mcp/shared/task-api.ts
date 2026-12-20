@@ -2,7 +2,7 @@
 
 export const TASK_API_VERSION = 1 as const;
 
-export type TaskApiAction = "list" | "show" | "reply" | "dispatch" | "stop";
+export type TaskApiAction = "list" | "show" | "reply" | "dispatch" | "stop" | "restore";
 
 export type TaskApiStatus = "pending" | "running" | "waiting" | "interrupted";
 
@@ -87,7 +87,8 @@ export type TaskApiRequest =
       cwd?: string;
       requestId?: string;
     }
-  | { action: "stop"; taskId?: number | "all"; taskIds?: number[]; mode?: "stop" | "end" };
+  | { action: "stop"; taskId?: number | "all"; taskIds?: number[]; mode?: "stop" | "end" }
+  | { action: "restore"; taskId?: number; query?: string };
 
 export type TaskApiReplyData = {
   taskId: number;
@@ -102,6 +103,10 @@ export type TaskApiDispatchData = {
 };
 
 export type TaskApiStopData = {
+  text: string;
+};
+
+export type TaskApiRestoreData = {
   text: string;
 };
 

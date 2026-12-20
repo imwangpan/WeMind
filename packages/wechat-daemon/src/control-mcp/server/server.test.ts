@@ -20,6 +20,7 @@ const TOOLS = [
   "wemind_task_status",
   "wemind_task_dispatch",
   "wemind_task_inject",
+  "wemind_task_restore",
   "wemind_task_stop",
   "wemind_whoami",
   "wemind_agent_guide",
@@ -382,7 +383,7 @@ describe("控制 MCP HTTP 端点", () => {
     }
   });
 
-  it("列出 13 个工具，并能读取 daemon/任务状态", async () => {
+  it("列出 14 个工具，并能读取 daemon/任务状态", async () => {
     const started = await start();
     const client = await connect(started);
     const tools = await client.listTools();
@@ -446,6 +447,7 @@ describe("控制 MCP HTTP 端点", () => {
       expect(names).toContain("wemind_task_status");
       expect(names).toContain("wemind_task_inject");
       expect(names).not.toContain("wemind_task_dispatch");
+      expect(names).not.toContain("wemind_task_restore");
       expect(names).not.toContain("wemind_task_stop");
       const help = await client.callTool({ name: "wemind_help", arguments: {} });
       expect(textOf(help)).toContain("Worker role");
