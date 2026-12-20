@@ -177,6 +177,21 @@ describe("task-restore-search", () => {
     expect(limited.candidates[0]!.taskId).toBe(8);
   });
 
+  it("纯编号只精确匹配该编号，不会把 #8 当成 #80 的子串", () => {
+    const s = open();
+    addTaskTurn(s, { taskId: 8, sessionId: "sess-8", input: "八号任务", output: "好", at: NOW });
+    addTaskTurn(s, {
+      taskId: 80,
+      sessionId: "sess-80",
+      input: "八十号任务",
+      output: "好",
+      at: NOW + 1000,
+    });
+    expect(
+      searchEndedTasks(s, { userId: "u1", query: "#8" }).candidates.map((c) => c.taskId),
+    ).toEqual([8]);
+  });
+
   it("不同用户的任务互相隔离", () => {
     const s = open();
     addTaskTurn(s, {

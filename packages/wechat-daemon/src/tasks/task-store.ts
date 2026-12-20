@@ -39,6 +39,8 @@ export type StoredTask = {
   cwd?: string;
   /** 任务来源；旧数据缺省按 user。 */
   origin?: TaskOrigin;
+  /** 从聊天记录恢复出来的任务：下一条消息用中性「历史恢复」提示，不冒充中断或重启。 */
+  restored?: boolean;
   /** 最近一次成功回合结束时 agent 自报的上下文用量（`usage_update`）；旧数据/agent 不报就没有。 */
   usage?: Usage;
 };
@@ -88,6 +90,7 @@ export function loadTaskStore(dir: string = DATA_DIR): TaskStore {
         startedAt: Number(e.startedAt) || 0,
       };
       if (typeof e.lastOutput === "string") t.lastOutput = e.lastOutput;
+      if (e.restored === true) t.restored = true;
       if (typeof e.summary === "string" && e.summary.trim()) t.summary = e.summary;
       if (typeof e.cwd === "string" && e.cwd) t.cwd = e.cwd;
       if (e.origin === "brain" || e.origin === "user" || e.origin === "mcp" || e.origin === "cli")

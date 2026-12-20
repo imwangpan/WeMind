@@ -62,6 +62,30 @@ export function setSessionCwd(
   writeMap(map, dir);
 }
 
+/** session-cwd.json 保留上限；只保留当前会话表引用到的条目 + 最近写入的旧条目。 */
+export const MAX_SESSION_CWD_ENTRIES = Number(process.env.WEMIND_SESSION_CWD_MAX) || 300;
+
+/** 裁剪 session-cwd.json；preserveKeys 是 `agent:sessionId`。返回删除条数。 */
+export function pruneSessionCwd(
+  dir: string = DATA_DIR,
+  preserveKeys: Iterable<string> = [],
+  maxEntries: number = MAX_SESSION_CWD_ENTRIES,
+): number {
+  const map = readMap(dir);
+  const keys = Object.keys(map);
+  if (keys.length <= maxEntries) return 0;
+  const keep = new Set<string>();
+  for (const k of preserveKeys) if (k in map) keep.add(k);
+  for (const k of keys.slice().reverse()) {
+    if (keep.size >= maxEntries) break;
+    keep.add(k);
+  }
+  const next: SessionCwdMap = {};
+  for (const k of keys) if (keep.has(k)) next[k] = map[k]!;
+  writeMap(next, dir);
+  return keys.length - Object.keys(next).length;
+}
+
 export function deleteSessionCwd(agent: string, sessionId: string, dir: string = DATA_DIR): void {
   const map = readMap(dir);
   delete map[sessionCwdKey(agent, sessionId)];

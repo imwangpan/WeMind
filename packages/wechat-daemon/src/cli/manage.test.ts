@@ -255,6 +255,14 @@ describe("taskAckOutcome（任务答复的文案与退出码）", () => {
     expect(r.text).toContain("已发送任务");
     expect(r.text).toContain("没等到 daemon 答复");
   });
+
+  it("恢复等不到答复 → 调用方可标记未确认失败（不能假成功）", () => {
+    const r = taskAckOutcome(null, "已请求恢复", {
+      timeoutFailed: true,
+      timeoutText: "❌ 恢复请求结果未确认",
+    });
+    expect(r).toEqual({ text: "❌ 恢复请求结果未确认", failed: true });
+  });
 });
 
 /*

@@ -2020,7 +2020,7 @@ describe("恢复已结束任务", () => {
     expect(findEndedTaskById).toHaveBeenCalledWith({}, "u1", 12);
 
     const conn = conns[0]!;
-    expect(conn.restoreSession).toHaveBeenCalledWith("task-12@u1", "sess-12");
+    expect(conn.restoreSession).toHaveBeenCalledWith("task-12@u1", "sess-12", tmpDir);
     expect(conn.cwd).toBe("/saved-cwd");
     expect(release).toHaveBeenCalledWith(conn);
     expect(conn.ask).not.toHaveBeenCalled();
@@ -2058,6 +2058,31 @@ describe("恢复已结束任务", () => {
     await vi.waitFor(() => expect(listTasks("u1")[0]!.status).toBe("waiting"));
   });
 
+  it("同一任务并发恢复只接一次会话，另一请求复用结果", async () => {
+    openHistoryForRead.mockReturnValue({} as never);
+    findEndedTaskById.mockReturnValue(candidate);
+    const gate = deferred<string>();
+    const before = acquire.mock.calls.length;
+    acquire.mockImplementationOnce(async () => {
+      const c = fakeConn();
+      c.restoreSession.mockImplementationOnce(async () => {
+        await gate.promise;
+        return "sess-12";
+      });
+      conns.push(c);
+      return { ok: true, conn: c };
+    });
+
+    const p1 = restoreTask("u1", 12);
+    const p2 = restoreTask("u1", 12);
+    await vi.waitFor(() => expect(acquire.mock.calls.length).toBe(before + 1));
+    gate.resolve("ok");
+    const [a, b] = await Promise.all([p1, p2]);
+    expect(a).toContain("✅ 已恢复 #12 号任务");
+    expect(b).toBe(a);
+    expect(acquire.mock.calls.length).toBe(before + 1);
+  });
+
   it("原会话接不上时报错，不写入任务表，也不留下假任务", async () => {
     openHistoryForRead.mockReturnValue({} as never);
     findEndedTaskById.mockReturnValue(candidate);
@@ -2072,7 +2097,8 @@ describe("恢复已结束任务", () => {
     expect(text).toContain("❌ 恢复 #12 号任务失败");
     expect(text).toContain("接不上原会话 sess-12");
     expect(listTasks("u1")).toEqual([]);
-    expect(release).toHaveBeenCalledWith(conns[0]);
+    expect(drop).toHaveBeenCalledWith(conns[0]);
+    expect(release).not.toHaveBeenCalledWith(conns[0]);
   });
 
   it("关键词只列候选、不自动恢复，并提示怎么选", async () => {

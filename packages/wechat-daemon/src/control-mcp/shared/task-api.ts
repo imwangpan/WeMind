@@ -88,7 +88,7 @@ export type TaskApiRequest =
       requestId?: string;
     }
   | { action: "stop"; taskId?: number | "all"; taskIds?: number[]; mode?: "stop" | "end" }
-  | { action: "restore"; taskId?: number; query?: string };
+  | { action: "restore"; taskId?: number; query?: string; requestId?: string };
 
 export type TaskApiReplyData = {
   taskId: number;

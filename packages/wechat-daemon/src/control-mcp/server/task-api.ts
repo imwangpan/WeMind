@@ -384,8 +384,25 @@ export async function handleTaskApi(
     if (req.taskId !== undefined && !taskId)
       return failure(deps, "invalid_argument", "taskId 必须是正整数。");
     const query = typeof req.query === "string" ? req.query.trim() : undefined;
+    // 恢复可能耗时几十秒；幂等重放避免超时重试并发恢复同一条。
+    const requestId = typeof req.requestId === "string" ? req.requestId.trim() : undefined;
+    const fingerprint = canonical(req);
+    const key = idempotencyKey(deps, requestId);
+    const hit = replay(key, fingerprint);
+    if (hit?.conflict) {
+      return failure(
+        deps,
+        "request_conflict",
+        `requestId ${requestId} 已经用于另一条请求，内容不一致。`,
+        false,
+        { requestId },
+      );
+    }
+    if (hit?.response) return hit.response;
     const text = await restoreTask(deps.owner, taskId, query || undefined);
-    return success<TaskApiRestoreData>({ text });
+    const response = success<TaskApiRestoreData>({ text }, requestId);
+    remember(key, fingerprint, response);
+    return response;
   }
 
   if (action === "stop") {

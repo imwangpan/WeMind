@@ -281,6 +281,8 @@ export function createTaskRuntime(deps: TaskRuntimeDeps = {}) {
     };
   };
   const tasks = new Map<number, Task>();
+  /** 同一任务并发恢复去重：多个入口（CLI/MCP/微信）同时恢复同一条时共用一次接回。 */
+  const restoreInFlight = new Map<string, Promise<string>>();
   let store: TaskStore = emptyTaskStore();
   let storeDir = deps.dir ?? DATA_DIR;
   const TASK_MD_THRESHOLD = LONG_REPLY_THRESHOLD;
@@ -315,6 +317,7 @@ export function createTaskRuntime(deps: TaskRuntimeDeps = {}) {
       if (t.cwd) s.cwd = t.cwd;
       if (t.origin) s.origin = t.origin;
       if (t.usage) s.usage = t.usage;
+      if (t.restored) s.restored = true;
       return s;
     });
     saveTaskStore(store, storeDir);
@@ -1195,6 +1198,7 @@ export function createTaskRuntime(deps: TaskRuntimeDeps = {}) {
    * `mode`：
    * - `resume`（默认）——这条任务上一轮**被打断**：要提醒它核对上一步的副作用，别重复动手。
    * - `restart`——上一轮**已经完整结束**，只是 daemon 重启把进程带走了：会话接上就行，不吓唬它。
+   * - `restored`——从历史恢复的已结束任务：附中性恢复说明，不冒充中断或重启。
    */
   type ResumeResult = { ok: boolean; text: string };
 
@@ -1724,23 +1728,34 @@ export function createTaskRuntime(deps: TaskRuntimeDeps = {}) {
     cand: EndedTaskCandidate,
     ackId?: string,
   ): Promise<string> {
-    const done = (r: string, _ok = true): string => {
-      ackIf(ackId, r);
-      return r;
-    };
     const existing = tasks.get(cand.taskId);
     if (existing && existing.userId === to) {
-      return done(
-        `#${cand.taskId} 还在任务列表里（${STATUS_LABEL[existing.status]}），直接发消息就行，不用恢复。`,
-      );
+      const r = `#${cand.taskId} 还在任务列表里（${STATUS_LABEL[existing.status]}），直接发消息就行，不用恢复。`;
+      ackIf(ackId, r);
+      return r;
     }
+    const flightKey = `${to}:${cand.taskId}`;
+    let flight = restoreInFlight.get(flightKey);
+    if (!flight) {
+      flight = restoreEndedCandidateOnce(to, cand).finally(() => {
+        restoreInFlight.delete(flightKey);
+      });
+      restoreInFlight.set(flightKey, flight);
+    }
+    const r = await flight;
+    ackIf(ackId, r);
+    return r;
+  }
+
+  async function restoreEndedCandidateOnce(to: string, cand: EndedTaskCandidate): Promise<string> {
+    const done = (r: string, _ok = true): string => r;
     const got = resolveTaskAgent(cand.agent);
     if (!got.ok) {
       return done(`❌ 恢复失败：原 agent「${cand.agent}」现在用不了（${got.problem}）。`, false);
     }
     let cwd: string;
     try {
-      const saved = getSessionCwd(got.ag.name, cand.sessionId);
+      const saved = getSessionCwd(got.ag.name, cand.sessionId, storeDir);
       cwd = usableSessionCwd(saved, effectiveWorkerCwd(), cand.sessionId);
     } catch (e) {
       return done(
@@ -1750,6 +1765,7 @@ export function createTaskRuntime(deps: TaskRuntimeDeps = {}) {
     }
     const key = taskKeyOf(cand.taskId, to);
     let conn: WorkerConn | undefined;
+    let ok = false;
     try {
       const acquired = await acquire(got.ag, cand.taskId, cwd);
       if (!acquired.ok) {
@@ -1757,14 +1773,19 @@ export function createTaskRuntime(deps: TaskRuntimeDeps = {}) {
       }
       conn = acquired.conn;
       conn.setCwd(cwd);
-      await conn.restoreSession(key, cand.sessionId);
+      await conn.restoreSession(key, cand.sessionId, storeDir);
+      ok = true;
     } catch (e) {
       return done(
         `❌ 恢复 #${cand.taskId} 号任务失败：${e instanceof Error ? e.message : String(e)}`,
         false,
       );
     } finally {
-      if (conn) release(conn);
+      // 失败/超时的进程可能还卡在旧请求上：杀掉丢弃，绝不放回进程池给下一个任务复用。
+      if (conn) {
+        if (ok) release(conn);
+        else drop(conn);
+      }
     }
     const task: Task = {
       id: cand.taskId,
@@ -1817,7 +1838,7 @@ export function createTaskRuntime(deps: TaskRuntimeDeps = {}) {
           `#${id} 还在任务列表里（${STATUS_LABEL[existing.status]}），直接发消息就行，不用恢复。`,
         );
     }
-    const hist = openHistoryForRead(DATA_DIR);
+    const hist = openHistoryForRead(storeDir);
     if (!hist) return done("❌ 还没有聊天记录，找不到可恢复的已结束任务。", false);
     try {
       if (id !== undefined) {

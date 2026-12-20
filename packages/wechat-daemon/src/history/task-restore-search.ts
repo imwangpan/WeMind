@@ -95,6 +95,14 @@ function scoreCandidate(candidate: EndedTaskCandidate, rawQuery: string): number
   let matched = 0;
   let exactTokens = 0;
   for (const token of tokens) {
+    const idMatch = /^#(\d+)$/.exec(token);
+    if (idMatch) {
+      if (`#${candidate.taskId}` === token) {
+        matched += 1;
+        exactTokens += 1;
+      }
+      continue;
+    }
     if (hay.includes(token)) {
       matched += 1;
       exactTokens += 1;
@@ -109,7 +117,7 @@ function scoreCandidate(candidate: EndedTaskCandidate, rawQuery: string): number
   }
   if (matched <= 0) return 0;
   let score = matched / tokens.length + exactTokens * 0.5;
-  if (hay.includes(q)) score += 1;
+  if (!/^#\d+$/.test(q) && hay.includes(q)) score += 1;
   return score;
 }
 
@@ -117,7 +125,45 @@ function scoreCandidate(candidate: EndedTaskCandidate, rawQuery: string): number
  * 查候选：按 task_id 聚合，取每个任务最近一条有 session_id 的回合，
  * 并取最早一条用户输入作为任务摘要。
  */
-function loadAllCandidates(store: HistoryStore, userId: string): EndedTaskCandidate[] {
+type CandidateFilter = {
+  taskId?: number;
+  /** 关键词先在 SQL 里粗筛（原词 + 双字片段，任一命中即可），避免把整库所有任务都拉进内存。 */
+  query?: string;
+  limit?: number;
+};
+
+/** 查候选：按 task_id 聚合，取每个任务最近一条有 session_id 的回合，并取最早一条用户输入作为任务摘要。 */
+function loadCandidates(
+  store: HistoryStore,
+  userId: string,
+  filter: CandidateFilter = {},
+): EndedTaskCandidate[] {
+  const params: Array<string | number> = [userId];
+  let extra = "";
+  if (filter.taskId !== undefined) {
+    extra += " AND t.task_id = ?";
+    params.push(filter.taskId);
+  }
+  const q = filter.query?.trim();
+  if (q) {
+    const patterns = new Set<string>();
+    for (const token of normalize(q).split(/\s+/).filter(Boolean)) {
+      patterns.add(token);
+      for (const g of bigrams(token)) patterns.add(g);
+    }
+    if (patterns.size) {
+      const clauses: string[] = [];
+      for (const p of patterns) {
+        const like = `%${p.replace(/[\\%_]/g, "\\$&")}%`;
+        clauses.push(
+          "(LOWER(COALESCE(t.input_text,'')) LIKE ? ESCAPE '\\' OR LOWER(COALESCE(t.sent_text,'')) LIKE ? ESCAPE '\\' OR LOWER(COALESCE(t.agent,'')) LIKE ? ESCAPE '\\' OR LOWER(COALESCE(t.session_ref,'')) LIKE ? ESCAPE '\\')",
+        );
+        params.push(like, like, like, like);
+      }
+      extra += ` AND (${clauses.join(" OR ")})`;
+    }
+  }
+  const limit = filter.limit ? ` LIMIT ${Math.max(1, Math.floor(filter.limit))}` : "";
   const rows = store.query<Row>(
     `WITH ranked AS (
        SELECT t.id, t.task_id, t.session_id, t.user_id, t.origin, t.agent, t.session_ref,
@@ -132,7 +178,7 @@ function loadAllCandidates(store: HistoryStore, userId: string): EndedTaskCandid
           AND t.kind = 'task'
           AND t.task_id IS NOT NULL
           AND t.session_id IS NOT NULL
-          AND t.session_id <> ''
+          AND t.session_id <> ''${extra}
      )
      SELECT r.task_id, r.session_id, r.agent, r.origin, r.session_ref,
             r.input_text, r.sent_text, r.started_at, r.first_started_at, r.turns,
@@ -149,8 +195,8 @@ function loadAllCandidates(store: HistoryStore, userId: string): EndedTaskCandid
        FROM ranked r
        LEFT JOIN chat_sessions s ON s.session_id = r.session_id
       WHERE r.rn = 1
-      ORDER BY r.started_at DESC`,
-    userId,
+      ORDER BY r.started_at DESC${limit}`,
+    ...params,
   );
   return rows.map((r) => {
     const latestInput = textOf(r.input_text);
@@ -180,9 +226,18 @@ export function searchEndedTasks(
 ): EndedTaskSearchResult {
   const active = new Set<number>();
   if (opts.activeTaskIds) for (const id of opts.activeTaskIds) active.add(Number(id));
-  const all = loadAllCandidates(store, opts.userId).filter((c) => !active.has(c.taskId));
   const query = (opts.query ?? "").trim();
   const limit = Math.min(Math.max(opts.limit ?? DEFAULT_LIMIT, 1), 30);
+  const idOnly = /^#?(\d+)$/.exec(query);
+  if (idOnly) {
+    const id = Number(idOnly[1]);
+    const found = Number.isSafeInteger(id) ? findEndedTaskById(store, opts.userId, id) : undefined;
+    const all = found && !active.has(found.taskId) ? [found] : [];
+    return { candidates: all, total: all.length, query };
+  }
+  const all = loadCandidates(store, opts.userId, query ? { query } : {}).filter(
+    (c) => !active.has(c.taskId),
+  );
   if (!query) {
     return {
       candidates: all.slice(0, limit),
@@ -207,5 +262,5 @@ export function findEndedTaskById(
   userId: string,
   taskId: number,
 ): EndedTaskCandidate | undefined {
-  return loadAllCandidates(store, userId).find((c) => c.taskId === taskId);
+  return loadCandidates(store, userId, { taskId, limit: 1 })[0];
 }

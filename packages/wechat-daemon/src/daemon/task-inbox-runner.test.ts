@@ -69,6 +69,25 @@ describe("scanTaskInbox：命令分发编排", () => {
     expect(remaining(h.dir)).toEqual([]);
   });
 
+  it("restore 是慢操作：不阻塞后面的命令，结果由恢复任务自己写回", async () => {
+    const h = setup();
+    let finish!: (v: string) => void;
+    const pending = new Promise<string>((r) => {
+      finish = r;
+    });
+    const original = h.ops.restore;
+    h.ops.restore = (owner, id, query, ackId) => {
+      original(owner, id, query, ackId);
+      return pending;
+    };
+    writeCmd(h.dir, "001-restore.json", { kind: "restore", id: 12, ack: "a1" });
+    writeCmd(h.dir, "002-reply.json", { kind: "reply", id: 5, text: "继续", ack: "a2" });
+    await scanTaskInbox(h.dir, "owner", h.ops);
+    expect(h.calls).toEqual(["restore:12::a1", "inject:继续:5:a2"]);
+    finish("✅ 已恢复 #12");
+    await Promise.resolve();
+  });
+
   it("resumeAll 交给 daemon 侧的「全部继续」实现，回执编号透传", async () => {
     const h = setup();
     writeCmd(h.dir, "001-resume-all.json", { kind: "resumeAll", ack: "a9" });
@@ -112,6 +131,18 @@ describe("scanTaskInbox：命令分发编排", () => {
     await scanTaskInbox(h.dir, "owner", h.ops);
     expect(h.calls).toEqual(["inject:好::a2"]);
     expect(h.acks).toEqual([{ id: "a1", text: "❌ 命令执行出错：Error: 起进程失败" }]);
+  });
+
+  it("restore 同步抛错也兜底写 ack，不中断后面的命令", async () => {
+    const h = setup();
+    h.ops.restore = () => {
+      throw new Error("坏了");
+    };
+    writeCmd(h.dir, "001-restore.json", { kind: "restore", id: 12, ack: "a1" });
+    writeCmd(h.dir, "002-reply.json", { kind: "reply", id: 5, text: "好", ack: "a2" });
+    await scanTaskInbox(h.dir, "owner", h.ops);
+    expect(h.calls).toEqual(["inject:好:5:a2"]);
+    expect(h.acks).toContainEqual({ id: "a1", text: "❌ 恢复请求执行出错：Error: 坏了" });
   });
 
   it("过期命令不执行，写回过期回执；后面的命令继续处理", async () => {

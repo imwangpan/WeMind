@@ -244,8 +244,10 @@ worker 的微信侧路由在 `fastLoop` 的任务分支（详见 [5. daemon](05-
 - 编号恢复会先校验原 agent 仍可用、从 `session-cwd.json` 取 cwd（`usableSessionCwd` 兜底），再 `acquire` 连接并 `conn.restoreSession()` 走 `session/load` 校验原会话。成功后才写回任务表：沿用原编号、`status:"waiting"`（列表显示「等你回复」）、`turns`/`summary`/`lastOutput`/`origin`/`cwd` 从历史带回，并标 `restored:true`。
 - **不自动运行**：恢复成功后任务停在「等你回复」，用户下一条直接发内容即可续跑。下一条消息的隐藏背景说明改用中性文案「这条任务之前已结束，现在从历史恢复；先根据上下文确认进度，再处理下面这条消息。」，不沿用「上一轮没跑完」或「daemon 重启过」。
 - 恢复失败（agent 不可用、会话接不上、池满等）不写任务表、不改原记录，如实报错。
-- 候选检索在 `history/task-restore-search.ts`：按 `task_id` 聚合 `chat_turns`，排除仍在任务表里的编号；无关键词按最近结束排序，有关键词按整词/双字片段覆盖打分。候选展示编号、agent、轮数、时间、任务摘要和最近片段。
+- 候选检索在 `history/task-restore-search.ts`：按 `task_id` 聚合 `chat_turns`，排除仍在任务表里的编号；无关键词按最近结束排序，有关键词在 SQL 中先按原词/双字片段粗筛再打分，纯 `#编号` 只精确匹配该编号。
+- 恢复是同任务单飞的：同一用户+编号并发恢复复用一次 `restoreSession` 结果；恢复失败或加载超时时连接直接 `drop` 不回进程池，且不再继续试第二个加载方法。`session-cwd.json` / `worker-sessions.json` 启动时按活跃任务 + 最近使用裁剪（默认 300 / 500 条），活跃任务不清理。
 - 本地入口：`wemind task-restore <编号|关键词> [<key|label>]`；控制 MCP：`wemind_task_restore`（`task_id?` / `query?`，worker 不可见）。
+- 终端 `task-restore` 等待与 `expiresAt` 按 `WEMIND_WORKER_LOAD_MS×2+30s` 放宽；等不到答复时明确提示「结果未确认」并返回失败退出码 1，不报已恢复。
 
 ## 7.5 双入口：task-inbox（派活） 与 控制桥（会话/大脑）
 

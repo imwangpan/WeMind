@@ -124,11 +124,17 @@ export async function scanTaskInbox(
         const id = Number(cmd.id) > 0 ? Number(cmd.id) : undefined;
         const query = typeof cmd.query === "string" ? cmd.query : undefined;
         const ackId = cmd.ack === undefined ? undefined : String(cmd.ack);
-        ops.log(
-          "info",
-          "local task restore:",
-          (await ops.restore(owner, id, query, ackId)).slice(0, 80),
-        );
+        // 恢复要等恢复会话（最长几十秒甚至两分钟）；不能阻塞后面的 CLI 命令。
+        // 结果仍由 restore 自己写 ack；异常在这里兜底写失败并记日志。
+        void (async () => {
+          try {
+            const r = await ops.restore(owner, id, query, ackId);
+            ops.log("info", "local task restore:", String(r).slice(0, 80));
+          } catch (e) {
+            ops.log("error", "local task restore error:", String(e));
+            ops.writeAck(ackId, `❌ 恢复请求执行出错：${String(e)}`);
+          }
+        })();
       } else if (cmd.kind === "stop" || cmd.kind === "end") {
         const ids = Array.isArray(cmd.ids)
           ? cmd.ids.map(Number).filter((n) => Number.isInteger(n) && n > 0)

@@ -20,6 +20,14 @@ import { syncFromPointerMap } from "../../sessions/session-registry.js";
 import { steerBrain } from "../../acp/brain-acp.js";
 import { clearControlDirs, markBridgeReady } from "../../ipc/control-bridge.js";
 import { pruneBridgeResponses } from "../../ipc/file-bridge.js";
+import {
+  brainSessionMapPath,
+  MAX_WORKER_SESSION_ENTRIES,
+  pruneWorkerSessionMap,
+  readSessionMap,
+  workerSessionMapPath,
+} from "../../sessions/session-map.js";
+import { MAX_SESSION_CWD_ENTRIES, pruneSessionCwd } from "../../agents/config/session-cwd.js";
 import { ControlInboxRunner } from "../control-inbox-runner.js";
 import { InboundMediaPruner, mediaInboxDir } from "../messaging/media-store.js";
 import { SensitiveAllowStore } from "../messaging/sensitive-allow.js";
@@ -37,6 +45,7 @@ import { clearTurnMarker, readTurnMarker } from "../turn/turn-marker.js";
 import {
   dispatchTask,
   injectTask,
+  listTasks,
   stopTask,
   resumeAllInterrupted,
   restoreTask,
@@ -528,6 +537,30 @@ export async function runDaemon(): Promise<void> {
   // 会话登记表：把当前会话表里有、登记表里还没有的旧会话补进去（功能上线前的老账号，一次性、幂等）
   const backfilled = syncFromPointerMap(DATA_DIR);
   if (backfilled) log.info(`session registry backfilled: ${backfilled} 条（来自当前会话表）`);
+  // 会话映射/cwd 只增不减会让历史 sessionId 永久留在磁盘：启动时按上限裁剪，活跃任务与当前会话表引用到的条目必留。
+  try {
+    const activeWorkerKeys = new Set(listTasks(owner).map((t) => `${t.agent}:${t.key}`));
+    const prunedWorker = pruneWorkerSessionMap(
+      DATA_DIR,
+      MAX_WORKER_SESSION_ENTRIES,
+      activeWorkerKeys,
+    );
+    const keepCwd = new Set<string>();
+    for (const map of [
+      readSessionMap(workerSessionMapPath(DATA_DIR)),
+      readSessionMap(brainSessionMapPath(DATA_DIR)),
+    ]) {
+      for (const [k, sid] of Object.entries(map)) {
+        const sep = k.indexOf(":");
+        if (sep > 0) keepCwd.add(`${k.slice(0, sep)}:${sid}`);
+      }
+    }
+    const prunedCwd = pruneSessionCwd(DATA_DIR, keepCwd, MAX_SESSION_CWD_ENTRIES);
+    if (prunedWorker || prunedCwd)
+      log.info(`session storage pruned: worker=${prunedWorker}, cwd=${prunedCwd}`);
+  } catch (e) {
+    log.warn(`session storage prune failed: ${String(e)}`);
+  }
   // 进程池清扫：空闲超时的 worker 回收（默认 5 分钟）
   const poolSweep = setInterval(() => sweepWorkerPool(), 30_000);
   poolSweep.unref?.();

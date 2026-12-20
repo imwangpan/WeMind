@@ -11,12 +11,7 @@ import { nativeMcpServers, warnForbiddenNativeMcp } from "../agents/managed/mcp-
 import { configFingerprint } from "../agents/config/config-fingerprint.js";
 import { formatMcpPerf, mcpPerfWarnings } from "../agents/config/mcp-perf.js";
 import { agentRuntime, type AgentRuntime } from "../agents/config/runtime.js";
-import {
-  deleteSessionCwd,
-  getSessionCwd,
-  setSessionCwd,
-  usableSessionCwd,
-} from "../agents/config/session-cwd.js";
+import { getSessionCwd, setSessionCwd, usableSessionCwd } from "../agents/config/session-cwd.js";
 import { ensureWorkspace } from "../agents/config/workspace.js";
 import {
   backupCorruptSessionMap,
@@ -150,23 +145,6 @@ function saveSessionMap(m: Record<string, string>, dir: string = DATA_DIR): void
   fs.renameSync(tmp, file); // 原子写：多连接并发时会各自读改写这张表，半截文件会让读方整张丢
 }
 
-/**
- * 清掉某条会话键的记录。任务停在「等你回复」时连接已经还回进程池，没有连接对象也必须能清；
- * 写盘失败只记日志——调用方是「结束任务」，不能因为清理记录失败而结束不了。
- */
-export function dropSessionRecord(a: ResolvedAgent, key: string, dir: string = DATA_DIR): void {
-  try {
-    const map = loadSessionMap(a, dir);
-    const sid = map[sessionKey(a.name, key)];
-    delete map[sessionKey(a.name, key)];
-    saveSessionMap(map, dir);
-    // 同一 sessionId 可能还被别的任务 key 引用；还有引用就别删 cwd 记录。
-    if (sid && !Object.values(map).includes(sid)) deleteSessionCwd(a.name, sid, dir);
-  } catch (e) {
-    log.warn(`dropSession(${a.name}:${key}) 写盘失败：${String(e)}`);
-  }
-}
-
 /** 一条连接：一个 ACP agent 进程 + 它自己的握手/会话/进度状态。 */
 export class WorkerConn {
   readonly id: string;
@@ -296,15 +274,6 @@ export class WorkerConn {
     log.info(`${this.id}(${this.agent.name}) killed`);
   }
 
-  /** 丢弃某个会话（内存 + 磁盘上的当前会话记录）：需要彻底忘掉会话时用。
-   * 磁盘写入失败只记日志、绝不抛：调用方要无条件把连接还给进程池。 */
-  dropSession(key: string): void {
-    const sid = this.sessions.get(key);
-    if (sid) this.sessionUsage.delete(sid);
-    this.sessions.delete(key);
-    dropSessionRecord(this.agent, key);
-  }
-
   /** 只断开内存里的绑定，保留磁盘上的会话映射和 cwd：任务结束/连接归还时用，之后还能按任务恢复。 */
   detachSession(key: string): void {
     const sid = this.sessions.get(key);
@@ -316,13 +285,13 @@ export class WorkerConn {
    * 按历史会话编号接回一条已结束任务的会话：只做 load/resume，**绝不新建空会话**。
    * 成功后才写回磁盘映射（旧任务结束前可能已把映射清掉，所以必须补写），失败直接抛原因。
    */
-  async restoreSession(key: string, sessionId: string): Promise<string> {
+  async restoreSession(key: string, sessionId: string, dir: string = DATA_DIR): Promise<string> {
     const existing = this.sessions.get(key);
     if (existing === sessionId) return existing;
     await this.ensureProcess();
-    const mcpServers = workerSessionMcpServers(this.agent, this.runtime, DATA_DIR, this.taskId);
+    const mcpServers = workerSessionMcpServers(this.agent, this.runtime, dir, this.taskId);
     const mapKey = sessionKey(this.agent.name, key);
-    const savedCwd = getSessionCwd(this.agent.name, sessionId);
+    const savedCwd = getSessionCwd(this.agent.name, sessionId, dir);
     const cwd = usableSessionCwd(savedCwd, this.effectiveCwd(), sessionId);
     const methods: Array<"load" | "resume"> =
       this.agent.restore === "resume" ? ["resume"] : ["load", "resume"];
@@ -348,10 +317,10 @@ export class WorkerConn {
           REQ_TIMEOUT,
         );
         // 先写磁盘映射再改内存：旧任务的历史会话在旧逻辑下可能没有映射了，这里补上。
-        const fresh = loadSessionMap(this.agent);
+        const fresh = loadSessionMap(this.agent, dir);
         fresh[mapKey] = sessionId;
-        saveSessionMap(fresh);
-        setSessionCwd(this.agent.name, sessionId, cwd);
+        saveSessionMap(fresh, dir);
+        setSessionCwd(this.agent.name, sessionId, cwd, dir);
         this.sessions.set(key, sessionId);
         const perf = {
           mcpCount: mcpServers.length,
@@ -367,6 +336,8 @@ export class WorkerConn {
       } catch (e) {
         failures.push(String(e));
         log.warn(`${this.id} restoreSession/${method} failed (${String(e)})`);
+        // 超时说明同一进程上的旧请求可能还挂着；不再试第二个方法，避免把连接再卡 120 秒。
+        if (isRestoreTimeout(e)) break;
       }
     }
     const why = failures.some(isRestoreTimeout)

@@ -16,6 +16,11 @@ import { renderTaskTable } from "../../tasks/task-table.js";
 const TASK_ACK_TIMEOUT_MS = 5000;
 /** 派发要等「起进程有结果」：冷启动一个 agent 可能要几十秒。 */
 const TASK_DISPATCH_ACK_TIMEOUT_MS = 30_000;
+/** 恢复任务最多会依次试 session/load、session/resume 两次，按每次加载上限留足等待时间。 */
+function taskRestoreAckTimeoutMs(): number {
+  const loadMs = Number(process.env.WEMIND_WORKER_LOAD_MS) || 120_000;
+  return loadMs * 2 + 30_000;
+}
 
 /**
  * 原子写一个命令文件到收件箱（临时文件 + rename，避免 daemon 读到半截）；返回本次命令的答复编号。
@@ -40,11 +45,14 @@ function writeTaskCmd(
 export function taskAckOutcome(
   a: Pick<TaskAck, "ok" | "text"> | null,
   fallback: string,
+  opts: { timeoutFailed?: boolean; timeoutText?: string } = {},
 ): { text: string; failed: boolean } {
   if (!a)
     return {
-      text: `${fallback}\n（没等到 daemon 答复：它可能还在运行旧版本，或刚启动。用 task-list / task-status 核对实际状态。）`,
-      failed: false,
+      text:
+        opts.timeoutText ??
+        `${fallback}\n（没等到 daemon 答复：它可能还在运行旧版本，或刚启动。用 task-list / task-status 核对实际状态。）`,
+      failed: opts.timeoutFailed ?? false,
     };
   return { text: a.text || fallback, failed: !a.ok };
 }
@@ -64,8 +72,9 @@ async function taskOutcome(
   timeoutMs = TASK_ACK_TIMEOUT_MS,
   /** false 时不动 process.exitCode：调用方（如 agent verify --json）自己按整体结果设退出码。 */
   exitCode = true,
+  opts: { timeoutFailed?: boolean; timeoutText?: string } = {},
 ): Promise<string> {
-  const o = taskAckOutcome(await awaitTaskAck(accountDir(key), ackId, timeoutMs), fallback);
+  const o = taskAckOutcome(await awaitTaskAck(accountDir(key), ackId, timeoutMs), fallback, opts);
   if (o.failed && exitCode) process.exitCode = 1; // daemon 明确拒绝/失败（达上限、没有 #9 号任务）：文案照打，退出码非 0
   return o.text;
 }
@@ -212,17 +221,25 @@ export async function cmdTaskResumeAll(sel?: string): Promise<string> {
 export async function cmdTaskRestore(id?: number, query?: string, sel?: string): Promise<string> {
   const key = pickKey(sel);
   requireDaemonAlive(key);
-  const ackId = writeTaskCmd(key, {
-    kind: "restore",
-    ...(id !== undefined ? { id } : {}),
-    ...(query ? { query } : {}),
-  });
+  const timeoutMs = taskRestoreAckTimeoutMs();
+  const ackId = writeTaskCmd(
+    key,
+    {
+      kind: "restore",
+      ...(id !== undefined ? { id } : {}),
+      ...(query ? { query } : {}),
+    },
+    timeoutMs,
+  );
   const fallback = id
     ? `已请求恢复 #${id} 号任务。`
     : query
       ? `已查找包含「${query}」的已结束任务。`
       : "已查找最近的已结束任务。";
-  return await taskOutcome(key, ackId, fallback);
+  return await taskOutcome(key, ackId, fallback, timeoutMs, true, {
+    timeoutFailed: true,
+    timeoutText: `❌ 恢复/搜索请求结果未确认：等了 ${Math.round(timeoutMs / 1000)} 秒没等到 daemon 答复。可能仍在加载原会话，也可能 daemon 没在跑新版本；先用「任务列表」或「恢复任务 <关键词>」核对，别重复发。`,
+  });
 }
 
 type WmTaskRow = {

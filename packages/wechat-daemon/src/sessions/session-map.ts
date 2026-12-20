@@ -74,6 +74,34 @@ export function writeSessionMap(file: string, map: Record<string, string>): void
   writeJsonAtomic(file, map);
 }
 
+/** 任务 worker 会话表保留上限；超过时丢最早写入的旧任务映射（恢复旧任务时会从聊天记录重新补写）。 */
+export const MAX_WORKER_SESSION_ENTRIES = Number(process.env.WEMIND_WORKER_SESSION_MAX) || 500;
+
+/** 清掉 worker-sessions.json 中超出上限的旧映射；preserveKeys 里的条目无条件保留（如当前活跃任务）。返回删除条数。 */
+export function pruneWorkerSessionMap(
+  dir: string = DATA_DIR,
+  maxEntries: number = MAX_WORKER_SESSION_ENTRIES,
+  preserveKeys: Iterable<string> = [],
+): number {
+  const file = workerSessionMapPath(dir);
+  const map = readSessionMap(file);
+  const keys = Object.keys(map);
+  if (keys.length <= maxEntries) return 0;
+  const keep = new Set<string>();
+  for (const k of preserveKeys) if (k in map) keep.add(k);
+  const budget = Math.max(0, maxEntries - keep.size);
+  for (const k of keys.slice().reverse()) {
+    if (keep.size >= maxEntries) break;
+    if (keep.has(k)) continue;
+    if (budget <= 0) break;
+    keep.add(k);
+  }
+  const next: Record<string, string> = {};
+  for (const k of keys) if (keep.has(k)) next[k] = map[k]!;
+  writeSessionMap(file, next);
+  return keys.length - Object.keys(next).length;
+}
+
 /** 清掉某个键的当前会话记录（如「删除会话」删的正是当前那条）；返回是否确有改动。 */
 export function clearSessionPointer(file: string, key: string): boolean {
   const map = readSessionMap(file);
