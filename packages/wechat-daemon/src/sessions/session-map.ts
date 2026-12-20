@@ -74,10 +74,23 @@ export function writeSessionMap(file: string, map: Record<string, string>): void
   writeJsonAtomic(file, map);
 }
 
-/** 任务 worker 会话表保留上限；超过时丢最早写入的旧任务映射（恢复旧任务时会从聊天记录重新补写）。 */
+/**
+ * 写一个会话映射并把该键移到末尾。JSON 对象保留插入顺序，裁剪按从末尾保留来当「最近使用」；
+ * 直接 `map[key]=sessionId` 覆盖旧键不会改变顺序，所以已有键要先 delete 再赋值。
+ */
+export function touchSessionMapEntry(
+  map: Record<string, string>,
+  key: string,
+  sessionId: string,
+): void {
+  if (key in map) delete map[key];
+  map[key] = sessionId;
+}
+
+/** 任务 worker 会话表保留上限；超过时丢最久未写入/使用的旧任务映射（恢复旧任务时会从聊天记录重新补写）。 */
 export const MAX_WORKER_SESSION_ENTRIES = Number(process.env.WEMIND_WORKER_SESSION_MAX) || 500;
 
-/** 清掉 worker-sessions.json 中超出上限的旧映射；preserveKeys 里的条目无条件保留（如当前活跃任务）。返回删除条数。 */
+/** 清掉 worker-sessions.json 中超出上限的旧映射；按写入/使用顺序从末尾保留（更新的在末尾），preserveKeys 无条件保留。返回删除条数。 */
 export function pruneWorkerSessionMap(
   dir: string = DATA_DIR,
   maxEntries: number = MAX_WORKER_SESSION_ENTRIES,

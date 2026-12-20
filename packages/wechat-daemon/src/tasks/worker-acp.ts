@@ -18,6 +18,7 @@ import {
   normalizeSessionMap,
   readSessionMapStrict,
   sessionKey,
+  touchSessionMapEntry,
 } from "../sessions/session-map.js";
 import {
   applyMediaToPrompt,
@@ -318,7 +319,7 @@ export class WorkerConn {
         );
         // 先写磁盘映射再改内存：旧任务的历史会话在旧逻辑下可能没有映射了，这里补上。
         const fresh = loadSessionMap(this.agent, dir);
-        fresh[mapKey] = sessionId;
+        touchSessionMapEntry(fresh, mapKey, sessionId);
         saveSessionMap(fresh, dir);
         setSessionCwd(this.agent.name, sessionId, cwd, dir);
         this.sessions.set(key, sessionId);
@@ -678,7 +679,7 @@ export class WorkerConn {
     // 先落盘再改内存：写盘失败不能留下「当前会话已变」的假象。
     // 重新读改写：多个连接并存时，别用陈旧的记录整张覆盖（会抹掉别的任务刚写的 key）
     const fresh = loadSessionMap(this.agent);
-    fresh[mapKey] = res.sessionId;
+    touchSessionMapEntry(fresh, mapKey, res.sessionId);
     saveSessionMap(fresh);
     setSessionCwd(this.agent.name, res.sessionId, newCwd);
     this.sessions.set(key, res.sessionId);

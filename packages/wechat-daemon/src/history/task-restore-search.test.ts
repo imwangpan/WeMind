@@ -192,6 +192,72 @@ describe("task-restore-search", () => {
     ).toEqual([8]);
   });
 
+  it("关键词只命中后面的回合时，仍统计整条任务的轮数、首末时间和最近片段", () => {
+    const s = open();
+    addTaskTurn(s, {
+      taskId: 21,
+      sessionId: "sess-21",
+      input: "先看项目结构",
+      output: "结构看完了",
+      at: NOW,
+    });
+    addTaskTurn(s, {
+      taskId: 21,
+      sessionId: "sess-21",
+      input: "登录接口改一下",
+      output: "登录接口改好了",
+      at: NOW + 2000,
+    });
+    addTaskTurn(s, {
+      taskId: 21,
+      sessionId: "sess-21",
+      input: "补个测试",
+      output: "测试通过",
+      at: NOW + 4000,
+    });
+    const c = searchEndedTasks(s, { userId: "u1", query: "登录接口" }).candidates[0];
+    expect(c).toMatchObject({
+      taskId: 21,
+      turns: 3,
+      startedAt: NOW,
+      lastAt: NOW + 4000,
+      summary: "先看项目结构",
+      snippet: "测试通过",
+    });
+  });
+
+  it("只命中会话标题也能搜到，裸数字仍按关键词搜", () => {
+    const s = open();
+    s.upsertSession({
+      sessionId: "sess-title",
+      userId: "u1",
+      agent: "kiro",
+      title: "年度账单整理",
+      createdAt: NOW,
+      lastUsedAt: NOW,
+    });
+    addTaskTurn(s, {
+      taskId: 31,
+      sessionId: "sess-title",
+      input: "把文件按年份归档",
+      output: "已经归档",
+      at: NOW,
+    });
+    addTaskTurn(s, {
+      taskId: 32,
+      sessionId: "sess-2026",
+      input: "2026 年计划",
+      output: "计划写好了",
+      at: NOW + 1000,
+    });
+    expect(searchEndedTasks(s, { userId: "u1", query: "年度账单" }).candidates[0]?.taskId).toBe(31);
+    expect(searchEndedTasks(s, { userId: "u1", query: "2026" }).candidates[0]?.taskId).toBe(32);
+    // 粗筛也要排除仍在任务表里的编号
+    expect(
+      searchEndedTasks(s, { userId: "u1", query: "年度账单", activeTaskIds: [31] }).candidates,
+    ).toEqual([]);
+  });
+
   it("不同用户的任务互相隔离", () => {
     const s = open();
     addTaskTurn(s, {

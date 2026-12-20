@@ -10,7 +10,6 @@ import {
   injectTask,
   listTasks,
   renderTaskList,
-  restoreTask,
   stopTask,
   taskNotFoundMessage,
   type Task,
@@ -41,6 +40,7 @@ import { CONTROL_MCP_GUIDE, WORKER_CONTROL_MCP_GUIDE } from "../shared/instructi
 import { randomUUID } from "node:crypto";
 import type { AttachFileResult, ControlSource } from "../shared/protocol.js";
 import type { AttachFileContext } from "../../daemon/turn/attach-file.js";
+import { handleTaskApi } from "./task-api.js";
 
 export type ControlToolDeps = {
   owner: string;
@@ -670,15 +670,39 @@ export function registerControlTools(server: McpServer, deps: ControlToolDeps): 
             .min(1)
             .optional()
             .describe("Keyword to search ended tasks; only lists candidates, never restores."),
+          requestId: z
+            .string()
+            .trim()
+            .min(1)
+            .optional()
+            .describe("Idempotency key for retrying the same restore request."),
         }),
       },
-      async ({ task_id, query }) => {
+      async ({ task_id, query, requestId }) => {
         try {
-          const text = await restoreTask(owner, task_id, query);
-          const failed = text.startsWith("❌");
-          return failed
-            ? errorResult("task_not_found", text, text)
-            : structuredResult(text, { text });
+          const response = await handleTaskApi(
+            {
+              owner,
+              source: deps.source,
+              ...(deps.fromTaskId !== undefined ? { fromTaskId: deps.fromTaskId } : {}),
+              log: deps.log,
+              ...(deps.onTaskStopped ? { onTaskStopped: deps.onTaskStopped } : {}),
+            },
+            {
+              action: "restore",
+              ...(task_id !== undefined ? { taskId: task_id } : {}),
+              ...(query ? { query } : {}),
+              ...(requestId ? { requestId } : {}),
+            },
+          );
+          if (!response.ok) {
+            return structuredResult(response.error.message, response.error, true);
+          }
+          const data = response.data as { text: string };
+          if (data.text.startsWith("❌")) {
+            return errorResult("task_not_found", data.text, data.text);
+          }
+          return structuredResult(data.text, data);
         } catch (e) {
           deps.log("warn", "control-mcp: restore failed:", String(e));
           return errorResult("internal_error", `恢复任务失败：${String(e)}`);

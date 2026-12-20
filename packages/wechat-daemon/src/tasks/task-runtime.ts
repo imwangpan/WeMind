@@ -1661,6 +1661,7 @@ export function createTaskRuntime(deps: TaskRuntimeDeps = {}) {
   /** 测试用：清空内存任务表与写入磁盘路径（不写入磁盘、不杀进程由调用方决定）。 */
   function resetTasksForTest(dir?: string): void {
     tasks.clear();
+    restoreInFlight.clear();
     store = emptyTaskStore();
     if (dir) storeDir = dir;
   }
@@ -1748,20 +1749,16 @@ export function createTaskRuntime(deps: TaskRuntimeDeps = {}) {
   }
 
   async function restoreEndedCandidateOnce(to: string, cand: EndedTaskCandidate): Promise<string> {
-    const done = (r: string, _ok = true): string => r;
     const got = resolveTaskAgent(cand.agent);
     if (!got.ok) {
-      return done(`❌ 恢复失败：原 agent「${cand.agent}」现在用不了（${got.problem}）。`, false);
+      return `❌ 恢复失败：原 agent「${cand.agent}」现在用不了（${got.problem}）。`;
     }
     let cwd: string;
     try {
       const saved = getSessionCwd(got.ag.name, cand.sessionId, storeDir);
       cwd = usableSessionCwd(saved, effectiveWorkerCwd(), cand.sessionId);
     } catch (e) {
-      return done(
-        `❌ 恢复 #${cand.taskId} 号任务失败：${e instanceof Error ? e.message : String(e)}`,
-        false,
-      );
+      return `❌ 恢复 #${cand.taskId} 号任务失败：${e instanceof Error ? e.message : String(e)}`;
     }
     const key = taskKeyOf(cand.taskId, to);
     let conn: WorkerConn | undefined;
@@ -1769,17 +1766,14 @@ export function createTaskRuntime(deps: TaskRuntimeDeps = {}) {
     try {
       const acquired = await acquire(got.ag, cand.taskId, cwd);
       if (!acquired.ok) {
-        return done(`❌ 恢复 #${cand.taskId} 号任务失败：${acquired.problem}`, false);
+        return `❌ 恢复 #${cand.taskId} 号任务失败：${acquired.problem}`;
       }
       conn = acquired.conn;
       conn.setCwd(cwd);
       await conn.restoreSession(key, cand.sessionId, storeDir);
       ok = true;
     } catch (e) {
-      return done(
-        `❌ 恢复 #${cand.taskId} 号任务失败：${e instanceof Error ? e.message : String(e)}`,
-        false,
-      );
+      return `❌ 恢复 #${cand.taskId} 号任务失败：${e instanceof Error ? e.message : String(e)}`;
     } finally {
       // 失败/超时的进程可能还卡在旧请求上：杀掉丢弃，绝不放回进程池给下一个任务复用。
       if (conn) {
@@ -1812,9 +1806,7 @@ export function createTaskRuntime(deps: TaskRuntimeDeps = {}) {
     persist();
     emitState();
     log.info(`task ${task.id} restored (session=${cand.sessionId}, agent=${task.agent})`);
-    return done(
-      `✅ 已恢复 #${task.id} 号任务（${task.agent}）。\n状态：等你回复。原会话已校验接回，不会自动运行；直接发消息就能接着做。`,
-    );
+    return `✅ 已恢复 #${task.id} 号任务（${task.agent}）。\n状态：等你回复。原会话已校验接回，不会自动运行；直接发消息就能接着做。`;
   }
 
   /**
@@ -1827,7 +1819,7 @@ export function createTaskRuntime(deps: TaskRuntimeDeps = {}) {
     query?: string,
     ackId?: string,
   ): Promise<string> {
-    const done = (r: string, _ok = true): string => {
+    const done = (r: string): string => {
       ackIf(ackId, r);
       return r;
     };
@@ -1839,14 +1831,13 @@ export function createTaskRuntime(deps: TaskRuntimeDeps = {}) {
         );
     }
     const hist = openHistoryForRead(storeDir);
-    if (!hist) return done("❌ 还没有聊天记录，找不到可恢复的已结束任务。", false);
+    if (!hist) return done("❌ 还没有聊天记录，找不到可恢复的已结束任务。");
     try {
       if (id !== undefined) {
         const cand = findEndedTaskById(hist, to, id);
         if (!cand)
           return done(
             `❌ 没有找到 #${id} 号已结束任务的记录。发「恢复任务 <关键词>」搜一搜，或「任务列表」看现有编号。`,
-            false,
           );
         return await restoreEndedCandidate(to, cand, ackId);
       }
@@ -1862,7 +1853,6 @@ export function createTaskRuntime(deps: TaskRuntimeDeps = {}) {
           q
             ? `❌ 没有找到匹配「${taskSummary(q, 40)}」的已结束任务。可以换更短的关键词，或发「恢复任务」看最近结束的任务。`
             : "❌ 聊天记录里还没有已结束的任务可恢复。",
-          false,
         );
       }
       return done(renderEndedCandidates(q, res.candidates, res.total));

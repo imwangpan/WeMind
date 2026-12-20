@@ -58,14 +58,17 @@ export function setSessionCwd(
   dir: string = DATA_DIR,
 ): void {
   const map = readMap(dir);
-  map[sessionCwdKey(agent, sessionId)] = cwd;
+  const key = sessionCwdKey(agent, sessionId);
+  // JSON 对象保留插入顺序；覆盖已有键不改变顺序，先删再写才能把它记成“最近使用”。
+  if (key in map) delete map[key];
+  map[key] = cwd;
   writeMap(map, dir);
 }
 
-/** session-cwd.json 保留上限；只保留当前会话表引用到的条目 + 最近写入的旧条目。 */
+/** session-cwd.json 保留上限；按写入/使用顺序从末尾保留当前会话表引用到的条目 + 最近写入/使用的旧条目。 */
 export const MAX_SESSION_CWD_ENTRIES = Number(process.env.WEMIND_SESSION_CWD_MAX) || 300;
 
-/** 裁剪 session-cwd.json；preserveKeys 是 `agent:sessionId`。返回删除条数。 */
+/** 裁剪 session-cwd.json；preserveKeys 是 `agent:sessionId`。按写入/使用顺序保留，返回删除条数。 */
 export function pruneSessionCwd(
   dir: string = DATA_DIR,
   preserveKeys: Iterable<string> = [],

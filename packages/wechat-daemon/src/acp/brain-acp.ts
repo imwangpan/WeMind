@@ -26,6 +26,7 @@ import {
   normalizeSessionMap,
   readSessionMapStrict,
   sessionKey,
+  touchSessionMapEntry,
   writeSessionMap,
 } from "../sessions/session-map.js";
 import { ensureEntry, markUsed, titleOf, touchEntry } from "../sessions/session-registry.js";
@@ -476,7 +477,7 @@ async function ensureSession(ag: ResolvedAgent, userId: string): Promise<string>
   await applyAcpModel(host, ag, res.sessionId, REQ_TIMEOUT);
   await applyAcpSessionMode(host, ag, res.sessionId, availableAcpModes(res), REQ_TIMEOUT);
   // brain-sessions.json 是「当前会话」的唯一权威：先落盘，再动内存与派生索引。
-  map[keyOf(ag, userId)] = res.sessionId;
+  touchSessionMapEntry(map, keyOf(ag, userId), res.sessionId);
   saveSessionMap(map);
   setSessionCwd(ag.name, res.sessionId, rt.cwd);
   userSessions.set(userId, res.sessionId);
@@ -738,7 +739,7 @@ export async function resumeSession(
         await applyAcpSessionMode(host, ag, sessionId, availableAcpModes(restored), REQ_TIMEOUT);
         // 严格恢复：全部持久化成功才改当前会话；失败时磁盘与内存都保持原样，不回退新建。
         const map = loadSessionMap(ag);
-        map[keyOf(ag, userId)] = sessionId;
+        touchSessionMapEntry(map, keyOf(ag, userId), sessionId);
         saveSessionMap(map);
         if (!savedCwd) setSessionCwd(ag.name, sessionId, cwd);
         userSessions.set(userId, sessionId);
