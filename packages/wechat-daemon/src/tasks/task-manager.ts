@@ -5,6 +5,7 @@
  * 这里保留默认单例与 setter，只服务旧测试和尚未迁移的调用方，Phase 3 后会继续收敛。
  */
 import { createTaskRuntime, type TaskRuntimeDeps } from "./task-runtime.js";
+import { ProgressService } from "../daemon/turn/progress.js";
 
 export type {
   TaskStatus,
@@ -17,7 +18,9 @@ export type {
   TaskStateSnapshot,
 } from "./task-runtime.js";
 
-let defaultRuntime = createTaskRuntime({});
+// 旧单例/旧测试的进程级共享默认实例；正式 daemon 由 boot 用真实发送预算注入并 install。
+const defaultProgress = new ProgressService({ budgetOf: () => ({ count: 0 }), consecLimit: 10 });
+let defaultRuntime = createTaskRuntime({ progress: defaultProgress });
 
 export function configureTaskRuntime(deps: Partial<TaskRuntimeDeps>): void {
   defaultRuntime.configure(deps);

@@ -9,9 +9,10 @@ vi.mock("@wemind/wechat-ilink-core", async (importOriginal) => {
 
 import { ILinkError, type ServerState } from "@wemind/wechat-ilink-core";
 
-import type { QueuedMsg } from "../daemon-context.js";
+import type { DaemonContext, QueuedMsg, TurnState } from "../daemon-context.js";
+import { ProgressService } from "../turn/progress.js";
 
-import { canSteer, recoverInvalidCursor } from "./poller.js";
+import { canSteer, recoverInvalidCursor, resetInboundProgress } from "./poller.js";
 
 const state = (buf: string): ServerState => ({
   updatesBuf: buf,
@@ -59,6 +60,54 @@ const qmsg = (text: string, attachments: QueuedMsg["attachments"] = []): QueuedM
   attachments,
   unsupportedTypes: [],
   messageId: "1",
+});
+
+describe("resetInboundProgress", () => {
+  function makeCtx(opts: { count: number; inflight?: number; pause?: "brain" | "silent" }) {
+    const budget = { count: opts.count };
+    const sends = {
+      budgetOf: () => budget,
+      inflightCount: () => opts.inflight ?? 0,
+    } as unknown as DaemonContext["sends"];
+    const progress = new ProgressService({ budgetOf: () => budget, consecLimit: 10 });
+    const turn = { active: { from: "u1", token: "old-token" } } as unknown as TurnState;
+    if (opts.pause) {
+      // 到线暂停：brain=发了暂停提示（等待继续），silent=任务进度静默暂停
+      progress.notify({
+        userId: "u1",
+        content: { kind: "text", text: "进度" },
+        pauseNotice: opts.pause === "brain" ? "暂停提示" : undefined,
+        send: async () => ({ ok: true }),
+      });
+    }
+    return { budget, progress, turn, ctx: { sends, progress, turn } };
+  }
+
+  it("新消息重置预算与暂停；不是「继续」就照常入队，不换 token", () => {
+    const { budget, progress, turn, ctx } = makeCtx({ count: 8, inflight: 2, pause: "brain" });
+    expect(resetInboundProgress(ctx, "u1", "新消息", "new-token")).toBe("enqueue");
+    expect(budget.count).toBe(2);
+    expect(progress.pausedOf("u1")).toBe(false);
+    expect(progress.awaitingContinueOf("u1")).toBe(false);
+    expect((turn.active as { token: string }).token).toBe("old-token");
+  });
+
+  it("大脑暂停提示已发出时，「继续」只换 token 恢复、不入队", () => {
+    const { budget, progress, turn, ctx } = makeCtx({ count: 8, inflight: 1, pause: "brain" });
+    expect(resetInboundProgress(ctx, "u1", " 继续 ", "new-token")).toBe("continue");
+    expect(budget.count).toBe(1);
+    expect(progress.pausedOf("u1")).toBe(false);
+    expect((turn.active as { token: string }).token).toBe("new-token");
+  });
+
+  it("任务进度静默暂停时，「继续」不被误吞，仍按普通消息入队", () => {
+    const { budget, progress, turn, ctx } = makeCtx({ count: 8, inflight: 1, pause: "silent" });
+    expect(progress.pausedOf("u1")).toBe(true);
+    expect(resetInboundProgress(ctx, "u1", "继续", "new-token")).toBe("enqueue");
+    expect(budget.count).toBe(1);
+    expect(progress.pausedOf("u1")).toBe(false);
+    expect((turn.active as { token: string }).token).toBe("old-token");
+  });
 });
 
 describe("canSteer", () => {

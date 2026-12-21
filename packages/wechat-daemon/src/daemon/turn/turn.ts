@@ -98,6 +98,7 @@ export async function handleMessage(
     cwd: brainSessionCwd(to),
   };
   // 历史端口默认走单例 writer；测试可通过 resetHistoryForTest 替换。
+  const progress = ctx.progress;
   const history = createHistoryPort(store, writer);
   let outcome;
   try {
@@ -105,6 +106,7 @@ export async function handleMessage(
       adapter,
       policy: createBrainTurnPolicy(ctx),
       delivery,
+      progress,
       history,
       activeTurns: defaultActiveTurns,
       rethrow: true,

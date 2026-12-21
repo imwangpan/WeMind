@@ -59,6 +59,30 @@ export function canSteer(queued: QueuedMsg, hasSteer: boolean): boolean {
 }
 
 /**
+ * 收到用户新消息时重置该用户的连发预算与暂停状态。
+ * 只有「大脑暂停提示已发出并等待继续」时，纯文字「继续」才被当作恢复信号吞掉；
+ * 任务进度静默暂停（用户没看到暂停提示）不吞消息，照常入队。
+ */
+export function resetInboundProgress(
+  ctx: Pick<DaemonContext, "sends" | "progress" | "turn">,
+  from: string,
+  text: string,
+  newToken: string | undefined,
+): "continue" | "enqueue" {
+  // 服务端按「距用户上一条消息」计连续发送数 → 任何来自 owner 的消息都重置该用户计数 + 退出等待段。但已经进了 replyChain、会在本条消息之后才上线路的发送（补发、上一回合没发完的）仍占新窗口的额度，所以不能直接清零，而是把它们算进来。
+  const b = ctx.sends.budgetOf(from);
+  const wasAwaiting = ctx.progress.awaitingContinueOf(from);
+  b.count = ctx.sends.inflightCount(from);
+  ctx.progress.reset(from);
+  if (text.trim() === "继续" && ctx.turn.active && ctx.turn.active.from === from && wasAwaiting) {
+    ctx.turn.active.token = newToken ?? ctx.turn.active.token;
+    log.info("收到「继续」(等待中) → 恢复进度、重置计数、换新 token");
+    return "continue";
+  }
+  return "enqueue";
+}
+
+/**
  * `getupdates` 返回 `ret=-1`（游标无效）时自愈：清空游标重新同步。
  *
  * 实测：服务端不认识 `get_updates_buf` 就回 -1，而且**原样重试永远是 -1**。
@@ -84,7 +108,7 @@ export function recoverInvalidCursor(state: ServerState, e: unknown): boolean {
 
 export async function pollerLoop(deps: PollerDeps): Promise<void> {
   const { ctx, mainQueue, fastQueue, isAllowed, trySteer } = deps;
-  const { account, owner, state, sends, mediaRoute, turn, config } = ctx;
+  const { account, owner, state, sends, mediaRoute, config } = ctx;
   // 网络断开时 getUpdates 每 2s 失败一次；不节流会把同一行刷满 10MB 日志，把之前的线索顶进轮转文件。
   const pollErrors = createRepeatLog((line, kind) =>
     kind === "recovery" ? log.info(line) : log.error("getUpdates error:", line),
@@ -231,17 +255,8 @@ export async function pollerLoop(deps: PollerDeps): Promise<void> {
         }
         if (parts.unsupportedTypes.length)
           log.info(`recv unsupported item types: [${parts.unsupportedTypes.join(",")}]`);
-        // 服务端按「距用户上一条消息」计连续发送数 → 任何来自 owner 的消息都重置该用户计数 + 退出等待段。但已经进了 replyChain、会在本条消息之后才上线路的发送（补发、上一回合没发完的）仍占新窗口的额度，所以不能直接清零，而是把它们算进来。
-        const b = sends.budgetOf(from);
-        const wasAwaiting = b.awaiting;
-        b.count = sends.inflightCount(from);
-        b.awaiting = false;
         // 「继续」且当前回合正处于「等待继续」段：换用本消息新 token 恢复，且仅作恢复信号、不入队
-        if (text.trim() === "继续" && turn.active && turn.active.from === from && wasAwaiting) {
-          turn.active.token = msg.context_token ?? turn.active.token;
-          log.info("收到「继续」(等待中) → 恢复进度、重置计数、换新 token");
-          continue;
-        }
+        if (resetInboundProgress(ctx, from, text, msg.context_token) === "continue") continue;
         const queued: QueuedMsg = {
           from,
           text,

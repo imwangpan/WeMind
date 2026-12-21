@@ -1,10 +1,13 @@
 import { describe, expect, it, vi } from "vitest";
 
+import type { MessageItem } from "@wemind/wechat-ilink-core";
+
 import type {
   DeliveryPort,
   HistoryPort,
   InboundMessage,
   TurnAdapter,
+  TurnAdapterContext,
   TurnFinalizePatch,
   TurnHandle,
   TurnPolicy,
@@ -12,7 +15,22 @@ import type {
   TurnSpec,
 } from "./contracts.js";
 import { BrainTurnAdapter } from "./brain-adapter.js";
-import { runTurn } from "./kernel.js";
+import { runTurn as kernelRunTurn } from "./kernel.js";
+import { ProgressService, type ProgressPort } from "./progress.js";
+import { TaskTurnAdapter, taskTurnPolicy } from "../../tasks/task-adapter.js";
+import type { WorkerConn, WorkerProgressEvent } from "../../tasks/worker-acp.js";
+
+/** 旧用例只关心回合行为：给一个不设上限的临时进度服务，新用例可显式注入共享实例。 */
+function runTurn(
+  spec: TurnSpec,
+  deps: Omit<Parameters<typeof kernelRunTurn>[1], "progress"> & { progress?: ProgressPort },
+): ReturnType<typeof kernelRunTurn> {
+  return kernelRunTurn(spec, {
+    ...deps,
+    progress:
+      deps.progress ?? new ProgressService({ budgetOf: () => ({ count: 0 }), consecLimit: 10 }),
+  });
+}
 
 function inbound(text = "你好", messageId = "m-in"): InboundMessage {
   return { text, messageId, source: "wechat", receivedAt: 1000 };
@@ -524,5 +542,168 @@ describe("runTurn 内核", () => {
     expect(sendReplyMedia).not.toHaveBeenCalled();
     expect(sent.at(-1)?.text).toContain("错误：boom");
     expect(sent.at(-1)?.text).toContain("已丢弃 1 个暂存的附件");
+  });
+
+  it("到线后心跳/工具进度不发送，仅发一次暂停提示，最终答案照发", async () => {
+    const budget = { count: 8 };
+    const progress = new ProgressService({ budgetOf: () => budget, consecLimit: 10 });
+    const { delivery, sent } = makeDelivery();
+    let ctx: TurnAdapterContext | undefined;
+    let releaseAsk!: (r: { text: string }) => void;
+    const adapter = makeAdapter({
+      buildPrompt: vi.fn(async (input) => {
+        ctx = input.context;
+        return { promptText: "p", injected: "i" };
+      }),
+      ask: vi.fn(() => new Promise<{ text: string }>((resolve) => (releaseAsk = resolve))),
+    });
+    const p = runTurn(spec(), {
+      adapter,
+      policy: policy({
+        progress: {
+          ackMs: 1,
+          ackText: "ACK",
+          heartbeatMs: 1,
+          heartbeatText: () => "HEARTBEAT",
+          pauseNotice: "PAUSE",
+        },
+      }),
+      delivery,
+      history: makeHistory().history,
+      progress,
+    });
+    await vi.waitFor(() => expect(sent.some((s) => s.text === "PAUSE")).toBe(true));
+    await new Promise((r) => setTimeout(r, 15)); // 多次心跳到点，仍应被暂停拦住
+    expect(sent.some((s) => s.text === "HEARTBEAT" || s.text === "ACK")).toBe(false);
+    expect(ctx?.progress?.text("工具进度")).toBe(false);
+    expect(ctx?.progress?.item({ type: 1 } as MessageItem, "回退文本")).toBe(false);
+    expect(progress.pausedOf("u1")).toBe(true);
+    expect(sent.map((s) => s.text)).toEqual(["PAUSE"]);
+    releaseAsk({ text: "最终答案" });
+    await p;
+    expect(sent.map((s) => s.text)).toEqual(["PAUSE", "最终答案"]);
+    expect(budget.count).toBe(8);
+  });
+
+  it("大脑与 worker 共用同一进度服务：大脑暂停后，任务工具进度被跳过，任务结果照发", async () => {
+    const budget = { count: 8 };
+    const progress = new ProgressService({ budgetOf: () => budget, consecLimit: 10 });
+
+    let brainCtx: TurnAdapterContext | undefined;
+    const brain = makeAdapter({
+      buildPrompt: vi.fn(async (input) => {
+        brainCtx = input.context;
+        return { promptText: "p", injected: "i" };
+      }),
+      ask: vi.fn(async () => {
+        brainCtx?.progress?.text("大脑心跳");
+        return { text: "大脑答案" };
+      }),
+    });
+    const { delivery, sent } = makeDelivery();
+    await runTurn(spec(), {
+      adapter: brain,
+      policy: policy({ progress: { pauseNotice: "PAUSE" } }),
+      delivery,
+      history: makeHistory().history,
+      progress,
+    });
+    expect(sent.map((s) => s.text)).toEqual(["PAUSE", "大脑答案"]);
+
+    const conn = {
+      ask: vi.fn(async (_p: string, _s: string, onEvent: (ev: WorkerProgressEvent) => void) => {
+        onEvent({ type: "tool", phase: "start", toolCallId: "c1", title: "read_file" });
+        return "任务输出";
+      }),
+      usageOf: vi.fn(() => undefined),
+      sessionIdOf: vi.fn(() => "task-session"),
+      cancelTurn: vi.fn(),
+    } as unknown as WorkerConn;
+    const task = new TaskTurnAdapter({
+      taskId: 9,
+      sessionKey: "task-9",
+      agent: "worker",
+      conn,
+      wasResume: false,
+      progress: true,
+      classifyError: () => "other",
+      formatSuccess: (raw) => raw,
+      formatStopped: (raw) => raw,
+      formatError: (_k, e) => String(e),
+      isStoppedByUser: () => false,
+    });
+    await runTurn(spec({ kind: "task", taskId: 9, agent: "worker" }), {
+      adapter: task,
+      policy: taskTurnPolicy(
+        (_k, e) => String(e),
+        () => "other",
+      ),
+      delivery,
+      history: makeHistory().history,
+      progress,
+    });
+    expect(conn.ask).toHaveBeenCalledTimes(1);
+    expect(sent.map((s) => s.text)).toEqual(["PAUSE", "大脑答案", "任务输出"]);
+    expect(sent.some((s) => s.text.includes("任务 #9"))).toBe(false);
+  });
+
+  it("任务工具进度先到线时静默暂停，之后大脑进度也被跳过且不补发暂停提示", async () => {
+    const budget = { count: 8 };
+    const progress = new ProgressService({ budgetOf: () => budget, consecLimit: 10 });
+    const { delivery, sent } = makeDelivery();
+    const conn = {
+      ask: vi.fn(async (_p: string, _s: string, onEvent: (ev: WorkerProgressEvent) => void) => {
+        onEvent({ type: "tool", phase: "start", toolCallId: "c2", title: "bash" });
+        return "任务输出";
+      }),
+      usageOf: vi.fn(() => undefined),
+      sessionIdOf: vi.fn(() => "task-session"),
+      cancelTurn: vi.fn(),
+    } as unknown as WorkerConn;
+    const task = new TaskTurnAdapter({
+      taskId: 2,
+      sessionKey: "task-2",
+      agent: "worker",
+      conn,
+      wasResume: false,
+      progress: true,
+      classifyError: () => "other",
+      formatSuccess: (raw) => raw,
+      formatStopped: (raw) => raw,
+      formatError: (_k, e) => String(e),
+      isStoppedByUser: () => false,
+    });
+    await runTurn(spec({ kind: "task", taskId: 2, agent: "worker" }), {
+      adapter: task,
+      policy: taskTurnPolicy(
+        (_k, e) => String(e),
+        () => "other",
+      ),
+      delivery,
+      history: makeHistory().history,
+      progress,
+    });
+    expect(sent.map((s) => s.text)).toEqual(["任务输出"]);
+    expect(progress.pausedOf("u1")).toBe(true);
+
+    let brainCtx: TurnAdapterContext | undefined;
+    const brain = makeAdapter({
+      buildPrompt: vi.fn(async (input) => {
+        brainCtx = input.context;
+        return { promptText: "p", injected: "i" };
+      }),
+      ask: vi.fn(async () => {
+        brainCtx?.progress?.text("大脑心跳");
+        return { text: "大脑答案" };
+      }),
+    });
+    await runTurn(spec(), {
+      adapter: brain,
+      policy: policy({ progress: { pauseNotice: "PAUSE" } }),
+      delivery,
+      history: makeHistory().history,
+      progress,
+    });
+    expect(sent.map((s) => s.text)).toEqual(["任务输出", "大脑答案"]);
   });
 });

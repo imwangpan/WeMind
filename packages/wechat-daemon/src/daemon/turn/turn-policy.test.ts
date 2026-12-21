@@ -17,7 +17,7 @@ describe("resolveHeartbeatMs 优先级", () => {
 
 /** 这四个断言钉的是「额度怎么分」：大脑 与 任务 共用同一条连发上限，每个进行中的任务先占一条。 */
 describe("planProgressEmission 与任务预留", () => {
-  const b = (count: number) => ({ count, awaiting: false });
+  const b = (count: number) => count;
 
   it("没有任务在跑：第 limit-2 条起发暂停提示（原逻辑不变）", () => {
     expect(planProgressEmission(b(7), 10)).toEqual({ kind: "send", countsBudget: true });
@@ -35,9 +35,5 @@ describe("planProgressEmission 与任务预留", () => {
 
   it("预留多到把大脑压没时保底留 2 条（上限不为负，等价于立刻到线）", () => {
     expect(planProgressEmission(b(0), 10, {}, 20)).toEqual({ kind: "pause" });
-  });
-
-  it("等待补发（awaiting）时一律跳过", () => {
-    expect(planProgressEmission({ count: 0, awaiting: true }, 10)).toEqual({ kind: "skip" });
   });
 });

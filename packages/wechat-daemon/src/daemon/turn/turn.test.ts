@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { AccountData } from "@wemind/wechat-ilink-core";
 
 import { handleMessage } from "./turn.js";
+import { ProgressService } from "./progress.js";
 import type { DaemonContext, QueuedMsg, TurnState } from "../daemon-context.js";
 import type { SendPipeline } from "../messaging/send-pipeline.js";
 import type { HomeMode } from "../../agents/config/home-mode.js";
@@ -55,7 +56,7 @@ vi.mock("./turn-reply.js", () => ({ setTyping: m.setTyping }));
 vi.mock("./reply-media.js", () => ({ sendReplyMedia: m.sendReplyMedia }));
 
 function fakeSends() {
-  const budget = { count: 0, awaiting: false };
+  const budget = { count: 0 };
   return {
     budgetOf: () => budget,
     sendOrdered: vi.fn(async () => ({ ok: true })),
@@ -75,10 +76,12 @@ function makeCtx(
     heartbeatDefaultMs?: number;
   } = {},
 ): DaemonContext {
+  const sends = opts.sends ?? fakeSends();
   return {
     account: {} as AccountData,
     owner: "owner",
-    sends: opts.sends ?? fakeSends(),
+    sends,
+    progress: new ProgressService({ budgetOf: (to) => sends.budgetOf(to), consecLimit: 10 }),
     state: { contextTokens: {} } as never,
     config: {
       consecLimit: 10,

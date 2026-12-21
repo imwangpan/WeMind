@@ -113,14 +113,22 @@ export type PreparedAttachments = {
   files?: string[];
 };
 
-export type TurnAdapterContext = {
-  activeTurnId?: number;
-  sendProgress?: (text: string, opts?: SendOpts) => Promise<DeliveryReceipt>;
-  sendItem?: (
+/**
+ * 适配器只拿到进度意图接口（由内核统一过 ProgressService）：
+ * 不能再直接拿到裸的出站发送口，也就无法绕过预算/暂停判定。
+ */
+export type TurnProgressContext = {
+  text(text: string, opts?: { countBudget?: boolean; visible?: boolean }): boolean;
+  item(
     item: MessageItem,
     fallbackText?: string,
-    opts?: SendOpts,
-  ) => Promise<DeliveryReceipt>;
+    opts?: { countBudget?: boolean; visible?: boolean },
+  ): boolean;
+};
+
+export type TurnAdapterContext = {
+  activeTurnId?: number;
+  progress?: TurnProgressContext;
 };
 
 export type TurnProgressEvent =
@@ -194,6 +202,8 @@ export type TurnPolicy = {
     ackText?: string;
     secondText?: string;
     heartbeatText?: (elapsedMs: number) => string;
+    /** 进度到线时给用户看的暂停提示；不设则静默暂停（任务进度）。 */
+    pauseNotice?: string;
   };
   /** 重试前的提示文案；返回 undefined 表示不提示。 */
   retryNotice?: (error: unknown, attempt: number) => string | undefined;
@@ -274,6 +284,8 @@ export type TurnDeps = {
   adapter: TurnAdapter;
   policy: TurnPolicy;
   delivery: DeliveryPort;
+  /** 用户级进度预算/暂停/熔断；所有进度发送都必须经过它。 */
+  progress: import("./progress.js").ProgressPort;
   history: HistoryPort;
   activeTurns?: { register(key: string, handle: TurnHandle): () => void };
   clock?: { now(): number };

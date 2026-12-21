@@ -18,26 +18,25 @@ export function shouldSendToolEnd(startedAt: number, endedAt: number): boolean {
   return endedAt - startedAt >= TOOL_END_NOTICE_MIN_MS;
 }
 
-/** 进度发送的额度/可见性决策（纯函数，导出仅供单测）；副作用留给 emitProgress 执行。 */
+/** 进度发送的额度/可见性决策（纯函数，导出仅供单测）；暂停/熔断等副作用由 ProgressService 处理。 */
 export type ProgressEmissionPlan =
   | { kind: "send"; countsBudget: boolean }
   | { kind: "pause" }
   | { kind: "skip" };
 
 export function planProgressEmission(
-  budget: { count: number; awaiting: boolean },
+  count: number,
   limit: number,
   opts: { countBudget?: boolean; visible?: boolean } = {},
   /** 正在跑的任务数：每个都要留一条额度给它的结果，所以大脑自己可用的上限也跟着减。 */
   reserved: number = 0,
 ): ProgressEmissionPlan {
-  if (budget.awaiting) return { kind: "skip" };
   const countsBudget = opts.countBudget !== false;
   const visible = opts.visible !== false;
   // 先减掉给任务预留的条数（至少留 2 条给大脑自己：进度提示下线 + 最终答案）
   const brainLimit = Math.max(2, limit - Math.max(0, Math.floor(reserved)));
-  if (budget.count >= brainLimit - 2) {
-    // 可见进度到线：发「接近上限」提示并进入等待；不可见的结构化 item 到线直接跳过——它失败时会回退成一条可见文本，不能挤掉留给最终答案的额度，也不该触发可见的暂停提示。
+  if (count >= brainLimit - 2) {
+    // 可见进度到线：发「接近上限」提示并进入暂停；不可见的结构化 item 到线直接跳过——它失败时会回退成一条可见文本，不能挤掉留给最终答案的额度，也不该触发可见的暂停提示。
     return visible && countsBudget ? { kind: "pause" } : { kind: "skip" };
   }
   return { kind: "send", countsBudget };
