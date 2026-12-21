@@ -68,6 +68,6 @@ export type DaemonContext = {
   inboundMediaPruner: InboundMediaPruner;
   /** 回合外通知走统一出站口（boot 注入；测试/旧调用可不传）。 */
   delivery?: DeliveryPort;
-  /** 用户级进度预算/暂停/熔断（boot 注入；测试/旧调用可不传，弱化为每回合临时服务）。 */
-  progress?: ProgressPort;
+  /** 用户级进度预算/暂停/熔断（boot 注入；与任务运行时共享同一实例）。 */
+  progress: ProgressPort;
 };

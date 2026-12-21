@@ -58,6 +58,7 @@ describe("ProgressService", () => {
     expect(send).toHaveBeenCalledTimes(1);
     expect(send.mock.calls[0][0]).toMatchObject({ kind: "text", text: "暂停提示" });
     expect(svc.pausedOf("u1")).toBe(true);
+    expect(svc.awaitingContinueOf("u1")).toBe(true);
 
     const second = svc.notify({
       userId: "u1",
@@ -72,6 +73,7 @@ describe("ProgressService", () => {
     expect(send).toHaveBeenCalledTimes(1);
 
     svc.reset("u1");
+    expect(svc.awaitingContinueOf("u1")).toBe(false);
     budget.count = 0;
     const resumed = svc.notify({ userId: "u1", content: text("新窗口进度"), send });
     expect(resumed.accepted).toBe(true);
@@ -88,6 +90,7 @@ describe("ProgressService", () => {
     await r.settled;
     expect(send).not.toHaveBeenCalled();
     expect(svc.pausedOf("u1")).toBe(true);
+    expect(svc.awaitingContinueOf("u1")).toBe(false); // 静默暂停：用户没看到提示，不能吞「继续」
 
     const brain = svc.notify({
       userId: "u1",

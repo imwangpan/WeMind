@@ -405,7 +405,7 @@ export function createBrainTurnPolicy(ctx: DaemonContext): TurnPolicy {
       ackText: "🤖 收到，正在处理…",
       secondText: "⏳ 仍在处理中…",
       pauseNotice:
-        "⚠️ 接近微信连续消息上限，我先暂停进度提示、继续在后台处理；完成后会把结果直接发给你。想立刻恢复进度可回复「继续」（只对这一轮有效，回合结束后就不算了）。",
+        "⚠️ 接近微信连续消息上限，我先暂停进度提示、继续在后台处理；完成后会把结果直接发给你。想立刻恢复进度可回复「继续」（暂停会保持到你发下一条消息或回复「继续」）。",
       heartbeatText: (elapsedMs) => {
         heartbeatCount += 1;
         return heartbeatCount === 1

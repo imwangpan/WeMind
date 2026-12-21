@@ -393,6 +393,7 @@ worker 指向真实目录 + 默认免审批（内置预设各用自己 agent 的
 - 结果经 `DeliveryService` 统一发送并登记出站 ref，`sent_text` 是实际发出的内容（含任务标签/页脚；长文 `.md` 保留全文并记 `out_media` 与 media markdown 元数据），brain/worker 共用同一套出站回执；
 - `history-port.ts` 的 `finalize` 会先 upsert worker 的真实 ACP sessionId 再写回合行和 FTS 检索行，记录失败仍不影响任务本身；事件来自同一套进度回调，任务回合和微信回合靠 `kind` / `task_id` 区分。
 - 引用消息可反查本地聊天记录：用户引用 worker 的任务结果或自己发给 worker 的消息时，`history/quote-lookup.ts` 能找回原文（查不到退回占位）。
+- 任务进度与大脑进度共用 boot 注入的同一份用户级 `ProgressService`（`TaskRuntimeDeps.progress` 必传，旧单例测试用进程级共享默认实例）；任务进度到线静默暂停，不会吞掉用户的「继续」（`poller.test.ts` 守着）。
 
 ## 7.8 配置项
 

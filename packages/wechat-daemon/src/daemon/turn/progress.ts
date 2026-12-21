@@ -49,6 +49,8 @@ export type ProgressPort = {
   /** 距该用户最近一次活动（进度发送/事件）的毫秒数。 */
   idleMs(userId: string): number;
   pausedOf(userId: string): boolean;
+  /** 是否处于「已发暂停提示、等待用户回复继续」的等待段（任务静默暂停不算）。 */
+  awaitingContinueOf(userId: string): boolean;
   /** 新 token 窗口开始：清空连发计数对应的暂停/熔断/失败状态。 */
   reset(userId: string): void;
 };
@@ -66,6 +68,7 @@ export type ProgressServiceDeps = {
 
 type UserProgressState = {
   paused: boolean;
+  awaitingContinue: boolean;
   lastAt: number;
   failures: number;
   disabled: boolean;
@@ -95,6 +98,7 @@ export class ProgressService implements ProgressPort {
     if (plan.kind === "skip") return { accepted: false, settled };
     if (plan.kind === "pause") {
       st.paused = true;
+      st.awaitingContinue = !!req.pauseNotice;
       if (!req.pauseNotice) return { accepted: false, settled };
       return {
         accepted: false,
@@ -116,9 +120,14 @@ export class ProgressService implements ProgressPort {
     return this.states.get(userId)?.paused ?? false;
   }
 
+  awaitingContinueOf(userId: string): boolean {
+    return this.states.get(userId)?.awaitingContinue ?? false;
+  }
+
   reset(userId: string): void {
     this.states.set(userId, {
       paused: false,
+      awaitingContinue: false,
       lastAt: this.now(),
       failures: 0,
       disabled: false,
@@ -128,7 +137,13 @@ export class ProgressService implements ProgressPort {
   private stateOf(userId: string): UserProgressState {
     let st = this.states.get(userId);
     if (!st) {
-      st = { paused: false, lastAt: this.now(), failures: 0, disabled: false };
+      st = {
+        paused: false,
+        awaitingContinue: false,
+        lastAt: this.now(),
+        failures: 0,
+        disabled: false,
+      };
       this.states.set(userId, st);
     }
     return st;
