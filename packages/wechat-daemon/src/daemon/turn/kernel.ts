@@ -20,6 +20,7 @@ import type {
   TurnStatus,
 } from "./contracts.js";
 import { attachmentMeta, inboundAttachments, inboundText } from "./inbound.js";
+import type { ProgressContent } from "./progress.js";
 
 export type RunTurnDeps = TurnDeps & {
   /** 兼容旧调用：错误路径把异常抛回调用方（内核仍会先 finalize）。 */
@@ -152,15 +153,21 @@ export async function runTurn(spec: TurnSpec, deps: RunTurnDeps): Promise<TurnOu
   };
 
   const progressTarget = (): DeliveryTarget => ({ ...targetBase, turnId: rec.turnId });
-  const sendProgress = async (text: string): Promise<void> => {
-    if (!text) return;
-    const opts: SendOpts = { state: 1, runId: spec.runId };
-    try {
-      const r = await deps.delivery.sendText(progressTarget(), text, opts);
+  const sendProgressContent = async (content: ProgressContent): Promise<DeliveryReceipt> => {
+    if (content.kind === "item") {
+      const r = await deps.delivery.sendItem(progressTarget(), content.item, content.fallbackText, {
+        state: 1,
+        runId: spec.runId,
+      });
       receipts.push(r);
-    } catch (e) {
-      deps.logger?.warn(`progress send failed: ${String(e)}`);
+      return r;
     }
+    const r = await deps.delivery.sendText(progressTarget(), content.text, {
+      state: 1,
+      runId: spec.runId,
+    });
+    receipts.push(r);
+    return r;
   };
 
   handle = {
@@ -218,50 +225,48 @@ export async function runTurn(spec: TurnSpec, deps: RunTurnDeps): Promise<TurnOu
       attachments: inboundAttachments(spec.inbound),
       images: [] as Buffer[],
     };
+    const p = deps.policy;
+    const pcfg = p.progress;
+    const notifyProgress = (content: ProgressContent) =>
+      deps.progress.notify({
+        userId: spec.userId,
+        content,
+        pauseNotice: pcfg.pauseNotice,
+        maxFailures: pcfg.maxProgressFailures,
+        send: sendProgressContent,
+      });
+    const reportProgress = (content: ProgressContent): boolean => {
+      if (content.kind === "text" && !content.text) return false;
+      return notifyProgress(content).accepted;
+    };
+
     prompt = await deps.adapter.buildPrompt({
       spec,
       inbound: spec.inbound,
       attachments,
       context: {
         activeTurnId: rec.turnId,
-        sendProgress: async (text, opts) => {
-          const r = await deps.delivery.sendText({ ...targetBase, turnId: rec.turnId }, text, {
-            ...opts,
-            state: opts?.state ?? 1,
-            runId: opts?.runId ?? spec.runId,
-          });
-          receipts.push(r);
-          return r;
+        progress: {
+          text: (text, opts) => reportProgress({ kind: "text", text, opts }),
+          item: (item, fallbackText, opts) =>
+            reportProgress({ kind: "item", item, fallbackText, opts }),
         },
-        sendItem: (item, fallbackText, opts) =>
-          deps.delivery.sendItem(progressTarget(), item, fallbackText, {
-            state: 1,
-            runId: spec.runId,
-            ...opts,
-          }),
       },
     });
-    const p = deps.policy;
-    let lastProgressAt = now();
+    deps.progress.touch(spec.userId);
     let secondSent = false;
-    let failures = 0;
-    const disabled = () => failures >= (p.progress.maxProgressFailures ?? 3);
-    const progress = async (text: string | undefined) => {
-      if (!text || disabled()) return;
-      try {
-        await sendProgress(text);
-        failures = 0;
-      } catch {
-        failures += 1;
-      }
-      lastProgressAt = now();
+    const progressText = async (
+      text: string | undefined,
+      opts?: { countBudget?: boolean; visible?: boolean },
+    ): Promise<void> => {
+      if (!text) return;
+      await notifyProgress({ kind: "text", text, opts }).settled;
     };
 
-    const pcfg = p.progress;
     if (pcfg.ackMs !== undefined) {
       const t = setTimeout(() => {
         if (secondSent || stopped) return;
-        void progress(pcfg.ackText ?? "🤖 收到，正在处理…");
+        void progressText(pcfg.ackText ?? "🤖 收到，正在处理…");
       }, pcfg.ackMs);
       t.unref?.();
       timers.push(t);
@@ -270,7 +275,7 @@ export async function runTurn(spec: TurnSpec, deps: RunTurnDeps): Promise<TurnOu
       const t = setTimeout(() => {
         if (secondSent || stopped) return;
         secondSent = true;
-        void progress(pcfg.secondText ?? "⏳ 仍在处理中…");
+        void progressText(pcfg.secondText ?? "⏳ 仍在处理中…");
       }, pcfg.secondMs);
       t.unref?.();
       timers.push(t);
@@ -278,9 +283,9 @@ export async function runTurn(spec: TurnSpec, deps: RunTurnDeps): Promise<TurnOu
     if (pcfg.heartbeatMs !== undefined && pcfg.heartbeatMs > 0) {
       interval = setInterval(() => {
         if (stopped) return;
-        if (now() - lastProgressAt < pcfg.heartbeatMs!) return;
+        if (deps.progress.idleMs(spec.userId) < pcfg.heartbeatMs!) return;
         const elapsed = now() - startedAt;
-        void progress(
+        void progressText(
           pcfg.heartbeatText?.(elapsed) ?? `⏳ 仍在处理中…（已 ${Math.round(elapsed / 1000)} 秒）`,
         );
       }, pcfg.heartbeatMs);
@@ -290,7 +295,7 @@ export async function runTurn(spec: TurnSpec, deps: RunTurnDeps): Promise<TurnOu
     const onEvent = (
       ev: Parameters<TurnAdapter["ask"]>[0]["onEvent"] extends (e: infer E) => void ? E : never,
     ) => {
-      lastProgressAt = now();
+      deps.progress.touch(spec.userId);
       rec.event(ev);
     };
 
@@ -326,7 +331,7 @@ export async function runTurn(spec: TurnSpec, deps: RunTurnDeps): Promise<TurnOu
         rec.event({ type: canRetry ? "retry" : "error", at: now(), text: errText(e) });
         if (canRetry) {
           const notice = p.retryNotice?.(e, attempts);
-          if (notice) await progress(notice);
+          if (notice) await progressText(notice);
           continue;
         }
         error = e;

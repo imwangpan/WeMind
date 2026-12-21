@@ -233,9 +233,9 @@ export async function pollerLoop(deps: PollerDeps): Promise<void> {
           log.info(`recv unsupported item types: [${parts.unsupportedTypes.join(",")}]`);
         // 服务端按「距用户上一条消息」计连续发送数 → 任何来自 owner 的消息都重置该用户计数 + 退出等待段。但已经进了 replyChain、会在本条消息之后才上线路的发送（补发、上一回合没发完的）仍占新窗口的额度，所以不能直接清零，而是把它们算进来。
         const b = sends.budgetOf(from);
-        const wasAwaiting = b.awaiting;
+        const wasAwaiting = ctx.progress?.pausedOf(from) ?? false;
         b.count = sends.inflightCount(from);
-        b.awaiting = false;
+        ctx.progress?.reset(from);
         // 「继续」且当前回合正处于「等待继续」段：换用本消息新 token 恢复，且仅作恢复信号、不入队
         if (text.trim() === "继续" && turn.active && turn.active.from === from && wasAwaiting) {
           turn.active.token = msg.context_token ?? turn.active.token;

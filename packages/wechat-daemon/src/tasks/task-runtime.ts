@@ -142,6 +142,7 @@ import {
 import { normalizeInbound } from "../daemon/turn/inbound.js";
 import { ActiveTurnRegistry } from "../daemon/turn/active-registry.js";
 import { runTurn } from "../daemon/turn/kernel.js";
+import { ProgressService, type ProgressPort } from "../daemon/turn/progress.js";
 import { TaskTurnAdapter, taskTurnPolicy, type TaskErrorKind } from "./task-adapter.js";
 
 /** 依赖函数类型（对外提供注入口，Phase 2 后由 boot 基于统一 DeliveryService 提供）。 */
@@ -189,6 +190,8 @@ export type TaskRuntimeDeps = {
   delivery?: DeliveryPort;
   history?: HistoryPort;
   activeTurns?: ActiveTurnRegistry;
+  /** 用户级进度服务（与大脑共享）；缺省时弱化为无预算跟踪的本地实例（兼容旧测试）。 */
+  progress?: ProgressPort;
 };
 
 export type TaskRuntime = ReturnType<typeof createTaskRuntime>;
@@ -218,6 +221,9 @@ export function createTaskRuntime(deps: TaskRuntimeDeps = {}) {
   let delivery: DeliveryPort | undefined = deps.delivery;
   let history: HistoryPort | undefined = deps.history;
   let activeTurns: ActiveTurnRegistry = deps.activeTurns ?? new ActiveTurnRegistry();
+  const standaloneProgress = (): ProgressPort =>
+    new ProgressService({ budgetOf: () => ({ count: 0 }), consecLimit: 10 });
+  let progress: ProgressPort = deps.progress ?? standaloneProgress();
   const noopHistory: HistoryPort = {
     beginTurn: () => ({ event: () => {}, recordMessageRef: () => {}, finalize: () => {} }),
   };
@@ -300,6 +306,7 @@ export function createTaskRuntime(deps: TaskRuntimeDeps = {}) {
     if ("delivery" in next) delivery = next.delivery;
     if ("history" in next) history = next.history;
     if (next.activeTurns) activeTurns = next.activeTurns;
+    if ("progress" in next) progress = next.progress ?? standaloneProgress();
   }
   function persist(): void {
     store.tasks = [...tasks.values()].map((t) => {
@@ -1081,6 +1088,7 @@ export function createTaskRuntime(deps: TaskRuntimeDeps = {}) {
           adapter,
           policy: taskTurnPolicy(formatError, () => adapter!.lastErrorKind),
           delivery: rtDelivery,
+          progress,
           history: history ?? noopHistory,
           activeTurns,
           rethrow: false,

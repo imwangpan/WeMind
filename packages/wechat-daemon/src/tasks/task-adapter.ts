@@ -43,9 +43,7 @@ export class TaskTurnAdapter implements TurnAdapter {
   lastPartial = "";
   lastRawText = "";
   lastStoppedByUser = false;
-  private context:
-    | { sendProgress?: (text: string, opts?: Record<string, unknown>) => Promise<unknown> }
-    | undefined;
+  private context: import("../daemon/turn/contracts.js").TurnAdapterContext | undefined;
 
   constructor(private readonly o: TaskTurnAdapterOptions) {}
 
@@ -68,7 +66,7 @@ export class TaskTurnAdapter implements TurnAdapter {
         (ev: WorkerProgressEvent) => {
           this.forwardEvent(ev, input.onEvent);
           if (this.o.progress && ev.type === "tool" && ev.phase !== "end") {
-            void this.context?.sendProgress?.(`🔧 任务 #${this.o.taskId} 正在调用工具…`);
+            this.context?.progress?.text(`🔧 任务 #${this.o.taskId} 正在调用工具…`);
           }
         },
         { strictResume: this.o.wasResume, images: this.o.images },

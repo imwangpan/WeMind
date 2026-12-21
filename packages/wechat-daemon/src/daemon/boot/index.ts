@@ -39,6 +39,7 @@ import { defaultActiveTurns } from "../turn/active-registry.js";
 import { onAttachFile } from "../turn/attach-file.js";
 import { normalizeInbound } from "../turn/inbound.js";
 import { DeliveryService } from "../turn/delivery.js";
+import { ProgressService } from "../turn/progress.js";
 import type { DeliveryPort } from "../turn/contracts.js";
 import { handleControlRequest } from "../daemon-control.js";
 import { clearTurnMarker, readTurnMarker } from "../turn/turn-marker.js";
@@ -49,6 +50,7 @@ import {
   stopTask,
   resumeAllInterrupted,
   restoreTask,
+  runningTaskCount,
   initTasks,
   installTaskRuntime,
   type TaskStateSnapshot,
@@ -232,6 +234,11 @@ export async function runDaemon(): Promise<void> {
       }
     },
   });
+  const progress = new ProgressService({
+    budgetOf: (to) => sends.budgetOf(to),
+    consecLimit: config.consecLimit,
+    reserved: (to) => runningTaskCount(to),
+  });
   const ctx: DaemonContext = {
     account,
     owner,
@@ -244,6 +251,7 @@ export async function runDaemon(): Promise<void> {
     typingTickets,
     sensitiveAllow,
     inboundMediaPruner,
+    progress,
   };
   const baseTaskDelivery = new DeliveryService({
     pipeline: sends,
@@ -398,6 +406,7 @@ export async function runDaemon(): Promise<void> {
       }
     },
     delivery: taskDelivery,
+    progress,
     history: createHistoryPort(historyStore, historyWriter),
     activeTurns: defaultActiveTurns,
   });

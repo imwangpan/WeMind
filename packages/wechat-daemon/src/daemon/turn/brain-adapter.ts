@@ -12,8 +12,8 @@ import { DATA_DIR } from "@wemind/wechat-ilink-core";
 import { planImageTurn } from "../messaging/image-reply.js";
 import { prepareInboundMedia } from "../messaging/inbound-media.js";
 import { handoffPrefix } from "../../sessions/handoff.js";
-import { planProgressEmission, resolveHeartbeatMs, shouldSendToolEnd } from "./turn-policy.js";
-import { runningTaskCount, taskDigest } from "../../tasks/task-manager.js";
+import { resolveHeartbeatMs, shouldSendToolEnd } from "./turn-policy.js";
+import { taskDigest } from "../../tasks/task-manager.js";
 import type { TaskDelegation } from "../task-delegation.js";
 import type { DaemonContext } from "../daemon-context.js";
 import { brainErrorMessage, brainFailurePlan, toolIcon, toolSummary } from "../daemon-routing.js";
@@ -73,7 +73,7 @@ export class BrainTurnAdapter implements TurnAdapter {
     const { homeModeAtBoot: homeMode, inboundMediaPruner, turn: turnState } = ctx;
     const to = input.spec.to ?? input.spec.userId;
     const onHint = (t: string) => {
-      void input.context.sendProgress?.(t).catch(() => {});
+      input.context.progress?.text(t);
     };
     const prepared = {
       images: [] as Prepared["images"],
@@ -184,10 +184,9 @@ export class BrainTurnAdapter implements TurnAdapter {
       };
     }
     const { ctx, delegation } = this;
-    const { account, sends, config, typingTickets, turn: turnState } = ctx;
+    const { account, config, typingTickets, turn: turnState } = ctx;
     const to = spec.to ?? spec.userId;
     const ctxToken = spec.ctxToken;
-    const runId = spec.runId;
     const promptText = input.prompt.promptText;
     const imgs = input.prompt.images ?? [];
     const prepared = this.prepared;
@@ -195,55 +194,11 @@ export class BrainTurnAdapter implements TurnAdapter {
     if (!prepared || !plan) throw new Error("BrainTurnAdapter missing prepared media");
 
     const cx = () => turnState.active?.token ?? ctxToken;
-    const emitProgress = (
-      send: () => Promise<unknown>,
-      opts?: { ackOnly?: boolean; countBudget?: boolean; visible?: boolean },
-    ): boolean => {
-      if (progressDisabled) return false;
-      const visible = opts?.visible !== false;
-      const b = sends.budgetOf(to);
-      const planP = planProgressEmission(b, config.consecLimit, opts, runningTaskCount(to));
-      if (planP.kind === "skip") return false;
-      const sendWithTyping = (run: () => Promise<unknown>) => {
-        void run()
-          .then(() => {
-            consecutiveProgressFailures = 0;
-            return setTyping(typingTickets, account, to, cx(), 1);
-          })
-          .catch((e) => {
-            consecutiveProgressFailures += 1;
-            if (consecutiveProgressFailures >= 3 && !progressDisabled) {
-              progressDisabled = true;
-              log.warn(
-                `progress disabled for this turn after ${consecutiveProgressFailures} consecutive failures`,
-              );
-            }
-            log.warn("progress send failed:", String(e));
-          });
-      };
-      if (planP.kind === "pause") {
-        b.awaiting = true;
-        sendWithTyping(async () => {
-          const r = await context.sendProgress?.(
-            "⚠️ 接近微信连续消息上限，我先暂停进度提示、继续在后台处理；完成后会把结果直接发给你。想立刻恢复进度可回复「继续」（只对这一轮有效，回合结束后就不算了）。",
-            { state: 1, runId },
-          );
-          if (r && !r.ok) throw new Error(r.error ?? "progress send failed");
-        });
-        return false;
-      }
-      // 预算只在 DeliveryService 真正发出时记一次，避免同一条进度被算两份。
-      void visible;
-      sendWithTyping(send);
-      return true;
-    };
-    let consecutiveProgressFailures = 0;
-    let progressDisabled = false;
-    const sendProgress = (msg: string, opts?: { ackOnly?: boolean }): boolean =>
-      emitProgress(async () => {
-        const r = await context.sendProgress?.(msg, { state: 1, runId });
-        if (r && !r.ok) throw new Error(r.error ?? "progress send failed");
-      }, opts);
+    /**
+     * 进度是否真正发出由内核里的 ProgressService 统一决定（额度/暂停/熔断）；
+     * 适配器只上报意图。返回 false 表示这次意图被跳过，不上报。
+     */
+    const sendProgress = (msg: string): boolean => context.progress?.text(msg) ?? false;
 
     const answerStartedRef = { value: false };
     const toolName = (ev: { title?: string; kind?: string }) =>
@@ -298,26 +253,19 @@ export class BrainTurnAdapter implements TurnAdapter {
                 if (!shouldSendToolEnd(entry.startedAt, now)) return;
                 const desc = toolSummary(ev.kind, ev.title, ev.purpose, ev.detail);
                 const text = `✅ 步骤 ${entry.step} 完成：${desc}`;
-                if (config.toolProgressItems && context.sendItem) {
-                  emitProgress(
-                    () =>
-                      context.sendItem!(
-                        {
-                          type: MessageItemType.TOOL_CALL_RESULT,
-                          create_time_ms: now,
-                          is_completed: true,
-                          tool_call_result_item: {
-                            tool_name: toolName(ev),
-                            tool_call_id: ev.toolCallId,
-                            status: toolStatus(ev.status),
-                          },
-                        },
-                        text,
-                        { runId },
-                      ).then((r) => {
-                        if (!r.ok) throw new Error(r.error ?? "item fallback");
-                        return r;
-                      }),
+                if (config.toolProgressItems && context.progress) {
+                  context.progress.item(
+                    {
+                      type: MessageItemType.TOOL_CALL_RESULT,
+                      create_time_ms: now,
+                      is_completed: true,
+                      tool_call_result_item: {
+                        tool_name: toolName(ev),
+                        tool_call_id: ev.toolCallId,
+                        status: toolStatus(ev.status),
+                      },
+                    },
+                    text,
                     { countBudget: false, visible: false },
                   );
                 } else {
@@ -331,25 +279,18 @@ export class BrainTurnAdapter implements TurnAdapter {
               const desc = toolSummary(ev.kind, ev.title, ev.purpose, ev.detail);
               const text = `${toolIcon(ev.kind)} 步骤 ${nextStep} 开始：${desc}`;
               const emitted =
-                config.toolProgressItems && context.sendItem
-                  ? emitProgress(
-                      () =>
-                        context.sendItem!(
-                          {
-                            type: MessageItemType.TOOL_CALL_START,
-                            create_time_ms: now,
-                            is_completed: false,
-                            tool_call_start_item: {
-                              tool_name: toolName(ev),
-                              tool_call_id: ev.toolCallId,
-                            },
-                          },
-                          text,
-                          { runId },
-                        ).then((r) => {
-                          if (!r.ok) throw new Error(r.error ?? "item fallback");
-                          return r;
-                        }),
+                config.toolProgressItems && context.progress
+                  ? context.progress.item(
+                      {
+                        type: MessageItemType.TOOL_CALL_START,
+                        create_time_ms: now,
+                        is_completed: false,
+                        tool_call_start_item: {
+                          tool_name: toolName(ev),
+                          tool_call_id: ev.toolCallId,
+                        },
+                      },
+                      text,
                       { countBudget: false, visible: false },
                     )
                   : sendProgress(text);
@@ -463,6 +404,8 @@ export function createBrainTurnPolicy(ctx: DaemonContext): TurnPolicy {
       maxProgressFailures: 3,
       ackText: "🤖 收到，正在处理…",
       secondText: "⏳ 仍在处理中…",
+      pauseNotice:
+        "⚠️ 接近微信连续消息上限，我先暂停进度提示、继续在后台处理；完成后会把结果直接发给你。想立刻恢复进度可回复「继续」（只对这一轮有效，回合结束后就不算了）。",
       heartbeatText: (elapsedMs) => {
         heartbeatCount += 1;
         return heartbeatCount === 1

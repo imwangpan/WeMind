@@ -7,6 +7,7 @@ import type { SensitiveAllowStore } from "./messaging/sensitive-allow.js";
 import type { SendPipeline } from "./messaging/send-pipeline.js";
 import type { TypingTicketStore } from "./messaging/typing-ticket.js";
 import type { DeliveryPort } from "./turn/contracts.js";
+import type { ProgressPort } from "./turn/progress.js";
 
 /** 等待大脑处理的一条消息；poller 入队，worker 出队。 */
 export type QueuedMsg = {
@@ -67,4 +68,6 @@ export type DaemonContext = {
   inboundMediaPruner: InboundMediaPruner;
   /** 回合外通知走统一出站口（boot 注入；测试/旧调用可不传）。 */
   delivery?: DeliveryPort;
+  /** 用户级进度预算/暂停/熔断（boot 注入；测试/旧调用可不传，弱化为每回合临时服务）。 */
+  progress?: ProgressPort;
 };

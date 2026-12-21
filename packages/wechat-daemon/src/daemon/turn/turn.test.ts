@@ -55,7 +55,7 @@ vi.mock("./turn-reply.js", () => ({ setTyping: m.setTyping }));
 vi.mock("./reply-media.js", () => ({ sendReplyMedia: m.sendReplyMedia }));
 
 function fakeSends() {
-  const budget = { count: 0, awaiting: false };
+  const budget = { count: 0 };
   return {
     budgetOf: () => budget,
     sendOrdered: vi.fn(async () => ({ ok: true })),

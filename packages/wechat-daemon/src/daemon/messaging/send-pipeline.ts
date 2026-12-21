@@ -10,7 +10,7 @@ import { LONG_REPLY_THRESHOLD, replyBytes } from "./md-reply.js";
 import { PENDING_PUSH_MAX_TRIES, PendingPushes } from "./pending-push.js";
 
 /** 按收件人维护的连续发送预算（service 端按「距用户上一条消息」计）。 */
-export type SendBudget = { count: number; awaiting: boolean };
+export type SendBudget = { count: number };
 
 /** 管道的统一结构化结果：成功与否、服务端 messageId、实际发出的文本。 */
 export type SendResult = {
@@ -118,11 +118,11 @@ export class SendPipeline {
     return this.deps.consecLimit;
   }
 
-  /** 该收件人的连发预算；调用方可直接读写 `count`/`awaiting`（与拆分前的模块级对象语义一致）。 */
+  /** 该收件人的连发预算；调用方可直接读写 `count`（与拆分前的模块级对象语义一致）。 */
   budgetOf(to: string): SendBudget {
     let b = this.budgets.get(to);
     if (!b) {
-      b = { count: 0, awaiting: false };
+      b = { count: 0 };
       this.budgets.set(to, b);
     }
     return b;

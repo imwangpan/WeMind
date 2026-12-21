@@ -8,6 +8,7 @@ import { brainSessionCwd } from "../../acp/brain-acp.js";
 import { DeliveryService } from "./delivery.js";
 import { BrainTurnAdapter, createBrainTurnPolicy } from "./brain-adapter.js";
 import { normalizeInbound } from "./inbound.js";
+import { ProgressService } from "./progress.js";
 import { runTurn } from "./kernel.js";
 import { defaultActiveTurns } from "./active-registry.js";
 import type { TurnSpec } from "./contracts.js";
@@ -98,6 +99,12 @@ export async function handleMessage(
     cwd: brainSessionCwd(to),
   };
   // 历史端口默认走单例 writer；测试可通过 resetHistoryForTest 替换。
+  const progress =
+    ctx.progress ??
+    new ProgressService({
+      budgetOf: (userId) => sends.budgetOf(userId),
+      consecLimit: config.consecLimit,
+    });
   const history = createHistoryPort(store, writer);
   let outcome;
   try {
@@ -105,6 +112,7 @@ export async function handleMessage(
       adapter,
       policy: createBrainTurnPolicy(ctx),
       delivery,
+      progress,
       history,
       activeTurns: defaultActiveTurns,
       rethrow: true,
