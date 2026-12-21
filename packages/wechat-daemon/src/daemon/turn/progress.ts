@@ -176,6 +176,7 @@ export class ProgressService implements ProgressPort {
   }
 
   private recordFailure(st: UserProgressState, maxFailures: number, reason: string): void {
+    st.awaitingContinue = false; // 暂停提示没发出去：用户没看到提示，不能再吞「继续」
     st.failures += 1;
     if (st.failures >= maxFailures && !st.disabled) {
       st.disabled = true;

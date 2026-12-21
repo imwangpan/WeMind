@@ -184,6 +184,7 @@ describe("ProgressService", () => {
     await r.settled;
     expect(send).toHaveBeenCalledTimes(1);
     expect(svc.pausedOf("u1")).toBe(true);
+    expect(svc.awaitingContinueOf("u1")).toBe(false); // 提示没发出去，不能吞用户的「继续」
 
     const after = svc.notify({
       userId: "u1",
