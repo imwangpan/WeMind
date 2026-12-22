@@ -10,6 +10,7 @@ import { localDate } from "./service.js";
 import type { MemoryJobRecord } from "./types.js";
 import { HistoryStore, historyDbPath } from "../history/store.js";
 import { runDailyJob } from "./job.js";
+import { chooseMemoryAgent } from "./agent.js";
 
 const dirs: string[] = [];
 function tmpDir(tag: string): string {
@@ -20,6 +21,43 @@ function tmpDir(tag: string): string {
 afterEach(() => {
   for (const d of dirs.splice(0))
     fs.rmSync(d, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
+});
+
+describe("memory background agent selection", () => {
+  it("memory.agent 不可用时告警并回退默认后台 Agent", () => {
+    const broken = { name: "broken-agent" } as never;
+    const fallback = { name: "default-worker" } as never;
+    const picked = chooseMemoryAgent(
+      "broken-agent",
+      {} as never,
+      tmpDir("agent"),
+      () => broken,
+      () => fallback,
+      () => "未知 agent",
+    );
+    expect(picked.agent).toBe(fallback);
+    expect(picked.warning).toContain("memory.agent=broken-agent");
+    expect(picked.warning).toContain("未知 agent");
+  });
+
+  it("memory.agent 可用时直接使用，不触碰默认回退", () => {
+    const preferred = { name: "custom-agent" } as never;
+    let fallbackCalls = 0;
+    const picked = chooseMemoryAgent(
+      "custom-agent",
+      {} as never,
+      tmpDir("agent"),
+      () => preferred,
+      () => {
+        fallbackCalls += 1;
+        return { name: "default-worker" } as never;
+      },
+      () => null,
+    );
+    expect(picked.agent).toBe(preferred);
+    expect(picked.warning).toBeUndefined();
+    expect(fallbackCalls).toBe(0);
+  });
 });
 
 describe("memory service", () => {
