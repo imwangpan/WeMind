@@ -49,13 +49,14 @@ export function buildDailyPrompt(input: {
 - 用户明确说“记住/以后都/不要…”：origin=user；证据 quote 必须是用户消息原文子串。否则 origin=inferred。
 - 用户明确要求才可 status=active；归纳/推测默认 candidate。已有记忆能覆盖就不要新建；冲突/过时用 update 或 supersede；不确定就保留候选。
 - scope 只能是 global，或本批会话所属的 project:<key>；不确定用 global。
-- 每条操作必须带 why(1–300 字)。create/supersede 还必须带至少一条 evidence；update 的 evidence 可选（提供时必须为 {session_id, turn_id, quote}，quote 从对应回合原文逐字摘录）；archive/forget 只需 why。
+- 每条操作必须带 why(1–300 字)。create/supersede 还必须带至少一条 evidence；update 的 evidence 可选（提供时必须为 {turn_id, quote}，quote 从对应回合原文逐字摘录；不要填 session_id，程序会按 turn_id 自动补全）；archive/forget 只需 why。
 - op 只允许：create、update、supersede、archive、forget；update/supersede/archive/forget 必须引用已有记忆 id。最多 50 条，没值得记的就输出 {"ops":[]}。
 
 可用字段：
 - kind: preference | rule | fact | procedure | reference | episode | profile
 - origin: user | inferred | agent
 - status: active | candidate
+- evidence 项: {turn_id, quote}
 - create: {op:"create", text, kind, scope, origin, status?, why, evidence}
 - update: {op:"update", id, text?, kind?, origin?, status?, why, evidence?}
 - supersede: {op:"supersede", id, text, kind?, scope?, why, evidence}

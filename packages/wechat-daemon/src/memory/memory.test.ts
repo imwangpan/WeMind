@@ -310,6 +310,91 @@ describe("memory daily job", () => {
     if (!again.ran) expect(again.reason).toBe("no-pending");
   });
 
+  it("derives evidence session_id from turn_id when the model omits or mis-fills it", async () => {
+    const dir = tmpDir("daily-session-derive");
+    const hs = new HistoryStore(historyDbPath(dir));
+    const sid1 = hs.ensureUnboundSession("u1", 1_700_000_000_000);
+    const tid1 = hs.insertTurn({
+      sessionId: sid1,
+      userId: "u1",
+      kind: "brain",
+      origin: "wechat",
+      agent: "brain",
+      status: "ok",
+      inputText: "以后安装依赖都用 pnpm",
+      startedAt: 1_700_000_000_000,
+    });
+    hs.finalizeTurn(tid1, {
+      status: "ok",
+      sentText: "好的。",
+      endedAt: 1_700_000_001_000,
+      durationMs: 1000,
+    });
+    const sid2 = hs.ensureUnboundSession("u2", 1_700_000_002_000);
+    const tid2 = hs.insertTurn({
+      sessionId: sid2,
+      userId: "u2",
+      kind: "brain",
+      origin: "wechat",
+      agent: "brain",
+      status: "ok",
+      inputText: "提交信息不要包含共同创作者",
+      startedAt: 1_700_000_002_000,
+    });
+    hs.finalizeTurn(tid2, {
+      status: "ok",
+      sentText: "记住了。",
+      endedAt: 1_700_000_003_000,
+      durationMs: 1000,
+    });
+    hs.close();
+
+    const svc = new MemoryService(dir, "acct");
+    const result = await runDailyJob(dir, {
+      account: "acct",
+      now: 1_700_000_010_000,
+      runner: async () => ({
+        ok: true,
+        reply: JSON.stringify({
+          ops: [
+            {
+              op: "create",
+              text: "安装依赖统一使用 pnpm",
+              kind: "procedure",
+              scope: "global",
+              why: "用户明确约定",
+              origin: "user",
+              status: "active",
+              evidence: [
+                { turn_id: tid1, session_id: "wrong-session-id", quote: "以后安装依赖都用 pnpm" },
+              ],
+            },
+            {
+              op: "create",
+              text: "提交信息不要包含共同创作者",
+              kind: "rule",
+              scope: "global",
+              why: "用户明确要求",
+              origin: "user",
+              status: "active",
+              evidence: [{ turn_id: tid2, quote: "提交信息不要包含共同创作者" }],
+            },
+          ],
+        }),
+      }),
+    });
+    expect(result.ran).toBe(true);
+    if (!result.ran) throw new Error("expected daily job to run");
+    expect(result.job.status).toBe("done");
+    const saved = svc.list({ scope: "all", status: "active" });
+    expect(saved.length).toBe(2);
+    const byText = new Map(saved.map((m) => [m.text, m]));
+    expect(byText.get("安装依赖统一使用 pnpm")?.evidence[0].session_id).toBe(sid1);
+    expect(byText.get("提交信息不要包含共同创作者")?.evidence[0].session_id).toBe(sid2);
+    expect(svc.status().processedTurns).toBe(2);
+    svc.close();
+  });
+
   it("rejects user-origin evidence not from input and skips a poison batch after 3 failures", async () => {
     const dir = tmpDir("daily-poison");
     const hs = new HistoryStore(historyDbPath(dir));
