@@ -290,6 +290,20 @@ export function appendBatchAttachments(
   (batch.parts ??= []).push({ messageId: messageId || undefined, items: [...items] });
 }
 
+/**
+ * 待投递批次归属与当前收件人不同（临时档过期未清扫、回落常驻档或指针换过人）时拆开：
+ * 旧批次原样交回原任务；当前批次清空，由调用方按当前收件人另起一批，避免新附件混进旧批次错投。
+ */
+export function splitPendingForTask(
+  batch: PendingBatch,
+  taskId: number,
+): { old?: { taskId: number; batch: PendingBatch }; current: PendingBatch } {
+  if (batch.items.length && batch.taskId !== undefined && batch.taskId !== taskId) {
+    return { old: { taskId: batch.taskId, batch }, current: { items: [], messageIds: [] } };
+  }
+  return { current: batch };
+}
+
 /** poller 对一条入站消息的分拣结果。 */ export type InboundRoute =
   | { kind: "buffer"; recipientTaskId: number }
   | { kind: "recipient"; recipientTaskId: number }

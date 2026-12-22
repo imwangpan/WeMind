@@ -23,6 +23,7 @@ import { handleControl } from "../daemon-control.js";
 import {
   appendBatchAttachments,
   deliveryTarget,
+  splitPendingForTask,
   waitForSettledAttachments,
   type MediaRoute,
 } from "../media-route.js";
@@ -210,10 +211,28 @@ export async function handleFastItem(deps: FastLaneDeps, item: QueuedMsg): Promi
       });
       if (waited > 0) log.info(`media-route: 等后到的附件 ${waited}ms（#${taskId}）`);
     }
-    const batch = mediaRoute.takePending(from);
+    const taken = mediaRoute.takePending(from);
+    // 队列可能是**另一条任务**当收件人时攒的（临时档过期未清扫、回落常驻档，或指针换过人）：
+    // 先按批次归属把旧附件交回原任务，当前消息（含附件）另起一批交给当前收件人，绝不混在一起错投。
+    const split = splitPendingForTask(taken, taskId);
+    if (split.old) {
+      const oldNote = await deliverPending(ctx, {
+        from,
+        taskId: split.old.taskId,
+        batch: split.old.batch,
+        head: "",
+        messageId: item.messageId,
+        onHint: (t) => void notice(t),
+      });
+      log.info(
+        `media-route: 旧批次归属 #${split.old.taskId}（当前收件人 #${taskId}），先交回旧任务`,
+        oldNote.replace(/\n/g, " | ") || "ok",
+      );
+      if (oldNote) await notice(oldNote);
+    }
+    const batch = split.current;
     // 默认收件人：收到的附件直接随本条消息交给任务（与大脑一致），不再等文字或「好了」。
     if (item.attachments?.length) appendBatchAttachments(batch, item.messageId, item.attachments);
-    // 队列可能是在**另一条任务**当收件人时攒的（指针过期后重新设过收件人）：按批次归属投递。
     const targetId = deliveryTarget(batch, taskId);
     const flushOnly = batch.items.length > 0 && isFlushWord(item.text);
     // 「好了」但队列已被清扫搬走：别把「好了」当成普通正文再发一个空回合。

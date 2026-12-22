@@ -7,6 +7,7 @@ import {
   decideInboundRoute,
   deliveryTarget,
   MediaRoute,
+  splitPendingForTask,
   waitForSettledAttachments,
 } from "./media-route.js";
 import type { PendingBatch } from "./media-route.js";
@@ -525,5 +526,39 @@ describe("appendBatchAttachments（默认收件人附件直接并入当前批）
       { messageId: "m0", items: [old] },
       { messageId: "m1", items: [batch.items[1]] },
     ]);
+  });
+});
+
+describe("splitPendingForTask（临时档过期未清扫回落常驻时不混批错投）", () => {
+  it("临时档 #3 到期但未清扫 → 回落到常驻 #5：旧批次还给 #3，新附件另起一批给 #5", () => {
+    let now = 1_000;
+    const route = new MediaRoute(60_000, () => now);
+    route.armSticky("u", 5, "k5");
+    route.arm("u", 3, "k3");
+    route.buffer("u", [att("a")], "m1", 3);
+    now = 61_000; // 临时档已过期，但 15s 清扫还没跑
+    const recipient = route.recipient("u");
+    expect(recipient?.taskId).toBe(5);
+    expect(recipient?.sticky).toBe(true);
+
+    const batch = route.takePending("u");
+    const split = splitPendingForTask(batch, recipient!.taskId);
+    expect(split.old?.taskId).toBe(3);
+    expect(split.old?.batch.items).toHaveLength(1);
+    expect(split.current.items).toEqual([]);
+    expect(deliveryTarget(split.old!.batch, 5)).toBe(3);
+
+    appendBatchAttachments(split.current, "m2", [att("b")]);
+    expect(split.current.items).toHaveLength(1);
+    expect(deliveryTarget(split.current, 5)).toBe(5);
+  });
+
+  it("批次归属与当前收件人一致 / 无归属 / 空批次：不拆", () => {
+    const same: PendingBatch = { items: [att("a")], messageIds: ["m1"], taskId: 5 };
+    expect(splitPendingForTask(same, 5)).toEqual({ current: same });
+    const ownerless: PendingBatch = { items: [att("a")], messageIds: ["m1"] };
+    expect(splitPendingForTask(ownerless, 5)).toEqual({ current: ownerless });
+    const empty: PendingBatch = { items: [], messageIds: [], taskId: 3 };
+    expect(splitPendingForTask(empty, 5)).toEqual({ current: empty });
   });
 });
