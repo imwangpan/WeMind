@@ -846,6 +846,24 @@ export class MemoryStore {
     });
   }
 
+  /** 清理超过保留期的 archived 记忆（且不被其它记忆的 superseded_by 引用）。 */
+  pruneArchived(olderThanMs: number): number {
+    this.assertWritable();
+    const cutoff = this.now() - olderThanMs;
+    const rows = this.query<{ id: string }>(
+      `SELECT id FROM memories
+       WHERE status = 'archived' AND updated_at < ?
+         AND NOT EXISTS (SELECT 1 FROM memories m WHERE m.superseded_by = memories.id)
+       ORDER BY updated_at ASC`,
+      cutoff,
+    );
+    let removed = 0;
+    for (const r of rows) {
+      if (this.purgeMemory(r.id)) removed += 1;
+    }
+    return removed;
+  }
+
   /** 物理清除：仅 CLI 显式 --yes 调用；不可回滚。 */
   purgeMemory(id: string): boolean {
     this.assertWritable();

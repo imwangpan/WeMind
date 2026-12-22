@@ -34,6 +34,10 @@ export type MemorySettings = {
   weeklyTime: string;
   /** 归档清理：0=永久（默认）；否则清理超过该天数、且不再被引用的归档记忆。 */
   retentionDays: number;
+  /** 后台整理使用的 ACP agent 名；null 沿用账号默认 worker（未配则回落大脑）。 */
+  agent: string | null;
+  /** 每周复盘完成后是否发微信短报（默认开启）。 */
+  weeklyNotify: boolean;
 };
 
 export const DEFAULT_MEMORY_SETTINGS: MemorySettings = {
@@ -44,6 +48,8 @@ export const DEFAULT_MEMORY_SETTINGS: MemorySettings = {
   weeklyDay: 0,
   weeklyTime: "04:00",
   retentionDays: 0,
+  agent: null,
+  weeklyNotify: true,
 };
 
 export type WechatSettings = {
@@ -136,7 +142,10 @@ export function normalizeMemory(raw: unknown): {
   const rec = raw as Record<string, unknown>;
   const problems: string[] = [];
   const value = fallback();
-  const bool = (key: "enabled" | "dailyEnabled" | "weeklyEnabled", label: string): void => {
+  const bool = (
+    key: "enabled" | "dailyEnabled" | "weeklyEnabled" | "weeklyNotify",
+    label: string,
+  ): void => {
     if (rec[key] === undefined) return;
     if (typeof rec[key] === "boolean") value[key] = rec[key];
     else
@@ -147,6 +156,7 @@ export function normalizeMemory(raw: unknown): {
   bool("enabled", "总开关");
   bool("dailyEnabled", "每日整理");
   bool("weeklyEnabled", "每周复盘");
+  bool("weeklyNotify", "每周复盘通知");
   const time = (key: "dailyTime" | "weeklyTime", label: string): void => {
     if (rec[key] === undefined) return;
     const s = typeof rec[key] === "string" ? rec[key].trim() : "";
@@ -170,6 +180,15 @@ export function normalizeMemory(raw: unknown): {
     const n = intValue(rec.retentionDays);
     if (n !== undefined && n >= 0 && n <= 3650) value.retentionDays = n;
     else problems.push("memory.retentionDays 只支持 0-3650 的整数（0=永久），已按 0 处理");
+  }
+  if (rec.agent !== undefined) {
+    if (rec.agent === null) value.agent = null;
+    else if (typeof rec.agent === "string") {
+      const name = rec.agent.trim();
+      if (!name) value.agent = null;
+      else if (name.length <= 64) value.agent = name;
+      else problems.push("memory.agent 名称过长（最多 64 字符），已按默认 worker 处理");
+    } else problems.push("memory.agent 需要 agent 名称字符串或 null，已按默认 worker 处理");
   }
   return problems.length ? { value, problem: problems.join("；") } : { value };
 }

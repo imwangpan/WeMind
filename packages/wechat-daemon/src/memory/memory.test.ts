@@ -3,6 +3,7 @@ import os from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { MemoryService } from "./service.js";
+import { MemoryStore, memoryDbPath } from "./store.js";
 import { buildMemoryCard } from "./inject.js";
 import { dailyDue, weeklyDue, runDueMemoryJobs } from "./scheduler.js";
 import { localDate } from "./service.js";
@@ -385,6 +386,42 @@ describe("memory daily job", () => {
   });
 });
 
+describe("memory retention", () => {
+  it("prunes only archived memories older than retentionDays", () => {
+    const dir = tmpDir("retention");
+    let now = 1_700_000_000_000;
+    const svc = new MemoryService(dir, "acct", () => now);
+    const old = svc.save({
+      text: "过期后应被清理的归档记忆",
+      kind: "fact",
+      scope: "global",
+      why: "测试",
+      quote: "原话",
+      confirmed: true,
+    });
+    svc.forget(old.record.id);
+    try {
+      const s = new MemoryStore(memoryDbPath(dir), { now: () => now });
+      try {
+        expect(s.getMemory(old.record.id)?.status).toBe("archived");
+        expect(s.pruneArchived(30 * 86_400_000)).toBe(0);
+      } finally {
+        s.close();
+      }
+      now += 31 * 86_400_000;
+      const s2 = new MemoryStore(memoryDbPath(dir), { now: () => now });
+      try {
+        expect(s2.pruneArchived(30 * 86_400_000)).toBe(1);
+        expect(s2.getMemory(old.record.id)).toBeUndefined();
+      } finally {
+        s2.close();
+      }
+    } finally {
+      svc.close();
+    }
+  });
+});
+
 describe("memory scheduler", () => {
   it("computes daily/weekly due against local dates", () => {
     const now = new Date(2026, 11, 22, 4, 0, 0).getTime();
@@ -452,6 +489,37 @@ describe("memory scheduler", () => {
     expect(s2.weekly).toBe("none");
     expect(dailyCalls).toBe(1);
     svc.close();
+  });
+
+  it("respects weeklyNotify=false while still running the weekly job", async () => {
+    const dir = tmpDir("sched-notify");
+    fs.writeFileSync(
+      path.join(dir, "wechat-settings.json"),
+      JSON.stringify({
+        version: 1,
+        memory: { dailyEnabled: false, weeklyDay: 2, weeklyTime: "03:00", weeklyNotify: false },
+      }),
+    );
+    let weeklyCalls = 0;
+    let notifications = 0;
+    const fakeWeekly = async () => {
+      weeklyCalls++;
+      return {
+        job: { id: "j1", kind: "weekly", status: "success" } as unknown as MemoryJobRecord,
+        counts: { create: 0, update: 0, supersede: 0, merge: 0, archive: 0, promote: 0 } as never,
+      };
+    };
+    const now = new Date(2026, 11, 22, 4, 0, 0).getTime();
+    const r = await runDueMemoryJobs(dir, {
+      now: () => now,
+      runWeekly: fakeWeekly as never,
+      notify: async () => {
+        notifications++;
+      },
+    });
+    expect(r.weekly).toBe("ran");
+    expect(weeklyCalls).toBe(1);
+    expect(notifications).toBe(0);
   });
 
   it("does not mark a locked/error job as done and retries next tick", async () => {

@@ -91,6 +91,22 @@ describe("readWechatSettings", () => {
     expect(r.problem).toContain("replyStyle");
   });
 
+  it("memory.agent 与 weeklyNotify 按规则规范化", () => {
+    const dir = tmp();
+    fs.writeFileSync(
+      wechatSettingsPath(dir),
+      JSON.stringify({ memory: { agent: "  worker  ", weeklyNotify: false } }),
+    );
+    const r = readWechatSettings(dir);
+    expect(r.settings.memory.agent).toBe("worker");
+    expect(r.settings.memory.weeklyNotify).toBe(false);
+
+    fs.writeFileSync(wechatSettingsPath(dir), JSON.stringify({ memory: { agent: {} } }));
+    const bad = readWechatSettings(dir);
+    expect(bad.settings.memory.agent).toBeNull();
+    expect(bad.problem).toContain("memory.agent");
+  });
+
   it("读到 concise 时原样返回，不因缺 version 字段失败", () => {
     const dir = tmp();
     fs.writeFileSync(wechatSettingsPath(dir), JSON.stringify({ replyStyle: "concise" }));
@@ -107,6 +123,8 @@ describe("readWechatSettings", () => {
         weeklyDay: 0,
         weeklyTime: "04:00",
         retentionDays: 0,
+        agent: null,
+        weeklyNotify: true,
       },
     });
   });

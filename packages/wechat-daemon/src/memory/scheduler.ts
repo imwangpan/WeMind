@@ -208,7 +208,7 @@ export async function runDueMemoryJobs(
           markMeta(accountDir, nowFn, "last_weekly_date", occurrence);
           const c = weekly.counts;
           const text = `🧠 每周记忆复盘完成：新增 ${c.create} · 更新 ${c.update} · 替代 ${c.supersede ?? 0} · 合并 ${c.merge ?? 0} · 归档 ${c.archive ?? 0} · 提升 ${c.promote ?? 0}`;
-          if (opts.notify) {
+          if (opts.notify && settings.weeklyNotify) {
             try {
               await opts.notify(text);
             } catch (e) {
@@ -216,6 +216,24 @@ export async function runDueMemoryJobs(
             }
           }
         }
+      }
+    }
+
+    if (
+      settings.retentionDays > 0 &&
+      (dailyIsDue || weeklyIsDue) &&
+      fs.existsSync(memoryDbPath(accountDir))
+    ) {
+      try {
+        const s = new MemoryStore(memoryDbPath(accountDir), { now: nowFn });
+        try {
+          const removed = s.pruneArchived(settings.retentionDays * 86_400_000);
+          if (removed > 0) log("info", `memory retention removed ${removed} archived memories`);
+        } finally {
+          s.close();
+        }
+      } catch (e) {
+        log("warn", "memory retention cleanup failed:", String(e));
       }
     }
   } catch (e) {
