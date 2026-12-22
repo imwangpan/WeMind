@@ -32,7 +32,9 @@ import {
   availableAcpModes,
   acpTurnFirstFrameMs,
   acpTurnChunks,
+  acpTurnEmpty,
   acpTurnText,
+  acpStopReason,
   beginAcpTurn,
   clearAcpTurn,
   drainAcpReplay,
@@ -440,7 +442,7 @@ export class WorkerConn {
     const stop = new AbortController();
     this.turnStops.set(sid, stop); // 「停止任务」通过它叫停本轮（同一时刻一个连接跑一个回合）
     try {
-      await promptAcp(
+      const res = await promptAcp(
         this.host,
         { sessionId: sid, prompt },
         {
@@ -452,13 +454,18 @@ export class WorkerConn {
           signal: stop.signal,
         },
       );
+      const stopReason = acpStopReason(res);
       const txt = acpTurnText(this.turn, sid);
+      // 空回合（无文本、无工具调用）不是成功：与 brain 同样防止把失败吞成「（没有内容）」/「（本轮无输出）」。
+      if (acpTurnEmpty(this.turn, sid)) {
+        throw new Error(`agent 未返回任何内容（stopReason=${stopReason ?? "unknown"}）`);
+      }
       const turnPerf = {
         mcpCount: this.sessionPerf.get(sid)?.mcpCount ?? 0,
         firstFrameMs: acpTurnFirstFrameMs(this.turn),
       };
       log.info(
-        `${this.id}(${this.agent.name}) prompt ok ${Date.now() - t0}ms chunks=${acpTurnChunks(this.turn, sid)} updateTypes=[${[...this.turn.seenUpdateTypes].join(",")}] ${formatMcpPerf(turnPerf)}`,
+        `${this.id}(${this.agent.name}) prompt ok ${Date.now() - t0}ms stopReason=${stopReason ?? "?"} chunks=${acpTurnChunks(this.turn, sid)} updateTypes=[${[...this.turn.seenUpdateTypes].join(",")}] ${formatMcpPerf(turnPerf)}`,
       );
       for (const warning of mcpPerfWarnings(turnPerf)) log.warn(`${this.id} ${warning}`);
       return txt;

@@ -447,14 +447,21 @@ export async function runTurn(spec: TurnSpec, deps: RunTurnDeps): Promise<TurnOu
         receipts.push({ ok: false, kind: "text", error: String(e), sentAt: now() });
       }
     } else if (sentMedia === 0) {
-      const fallback = "（没有内容）";
+      // 空回复兜底：ok 回合什么都没产出按失败处理，不再给用户发「（没有内容）」。
+      // 正常的空回合在适配器层已抛错（acpTurnEmpty），这里只兜底「调过工具但没留下文字/媒体」的漏网情况。
+      if (status === "ok") {
+        status = "failed";
+        draftText = p.formatError(new Error("agent 没有返回任何内容"));
+      } else {
+        draftText = "（没有内容）";
+      }
       try {
-        const r = await deps.delivery.sendText(target, fallback, opts);
+        const r = await deps.delivery.sendText(target, draftText, opts);
         receipts.push(r);
-        if (r.ok) sentText = r.body ?? fallback;
+        if (r.ok) sentText = r.body ?? draftText;
       } catch (e) {
         if (deps.rethrow) throw e;
-        sentText = fallback;
+        sentText = draftText;
       }
     }
 

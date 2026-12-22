@@ -39,7 +39,9 @@ import {
   availableAcpModes,
   acpTurnFirstFrameMs,
   acpTurnChunks,
+  acpTurnEmpty,
   acpTurnText,
+  acpStopReason,
   beginAcpTurn,
   clearAcpTurn,
   noteAcpStartupInfo,
@@ -616,7 +618,7 @@ async function runTurn(
   activeStop = { controller: stop, userId }; // 「停止」指令通过它掐掉本回合（同一时刻只有一个回合在跑）
   const turnSignal = signal ? AbortSignal.any([stop.signal, signal]) : stop.signal;
   try {
-    await promptAcp(
+    const res = await promptAcp(
       host,
       { sessionId: sid, prompt },
       {
@@ -628,7 +630,13 @@ async function runTurn(
         signal: turnSignal,
       },
     );
+    const stopReason = acpStopReason(res);
     const txt = acpTurnText(turn, sid);
+    // 空回合（无文本、无工具调用）不是成功：pi-acp 0.0.35 会把 agent 拒绝 prompt 的失败
+    // 吞成 stopReason=end_turn，以前当成成功发了「（没有内容）」。抛错走重建/重试或失败提示。
+    if (acpTurnEmpty(turn, sid)) {
+      throw new Error(`agent 未返回任何内容（stopReason=${stopReason ?? "unknown"}）`);
+    }
     // 成功回合才登记：轮次 +1、刷新最近使用、首次写入标题（用户消息前 30 字；纯图片消息没有文字 → 留给下一次）
     // 标题取**剥掉交接前缀**后的正文：不然列表里全是「【交接摘要 · 来自 …】」，用户认不出哪条是哪条。
     touchEntry(ag.name, userId, sid, {
@@ -640,7 +648,7 @@ async function runTurn(
       firstFrameMs: acpTurnFirstFrameMs(turn),
     };
     log.info(
-      `prompt ok ${Date.now() - t0}ms chunks=${acpTurnChunks(turn, sid)} updateTypes=[${[...turn.seenUpdateTypes].join(",")}] ${formatMcpPerf(turnPerf)}`,
+      `prompt ok ${Date.now() - t0}ms stopReason=${stopReason ?? "?"} chunks=${acpTurnChunks(turn, sid)} updateTypes=[${[...turn.seenUpdateTypes].join(",")}] ${formatMcpPerf(turnPerf)}`,
     );
     for (const warning of mcpPerfWarnings(turnPerf)) log.warn(warning);
     return {

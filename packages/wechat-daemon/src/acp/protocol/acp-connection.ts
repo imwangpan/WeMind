@@ -247,6 +247,25 @@ export function acpTurnChunks(turn: AcpTurnState, sessionId: string): number {
   return (turn.assembling.get(sessionId) ?? []).length;
 }
 
+/**
+ * 「空回合」：既没有文本输出，也没有工具调用（只有 session_info_update / usage_update 之类的状态帧）。
+ * 有的 ACP 适配器会把 agent 拒绝 prompt 的失败映射成 stopReason=end_turn（pi-acp 0.0.35 就是这样），
+ * 调用方若不检查，就会把这种回合当成成功，最后给用户发一条「（没有内容）」。
+ */
+export function acpTurnEmpty(turn: AcpTurnState, sessionId: string): boolean {
+  if (acpTurnText(turn, sessionId)) return false;
+  for (const t of turn.seenUpdateTypes) {
+    if (t === "tool_call" || t === "tool_call_update") return false;
+  }
+  return true;
+}
+
+/** session/prompt 结果里的 stopReason（没有就返回 undefined）。 */
+export function acpStopReason(result: unknown): string | undefined {
+  const r = result as { stopReason?: unknown } | null | undefined;
+  return typeof r?.stopReason === "string" ? r.stopReason : undefined;
+}
+
 export function endAcpTurn(turn: AcpTurnState, sessionId: string): void {
   turn.currentOnProgress = null;
   turn.assembling.delete(sessionId);
