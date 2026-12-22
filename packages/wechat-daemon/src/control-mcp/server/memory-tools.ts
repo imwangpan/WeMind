@@ -266,8 +266,14 @@ export function registerMemoryTools(server: McpServer, deps: ControlToolDeps): v
             .min(1)
             .optional()
             .describe("Old memory id to supersede atomically."),
-          session_id: z.string().trim().min(1).optional(),
-          turn_id: z.number().int().positive().optional(),
+          turn_id: z
+            .number()
+            .int()
+            .positive()
+            .optional()
+            .describe(
+              "Optional chat turn id; the server derives session_id and source time from it.",
+            ),
           cwd: MEMORY_CWD,
         })
         .strict(),
@@ -287,7 +293,6 @@ export function registerMemoryTools(server: McpServer, deps: ControlToolDeps): v
             quote: input.quote,
             ...(input.confirmed ? { confirmed: true } : {}),
             ...(input.replaces ? { replaces: input.replaces } : {}),
-            ...(input.session_id ? { sessionId: input.session_id } : {}),
             ...(input.turn_id ? { turnId: input.turn_id } : {}),
             origin: "agent",
             actor: "mcp",

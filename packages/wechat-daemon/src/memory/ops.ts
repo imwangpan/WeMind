@@ -234,7 +234,13 @@ function validateDailyEvidence(
       issues.push(`${at} 不是对象`);
       continue;
     }
-    const turnId = Number(e.turn_id);
+    const rawTurnId = e.turn_id;
+    const turnId =
+      typeof rawTurnId === "number"
+        ? rawTurnId
+        : typeof rawTurnId === "string" && /^\d+$/.test(rawTurnId.trim())
+          ? Number(rawTurnId.trim())
+          : Number.NaN;
     const quote = strField(e, "quote");
     if (!Number.isInteger(turnId) || turnId <= 0) {
       issues.push(`${at}.turn_id 不合法`);

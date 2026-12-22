@@ -7,7 +7,7 @@ import fs from "node:fs";
 import nodePath from "node:path";
 import { readWechatSettings, type MemorySettings } from "../agents/config/wechat-settings.js";
 import { getSessionCwd } from "../agents/config/session-cwd.js";
-import { openHistoryForRead } from "../history/query.js";
+import { getTurn, openHistoryForRead } from "../history/query.js";
 import { resolveScope, normalizeScope } from "./scope.js";
 import { searchMemories, type MemorySearchResult } from "./search.js";
 import {
@@ -69,6 +69,47 @@ export type SaveMemoryResult = {
   replaced?: MemoryRecord;
   similar: Array<Pick<MemoryRecord, "id" | "text" | "kind" | "scope" | "status">>;
 };
+
+function normQuote(s: string): string {
+  return s.replace(/\s+/g, " ").trim();
+}
+
+/** 用 turn_id 从聊天库只读补全证据的会话/时间，并校验 quote 是否在回合原文中。 */
+function deriveSaveEvidence(
+  accountDir: string,
+  turnId: number,
+  quote: string,
+  now: number,
+): EvidenceInput {
+  const history = openHistoryForRead(accountDir);
+  if (!history) return { turn_id: turnId, quote, source_at: now, verified: 0 };
+  try {
+    const turn = getTurn(history, turnId, { maxEvents: 2000 });
+    if (!turn) return { turn_id: turnId, quote, source_at: now, verified: 0 };
+    const q = normQuote(quote);
+    const inInput = normQuote(turn.inputText).includes(q);
+    const inSent = normQuote(turn.sentText ?? "").includes(q);
+    const inEvents = turn.events.some((e) =>
+      normQuote(`${e.text ?? ""} ${e.detail ?? ""}`).includes(q),
+    );
+    return {
+      session_id: turn.sessionId,
+      turn_id: turn.id,
+      quote,
+      source_at: turn.startedAt || now,
+      // 直存不整条拒绝，quote 命中原文才记 verified=1。
+      verified: inInput || inSent || inEvents ? 1 : 0,
+    };
+  } catch {
+    return { turn_id: turnId, quote, source_at: now, verified: 0 };
+  } finally {
+    try {
+      history.close();
+    } catch {
+      /* ignore */
+    }
+  }
+}
 
 function localDate(d: Date): string {
   const p = (n: number) => String(n).padStart(2, "0");
@@ -287,15 +328,17 @@ export class MemoryService {
           : "inferred"
         : "inferred";
     const status: MemoryStatus = input.confirmed ? "active" : "candidate";
+    if (input.turnId !== undefined && (!Number.isInteger(input.turnId) || input.turnId <= 0)) {
+      throw new Error("turn_id 必须是正整数。");
+    }
     const evidence: EvidenceInput[] = [
-      {
-        ...(input.sessionId ? { session_id: input.sessionId } : {}),
-        ...(input.turnId !== undefined ? { turn_id: input.turnId } : {}),
-        quote,
-        ...(input.turnId !== undefined || input.sessionId
-          ? { verified: 0, source_at: this.nowFn() }
-          : {}),
-      },
+      input.turnId !== undefined
+        ? deriveSaveEvidence(this.accountDir, input.turnId, quote, this.nowFn())
+        : {
+            ...(input.sessionId ? { session_id: input.sessionId } : {}),
+            quote,
+            ...(input.sessionId ? { verified: 0, source_at: this.nowFn() } : {}),
+          },
     ];
     // 尽量在创建数据库前完成可判定的校验，避免失败留下空库。
     if (input.replaces && !this.exists()) {

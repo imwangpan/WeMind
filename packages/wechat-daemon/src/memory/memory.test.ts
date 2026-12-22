@@ -10,6 +10,7 @@ import { localDate } from "./service.js";
 import type { MemoryJobRecord } from "./types.js";
 import { HistoryStore, historyDbPath } from "../history/store.js";
 import { runDailyJob } from "./job.js";
+import { prepareOps } from "./ops.js";
 import { chooseMemoryAgent } from "./agent.js";
 
 const dirs: string[] = [];
@@ -108,6 +109,46 @@ describe("memory service", () => {
     // search finds both active and candidate if requested; default excludes candidate
     const sr = svc.search({ query: "PowerShell", scope: "all" });
     expect(sr.items.map((x) => x.id)).toContain(r2.record.id);
+    svc.close();
+  });
+
+  it("save derives evidence session and source time from turn_id", () => {
+    const dir = tmpDir("save-turn");
+    const hs = new HistoryStore(historyDbPath(dir));
+    const sid = hs.ensureUnboundSession("u1", 1_700_000_000_000);
+    const tid = hs.insertTurn({
+      sessionId: sid,
+      userId: "u1",
+      kind: "brain",
+      origin: "wechat",
+      agent: "brain",
+      status: "ok",
+      inputText: "以后安装依赖都用 pnpm",
+      startedAt: 1_700_000_000_000,
+    });
+    hs.finalizeTurn(tid, {
+      status: "ok",
+      sentText: "好的。",
+      endedAt: 1_700_000_001_000,
+      durationMs: 1000,
+    });
+    hs.close();
+
+    const svc = new MemoryService(dir, "acct", () => 1_700_000_010_000);
+    const r = svc.save({
+      text: "安装依赖统一使用 pnpm",
+      kind: "procedure",
+      scope: "global",
+      why: "用户明确要求",
+      quote: "以后安装依赖都用 pnpm",
+      confirmed: true,
+      sessionId: "wrong-session-id",
+      turnId: tid,
+    });
+    expect(r.record.evidence[0].session_id).toBe(sid);
+    expect(r.record.evidence[0].turn_id).toBe(tid);
+    expect(r.record.evidence[0].source_at).toBe(1_700_000_000_000);
+    expect(r.record.evidence[0].verified).toBe(1);
     svc.close();
   });
 
@@ -393,6 +434,48 @@ describe("memory daily job", () => {
     expect(byText.get("提交信息不要包含共同创作者")?.evidence[0].session_id).toBe(sid2);
     expect(svc.status().processedTurns).toBe(2);
     svc.close();
+  });
+
+  it("rejects non-number/non-numeric-string turn_id values", () => {
+    const dir = tmpDir("turn-id-type");
+    const store = new MemoryStore(memoryDbPath(dir));
+    const ctx = {
+      mode: "daily" as const,
+      jobId: "job_test",
+      actor: "test",
+      turns: new Map([
+        [
+          1,
+          {
+            turnId: 1,
+            sessionId: "s1",
+            agent: "brain",
+            inputText: "原话",
+            sentText: "",
+            eventsText: "",
+            startedAt: 1,
+          },
+        ],
+      ]),
+      allowedScopes: new Set(["global"]),
+      allowedOps: new Set(["create"]),
+    };
+    const makeOp = (turnId: unknown) => [
+      {
+        op: "create",
+        text: "测试记忆内容",
+        kind: "fact",
+        scope: "global",
+        why: "测试",
+        origin: "user",
+        evidence: [{ turn_id: turnId, quote: "原话" }],
+      },
+    ];
+    for (const bad of [true, [1], "1x", null, {}]) {
+      expect(() => prepareOps(store, makeOp(bad), ctx)).toThrow(/turn_id 不合法/);
+    }
+    expect(prepareOps(store, makeOp("1"), ctx)).toHaveLength(1);
+    store.close();
   });
 
   it("rejects user-origin evidence not from input and skips a poison batch after 3 failures", async () => {
