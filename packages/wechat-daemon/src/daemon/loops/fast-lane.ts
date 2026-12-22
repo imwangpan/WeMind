@@ -321,7 +321,8 @@ export async function handleFastItem(deps: FastLaneDeps, item: QueuedMsg): Promi
       r = "处理指令出错：" + String(e);
     }
     log.info("control:", JSON.stringify(ctrl), "->", r.replace(/\n/g, " | "));
-    await notice(r);
+    // 空串 = 回执由回合内核自己发（如大脑停止），这里不另发一条，避免连发两条停止提示。
+    if (r) await notice(r);
     return;
   }
 
@@ -353,7 +354,7 @@ export async function handleFastItem(deps: FastLaneDeps, item: QueuedMsg): Promi
             sensitiveAllow: ctx.sensitiveAllow,
           });
           log.info("task: stop(bare) -> brain:", r.replace(/\n/g, " | "));
-          await notice(r);
+          if (r) await notice(r);
           return;
         }
         if (target.status !== "running") {

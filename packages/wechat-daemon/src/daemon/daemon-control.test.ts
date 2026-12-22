@@ -108,6 +108,7 @@ vi.mock("../tasks/task-manager.js", () => ({
 }));
 
 import { handleControl, handleControlRequest } from "./daemon-control.js";
+import { defaultActiveTurns } from "./turn/active-registry.js";
 import { SensitiveAllowStore } from "./messaging/sensitive-allow.js";
 
 function ctx(owner: string, sensitiveAllow = new SensitiveAllowStore()) {
@@ -231,6 +232,28 @@ describe("handleControl（微信控制指令分派）", () => {
       "没有正在跑的回合",
     );
     expect(m.stopActiveTurn).toHaveBeenLastCalledWith("u1");
+  });
+
+  it("停止：回合内核接管时不再另发回执（停止提示只由内核发一条）", async () => {
+    const stop = vi.fn();
+    const unregister = defaultActiveTurns.register("brain:u1", {
+      turnId: 1,
+      stop,
+      recordInbound: vi.fn(),
+      stageAttachment: vi.fn(() => ({ ok: false, code: "NO_ACTIVE_TURN", message: "" })),
+    } as never);
+    try {
+      expect(await handleControl({ kind: "stopTurn" }, "u1", ctx("u1"))).toBe("");
+      expect(stop).toHaveBeenCalledWith("stop");
+      expect(m.stopActiveTurn).not.toHaveBeenCalled();
+      // 别人的回合不受影响
+      expect(await handleControl({ kind: "stopTurn" }, "u2", ctx("u1"))).toContain(
+        "没有正在跑的回合",
+      );
+      expect(stop).toHaveBeenCalledTimes(1);
+    } finally {
+      unregister();
+    }
   });
 
   it("上下文：有 agent 自报就给用量和时间，没有就说尚未统计（不显示 0）", async () => {
