@@ -142,7 +142,6 @@ describe("memory service", () => {
       why: "用户明确要求",
       quote: "以后安装依赖都用 pnpm",
       confirmed: true,
-      sessionId: "wrong-session-id",
       turnId: tid,
     });
     expect(r.record.evidence[0].session_id).toBe(sid);

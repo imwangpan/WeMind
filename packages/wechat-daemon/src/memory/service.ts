@@ -57,7 +57,6 @@ export type SaveMemoryInput = {
   quote: string;
   confirmed?: boolean;
   replaces?: string;
-  sessionId?: string;
   turnId?: number;
   origin?: string;
   actor?: string;
@@ -334,11 +333,7 @@ export class MemoryService {
     const evidence: EvidenceInput[] = [
       input.turnId !== undefined
         ? deriveSaveEvidence(this.accountDir, input.turnId, quote, this.nowFn())
-        : {
-            ...(input.sessionId ? { session_id: input.sessionId } : {}),
-            quote,
-            ...(input.sessionId ? { verified: 0, source_at: this.nowFn() } : {}),
-          },
+        : { quote },
     ];
     // 尽量在创建数据库前完成可判定的校验，避免失败留下空库。
     if (input.replaces && !this.exists()) {
