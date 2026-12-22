@@ -110,4 +110,4 @@ npx tsx packages/wechat-daemon/src/cli.ts <命令>   # 从源码跑 CLI
 
 ---
 
-> **最后核对**：2026-12-21 ｜ 本文描述当前分支的最新代码；已发布版本见 [CHANGELOG](docs/发布与变更记录/CHANGELOG.md) 与 npm。
+> **最后核对**：2026-12-22 ｜ 本文描述当前分支的最新代码；已发布版本见 [CHANGELOG](docs/发布与变更记录/CHANGELOG.md) 与 npm。
