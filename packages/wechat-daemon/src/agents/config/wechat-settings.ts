@@ -32,8 +32,8 @@ export type MemorySettings = {
   /** 每周复盘：0=周日 … 6=周六（默认 0）。 */
   weeklyDay: number;
   weeklyTime: string;
-  /** 归档清理：0=永久（默认）；否则清理超过该天数、且不再被引用的归档记忆。 */
-  retentionDays: number;
+  /** 已归档记忆保留天数：0=永久（默认）；超过该天数且不再被其他记忆引用的归档记忆会被清理。 */
+  archivedRetentionDays: number;
   /** 后台整理使用的 ACP agent 名；null 沿用账号默认 worker（未配则回落大脑）。 */
   agent: string | null;
   /** 每周复盘完成后是否发微信短报（默认开启）。 */
@@ -47,7 +47,7 @@ export const DEFAULT_MEMORY_SETTINGS: MemorySettings = {
   weeklyEnabled: true,
   weeklyDay: 0,
   weeklyTime: "04:00",
-  retentionDays: 0,
+  archivedRetentionDays: 0,
   agent: null,
   weeklyNotify: true,
 };
@@ -176,10 +176,12 @@ export function normalizeMemory(raw: unknown): {
     if (n !== undefined && n >= 0 && n <= 6) value.weeklyDay = n;
     else problems.push("memory.weeklyDay 只支持 0-6 的整数（0=周日），已按 0 处理");
   }
-  if (rec.retentionDays !== undefined) {
-    const n = intValue(rec.retentionDays);
-    if (n !== undefined && n >= 0 && n <= 3650) value.retentionDays = n;
-    else problems.push("memory.retentionDays 只支持 0-3650 的整数（0=永久），已按 0 处理");
+  // 兼容旧字段名 retentionDays（含义相同）；新配置统一写 archivedRetentionDays。
+  const rawArchivedRetention = rec.archivedRetentionDays ?? rec.retentionDays;
+  if (rawArchivedRetention !== undefined) {
+    const n = intValue(rawArchivedRetention);
+    if (n !== undefined && n >= 0 && n <= 3650) value.archivedRetentionDays = n;
+    else problems.push("memory.archivedRetentionDays 只支持 0-3650 的整数（0=永久），已按 0 处理");
   }
   if (rec.agent !== undefined) {
     if (rec.agent === null) value.agent = null;

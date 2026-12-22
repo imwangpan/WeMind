@@ -3,7 +3,7 @@ import { Server, type Transport } from "@modelcontextprotocol/server";
 import { StdioServerTransport } from "@modelcontextprotocol/server/stdio";
 import { createLogger } from "@wemind/wechat-ilink-core";
 
-import { CONTROL_MCP_GUIDE } from "../shared/instructions.js";
+import { CONTROL_MCP_GUIDE, WORKER_CONTROL_MCP_GUIDE } from "../shared/instructions.js";
 import type { ControlSource } from "../shared/protocol.js";
 import { CLI_VERSION } from "../../shared/version.js";
 import { resolveProxyBackendLive, type ControlBackend } from "./proxy-backend.js";
@@ -64,7 +64,10 @@ export async function startProxy(
   const resolvedSource = envControlRole() ?? source;
   const server = new Server(
     { name: "wemind_control_proxy", version: CLI_VERSION },
-    { capabilities: { tools: {} }, instructions: CONTROL_MCP_GUIDE },
+    {
+      capabilities: { tools: {} },
+      instructions: resolvedSource === "worker" ? WORKER_CONTROL_MCP_GUIDE : CONTROL_MCP_GUIDE,
+    },
   );
 
   let client: Client | null = null;

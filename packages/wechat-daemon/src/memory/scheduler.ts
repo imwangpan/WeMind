@@ -220,14 +220,14 @@ export async function runDueMemoryJobs(
     }
 
     if (
-      settings.retentionDays > 0 &&
+      settings.archivedRetentionDays > 0 &&
       (dailyIsDue || weeklyIsDue) &&
       fs.existsSync(memoryDbPath(accountDir))
     ) {
       try {
         const s = new MemoryStore(memoryDbPath(accountDir), { now: nowFn });
         try {
-          const removed = s.pruneArchived(settings.retentionDays * 86_400_000);
+          const removed = s.pruneArchived(settings.archivedRetentionDays * 86_400_000);
           if (removed > 0) log("info", `memory retention removed ${removed} archived memories`);
         } finally {
           s.close();

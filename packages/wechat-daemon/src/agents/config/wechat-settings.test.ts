@@ -107,6 +107,15 @@ describe("readWechatSettings", () => {
     expect(bad.problem).toContain("memory.agent");
   });
 
+  it("兼容读取旧字段 memory.retentionDays，但输出改用 archivedRetentionDays", () => {
+    const dir = tmp();
+    fs.writeFileSync(wechatSettingsPath(dir), JSON.stringify({ memory: { retentionDays: 30 } }));
+    const got = readWechatSettings(dir);
+    expect(got.problem).toBeUndefined();
+    expect(got.settings.memory.archivedRetentionDays).toBe(30);
+    expect(got.settings.memory).not.toHaveProperty("retentionDays");
+  });
+
   it("读到 concise 时原样返回，不因缺 version 字段失败", () => {
     const dir = tmp();
     fs.writeFileSync(wechatSettingsPath(dir), JSON.stringify({ replyStyle: "concise" }));
@@ -122,7 +131,7 @@ describe("readWechatSettings", () => {
         weeklyEnabled: true,
         weeklyDay: 0,
         weeklyTime: "04:00",
-        retentionDays: 0,
+        archivedRetentionDays: 0,
         agent: null,
         weeklyNotify: true,
       },

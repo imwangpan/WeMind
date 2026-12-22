@@ -387,7 +387,7 @@ describe("memory daily job", () => {
 });
 
 describe("memory retention", () => {
-  it("prunes only archived memories older than retentionDays", () => {
+  it("prunes only archived memories older than archivedRetentionDays", () => {
     const dir = tmpDir("retention");
     let now = 1_700_000_000_000;
     const svc = new MemoryService(dir, "acct", () => now);
