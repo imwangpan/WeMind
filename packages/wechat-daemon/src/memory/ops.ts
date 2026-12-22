@@ -234,15 +234,16 @@ function validateDailyEvidence(
       issues.push(`${at} 不是对象`);
       continue;
     }
-    const turnId = Number(e.turn_id);
-    const sessionId = strField(e, "session_id");
+    const rawTurnId = e.turn_id;
+    const turnId =
+      typeof rawTurnId === "number"
+        ? rawTurnId
+        : typeof rawTurnId === "string" && /^\d+$/.test(rawTurnId.trim())
+          ? Number(rawTurnId.trim())
+          : Number.NaN;
     const quote = strField(e, "quote");
     if (!Number.isInteger(turnId) || turnId <= 0) {
       issues.push(`${at}.turn_id 不合法`);
-      continue;
-    }
-    if (!sessionId) {
-      issues.push(`${at}.session_id 不能为空`);
       continue;
     }
     if (!quote) {
@@ -258,10 +259,7 @@ function validateDailyEvidence(
       issues.push(`${at} 引用的 turn_id=${turnId} 不在本批范围内`);
       continue;
     }
-    if (turn.sessionId !== sessionId) {
-      issues.push(`${at} 的 session_id 与 turn_id=${turnId} 不匹配`);
-      continue;
-    }
+    // turn_id 在本账号聊天库中唯一；session_id 由 turn 记录推导，不信任模型重复填写。
     const q = normQuote(quote);
     const inInput = normQuote(turn.inputText).includes(q);
     const inSent = normQuote(turn.sentText).includes(q);
@@ -272,7 +270,7 @@ function validateDailyEvidence(
     }
     if (requireInputForUser && inInput) hasInputQuote = true;
     out.push({
-      session_id: sessionId,
+      session_id: turn.sessionId,
       turn_id: turnId,
       quote,
       source_at: turn.startedAt,
