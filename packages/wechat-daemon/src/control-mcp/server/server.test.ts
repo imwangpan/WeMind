@@ -28,6 +28,12 @@ const TOOLS = [
   "wemind_agent_list",
   "wemind_agent_check",
   "wemind_attach_file",
+  "wemind_memory_search",
+  "wemind_memory_list",
+  "wemind_memory_show",
+  "wemind_memory_save",
+  "wemind_memory_forget",
+  "wemind_memory_export",
 ];
 const FETCH_BAD_PORTS = new Set([
   1, 7, 9, 11, 13, 15, 17, 19, 20, 21, 22, 23, 25, 37, 42, 43, 53, 69, 77, 79, 87, 95, 101, 102,
@@ -383,7 +389,7 @@ describe("控制 MCP HTTP 端点", () => {
     }
   });
 
-  it("列出 14 个工具，并能读取 daemon/任务状态", async () => {
+  it("列出 20 个工具，并能读取 daemon/任务状态", async () => {
     const started = await start();
     const client = await connect(started);
     const tools = await client.listTools();

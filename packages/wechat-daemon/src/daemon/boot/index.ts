@@ -33,6 +33,7 @@ import { InboundMediaPruner, mediaInboxDir } from "../messaging/media-store.js";
 import { SensitiveAllowStore } from "../messaging/sensitive-allow.js";
 import { TypingTicketStore } from "../messaging/typing-ticket.js";
 import { getHistoryWriter, pruneHistory } from "../../history/recorder.js";
+import { startMemoryScheduler } from "../../memory/scheduler.js";
 import { createTaskRuntime } from "../../tasks/task-runtime.js";
 import { createHistoryPort } from "../turn/history-port.js";
 import { defaultActiveTurns } from "../turn/active-registry.js";
@@ -143,8 +144,10 @@ export async function runDaemon(): Promise<void> {
   const fastQueue = new WorkQueue<QueuedMsg>();
   let controlMcp: ControlMcpHandle | null = null;
   let uiApi: UiApiHandle | null = null;
+  let stopMemoryScheduler: (() => void) | null = null;
   // 控制 MCP / UI API 只影响本机控制面，退出时尽力删掉 runtime，避免下一个进程读到旧端口/旧 token。
   process.once("exit", () => {
+    stopMemoryScheduler?.();
     void controlMcp?.close();
     void uiApi?.close();
   });
@@ -515,6 +518,7 @@ export async function runDaemon(): Promise<void> {
       delegation: taskDelegation,
       isBrainTurn: (source) => source === "brain",
       delegationEnabled: () => readWechatSettings(DATA_DIR).settings.delegation === "auto",
+      memoryEnabled: readWechatSettings(DATA_DIR).settings.memory.enabled,
       onTaskStopped: (id) => purgeMediaRouteForStopped(ctx, owner, id),
       attachFile: (attachCtx, input) =>
         onAttachFile(attachCtx, input, {
@@ -543,6 +547,18 @@ export async function runDaemon(): Promise<void> {
   } catch (e) {
     log.warn("本地 UI API 启动失败（不影响微信）:", describeError(e, import.meta.url));
   }
+  // 记忆后台调度：每 60 秒检查每日/每周是否到点；关闭 memory.enabled 时自动空转。
+  stopMemoryScheduler = startMemoryScheduler(DATA_DIR, {
+    account: path.basename(DATA_DIR),
+    log: (level, ...args) => {
+      if (level === "error") log.error(...args);
+      else if (level === "warn") log.warn(...args);
+      else log.info(...args);
+    },
+    notify: async (text) => {
+      await baseTaskDelivery.sendText({ to: owner, userId: owner }, text, { mustDeliver: false });
+    },
+  });
   // 会话登记表：把当前会话表里有、登记表里还没有的旧会话补进去（功能上线前的老账号，一次性、幂等）
   const backfilled = syncFromPointerMap(DATA_DIR);
   if (backfilled) log.info(`session registry backfilled: ${backfilled} 条（来自当前会话表）`);

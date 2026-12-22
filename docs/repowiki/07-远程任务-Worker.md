@@ -139,7 +139,7 @@ stateDiagram-v2
 
 `class WorkerConn`：每实例自己的 `child` / `sessionId` / `cwd` / `pid` 记录 / 进度回调，`createConn(ag, onSpawn)` 建一条连接。**模块级全局状态已全部下沉**。这是多任务并行的前提（在此之前 `child`/`taskSessions`/`pendingCwd` 都是模块级，物理上只能有一个 worker）。
 
-每个任务会话首轮注入一次系统提示：说明发图/发文件/发视频方式，以及 `shared/update-rule.ts` 生成的 WeMind 更新规则（源码用 `rebuild`、npm 全局安装用 `upgrade`，不要手工杀当前进程或直接构建覆盖 `dist`；CLI 前缀按实际运行方式显示）。之后同一会话轮次不重复；`pool-spawn.test.ts` 验证首轮有、次轮无。
+每个任务会话首轮注入一次系统提示：说明发图/发文件/发视频方式，以及 `shared/update-rule.ts` 生成的 WeMind 更新规则（源码用 `rebuild`、npm 全局安装用 `upgrade`，不要手工杀当前进程或直接构建覆盖 `dist`；CLI 前缀按实际运行方式显示）。之后同一会话轮次不重复；`pool-spawn.test.ts` 验证首轮有、次轮无。同一会话还会在首轮（或任务 cwd 变化时）注入一次记忆卡（`memory/inject.ts` 的 `buildMemoryCard()`），失败不影响任务；关闭 `memory` 总开关后不再注入。
 
 `WorkerConn` 与大脑共用 `acp/protocol/steering.ts`：`initialize` 时按 `_meta.steering.supported` 记 `steeringCapable`，`isTurnInFlight()` 判断当前是否在跑回合，`steer(text, key)` 调 `_session/steering` 返回 `injected` / `promptRequired` / `failed` / `unsupported` / `idle` / `no-session`；`kill()` 重置能力标记。任务侧只插文字，带附件或能力不支持时由 `task-manager.ts` 回落 `pendingInjects`，下一轮通过 `ask()` 续跑。
 

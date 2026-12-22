@@ -33,6 +33,7 @@ import { ensureEntry, markUsed, titleOf, touchEntry } from "../sessions/session-
 import { stripHandoffPrefix } from "../sessions/handoff.js";
 import { updateRuleHint } from "../shared/update-rule.js";
 import { applyMediaToPrompt } from "./prompt-media.js";
+import { buildMemoryCard } from "../memory/inject.js";
 import {
   applyAcpModel,
   applyAcpSessionMode,
@@ -153,6 +154,8 @@ const turn = newTurnState(); // 当前回合的拼接缓冲与进度状态
 const rpcState = { lastFrameAt: 0, frameSeq: 0 }; // 最近收帧时间 + 累计序号（首帧/回放判定）
 // 已发过媒体提示的 session → 当时的工具可达模式；模式变化时补发一次简短更新。
 const hintedSessions = new Map<string, "mcp" | "unavailable">();
+// 记忆卡已注入到的 sessionId → cwd key；新会话或 cwd 变化时重新注入。
+const memoryCardSessions = new Map<string, string>();
 type ProgressEvent = AcpProgressEvent;
 
 const host: AcpHost = {
@@ -609,6 +612,16 @@ async function runTurn(
       type: "text",
       text: "（系统提示：上一轮因长时间没有任何响应被中断，你可能已经执行过部分步骤。先检查已完成的部分，不要重复，然后继续完成用户的要求。）",
     });
+  }
+  try {
+    const memCwd = getSessionCwd(ag.name, sid) ?? process.cwd();
+    const card = buildMemoryCard(DATA_DIR, memCwd, { accountKey: path.basename(DATA_DIR) });
+    if (card && memoryCardSessions.get(sid) !== memCwd) {
+      memoryCardSessions.set(sid, memCwd);
+      prompt.push({ type: "text", text: card });
+    }
+  } catch {
+    /* 记忆注入失败不影响对话 */
   }
   prompt.push({
     type: "text",

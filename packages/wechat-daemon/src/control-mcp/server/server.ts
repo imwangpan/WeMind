@@ -35,6 +35,8 @@ export type ControlMcpOptions = {
   onTaskStopped?: (id: number | "all" | undefined) => number;
   /** 暂存本轮要随最终回复发出的附件（wemind_attach_file）。 */
   attachFile?: (ctx: AttachFileContext, input: unknown) => Promise<AttachFileResult>;
+  /** 是否注册记忆工具（账号 memory.enabled）。 */
+  memoryEnabled?: boolean;
 };
 
 export type ControlMcpHandle = {
@@ -65,6 +67,7 @@ function createControlServer(opts: ControlMcpOptions, ctx: ControlContext): McpS
     isBrainTurn: opts.isBrainTurn ? () => opts.isBrainTurn?.(ctx.source) ?? false : undefined,
     delegationEnabled: opts.delegationEnabled,
     onTaskStopped: opts.onTaskStopped,
+    memoryEnabled: opts.memoryEnabled,
     attachFile: opts.attachFile
       ? (ctx2, input) =>
           opts.attachFile!(

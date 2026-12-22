@@ -171,7 +171,7 @@ graph TD
 
 > 实际间隔由 `heartbeatMsValue` 现算，**三层可覆盖**（优先级从高到低）：启动时快照的 `WECHAT_BRAIN_HEARTBEAT_MS`（`RuntimeConfig.heartbeatOverrideMs`；运行期改 env 需重启 daemon）→ 每回合按当前 Agent 读取的 `heartbeatMs`（热切换大脑后即生效，DSH 已设为 60s）→ `RuntimeConfig.heartbeatDefaultMs`（15s）。接新 agent 时优先在 agent 里设 `heartbeatMs`，而不是让用户配 env。
 
-每个会话**首轮会注入一次**系统提示（`brain-acp.ts` 的 `brainSystemHint()`；不每轮重复）：除告知大脑「你正在通过微信和用户对话」外，还按 `controlToolsAvailability()` 注入媒体提示——可用时告知用控制 MCP 的 `wemind_attach_file` 发图片/文件/视频（支持本地、相对回合 cwd、`file://`、http(s)），不可用时告知不要用链接假装发送并提示用户安装/切换；以及「用户想接入新的 ACP agent 时先运行 `agent guide`，不要凭记忆猜字段」和 `shared/update-rule.ts` 的 WeMind 更新规则（源码用 `rebuild`、npm 全局安装用 `upgrade`，不要手工杀当前进程或直接构建覆盖 `dist`；命令前缀按实际运行方式显示，worker 首轮同样注入）。`hintedSessions` 记录 `sessionId → "mcp"|"unavailable"`，能力状态变化时补发一条短提示。该提示只影响「发媒体/自助接入/更新规则」；「收图」取决于 agent 的 `image` 能力。
+每个会话**首轮会注入一次**系统提示（`brain-acp.ts` 的 `brainSystemHint()`；不每轮重复）：除告知大脑「你正在通过微信和用户对话」外，还按 `controlToolsAvailability()` 注入媒体提示——可用时告知用控制 MCP 的 `wemind_attach_file` 发图片/文件/视频（支持本地、相对回合 cwd、`file://`、http(s)），不可用时告知不要用链接假装发送并提示用户安装/切换；以及「用户想接入新的 ACP agent 时先运行 `agent guide`，不要凭记忆猜字段」和 `shared/update-rule.ts` 的 WeMind 更新规则（源码用 `rebuild`、npm 全局安装用 `upgrade`，不要手工杀当前进程或直接构建覆盖 `dist`；命令前缀按实际运行方式显示，worker 首轮同样注入）。`hintedSessions` 记录 `sessionId → "mcp"|"unavailable"`，能力状态变化时补发一条短提示。该提示只影响「发媒体/自助接入/更新规则」；「收图」取决于 agent 的 `image` 能力。记忆卡由 `memory/inject.ts` 的 `buildMemoryCard()` 按 session 与 cwd 各注入一次（新会话或 cwd 变化时重注），失败只记日志、不影响对话；总开关关闭后不注入、不自动整理、不下发 memory 工具。
 
 ## 6.2.1 进度事件带片段原文
 

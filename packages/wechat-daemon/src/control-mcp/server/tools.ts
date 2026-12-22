@@ -41,6 +41,7 @@ import { randomUUID } from "node:crypto";
 import type { AttachFileResult, ControlSource } from "../shared/protocol.js";
 import type { AttachFileContext } from "../../daemon/turn/attach-file.js";
 import { handleTaskApi } from "./task-api.js";
+import { registerMemoryTools } from "./memory-tools.js";
 
 export type ControlToolDeps = {
   owner: string;
@@ -60,6 +61,10 @@ export type ControlToolDeps = {
   onTaskStopped?: (id: number | "all" | undefined) => number;
   /** 暂存本轮要随最终回复发出的附件（wemind_attach_file）。 */
   attachFile?: (ctx: AttachFileContext, input: unknown) => Promise<AttachFileResult>;
+  /** 当前会话/任务的工作目录，供记忆工具解析项目作用域。 */
+  memoryCwd?: string;
+  /** 是否注册记忆工具（账号 memory.enabled）。 */
+  memoryEnabled?: boolean;
 };
 
 const INSTRUCTION_MAX = 4_000;
@@ -757,5 +762,8 @@ export function registerControlTools(server: McpServer, deps: ControlToolDeps): 
         }
       },
     );
+  }
+  if (deps.memoryEnabled ?? true) {
+    registerMemoryTools(server, deps);
   }
 }

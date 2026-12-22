@@ -5,6 +5,7 @@ import { afterAll, describe, expect, it } from "vitest";
 
 import { ensureParityAccountDirs } from "./account-bootstrap.js";
 import {
+  DEFAULT_MEMORY_SETTINGS,
   defaultWechatSettings,
   ensureWechatSettings,
   normalizeDelegation,
@@ -98,6 +99,15 @@ describe("readWechatSettings", () => {
       replyStyle: "concise",
       delegation: "auto",
       history: { enabled: true, days: 7, maxBytes: 250 * 1024 * 1024 },
+      memory: {
+        enabled: true,
+        dailyEnabled: true,
+        dailyTime: "03:00",
+        weeklyEnabled: true,
+        weeklyDay: 0,
+        weeklyTime: "04:00",
+        retentionDays: 0,
+      },
     });
   });
 });
@@ -111,6 +121,7 @@ describe("账户骨架与写入", () => {
       replyStyle: null,
       delegation: "auto",
       history: { enabled: true, days: 7, maxBytes: 250 * 1024 * 1024 },
+      memory: DEFAULT_MEMORY_SETTINGS,
     });
 
     saveWechatSettings(
@@ -119,6 +130,7 @@ describe("账户骨架与写入", () => {
         replyStyle: "concise",
         delegation: "auto",
         history: { enabled: true, days: 7, maxBytes: 250 * 1024 * 1024 },
+        memory: DEFAULT_MEMORY_SETTINGS,
       },
       dir,
     );
@@ -135,6 +147,7 @@ describe("账户骨架与写入", () => {
         replyStyle: "concise",
         delegation: "auto",
         history: { enabled: true, days: 7, maxBytes: 250 * 1024 * 1024 },
+        memory: DEFAULT_MEMORY_SETTINGS,
       },
       dir,
     );
@@ -144,6 +157,7 @@ describe("账户骨架与写入", () => {
         replyStyle: null,
         delegation: "auto",
         history: { enabled: true, days: 7, maxBytes: 250 * 1024 * 1024 },
+        memory: DEFAULT_MEMORY_SETTINGS,
       },
       dir,
     );
@@ -176,6 +190,7 @@ describe("坏文件与非法 enabled", () => {
           replyStyle: "concise",
           delegation: "auto",
           history: { enabled: true, days: 7, maxBytes: 1 },
+          memory: DEFAULT_MEMORY_SETTINGS,
         },
         dir,
       ),
