@@ -41,6 +41,12 @@
 
 ## [Unreleased]
 
+## [2.8.1] — 2026-12-22
+
+### Fixed
+
+- **记忆证据来源统一由服务端校验（2026-12-22）**：每日整理与 `wemind_memory_save` 只按 `turn_id` 从聊天库补全 `session_id` / `source_at`，不再信任模型传入的 `session_id`；`turn_id` 仅接受数字或纯数字字符串，避免 `true`、数组等被强转后误命中回合；控制 MCP 的保存工具移除 `session_id` 入参。
+
 ## [2.8.0] — 2026-12-22
 
 ### Added
