@@ -13,6 +13,7 @@ import { formatMcpPerf, mcpPerfWarnings } from "../agents/config/mcp-perf.js";
 import { agentRuntime, type AgentRuntime } from "../agents/config/runtime.js";
 import { getSessionCwd, setSessionCwd, usableSessionCwd } from "../agents/config/session-cwd.js";
 import { buildMemoryCard } from "../memory/inject.js";
+import { projectScopeFromCwd } from "../memory/scope.js";
 import { ensureWorkspace } from "../agents/config/workspace.js";
 import {
   backupCorruptSessionMap,
@@ -443,9 +444,10 @@ export class WorkerConn {
     }
     try {
       const memCwd = getSessionCwd(this.agent.name, sid, DATA_DIR) ?? this.effectiveCwd();
+      const memKey = projectScopeFromCwd(memCwd) ?? "";
       const card = buildMemoryCard(DATA_DIR, memCwd, { accountKey: path.basename(DATA_DIR) });
-      if (card && memoryCardSessions.get(hintKey) !== memCwd) {
-        memoryCardSessions.set(hintKey, memCwd);
+      if (card && memoryCardSessions.get(hintKey) !== memKey) {
+        memoryCardSessions.set(hintKey, memKey);
         prompt.push({ type: "text", text: card });
       }
     } catch {

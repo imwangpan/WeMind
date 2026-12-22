@@ -193,7 +193,7 @@ function snapshotOf(rec: MemoryRecord): MemorySnapshot {
 }
 
 function placeholders(n: number): string {
-  return new Array(n).fill("?").join(",");
+  return Array.from({ length: n }, () => "?").join(",");
 }
 
 export class MemoryStore {
@@ -229,6 +229,15 @@ export class MemoryStore {
   }
 
   private migrate(): void {
+    // 先检查版本再跑 DDL：比当前程序新的库不能被旧程序先改表结构。
+    const hasMeta = this.get<{ name: string }>(
+      "SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'memory_meta'",
+    );
+    const cur = hasMeta ? this.getMeta("schema_version") : undefined;
+    if (cur && Number(cur) > MEMORY_SCHEMA_VERSION)
+      throw new Error(
+        `记忆库版本 ${cur} 比当前程序支持的 ${MEMORY_SCHEMA_VERSION} 新，请升级 WeMind 后再打开。`,
+      );
     this.db.exec(SCHEMA);
     // 兼容早期开发版建出的库：memories.why 是后加列。
     try {
@@ -239,12 +248,7 @@ export class MemoryStore {
     } catch {
       /* ignore */
     }
-    const cur = this.getMeta("schema_version");
     if (!cur) this.setMetaRaw("schema_version", String(MEMORY_SCHEMA_VERSION));
-    else if (Number(cur) > MEMORY_SCHEMA_VERSION)
-      throw new Error(
-        `记忆库版本 ${cur} 比当前程序支持的 ${MEMORY_SCHEMA_VERSION} 新，请升级 WeMind 后再打开。`,
-      );
     else if (Number(cur) < MEMORY_SCHEMA_VERSION)
       this.setMetaRaw("schema_version", String(MEMORY_SCHEMA_VERSION));
   }
@@ -265,9 +269,21 @@ export class MemoryStore {
   transaction<T>(fn: () => T): T {
     this.assertWritable();
     if (this.txDepth > 0) {
+      const sp = `sp_${this.txDepth}`;
+      this.db.exec(`SAVEPOINT ${sp}`);
       this.txDepth += 1;
       try {
-        return fn();
+        const out = fn();
+        this.db.exec(`RELEASE SAVEPOINT ${sp}`);
+        return out;
+      } catch (e) {
+        try {
+          this.db.exec(`ROLLBACK TO SAVEPOINT ${sp}`);
+          this.db.exec(`RELEASE SAVEPOINT ${sp}`);
+        } catch {
+          /* 保留原始异常 */
+        }
+        throw e;
       } finally {
         this.txDepth -= 1;
       }
@@ -369,7 +385,11 @@ export class MemoryStore {
     const addIn = (col: string, val: string | string[] | undefined): void => {
       if (val === undefined) return;
       const list = Array.isArray(val) ? val : [val];
-      if (!list.length) return;
+      if (!list.length) {
+        // 显式空数组表示“匹配不了任何项”，不能当成未传过滤条件。
+        where.push("1 = 0");
+        return;
+      }
       where.push(`${col} IN (${placeholders(list.length)})`);
       params.push(...list);
     };
@@ -457,7 +477,7 @@ export class MemoryStore {
 
   jobVersions(jobId: string): MemoryVersionRecord[] {
     return this.query<MemoryVersionRecord>(
-      "SELECT * FROM memory_versions WHERE job_id = ? ORDER BY job_seq ASC, created_at ASC, version ASC",
+      "SELECT * FROM memory_versions WHERE job_id = ? ORDER BY CASE WHEN job_seq IS NULL THEN 1 ELSE 0 END, job_seq ASC, created_at ASC, version ASC",
       jobId,
     ).map((v) => ({
       ...v,
@@ -620,9 +640,11 @@ export class MemoryStore {
     this.assertWritable();
     return this.transaction(() => {
       const existing = this.requireMemory(id);
-      if (patch.scope !== undefined && patch.scope !== existing.scope) {
-        const dup = this.findDuplicate(patch.scope, patch.text ?? existing.text, id);
-        if (dup) throw new Error(`目标作用域已有相同记忆：${dup.id}`);
+      if (patch.scope !== undefined || patch.text !== undefined) {
+        const nextScope = patch.scope ?? existing.scope;
+        const nextText = patch.text ?? existing.text;
+        const dup = this.findDuplicate(nextScope, nextText, id);
+        if (dup) throw new Error(`同作用域已有相同记忆：${dup.id}`);
       }
       return this.applyUpdate(existing, patch, "update", meta);
     });
@@ -658,6 +680,24 @@ export class MemoryStore {
       const old = this.requireMemory(oldId);
       if (old.status === "archived") throw new Error(`不能替代已归档的记忆：${oldId}`);
       const created = this.createMemory(input, meta);
+      if (created.duplicate && created.record.id === oldId) {
+        // 同作用域同文本：不能把旧项标成被自己替代；直接按新输入更新旧项。
+        const updated = this.applyUpdate(
+          this.requireMemory(oldId),
+          {
+            text: input.text,
+            kind: input.kind,
+            scope: input.scope,
+            status: input.status,
+            origin: input.origin,
+            why: input.why,
+            evidence: input.evidence,
+          },
+          "update",
+          meta,
+        );
+        return { record: updated, replaced: updated };
+      }
       const replaced = this.applyUpdate(
         this.requireMemory(oldId),
         { status: "superseded", superseded_by: created.record.id },
@@ -718,6 +758,8 @@ export class MemoryStore {
     version: number,
     now: number,
   ): void {
+    const dup = this.findDuplicate(snap.scope, snap.text, current.id);
+    if (dup) throw new Error(`回滚目标作用域已有相同记忆：${dup.id}`);
     this.db
       .prepare(
         `UPDATE memories SET text = ?, kind = ?, scope = ?, status = ?, origin = ?, why = ?, superseded_by = ?, version = ?, updated_at = ? WHERE id = ?`,
@@ -748,6 +790,7 @@ export class MemoryStore {
     return this.transaction(() => {
       const job = this.getJob(jobId);
       if (!job) throw new Error(`任务不存在：${jobId}`);
+      if (job.status === "running") throw new Error(`任务 ${jobId} 仍在运行，不能回滚。`);
       if (job.status === "rolled_back") throw new Error(`任务 ${jobId} 已回滚过，不能重复回滚。`);
       const versions = this.jobVersions(jobId);
       const first = new Map<string, MemoryVersionRecord>();
@@ -788,7 +831,7 @@ export class MemoryStore {
           "rollback",
           current,
           after,
-          { actor, jobId, reason: `rollback job ${jobId}` },
+          { actor, reason: `rollback job ${jobId}` },
           now,
         );
         this.syncFts(after);
@@ -809,6 +852,7 @@ export class MemoryStore {
     return this.transaction(() => {
       const exists = this.get<{ id: string }>("SELECT id FROM memories WHERE id = ?", id);
       if (!exists) return false;
+      this.db.prepare("UPDATE memories SET superseded_by = NULL WHERE superseded_by = ?").run(id);
       this.db.prepare("DELETE FROM memory_fts WHERE memory_id = ?").run(id);
       this.db.prepare("DELETE FROM memory_versions WHERE memory_id = ?").run(id);
       this.db.prepare("DELETE FROM memory_usage WHERE memory_id = ?").run(id);
@@ -883,12 +927,12 @@ export class MemoryStore {
       params.push(val as SQLInputValue);
     };
     add("status", patch.status);
-    add("finished_at", patch.finished_at ?? null);
+    add("finished_at", patch.finished_at);
     if (patch.turn_count !== undefined) add("turn_count", patch.turn_count);
-    add("agent", patch.agent ?? null);
-    add("model", patch.model ?? null);
-    add("counts_json", patch.counts_json ?? null);
-    add("error", patch.error ?? null);
+    add("agent", patch.agent);
+    add("model", patch.model);
+    add("counts_json", patch.counts_json);
+    add("error", patch.error);
     if (!fields.length) return;
     this.db.prepare(`UPDATE memory_jobs SET ${fields.join(", ")} WHERE id = ?`).run(...params, id);
   }
@@ -975,15 +1019,53 @@ export class MemoryStore {
       const raw = this.getMeta("job_lock");
       if (raw) {
         try {
-          const lock = JSON.parse(raw) as { owner?: string; pid?: number; started_at?: number };
-          if (lock.started_at && now - lock.started_at < staleMs) return false;
+          const lock = JSON.parse(raw) as {
+            owner?: string;
+            pid?: number;
+            started_at?: number;
+            heartbeat_at?: number;
+          };
+          const at = Number(lock.heartbeat_at ?? lock.started_at ?? 0);
+          if (at > 0) {
+            const age = now - at;
+            // 正常前进且未过期：锁仍在使用。时钟回拨超过 5 分钟视为陈旧，避免锁到未来。
+            if (age >= 0 && age < staleMs) return false;
+            if (age < 0 && -age <= 5 * 60 * 1000) return false;
+          }
         } catch {
           /* 坏锁视为陈旧 */
         }
       }
-      this.setMetaRaw("job_lock", JSON.stringify({ owner, pid: process.pid, started_at: now }));
+      this.setMetaRaw(
+        "job_lock",
+        JSON.stringify({ owner, pid: process.pid, started_at: now, heartbeat_at: now }),
+      );
       return true;
     });
+  }
+
+  /** 任务运行期间定期续锁，避免长时间任务被误判为陈旧锁。 */
+  refreshLock(owner: string, now: number = nowMs(this)): void {
+    if (this.readOnly) return;
+    try {
+      this.transaction(() => {
+        const raw = this.getMeta("job_lock");
+        if (!raw) return;
+        const lock = JSON.parse(raw) as { owner?: string; started_at?: number };
+        if (lock.owner !== owner) return;
+        this.setMetaRaw(
+          "job_lock",
+          JSON.stringify({
+            owner,
+            pid: process.pid,
+            started_at: lock.started_at ?? now,
+            heartbeat_at: now,
+          }),
+        );
+      });
+    } catch {
+      /* 续锁失败不打断任务；下次失败锁过期后可恢复 */
+    }
   }
 
   releaseLock(owner: string): void {

@@ -17,7 +17,7 @@ const USAGE = `用法：
   memory [status]                              当前账号的记忆库状态、数量、下次整理时间
   memory list [--scope auto|all|global|project|x] [--kind 类型] [--status active,candidate,...] [--limit N] [--all]
   memory search <关键词> [--scope auto|all|global|project|x] [--kind 类型] [--status ...] [--limit N]
-  memory show <id>                              看一条记忆的正文、来源、适用用户
+  memory show <id> [--history]                  看一条记忆的正文、来源、适用用户（--history 含版本历史）
   memory history <id> [--json]                  看一条记忆的全部版本（含操作者、原因、任务号）
   memory export [--format md|jsonl|json] [--scope ...] [--status ...] [--kind ...] [--history] [--out 路径|-] [--limit N]
   memory save --text <正文> --kind <类型> --why <原因> --quote <原话> [--scope ...] [--confirmed] [--replaces <id>]
@@ -229,9 +229,10 @@ function memorySearch(svc: MemoryService, args: string[], cwd: string, json: boo
 
 function memoryShow(svc: MemoryService, args: string[], json: boolean): string {
   const id = args.shift();
-  if (!id) throw new Error("用法：memory show <id>");
-  noExtra(args, "memory show <id>");
-  const found = svc.show(id);
+  if (!id) throw new Error("用法：memory show <id> [--history]");
+  const history = takeBool(args, "--history");
+  noExtra(args, "memory show <id> [--history]");
+  const found = svc.show(id, history);
   if (!found) throw new Error(`没有这条记忆：${id}`);
   if (json) return jsonOut(found);
   const r = found.record;
@@ -253,6 +254,10 @@ function memoryShow(svc: MemoryService, args: string[], json: boolean): string {
       );
     }
   }
+  if (found.versions?.length) {
+    lines.push("", `【版本历史】共 ${found.versions.length} 个版本（新的在前）：`);
+    for (const v of [...found.versions].reverse()) lines.push(versionLine(v));
+  }
   return lines.join("\n");
 }
 
@@ -271,7 +276,11 @@ function memoryHistory(svc: MemoryService, args: string[], json: boolean): strin
 }
 
 function memoryExport(svc: MemoryService, args: string[], cwd: string): string {
-  const format = (takeFlag(args, "--format") ?? "md") as "md" | "jsonl" | "json";
+  const rawFormat = takeFlag(args, "--format") ?? "md";
+  if (rawFormat !== "md" && rawFormat !== "jsonl" && rawFormat !== "json") {
+    throw new Error(`不支持的 --format：${rawFormat}（只能是 md、jsonl 或 json）`);
+  }
+  const format: "md" | "jsonl" | "json" = rawFormat;
   const out = takeFlag(args, "--out");
   const filters = parseCommonFilters(args);
   const history = takeBool(args, "--history");

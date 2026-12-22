@@ -165,8 +165,13 @@ export async function checkAgent(
     };
   }
 
-  const req = (method: string, params: unknown): Promise<any> =>
-    requestAcp(host, method, params, timeoutMs, (m, ms) => `${m} 超时（${ms}ms）`);
+  // timeoutMs 是整次自检/真实 prompt 的总预算，而不是每个 ACP 请求各自拿一份。
+  const deadline = started + timeoutMs;
+  const req = (method: string, params: unknown): Promise<any> => {
+    const remaining = deadline - Date.now();
+    if (remaining <= 0) return Promise.reject(new Error(`${method} 超时（${timeoutMs}ms）`));
+    return requestAcp(host, method, params, remaining, (m, ms) => `${m} 超时（${ms}ms）`);
+  };
 
   try {
     await req("initialize", { protocolVersion: 1, clientCapabilities: {} });

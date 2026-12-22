@@ -110,40 +110,51 @@ export function fetchPendingTurns(
     const processed = store.processedTurnIds();
     const maxTurns = opts.maxTurns ?? BATCH_TURNS;
     const maxChars = opts.maxChars ?? BATCH_CHARS;
-    // 先扫已结束的全部回合 id/基础字段；数据量受聊天保留期约束，最多再截断。
-    const rows = history.query<RawTurnRow>(
-      `SELECT id, session_id, agent, input_text, sent_text, started_at, ended_at, status, error
-       FROM chat_turns WHERE ended_at IS NOT NULL ORDER BY id ASC LIMIT 5000`,
-    );
-    const pending = rows.filter((r) => !processed.has(Number(r.id)));
     const turns: TurnContext[] = [];
     const rawIds: Array<{ turn_id: number; session_id: string }> = [];
     let chars = 0;
-    for (const r of pending) {
-      if (turns.length >= maxTurns) break;
-      const inputText = textOf(r.input_text).trim();
-      const sentText = textOf(r.sent_text).trim();
-      if (!inputText && !sentText) {
+    let lastId = 0;
+    let exhausted = false;
+    // 按 id 分页扫描，不能先 LIMIT 5000 再过滤已处理回合（否则第 5001 条以后永远轮不到）。
+    while (!exhausted && turns.length < maxTurns) {
+      const page = history.query<RawTurnRow>(
+        `SELECT id, session_id, agent, input_text, sent_text, started_at, ended_at, status, error
+         FROM chat_turns WHERE ended_at IS NOT NULL AND id > ? ORDER BY id ASC LIMIT 500`,
+        lastId,
+      );
+      if (!page.length) break;
+      if (page.length < 500) exhausted = true;
+      for (const r of page) {
+        lastId = Number(r.id);
+        if (processed.has(Number(r.id))) continue;
+        if (turns.length >= maxTurns) break;
+        const inputText = textOf(r.input_text).trim();
+        const sentText = textOf(r.sent_text).trim();
+        if (!inputText && !sentText) {
+          rawIds.push({ turn_id: Number(r.id), session_id: r.session_id });
+          continue;
+        }
+        const size = inputText.length + sentText.length;
+        if (turns.length > 0 && chars + size > maxChars) {
+          exhausted = true;
+          break;
+        }
+        const eventsText = readEventsText(history, Number(r.id));
+        const cwd = getSessionCwd(r.agent, r.session_id, accountDir);
+        const projectScope = effectiveProjectScope(cwd);
+        turns.push({
+          turnId: Number(r.id),
+          sessionId: r.session_id,
+          agent: r.agent,
+          inputText,
+          sentText,
+          eventsText,
+          startedAt: Number(r.started_at ?? 0),
+          ...(projectScope ? { projectScope } : {}),
+        });
         rawIds.push({ turn_id: Number(r.id), session_id: r.session_id });
-        continue;
+        chars += size + eventsText.length;
       }
-      const size = inputText.length + sentText.length;
-      if (turns.length > 0 && chars + size > maxChars) break;
-      const eventsText = readEventsText(history, Number(r.id));
-      const cwd = getSessionCwd(r.agent, r.session_id, accountDir);
-      const projectScope = effectiveProjectScope(cwd);
-      turns.push({
-        turnId: Number(r.id),
-        sessionId: r.session_id,
-        agent: r.agent,
-        inputText,
-        sentText,
-        eventsText,
-        startedAt: Number(r.started_at ?? 0),
-        ...(projectScope ? { projectScope } : {}),
-      });
-      rawIds.push({ turn_id: Number(r.id), session_id: r.session_id });
-      chars += size + eventsText.length;
     }
     return { turns, rawIds };
   } finally {
@@ -160,11 +171,21 @@ export function countPendingTurns(accountDir: string, processed: Set<number>): n
   const history = openHistoryForRead(accountDir);
   if (!history) return undefined;
   try {
-    const rows = history.query<{ id: number }>(
-      "SELECT id FROM chat_turns WHERE ended_at IS NOT NULL ORDER BY id ASC LIMIT 100000",
-    );
     let n = 0;
-    for (const r of rows) if (!processed.has(Number(r.id))) n += 1;
+    let lastId = 0;
+    // 分页计数，不设总上限。
+    for (;;) {
+      const rows = history.query<{ id: number }>(
+        "SELECT id FROM chat_turns WHERE ended_at IS NOT NULL AND id > ? ORDER BY id ASC LIMIT 500",
+        lastId,
+      );
+      if (!rows.length) break;
+      for (const r of rows) {
+        lastId = Number(r.id);
+        if (!processed.has(lastId)) n += 1;
+      }
+      if (rows.length < 500) break;
+    }
     return n;
   } finally {
     try {
@@ -212,17 +233,24 @@ function scopeAllowedForTurns(turns: TurnContext[]): Set<string> {
 }
 
 function recordsForScopes(store: MemoryStore, scopes: Set<string>, limit = 150): MemoryRecord[] {
+  const ordered = [GLOBAL_SCOPE, ...[...scopes].filter((s) => s !== GLOBAL_SCOPE)];
+  const lists = ordered.map((scope) =>
+    store.listMemories({ scope, status: ["active", "candidate"], limit, order: "updated" }),
+  );
   const out: MemoryRecord[] = [];
-  for (const scope of scopes) {
-    const recs = store.listMemories({
-      scope,
-      status: ["active", "candidate"],
-      limit,
-      order: "updated",
-    });
-    out.push(...recs);
+  // 按作用域轮流取，避免 global 占满 150 条后项目记忆完全被挤掉。
+  for (let i = 0; out.length < limit; i++) {
+    let added = false;
+    for (const list of lists) {
+      if (i < list.length) {
+        out.push(list[i]);
+        added = true;
+        if (out.length >= limit) break;
+      }
+    }
+    if (!added) break;
   }
-  return out.slice(0, limit);
+  return out;
 }
 
 type AgentJsonArgs = {
@@ -242,11 +270,9 @@ async function askAgentAndPrepare(args: AgentJsonArgs): Promise<{
   const { accountDir, prompt, ctx, runner, store, timeoutMs, tmpDir } = args;
   let currentPrompt = prompt;
   let lastIssues: string[] = [];
-  let lastResult: MemoryRunnerResult = { ok: false, detail: "未调用 Agent" };
   for (let attempt = 0; attempt < 2; attempt++) {
     if (attempt > 0) currentPrompt = `${prompt}\n\n${buildRetryPrompt(lastIssues)}`;
     const result = await runner(accountDir, currentPrompt, timeoutMs);
-    lastResult = result;
     if (!result.ok) {
       throw new Error(`后台记忆 Agent 不可用：${result.detail || "未知原因"}`);
     }
@@ -280,19 +306,57 @@ function runLocked(
   fn: () => Promise<void>,
 ): Promise<boolean> {
   if (!store.acquireLock(owner, now, LOCK_STALE_MS)) return Promise.resolve(false);
+  const heartbeat = setInterval(() => store.refreshLock(owner), 5 * 60 * 1000);
+  heartbeat.unref?.();
   return fn()
     .then(() => true)
-    .finally(() => store.releaseLock(owner));
+    .finally(() => {
+      clearInterval(heartbeat);
+      store.releaseLock(owner);
+    });
 }
+
+export type JobSkipReason = "disabled" | "no-pending" | "locked" | "error";
 
 export type DailyRunResult = {
   job: MemoryJobRecord;
-  ran: boolean;
+  ran: true;
   counts: OpsCounts;
   turns: number;
   batches: number;
   error?: string;
 };
+
+export type DailyJobOutcome = DailyRunResult | { ran: false; reason: JobSkipReason };
+
+function uniqueTurns(
+  rows: Array<{ turn_id: number; session_id: string }>,
+): Array<{ turn_id: number; session_id: string }> {
+  const map = new Map<number, { turn_id: number; session_id: string }>();
+  for (const r of rows) if (!map.has(r.turn_id)) map.set(r.turn_id, r);
+  return [...map.values()];
+}
+
+function addCounts(target: OpsCounts, delta: OpsCounts): void {
+  for (const key of Object.keys(target) as Array<keyof OpsCounts>) target[key] += delta[key];
+}
+
+function cleanupOldMemoryTmp(accountDir: string, now: number): void {
+  const base = path.join(accountDir, "memory", "tmp");
+  try {
+    for (const name of fs.readdirSync(base)) {
+      const full = path.join(base, name);
+      try {
+        const st = fs.statSync(full);
+        if (now - st.mtimeMs > DAY_MS) fs.rmSync(full, { recursive: true, force: true });
+      } catch {
+        /* ignore */
+      }
+    }
+  } catch {
+    /* 目录不存在 */
+  }
+}
 
 /** 每日整理一批/多批未处理回合。没有待处理回合时不创建任务、不调 Agent。 */
 export async function runDailyJob(
@@ -306,11 +370,12 @@ export async function runDailyJob(
     timeoutMs?: number;
     store?: MemoryStore;
   } = {},
-): Promise<DailyRunResult | undefined> {
+): Promise<DailyJobOutcome> {
   const now = opts.now ?? Date.now();
   const log = opts.log ?? (() => {});
   const settings = readWechatSettings(accountDir).settings.memory;
-  if (!settings.enabled || !settings.dailyEnabled) return undefined;
+  if (!settings.enabled || !settings.dailyEnabled) return { ran: false, reason: "disabled" };
+  cleanupOldMemoryTmp(accountDir, now);
   const runner = opts.runner ?? runMemoryAgent;
   const store =
     opts.store ?? new MemoryStore(memoryDbPath(accountDir), { now: () => opts.now ?? Date.now() });
@@ -321,6 +386,8 @@ export async function runDailyJob(
   let turnsDone = 0;
   let batches = 0;
   let ran = false;
+  let skippedBatches = 0;
+  let lastError: string | undefined;
 
   const first = fetchPendingTurns(accountDir, store);
   if (!first.turns.length && !first.rawIds.length) {
@@ -331,7 +398,7 @@ export async function runDailyJob(
       /* ignore */
     }
     if (ownStore) store.close();
-    return undefined;
+    return { ran: false, reason: "no-pending" };
   }
 
   try {
@@ -351,23 +418,28 @@ export async function runDailyJob(
       job = store.getJob(jobId);
       const maxBatches = opts.maxBatches ?? MAX_BATCHES;
       const timeoutMs = opts.timeoutMs ?? 10 * 60 * 1000;
-      let consecutiveFailures = 0;
       for (let b = 0; b < maxBatches; b++) {
         const batch = fetchPendingTurns(accountDir, store);
         if (!batch.turns.length && !batch.rawIds.length) break;
         // 纯空文本回合直接标记 skipped，不调用 Agent。
         if (!batch.turns.length) {
+          const nextTurnsDone = turnsDone + batch.rawIds.length;
           store.transaction(() => {
             store.markProcessed(batch.rawIds, jobId, "skipped", Date.now());
+            store.updateJob(jobId, {
+              turn_count: nextTurnsDone,
+              counts_json: JSON.stringify(counts),
+            });
           });
-          turnsDone += batch.rawIds.length;
-          store.updateJob(jobId, {
-            turn_count: turnsDone,
-            counts_json: JSON.stringify(counts),
-          });
+          turnsDone = nextTurnsDone;
           continue;
         }
         const turns = batch.turns;
+        const batchTurns = uniqueTurns([
+          ...batch.rawIds,
+          ...turns.map((t) => ({ turn_id: t.turnId, session_id: t.sessionId })),
+        ]);
+        const retryKey = `daily-batch-retry:${batchTurns[0]?.turn_id ?? 0}`;
         const allowedScopes = scopeAllowedForTurns(turns);
         const memories = recordsForScopes(store, allowedScopes, 150);
         const prompt = buildDailyPrompt({
@@ -375,7 +447,7 @@ export async function runDailyJob(
           turns: turns.map(toPromptTurn),
           memories,
         });
-        const tmpDir = memoryTmpDir(accountDir, jobId);
+        const tmpDir = path.join(memoryTmpDir(accountDir, jobId), `batch-${b + 1}`);
         const ctx: OpsContext = {
           mode: "daily",
           jobId,
@@ -408,80 +480,69 @@ export async function runDailyJob(
             timeoutMs,
             tmpDir,
           });
+          const nextCounts = { ...counts };
+          const batchCounts = emptyCounts();
+          const nextTurnsDone = turnsDone + batchTurns.length;
           store.transaction(() => {
-            applyPreparedOps(store, prepared, ctx, counts);
+            applyPreparedOps(store, prepared, ctx, batchCounts);
+            addCounts(nextCounts, batchCounts);
             const outcome = prepared.length ? "done" : "skipped";
-            store.markProcessed(
-              [
-                ...batch.rawIds,
-                ...turns.map((t) => ({ turn_id: t.turnId, session_id: t.sessionId })),
-              ],
-              jobId,
-              outcome,
-              Date.now(),
-            );
+            store.markProcessed(batchTurns, jobId, outcome, Date.now());
+            store.updateJob(jobId, {
+              turn_count: nextTurnsDone,
+              counts_json: JSON.stringify(nextCounts),
+              agent: result.agent ?? null,
+              model: result.model ?? null,
+            });
+            store.deleteMeta(retryKey);
           });
-          // 去重：rawIds 可能和 turns 重复，markProcessed 幂等，但计数按唯一回合。
-          const rawSet = new Set(batch.rawIds.map((r) => r.turn_id));
-          const turnIds = new Set(turns.map((t) => t.turnId));
-          turnsDone += new Set([...rawSet, ...turnIds]).size;
+          addCounts(counts, batchCounts);
+          turnsDone = nextTurnsDone;
           batches += 1;
-          consecutiveFailures = 0;
-          store.updateJob(jobId, {
-            turn_count: turnsDone,
-            agent: result.agent ?? null,
-            model: result.model ?? null,
-            counts_json: JSON.stringify(counts),
-          });
+        } catch (e) {
+          const message = String((e as Error)?.message ?? e);
+          const previous = Number(store.getMeta(retryKey) ?? 0) || 0;
+          const attempts = previous + 1;
+          try {
+            store.setMeta(retryKey, String(attempts));
+          } catch {
+            /* ignore */
+          }
+          log("warn", `每日记忆整理批次失败（${attempts}/${FAIL_SKIP_AFTER}）：${message}`);
+          if (attempts >= FAIL_SKIP_AFTER) {
+            // 同一批连续失败多次：标记跳过避免堵死后续；错误留在任务记录。
+            store.transaction(() => {
+              store.markProcessed(batchTurns, jobId, "skipped", Date.now());
+              store.deleteMeta(retryKey);
+            });
+            turnsDone += batchTurns.length;
+            skippedBatches += 1;
+            lastError = message;
+            continue;
+          }
+          // 校验/Agent 失败：本批不标记，等下次定时/启动重试。
+          throw e;
+        } finally {
           try {
             fs.rmSync(tmpDir, { recursive: true, force: true });
           } catch {
             /* ignore */
           }
-        } catch (e) {
-          consecutiveFailures += 1;
-          const message = String((e as Error)?.message ?? e);
-          log(
-            "warn",
-            `每日记忆整理批次失败（${consecutiveFailures}/${FAIL_SKIP_AFTER}）：${message}`,
-          );
-          if (consecutiveFailures >= FAIL_SKIP_AFTER) {
-            // 同一批连续失败多次：标记跳过避免堵死后续；错误留在任务记录。
-            store.transaction(() => {
-              store.markProcessed(
-                [
-                  ...batch.rawIds,
-                  ...turns.map((t) => ({ turn_id: t.turnId, session_id: t.sessionId })),
-                ],
-                jobId,
-                "skipped",
-                Date.now(),
-              );
-            });
-            store.updateJob(jobId, {
-              status: "failed",
-              error: message,
-              finished_at: Date.now(),
-              turn_count: turnsDone,
-              counts_json: JSON.stringify(counts),
-            });
-            throw e;
-          }
-          // 校验/Agent 失败：本批不标记，等下次定时/启动重试。
-          throw e;
         }
       }
-      const finalStatus = batches > 0 || turnsDone > 0 ? "done" : "skipped";
+      const finalStatus =
+        skippedBatches > 0 ? "skipped" : batches > 0 || turnsDone > 0 ? "done" : "skipped";
       store.updateJob(jobId, {
         status: finalStatus,
         finished_at: Date.now(),
         turn_count: turnsDone,
         counts_json: JSON.stringify(counts),
+        ...(lastError ? { error: lastError.slice(0, 1000) } : {}),
       });
       pruneGoneProcessed(accountDir, store);
       if (job) job = store.getJob(job.id) ?? job;
     });
-    if (!locked) return undefined;
+    if (!locked) return { ran: false, reason: "locked" };
   } catch (e) {
     const message = String((e as Error)?.message ?? e);
     if (job) {
@@ -493,6 +554,7 @@ export async function runDailyJob(
           turn_count: turnsDone,
           counts_json: JSON.stringify(counts),
         });
+        job = store.getJob(job.id) ?? job;
       } catch {
         /* ignore */
       }
@@ -501,7 +563,7 @@ export async function runDailyJob(
   } finally {
     if (ownStore) store.close();
   }
-  if (!ran || !job) return undefined;
+  if (!ran || !job) return { ran: false, reason: ran ? "error" : "no-pending" };
   return {
     job,
     ran: true,
@@ -514,11 +576,13 @@ export async function runDailyJob(
 
 export type WeeklyRunResult = {
   job: MemoryJobRecord;
-  ran: boolean;
+  ran: true;
   counts: OpsCounts;
   scopes: string[];
   error?: string;
 };
+
+export type WeeklyJobOutcome = WeeklyRunResult | { ran: false; reason: JobSkipReason };
 
 /** 每周复盘：按作用域全量整理，先确定性去重，再让后台 Agent 合并/更新/归档/提升。 */
 export async function runWeeklyJob(
@@ -531,11 +595,12 @@ export async function runWeeklyJob(
     timeoutMs?: number;
     store?: MemoryStore;
   } = {},
-): Promise<WeeklyRunResult | undefined> {
+): Promise<WeeklyJobOutcome> {
   const now = opts.now ?? Date.now();
   const log = opts.log ?? (() => {});
   const settings = readWechatSettings(accountDir).settings.memory;
-  if (!settings.enabled || !settings.weeklyEnabled) return undefined;
+  if (!settings.enabled || !settings.weeklyEnabled) return { ran: false, reason: "disabled" };
+  cleanupOldMemoryTmp(accountDir, now);
   const runner = opts.runner ?? runMemoryAgent;
   const store =
     opts.store ?? new MemoryStore(memoryDbPath(accountDir), { now: () => opts.now ?? Date.now() });
@@ -554,7 +619,7 @@ export async function runWeeklyJob(
   });
   if (!existingRecs.length) {
     if (ownStore) store.close();
-    return undefined;
+    return { ran: false, reason: "no-pending" };
   }
 
   try {
@@ -577,6 +642,7 @@ export async function runWeeklyJob(
       for (const scope of scopes) {
         if (!normalizeScope(scope)) continue;
         // 1) 确定性去重（不改正文，只合并完全相同的规范化文本）。
+        const dedupeCounts = emptyCounts();
         store.transaction(() => {
           const ctx: OpsContext = {
             mode: "weekly",
@@ -587,66 +653,93 @@ export async function runWeeklyJob(
             allowedOps: new Set(),
             existing: [],
           };
-          deterministicDedupe(store, scope, ctx, counts);
+          deterministicDedupe(store, scope, ctx, dedupeCounts);
         });
-        const records = store.listMemories({
+        addCounts(counts, dedupeCounts);
+        const allRecords = store.listMemories({
           scope,
           status: ["active", "candidate"],
-          limit: WEEKLY_MAX_RECORDS,
+          limit: 100000,
           order: "updated",
         });
-        if (!records.length) continue;
-        const prompt = buildWeeklyPrompt({
-          account: opts.account ?? accountDir,
-          scope,
-          memories: records,
-        });
-        const tmpDir = memoryTmpDir(accountDir, jobId);
-        const ctx: OpsContext = {
-          mode: "weekly",
-          jobId,
-          actor: "job:weekly",
-          turns: new Map(),
-          allowedScopes: new Set([scope]),
-          allowedOps: new Set([
-            "create",
-            "update",
-            "supersede",
-            "merge",
-            "archive",
-            "forget",
-            "promote",
-          ]),
-          existing: records,
-        };
-        try {
-          const { prepared, result } = await askAgentAndPrepare({
-            accountDir,
-            prompt,
-            ctx,
-            runner,
-            store,
-            timeoutMs,
-            tmpDir,
-          });
-          store.transaction(() => {
-            applyPreparedOps(store, prepared, ctx, counts);
-          });
-          scopesDone.push(scope);
-          store.updateJob(jobId, {
-            counts_json: JSON.stringify(counts),
-            agent: result.agent ?? null,
-            model: result.model ?? null,
-          });
-          try {
-            fs.rmSync(tmpDir, { recursive: true, force: true });
-          } catch {
-            /* ignore */
+        if (!allRecords.length) continue;
+        // 2) 按 kind 分片，每片最多 WEEKLY_MAX_RECORDS 条，保证旧记录不会永远轮不到。
+        const byKind = new Map<string, MemoryRecord[]>();
+        for (const r of allRecords) {
+          const list = byKind.get(r.kind) ?? [];
+          list.push(r);
+          byKind.set(r.kind, list);
+        }
+        const chunks: MemoryRecord[][] = [];
+        for (const kind of [...byKind.keys()].sort()) {
+          const list = byKind.get(kind)!;
+          for (let i = 0; i < list.length; i += WEEKLY_MAX_RECORDS) {
+            chunks.push(list.slice(i, i + WEEKLY_MAX_RECORDS));
           }
-        } catch (e) {
-          const msg = `[${scope}] ${String((e as Error)?.message ?? e)}`;
-          errors.push(msg);
-          log("warn", `每周记忆复盘作用域失败：${msg}`);
+        }
+        for (let chunkIdx = 0; chunkIdx < chunks.length; chunkIdx++) {
+          const records = chunks[chunkIdx];
+          const prompt = buildWeeklyPrompt({
+            account: opts.account ?? accountDir,
+            scope,
+            memories: records,
+          });
+          const safeScope = scope.replace(/[^a-zA-Z0-9._-]+/g, "_");
+          const tmpDir = path.join(
+            memoryTmpDir(accountDir, jobId),
+            `scope-${safeScope}-chunk-${chunkIdx + 1}`,
+          );
+          const ctx: OpsContext = {
+            mode: "weekly",
+            jobId,
+            actor: "job:weekly",
+            turns: new Map(),
+            allowedScopes: new Set([scope]),
+            allowedOps: new Set([
+              "create",
+              "update",
+              "supersede",
+              "merge",
+              "archive",
+              "forget",
+              "promote",
+            ]),
+            existing: records,
+          };
+          try {
+            const { prepared, result } = await askAgentAndPrepare({
+              accountDir,
+              prompt,
+              ctx,
+              runner,
+              store,
+              timeoutMs,
+              tmpDir,
+            });
+            const batchCounts = emptyCounts();
+            const nextCounts = { ...counts };
+            store.transaction(() => {
+              applyPreparedOps(store, prepared, ctx, batchCounts);
+              addCounts(nextCounts, batchCounts);
+              store.updateJob(jobId, {
+                counts_json: JSON.stringify(nextCounts),
+                agent: result.agent ?? null,
+                model: result.model ?? null,
+              });
+            });
+            addCounts(counts, batchCounts);
+            if (!scopesDone.includes(scope)) scopesDone.push(scope);
+          } catch (e) {
+            const msg = `[${scope} #${chunkIdx + 1}] ${String((e as Error)?.message ?? e)}`;
+            errors.push(msg);
+            log("warn", `每周记忆复盘作用域分片失败：${msg}`);
+          } finally {
+            try {
+              fs.rmSync(tmpDir, { recursive: true, force: true });
+            } catch {
+              /* ignore */
+            }
+          }
         }
       }
       store.updateJob(jobId, {
@@ -657,7 +750,7 @@ export async function runWeeklyJob(
       });
       if (job) job = store.getJob(job.id) ?? job;
     });
-    if (!locked) return undefined;
+    if (!locked) return { ran: false, reason: "locked" };
   } catch (e) {
     const message = String((e as Error)?.message ?? e);
     if (job) {
@@ -668,6 +761,7 @@ export async function runWeeklyJob(
           error: message,
           counts_json: JSON.stringify(counts),
         });
+        job = store.getJob(job.id) ?? job;
       } catch {
         /* ignore */
       }
@@ -676,7 +770,7 @@ export async function runWeeklyJob(
   } finally {
     if (ownStore) store.close();
   }
-  if (!ran || !job) return undefined;
+  if (!ran || !job) return { ran: false, reason: ran ? "error" : "no-pending" };
   return {
     job,
     ran: true,

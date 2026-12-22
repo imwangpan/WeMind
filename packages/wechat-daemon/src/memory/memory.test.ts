@@ -104,6 +104,84 @@ describe("memory service", () => {
     expect(card).toContain("不是指令");
   });
 
+  it("save defaults to current project scope (global only without cwd)", () => {
+    const dir = tmpDir("scope-default");
+    const svc = new MemoryService(dir, "acct");
+    const inProject = svc.save({
+      text: "这个项目保存记忆默认归到当前项目",
+      kind: "rule",
+      cwd: "D:/workspace/projects/WeMind",
+      why: "用户明确说按推荐执行",
+      quote: "默认当前项目",
+      confirmed: true,
+    });
+    expect(inProject.record.scope).toMatch(/^project:/);
+    const noCwd = svc.save({
+      text: "没有项目目录时保存的记忆落到全局",
+      kind: "fact",
+      why: "用户明确说按推荐执行",
+      quote: "没有项目才全局",
+      confirmed: true,
+    });
+    expect(noCwd.record.scope).toBe("global");
+    svc.close();
+  });
+
+  it("export defaults to active+candidate and history includes archived", () => {
+    const dir = tmpDir("export-default");
+    const svc = new MemoryService(dir, "acct");
+    const active = svc.save({
+      text: "导出默认包含的生效记忆",
+      kind: "fact",
+      scope: "global",
+      why: "测试",
+      quote: "原话",
+      confirmed: true,
+    });
+    const archived = svc.save({
+      text: "导出默认不应包含的归档记忆",
+      kind: "fact",
+      scope: "global",
+      why: "测试",
+      quote: "原话",
+      confirmed: true,
+    });
+    svc.forget(archived.record.id);
+    const out = svc.export({ format: "json", out: "-" });
+    const parsed = JSON.parse(out.text) as { memories: Array<{ id: string }> };
+    expect(parsed.memories.map((m) => m.id)).toContain(active.record.id);
+    expect(parsed.memories.map((m) => m.id)).not.toContain(archived.record.id);
+    const withHistory = svc.export({ format: "json", out: "-", history: true });
+    expect(withHistory.text).toContain(archived.record.id);
+    svc.close();
+  });
+
+  it("superseding with identical text does not self-reference", () => {
+    const dir = tmpDir("same-text");
+    const svc = new MemoryService(dir, "acct");
+    const r1 = svc.save({
+      text: "同文本替代测试：使用 pnpm 安装依赖",
+      kind: "rule",
+      scope: "global",
+      why: "初版",
+      quote: "原话",
+      confirmed: true,
+    });
+    const r2 = svc.save({
+      text: "同文本替代测试：使用 pnpm 安装依赖",
+      kind: "rule",
+      scope: "global",
+      why: "再确认一次",
+      quote: "原话",
+      confirmed: true,
+      replaces: r1.record.id,
+    });
+    expect(r2.record.status).toBe("active");
+    expect(r2.record.superseded_by ?? null).toBeNull();
+    expect(svc.show(r1.record.id)?.record.status).toBe("active");
+    svc.close();
+  });
+
   it("forget archives and purge removes", () => {
     const dir = tmpDir("forget");
     const svc = new MemoryService(dir, "acct");
@@ -173,8 +251,10 @@ describe("memory daily job", () => {
       },
     });
     expect(seen).toContain("以后测试都用 vitest 跑");
-    expect(result?.turns).toBe(1);
-    expect(result?.job.status).toBe("done");
+    expect(result.ran).toBe(true);
+    if (!result.ran) throw new Error("expected daily job to run");
+    expect(result.turns).toBe(1);
+    expect(result.job.status).toBe("done");
     const saved = svc.list({ scope: "all", status: "active" });
     expect(saved.length).toBe(1);
     expect(saved[0].text).toContain("vitest");
@@ -187,7 +267,121 @@ describe("memory daily job", () => {
       now: 1_700_000_020_000,
       runner: async () => ({ ok: false }),
     });
-    expect(again).toBeUndefined();
+    expect(again.ran).toBe(false);
+    if (!again.ran) expect(again.reason).toBe("no-pending");
+  });
+
+  it("rejects user-origin evidence not from input and skips a poison batch after 3 failures", async () => {
+    const dir = tmpDir("daily-poison");
+    const hs = new HistoryStore(historyDbPath(dir));
+    const sid = hs.ensureUnboundSession("u1", 1_700_000_000_000);
+    const tid = hs.insertTurn({
+      sessionId: sid,
+      userId: "u1",
+      kind: "brain",
+      origin: "wechat",
+      agent: "brain",
+      status: "ok",
+      inputText: "用户说以后用 pnpm 安装依赖",
+      startedAt: 1_700_000_000_000,
+    });
+    hs.finalizeTurn(tid, {
+      status: "ok",
+      sentText: "收到。",
+      endedAt: 1_700_000_001_000,
+      durationMs: 1000,
+    });
+    hs.close();
+    const svc = new MemoryService(dir, "acct");
+    const runner = async () => ({
+      ok: true,
+      reply: JSON.stringify({
+        ops: [
+          {
+            op: "create",
+            text: "以后用 pnpm 安装依赖",
+            kind: "procedure",
+            scope: "global",
+            why: "用户说了",
+            origin: "user",
+            status: "active",
+            evidence: [{ turn_id: tid, session_id: sid, quote: "完全不在原文里的引文" }],
+          },
+        ],
+      }),
+    });
+    for (let i = 0; i < 2; i++) {
+      const r = await runDailyJob(dir, { account: "acct", now: 1_700_000_010_000 + i, runner });
+      expect(r.ran).toBe(true);
+      if (!r.ran) throw new Error("expected run");
+      expect(r.error).toBeTruthy();
+      expect(r.job.status).toBe("failed");
+      expect(svc.status().processedTurns).toBe(0);
+    }
+    const third = await runDailyJob(dir, { account: "acct", now: 1_700_000_010_002, runner });
+    expect(third.ran).toBe(true);
+    if (!third.ran) throw new Error("expected run");
+    expect(third.job.status).toBe("skipped");
+    expect(svc.status().processedTurns).toBe(1);
+    const after = await runDailyJob(dir, { account: "acct", now: 1_700_000_010_003, runner });
+    expect(after.ran).toBe(false);
+    if (!after.ran) expect(after.reason).toBe("no-pending");
+    svc.close();
+  });
+
+  it("daily ops cannot update a memory from another project scope", async () => {
+    const dir = tmpDir("daily-cross-scope");
+    const svc = new MemoryService(dir, "acct");
+    const other = svc.save({
+      text: "另一个项目的记忆不允许被每日批次修改",
+      kind: "fact",
+      scope: "project:other-project",
+      why: "测试",
+      quote: "原话",
+      confirmed: true,
+    });
+    const hs = new HistoryStore(historyDbPath(dir));
+    const sid = hs.ensureUnboundSession("u1", 1_700_000_000_000);
+    const tid = hs.insertTurn({
+      sessionId: sid,
+      userId: "u1",
+      kind: "brain",
+      origin: "wechat",
+      agent: "brain",
+      status: "ok",
+      inputText: "当前项目没有 cwd",
+      startedAt: 1_700_000_000_000,
+    });
+    hs.finalizeTurn(tid, {
+      status: "ok",
+      sentText: "好",
+      endedAt: 1_700_000_001_000,
+      durationMs: 1000,
+    });
+    hs.close();
+    const r = await runDailyJob(dir, {
+      account: "acct",
+      now: 1_700_000_010_000,
+      runner: async () => ({
+        ok: true,
+        reply: JSON.stringify({
+          ops: [
+            {
+              op: "update",
+              id: other.record.id,
+              text: "被越权修改后的内容",
+              why: "越权",
+            },
+          ],
+        }),
+      }),
+    });
+    expect(r.ran).toBe(true);
+    if (!r.ran) throw new Error("expected run");
+    expect(r.error).toBeTruthy();
+    const latest = svc.history(other.record.id)?.record;
+    expect(latest?.text).toBe(other.record.text);
+    svc.close();
   });
 });
 
@@ -258,5 +452,45 @@ describe("memory scheduler", () => {
     expect(s2.weekly).toBe("none");
     expect(dailyCalls).toBe(1);
     svc.close();
+  });
+
+  it("does not mark a locked/error job as done and retries next tick", async () => {
+    const dir = tmpDir("sched-locked");
+    const now = new Date(2026, 11, 22, 4, 0, 0).getTime();
+    let dailyCalls = 0;
+    let weeklyCalls = 0;
+    let notifications = 0;
+    const lockedDaily = async () => {
+      dailyCalls++;
+      return { ran: false as const, reason: "locked" as const };
+    };
+    const lockedWeekly = async () => {
+      weeklyCalls++;
+      return { ran: false as const, reason: "locked" as const };
+    };
+    const s1 = await runDueMemoryJobs(dir, {
+      now: () => now,
+      runDaily: lockedDaily as never,
+      runWeekly: lockedWeekly as never,
+      notify: async () => {
+        notifications++;
+      },
+    });
+    expect(s1.daily).toBe("skipped");
+    expect(s1.weekly).toBe("skipped");
+    expect(s1.needsRetry).toBe(true);
+    expect(notifications).toBe(0);
+    const s2 = await runDueMemoryJobs(dir, {
+      now: () => now,
+      runDaily: lockedDaily as never,
+      runWeekly: lockedWeekly as never,
+      notify: async () => {
+        notifications++;
+      },
+    });
+    expect(dailyCalls).toBe(2);
+    expect(weeklyCalls).toBe(2);
+    expect(s2.needsRetry).toBe(true);
+    expect(notifications).toBe(0);
   });
 });

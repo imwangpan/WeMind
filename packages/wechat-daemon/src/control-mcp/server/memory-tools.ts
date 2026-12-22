@@ -59,18 +59,20 @@ function clip(s: string, max = 120): string {
 }
 
 export function registerMemoryTools(server: McpServer, deps: ControlToolDeps): void {
-  let cachedCwd: string | undefined;
   const defaultCwd = (): string => {
-    if (cachedCwd) return cachedCwd;
     if (deps.fromTaskId !== undefined) {
       const t = listTasks(deps.owner).find((x) => x.id === deps.fromTaskId);
-      if (t?.cwd) return (cachedCwd = t.cwd);
+      if (t?.cwd) return t.cwd;
     }
-    if (deps.memoryCwd) return (cachedCwd = deps.memoryCwd);
-    return (cachedCwd = process.cwd());
+    const dynamic = typeof deps.memoryCwd === "function" ? deps.memoryCwd() : deps.memoryCwd;
+    return dynamic || process.cwd();
+  };
+  const memoryWritable = (): boolean => {
+    const v = typeof deps.memoryEnabled === "function" ? deps.memoryEnabled() : deps.memoryEnabled;
+    return v ?? true;
   };
   const withService = <T>(fn: (svc: ReturnType<typeof memoryServiceFor>) => T): T => {
-    const svc = memoryServiceFor(deps.dataDir, deps.owner);
+    const svc = memoryServiceFor(deps.dataDir, path.basename(deps.dataDir));
     try {
       return fn(svc);
     } finally {
@@ -272,6 +274,9 @@ export function registerMemoryTools(server: McpServer, deps: ControlToolDeps): v
     },
     async (input) => {
       try {
+        if (!memoryWritable()) {
+          return fail("MEMORY_DISABLED", "记忆系统当前已关闭，不能保存或修改记忆。");
+        }
         const result = withService((svc) =>
           svc.save({
             text: input.text,
@@ -326,6 +331,9 @@ export function registerMemoryTools(server: McpServer, deps: ControlToolDeps): v
     },
     async ({ id, reason }) => {
       try {
+        if (!memoryWritable()) {
+          return fail("MEMORY_DISABLED", "记忆系统当前已关闭，不能归档或修改记忆。");
+        }
         if (!dbExists()) return fail("MEMORY_NOT_FOUND", `没有这条记忆：${id}`);
         const r = withService((svc) => svc.forget(id, reason ?? "用户要求忘记", "mcp"));
         return ok(`已归档记忆 ${r.id}（状态 archived，可用 CLI memory rollback 恢复）。`, {

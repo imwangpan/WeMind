@@ -346,6 +346,8 @@ $env:WEMIND_BRAIN_HOME_ENV = "ACME_HOME"
 
 worker 副本详见 [7. 远程任务 Worker](07-远程任务-Worker.md#worker-配置)。
 
+**记忆注入**：brain 与 worker 都会在首轮按 cwd 解析项目 key，注入当前项目 + 全局作用域的记忆卡（项目 profile 优先），同一会话里同一项目 key 只注入一次；`memory.enabled` 关闭时不注入。brain 首轮系统提示另提示按需使用 `wemind_memory_search`、保存/遗忘工具以及导出后随消息发送。控制 MCP 的记忆工具始终注册，但按当前 `memory.enabled` 动态决定读写：关闭时只读查询/导出可用，写工具拒绝。
+
 ## 6.6 能力差异与接入检查（重要）
 
 > 这一节是 2026-10-24 补的：kiro/opencode 能「零代码」不代表所有 ACP agent 都能。接入前逐条打勾。

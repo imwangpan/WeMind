@@ -43,6 +43,9 @@ export function normalizeGitRemote(raw: string): string | null {
   return `${host}/${parts.join("/")}`;
 }
 
+const GIT_KEY_TTL_MS = 60_000;
+const gitKeyCache = new Map<string, { key: string | null; at: number }>();
+
 /** 在 cwd 向上查 `.git` 并读 origin；不是 git 仓库或没有 origin 返回 null。 */
 export function gitProjectKey(cwd: string): string | null {
   let dir: string;
@@ -66,6 +69,9 @@ export function gitProjectKey(cwd: string): string | null {
     cur = parent;
   }
   if (!root) return null;
+  // 每回合都可能解析多个回合的 cwd：短时缓存 git 结果，避免同步 git 反复阻塞事件循环。
+  const cached = gitKeyCache.get(root);
+  if (cached && Date.now() - cached.at < GIT_KEY_TTL_MS) return cached.key;
   try {
     const out = execFileSync("git", ["-C", root, "remote", "get-url", "origin"], {
       encoding: "utf-8",
@@ -73,8 +79,11 @@ export function gitProjectKey(cwd: string): string | null {
       stdio: ["ignore", "pipe", "ignore"],
       windowsHide: true,
     });
-    return normalizeGitRemote(out);
+    const key = normalizeGitRemote(out);
+    gitKeyCache.set(root, { key, at: Date.now() });
+    return key;
   } catch {
+    gitKeyCache.set(root, { key: null, at: Date.now() });
     return null;
   }
 }
@@ -91,7 +100,9 @@ export function projectKeyFromCwd(cwd: string): string {
     abs = path.resolve(cwd);
   }
   const base = path.basename(abs).replace(/[^\p{L}\p{N}._-]+/gu, "-") || "dir";
-  const hash = createHash("sha256").update(abs.toLowerCase()).digest("hex").slice(0, 8);
+  // 只在大小写不敏感的平台折叠大小写；Linux 上 `/project` 与 `/Project` 是不同目录。
+  const hashInput = process.platform === "win32" ? abs.toLowerCase() : abs;
+  const hash = createHash("sha256").update(hashInput).digest("hex").slice(0, 8);
   return `dir:${base}-${hash}`;
 }
 

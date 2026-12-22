@@ -62,9 +62,9 @@ export type ControlToolDeps = {
   /** 暂存本轮要随最终回复发出的附件（wemind_attach_file）。 */
   attachFile?: (ctx: AttachFileContext, input: unknown) => Promise<AttachFileResult>;
   /** 当前会话/任务的工作目录，供记忆工具解析项目作用域。 */
-  memoryCwd?: string;
-  /** 是否注册记忆工具（账号 memory.enabled）。 */
-  memoryEnabled?: boolean;
+  memoryCwd?: string | (() => string | undefined);
+  /** 记忆写入开关（账号 memory.enabled）；可传 getter 实时读取。只读查询/导出不受影响。 */
+  memoryEnabled?: boolean | (() => boolean);
 };
 
 const INSTRUCTION_MAX = 4_000;
@@ -763,7 +763,6 @@ export function registerControlTools(server: McpServer, deps: ControlToolDeps): 
       },
     );
   }
-  if (deps.memoryEnabled ?? true) {
-    registerMemoryTools(server, deps);
-  }
+  // 始终注册：关闭时只读查询/导出仍可用，写工具在调用时按实时设置拒绝。
+  registerMemoryTools(server, deps);
 }

@@ -7,6 +7,7 @@ import fs from "node:fs";
 import nodePath from "node:path";
 import { readWechatSettings, type MemorySettings } from "../agents/config/wechat-settings.js";
 import { getSessionCwd } from "../agents/config/session-cwd.js";
+import { openHistoryForRead } from "../history/query.js";
 import { resolveScope, normalizeScope } from "./scope.js";
 import { searchMemories, type MemorySearchResult } from "./search.js";
 import {
@@ -72,6 +73,29 @@ export type SaveMemoryResult = {
 function localDate(d: Date): string {
   const p = (n: number) => String(n).padStart(2, "0");
   return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}`;
+}
+
+/** 只读统计待处理回合；聊天库不存在时返回 undefined，不创建任何库。 */
+function countPendingTurnsForStatus(accountDir: string, store: MemoryStore): number | undefined {
+  const history = openHistoryForRead(accountDir);
+  if (!history) return undefined;
+  try {
+    const processed = store.processedTurnIds();
+    const rows = history.query<{ id: number }>(
+      "SELECT id FROM chat_turns WHERE ended_at IS NOT NULL",
+    );
+    let n = 0;
+    for (const r of rows) if (!processed.has(Number(r.id))) n += 1;
+    return n;
+  } catch {
+    return undefined;
+  } finally {
+    try {
+      history.close();
+    } catch {
+      /* ignore */
+    }
+  }
 }
 
 /** 计算下一个本机时间点（每日/每周），仅用于状态展示。 */
@@ -253,7 +277,8 @@ export class MemoryService {
     const quote = input.quote.trim();
     if (!quote) throw new Error("缺少 quote（来源原话或对话摘录）。");
     if (quote.length > 2000) throw new Error("quote 最多 2000 字。");
-    const scope = resolveScope(input.scope, input.cwd, { defaultGlobal: true });
+    // 设计 §6.2：不传 scope 时优先当前项目；没有 cwd 才落到 global。
+    const scope = resolveScope(input.scope, input.cwd);
     const origin = input.confirmed
       ? "user"
       : input.origin !== undefined
@@ -272,6 +297,10 @@ export class MemoryService {
           : {}),
       },
     ];
+    // 尽量在创建数据库前完成可判定的校验，避免失败留下空库。
+    if (input.replaces && !this.exists()) {
+      throw new Error(`要替代的记忆不存在：${input.replaces}`);
+    }
     const s = this.openWritable();
     const meta = {
       actor: input.actor ?? "agent",
@@ -327,7 +356,8 @@ export class MemoryService {
   forget(id: string, reason = "用户要求忘记", actor = "agent"): MemoryRecord {
     if (!this.settings().enabled)
       throw new Error("记忆系统已关闭（memory.enabled=false），不能修改记忆。");
-    const s = this.openWritable();
+    const s = this.openExisting(true);
+    if (!s) throw new Error(`记忆不存在：${id}`);
     const rec = s.getMemory(id);
     if (!rec) throw new Error(`记忆不存在：${id}`);
     if (rec.status === "archived") throw new Error(`记忆已经归档：${id}`);
@@ -360,15 +390,18 @@ export class MemoryService {
       const base = nodePath.resolve(this.exportDir) + nodePath.sep;
       if (!resolved.startsWith(base)) throw new Error("MCP 导出只能写到账号导出目录。");
     }
+    const history = opts.history === true;
+    const status = opts.status ?? (history ? undefined : "active,candidate");
     const baseOpts = {
       format: opts.format ?? "md",
       scope: opts.scope ?? "all",
       ...(opts.cwd ? { cwd: opts.cwd } : {}),
-      ...(opts.status ? { status: opts.status } : {}),
+      ...(status ? { status } : {}),
       ...(opts.kind ? { kind: opts.kind } : {}),
-      history: opts.history === true,
+      history,
       ...(opts.limit ? { limit: opts.limit } : {}),
-      account: this.accountKey,
+      // 导出只用账号目录名（哈希标签），不把 owner / 微信 id 写进快照。
+      account: nodePath.basename(this.accountDir),
       now: this.nowFn(),
     };
     if (opts.out === "-") {
@@ -389,16 +422,22 @@ export class MemoryService {
   }
 
   rollbackMemory(id: string, toVersion: number, actor = "cli", reason?: string): MemoryRecord {
+    if (!this.settings().enabled)
+      throw new Error("记忆系统已关闭（memory.enabled=false），不能回滚记忆。");
     const s = this.openWritable();
     return s.rollbackMemory(id, toVersion, actor, reason);
   }
 
   rollbackJob(jobId: string, actor = "cli", dryRun = false) {
+    if (!this.settings().enabled && !dryRun)
+      throw new Error("记忆系统已关闭（memory.enabled=false），不能回滚任务。");
     const s = this.openWritable();
     return s.rollbackJob(jobId, actor, { dryRun });
   }
 
   purge(id: string): boolean {
+    if (!this.settings().enabled)
+      throw new Error("记忆系统已关闭（memory.enabled=false），不能永久删除记忆。");
     const s = this.openWritable();
     return s.purgeMemory(id);
   }
@@ -430,6 +469,7 @@ export class MemoryService {
         byScope: counts.byScope ?? {},
       },
       processedTurns: exists && s ? s.processedCount() : 0,
+      ...(exists && s ? { pendingTurns: countPendingTurnsForStatus(this.accountDir, s) } : {}),
       lastJobs: jobs,
       settings,
       ...(nextDaily ? { nextDaily } : {}),

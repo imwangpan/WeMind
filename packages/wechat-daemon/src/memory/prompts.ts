@@ -17,7 +17,8 @@ export type PromptTurn = {
 
 function clip(s: string | undefined, max: number): string {
   const t = (s ?? "").trim();
-  return t.length > max ? `${t.slice(0, max)}…` : t;
+  // 不追加省略号：截断后的文本必须仍是原文字串，证据 quote 才能做子串匹配。
+  return t.length > max ? t.slice(0, max) : t;
 }
 
 function memoryView(m: MemoryRecord) {
@@ -48,8 +49,8 @@ export function buildDailyPrompt(input: {
 - 用户明确说“记住/以后都/不要…”：origin=user；证据 quote 必须是用户消息原文子串。否则 origin=inferred。
 - 用户明确要求才可 status=active；归纳/推测默认 candidate。已有记忆能覆盖就不要新建；冲突/过时用 update 或 supersede；不确定就保留候选。
 - scope 只能是 global，或本批会话所属的 project:<key>；不确定用 global。
-- 每条操作必须带 why(1–300 字) 和至少一条 evidence：{session_id, turn_id, quote}；quote 必须从对应回合原文逐字摘录。
-- op 只允许：create、update、supersede。update/supersede/archive 必须引用已有记忆 id。最多 50 条，没值得记的就输出 {"ops":[]}。
+- 每条操作必须带 why(1–300 字)。create/supersede 还必须带至少一条 evidence；update 的 evidence 可选（提供时必须为 {session_id, turn_id, quote}，quote 从对应回合原文逐字摘录）；archive/forget 只需 why。
+- op 只允许：create、update、supersede、archive、forget；update/supersede/archive/forget 必须引用已有记忆 id。最多 50 条，没值得记的就输出 {"ops":[]}。
 
 可用字段：
 - kind: preference | rule | fact | procedure | reference | episode | profile
@@ -58,6 +59,7 @@ export function buildDailyPrompt(input: {
 - create: {op:"create", text, kind, scope, origin, status?, why, evidence}
 - update: {op:"update", id, text?, kind?, origin?, status?, why, evidence?}
 - supersede: {op:"supersede", id, text, kind?, scope?, why, evidence}
+- archive/forget: {op:"archive"|"forget", id, why}
 
 data:
 ${JSON.stringify(
@@ -95,7 +97,7 @@ export function buildWeeklyPrompt(input: {
 - 同作用域内合并语义重复（merge）、更新过时（update）、替代冲突（supersede）、归档低价值/临时条目（archive）、把证据充分的候选提升为 active（promote）。
 - merge: {op:"merge", ids:[保留优先的第一个 id, 其余 id...], text, kind?, why, evidence?}；ids 至少 2 个且同作用域。
 - update/supersede/archive/promote 必须引用已有记忆 id。promote 只能用于 candidate。
-- 每条操作必须带 why(1–300 字)。text 4–500 字。evidence 可选；提供时 quote 必须来自相关旧记忆的证据原文。
+- 每条操作必须带 why(1–300 字)。text 4–500 字。evidence 可选；提供时 quote 必须来自相关旧记忆的证据原文。archive/forget/promote/merge 只需 why 和对应字段。
 - 每个项目维护一条 kind=profile、scope=当前作用域的 active 概览，概括项目目标、技术栈、关键约定、常用入口、近期重要决策（≤500 字）；全局用户画像同理。
 - 不确定就不要动；宁少勿错。最多 50 条，没整理必要就输出 {"ops":[]}。
 

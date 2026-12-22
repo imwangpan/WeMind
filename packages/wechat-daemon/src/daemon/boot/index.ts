@@ -518,7 +518,8 @@ export async function runDaemon(): Promise<void> {
       delegation: taskDelegation,
       isBrainTurn: (source) => source === "brain",
       delegationEnabled: () => readWechatSettings(DATA_DIR).settings.delegation === "auto",
-      memoryEnabled: readWechatSettings(DATA_DIR).settings.memory.enabled,
+      memoryEnabled: () => readWechatSettings(DATA_DIR).settings.memory.enabled,
+      memoryCwd: () => process.cwd(),
       onTaskStopped: (id) => purgeMediaRouteForStopped(ctx, owner, id),
       attachFile: (attachCtx, input) =>
         onAttachFile(attachCtx, input, {

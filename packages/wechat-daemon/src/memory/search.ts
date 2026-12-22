@@ -45,8 +45,17 @@ function scopeWhere(
   store: MemoryStore,
   opts: MemorySearchOptions,
 ): { sql: string; params: string[]; label: string } {
-  const cwd = opts.cwd ?? opts.projectScope?.replace(/^project:/, "");
-  const filter = resolveScopeFilter(opts.scope, cwd);
+  let filter: ReturnType<typeof resolveScopeFilter>;
+  if (
+    opts.projectScope &&
+    (opts.scope === undefined || opts.scope === "auto" || opts.scope === "")
+  ) {
+    filter = { kind: "set", scopes: [GLOBAL_SCOPE, opts.projectScope] };
+  } else if (opts.projectScope && opts.scope === "project") {
+    filter = { kind: "one", scope: opts.projectScope };
+  } else {
+    filter = resolveScopeFilter(opts.scope, opts.cwd);
+  }
   if (filter.kind === "all") return { sql: "", params: [], label: "all" };
   if (filter.kind === "one")
     return { sql: "m.scope = ?", params: [filter.scope], label: filter.scope };
@@ -66,11 +75,16 @@ export function searchMemories(
   const sc = scopeWhere(store, opts);
   const statuses = stringList(opts.status);
   const explicitAll = statuses?.includes("all") === true;
+  const validStatuses = statuses?.filter(
+    (s): s is string =>
+      s === "active" || s === "candidate" || s === "superseded" || s === "archived",
+  );
+  // 显式 status=all 才包含其它状态；非法 status 不能变成“不过滤”，回落默认 active。
   const statusList = explicitAll
     ? undefined
-    : statuses?.flatMap((s) =>
-        s === "active" || s === "candidate" || s === "superseded" || s === "archived" ? [s] : [],
-      );
+    : validStatuses && validStatuses.length > 0
+      ? validStatuses
+      : ["active"];
   const kinds = stringList(opts.kind);
   const base: string[] = [];
   const params: string[] = [];
@@ -81,10 +95,6 @@ export function searchMemories(
   if (statusList?.length) {
     base.push(`m.status IN (${statusList.map(() => "?").join(",")})`);
     params.push(...statusList);
-  } else if (!statusList && !explicitAll) {
-    // 默认只查 active；显式 status=all 才包含其它状态。
-    base.push("m.status = ?");
-    params.push("active");
   }
   if (kinds?.length) {
     base.push(`m.kind IN (${kinds.map(() => "?").join(",")})`);
@@ -93,7 +103,6 @@ export function searchMemories(
 
   let rows: Array<Record<string, unknown>>;
   let mode: "fts" | "list" | "none" = "list";
-  let note: string | undefined;
   if (query) {
     const match = buildMatchExpr(query);
     if (match.expr) {
@@ -105,7 +114,10 @@ export function searchMemories(
       let projectOrder = "";
       if (
         projectScope &&
-        (opts.scope === undefined || opts.scope === "auto" || opts.scope === "project")
+        (opts.scope === undefined ||
+          opts.scope === "auto" ||
+          opts.scope === "project" ||
+          opts.scope === "")
       ) {
         projectOrder = "CASE WHEN m.scope = ? THEN 0 ELSE 1 END, ";
         p.push(projectScope);
@@ -144,9 +156,7 @@ export function searchMemories(
     mode,
     ...(items.length === 0
       ? { note: "没有找到记忆；可尝试换关键词、scope=all，或先保存记忆。" }
-      : note
-        ? { note }
-        : {}),
+      : {}),
   };
 }
 

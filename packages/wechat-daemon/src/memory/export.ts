@@ -146,7 +146,10 @@ function toExported(rec: MemoryRecord, versions?: MemoryVersionRecord[]): Export
 
 function mdEscape(text: string): string {
   // 只做最少的 Markdown 安全处理：正文按原样展示，但避免出现未闭合的 HTML 注释/标签。
-  return text.replace(/\r\n/g, "\n").replace(/<\/?[a-zA-Z][^>]*>/g, (m) => `\`${m}\``);
+  return text
+    .replace(/\r\n/g, "\n")
+    .replace(/<!--|-->/g, (m) => `\`${m}\``)
+    .replace(/<\/?[a-zA-Z][^>]*>/g, (m) => `\`${m}\``);
 }
 
 function renderMarkdown(
@@ -229,7 +232,8 @@ export function renderMemoryExport(
   else if (filter.kind === "set") scopes = filter.scopes;
   const statuses = parseList(opts.status);
   const kinds = parseList(opts.kind);
-  const statusFilter = history && !statuses ? undefined : statuses;
+  // 默认只导出 active + candidate；--history 才默认包含全部状态（设计 §7.2）。
+  const statusFilter = statuses ?? (history ? undefined : ["active", "candidate"]);
   if (statusFilter?.includes("all")) {
     /* 所有状态 */
   }

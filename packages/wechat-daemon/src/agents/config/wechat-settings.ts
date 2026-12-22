@@ -156,14 +156,19 @@ export function normalizeMemory(raw: unknown): {
   };
   time("dailyTime", "每日整理时间");
   time("weeklyTime", "每周复盘时间");
+  const intValue = (v: unknown): number | undefined => {
+    if (typeof v === "number" && Number.isInteger(v)) return v;
+    if (typeof v === "string" && /^\d+$/.test(v.trim())) return Number(v.trim());
+    return undefined;
+  };
   if (rec.weeklyDay !== undefined) {
-    const n = typeof rec.weeklyDay === "number" ? rec.weeklyDay : Number(rec.weeklyDay);
-    if (Number.isInteger(n) && n >= 0 && n <= 6) value.weeklyDay = n;
-    else problems.push("memory.weeklyDay 只支持 0-6（0=周日），已按 0 处理");
+    const n = intValue(rec.weeklyDay);
+    if (n !== undefined && n >= 0 && n <= 6) value.weeklyDay = n;
+    else problems.push("memory.weeklyDay 只支持 0-6 的整数（0=周日），已按 0 处理");
   }
   if (rec.retentionDays !== undefined) {
-    const n = typeof rec.retentionDays === "number" ? rec.retentionDays : Number(rec.retentionDays);
-    if (Number.isInteger(n) && n >= 0 && n <= 3650) value.retentionDays = n;
+    const n = intValue(rec.retentionDays);
+    if (n !== undefined && n >= 0 && n <= 3650) value.retentionDays = n;
     else problems.push("memory.retentionDays 只支持 0-3650 的整数（0=永久），已按 0 处理");
   }
   return problems.length ? { value, problem: problems.join("；") } : { value };

@@ -387,6 +387,10 @@ function prepareCreate(
   if (ctx.mode === "daily") {
     const ev = validateDailyEvidence(rec.evidence, ctx, label, issues, true);
     if (issues.length) return undefined;
+    if (origin === "user" && !ev.hasInputQuote) {
+      issues.push(`${label}.origin=user 的 quote 必须来自用户输入 input_text`);
+      return undefined;
+    }
     const status: MemoryStatus =
       origin === "user" && requestedStatus === "active" && ev.hasInputQuote
         ? "active"
@@ -446,7 +450,7 @@ function requireExisting(
     );
     return undefined;
   }
-  if (ctx.mode === "weekly" && !ctx.allowedScopes.has(rec.scope)) {
+  if (!ctx.allowedScopes.has(rec.scope)) {
     issues.push(`${label}.id ${id} 不在本次作用域 ${[...ctx.allowedScopes].join(",")}`);
     return undefined;
   }
@@ -486,6 +490,15 @@ function prepareUpdate(
       const ev = validateDailyEvidence(rec.evidence, ctx, label, issues, true);
       hasInputQuote = ev.hasInputQuote;
       evidence = [...existingEvidence(existing), ...ev.evidence];
+    }
+    const effectiveOriginForCheck = origin ?? existing.origin;
+    if (
+      effectiveOriginForCheck === "user" &&
+      (origin === "user" || evidence !== undefined) &&
+      !hasInputQuote
+    ) {
+      issues.push(`${label}.origin=user 的 quote 必须来自用户输入 input_text`);
+      return undefined;
     }
   } else if (rec.evidence !== undefined) {
     evidence = weeklyEffectiveEvidence(ctx, [existing], rec.evidence, label, issues, false);
@@ -546,6 +559,10 @@ function prepareSupersede(
   if (ctx.mode === "daily") {
     const ev = validateDailyEvidence(rec.evidence, ctx, label, issues, true);
     if (issues.length) return undefined;
+    if (origin === "user" && !ev.hasInputQuote) {
+      issues.push(`${label}.origin=user 的 quote 必须来自用户输入 input_text`);
+      return undefined;
+    }
     const status: MemoryStatus =
       origin === "user" && requestedStatus === "active" && ev.hasInputQuote
         ? "active"
@@ -701,29 +718,55 @@ export function applyPreparedOps(
     jobSeq: ++seq,
     reason,
   });
+  const requireLive = (
+    id: string,
+    allowed: MemoryStatus[] = ["active", "candidate"],
+  ): MemoryRecord => {
+    const cur = store.getMemory(id);
+    if (!cur) throw new Error(`记忆不存在：${id}`);
+    if (!allowed.includes(cur.status)) {
+      throw new Error(`记忆 ${id} 当前状态为 ${cur.status}，不能执行该操作`);
+    }
+    if (!ctx.allowedScopes.has(cur.scope)) {
+      throw new Error(`记忆 ${id} 的作用域 ${cur.scope} 超出本次任务范围`);
+    }
+    return cur;
+  };
   for (const p of prepared) {
     if (p.op === "create") {
+      if (!ctx.allowedScopes.has(p.input.scope)) {
+        throw new Error(`创建作用域 ${p.input.scope} 超出本次任务范围`);
+      }
       const r = store.createMemory(p.input, meta(p.why));
       if (r.duplicate) counts.duplicate += 1;
       else counts.create += 1;
     } else if (p.op === "update") {
+      requireLive(p.id);
       store.updateMemory(p.id, p.patch, meta(p.why));
       counts.update += 1;
     } else if (p.op === "supersede") {
+      requireLive(p.oldId);
       store.supersedeMemory(p.oldId, p.input, { ...meta(p.why), jobSeq: seq });
       // supersedeMemory 内部对旧项用 jobSeq+1；把本地序号推进两格保持全局递增。
       seq += 1;
       counts.supersede += 1;
     } else if (p.op === "merge") {
+      const keeper = requireLive(p.keeperId);
+      for (const oldId of p.others) {
+        const old = requireLive(oldId);
+        if (old.scope !== keeper.scope) throw new Error("合并记忆必须同作用域");
+      }
       store.updateMemory(p.keeperId, p.patch, meta(p.why));
       for (const oldId of p.others) {
         store.markSuperseded(oldId, p.keeperId, meta(p.why));
       }
       counts.merge += 1;
     } else if (p.op === "archive" || p.op === "forget") {
+      requireLive(p.id);
       store.archiveMemory(p.id, meta(p.why), p.op);
       counts[p.op] += 1;
     } else if (p.op === "promote") {
+      requireLive(p.id, ["candidate", "active"]);
       store.promoteMemory(p.id, meta(p.why));
       counts.promote += 1;
     }

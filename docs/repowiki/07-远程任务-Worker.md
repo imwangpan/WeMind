@@ -394,6 +394,7 @@ worker 指向真实目录 + 默认免审批（内置预设各用自己 agent 的
 - `history-port.ts` 的 `finalize` 会先 upsert worker 的真实 ACP sessionId 再写回合行和 FTS 检索行，记录失败仍不影响任务本身；事件来自同一套进度回调，任务回合和微信回合靠 `kind` / `task_id` 区分。
 - 引用消息可反查本地聊天记录：用户引用 worker 的任务结果或自己发给 worker 的消息时，`history/quote-lookup.ts` 能找回原文（查不到退回占位）。
 - 任务进度与大脑进度共用 boot 注入的同一份用户级 `ProgressService`（`TaskRuntimeDeps.progress` 必传，旧单例测试用进程级共享默认实例）；任务进度到线静默暂停，不会吞掉用户的「继续」（`poller.test.ts` 守着）。
+- 任务首轮按项目 key 注入记忆卡（同一项目 key 一次，项目切换后重注入）；控制 MCP 的 `wemind_memory_*` 工具经 `x-wemind-cwd`/任务 cwd 解析当前项目，`memory.enabled` 关闭时不注入记忆卡且写工具拒绝。
 
 ## 7.8 配置项
 
@@ -430,6 +431,7 @@ worker 指向真实目录 + 默认免审批（内置预设各用自己 agent 的
 - `pid-record.test.ts`：`brain.pid`/`workers.pid.json` 的整数/JSON/数组三种形态兼容读。
 - `control-mcp/server/task-api.test.ts` / `cli/subcommands/cli-task-api.test.ts`：worker 权限、自消息、`requestId` 幂等、JSON 信封与参数错误。
 - `agents/managed/mcp-brain-control.test.ts`：worker 角色注入、开关、managed 副本替换 brain 控制条目。
+- `memory/memory.test.ts`：记忆库版本/回滚/导出默认状态、每日本地任务失败跳过与跨项目拒绝、周复盘、调度器锁冲突重试与记忆卡注入。
 
 **已实测（2026-10-29）**：同 agent 并发（opencode 两条）一轮样本未见互踩（长期风险仍在）；被强杀后 DSH（`resume`）/opencode（`load`）能接回原任务会话；qoder 任务续跑已实测（2026-10-27，1.1.78）。**仍未单独测**：`taskkill /T /F` 在 `session/load` 途中、以及杀池中某个特定 pid 的行为。结论与测量脚本见 [开发指南的端到端验收](11-开发指南.md)。
 
