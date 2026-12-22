@@ -7,6 +7,8 @@ import {
   applyAcpSessionMode,
   availableAcpModes,
   acpTurnFirstFrameMs,
+  acpTurnEmpty,
+  acpStopReason,
   acpUsageOf,
   beginAcpTurn,
   clearAcpTurn,
@@ -1102,5 +1104,56 @@ describe("promptAcp（用户主动中断：signal）", () => {
     await vi.advanceTimersByTimeAsync(31_000);
     await vi.advanceTimersByTimeAsync(6_000);
     await assertion;
+  });
+});
+
+describe("空回合判定", () => {
+  it("只有状态帧、无文本无工具调用 → 空回合", () => {
+    const { host, turn } = fakeHost();
+    beginAcpTurn(turn, "s");
+    handleAcpFrame(
+      {
+        method: "session/update",
+        params: { sessionId: "s", update: { sessionUpdate: "session_info_update" } },
+      },
+      host,
+    );
+    expect(acpTurnEmpty(turn, "s")).toBe(true);
+  });
+
+  it("有工具调用或有文本 → 不算空回合", () => {
+    const { host, turn } = fakeHost();
+    beginAcpTurn(turn, "s");
+    handleAcpFrame(
+      {
+        method: "session/update",
+        params: { sessionId: "s", update: { sessionUpdate: "tool_call", toolCallId: "t1" } },
+      },
+      host,
+    );
+    expect(acpTurnEmpty(turn, "s")).toBe(false);
+
+    const { host: h2, turn: t2 } = fakeHost();
+    beginAcpTurn(t2, "s");
+    handleAcpFrame(
+      {
+        method: "session/update",
+        params: {
+          sessionId: "s",
+          update: {
+            sessionUpdate: "agent_message_chunk",
+            content: { type: "text", text: "答" },
+          },
+        },
+      },
+      h2,
+    );
+    expect(acpTurnEmpty(t2, "s")).toBe(false);
+  });
+
+  it("acpStopReason 读取 result.stopReason，缺失返回 undefined", () => {
+    expect(acpStopReason({ stopReason: "end_turn" })).toBe("end_turn");
+    expect(acpStopReason(undefined)).toBeUndefined();
+    expect(acpStopReason({})).toBeUndefined();
   });
 });

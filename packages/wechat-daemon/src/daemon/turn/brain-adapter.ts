@@ -385,7 +385,6 @@ export class BrainTurnAdapter implements TurnAdapter {
     if (imageNote) parts.push(imageNote);
     if (result.text) parts.push(result.text);
     if (inboundNote) parts.push(inboundNote);
-    if (!parts.length && result.status === "ok") parts.push("（没有内容）");
     return {
       text: parts.join("\n\n"),
       error: result.status === "failed" ? result.text : undefined,

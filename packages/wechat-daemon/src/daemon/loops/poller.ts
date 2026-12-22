@@ -293,6 +293,7 @@ export async function pollerLoop(deps: PollerDeps): Promise<void> {
         }
         const route = decideInboundRoute({
           recipientTaskId: recipient?.taskId ?? null,
+          recipientSticky: !!recipient?.sticky,
           attachmentCount: parts.attachments.length,
           hasText: !!text.trim(),
           hasCommand: !!(ctrl || tctrl || brainEscape),

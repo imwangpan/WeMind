@@ -351,6 +351,29 @@ describe("runTurn 内核", () => {
     expect(hist.finalized[0].status).toBe("stopped");
   });
 
+  it("ok 回合空文本且无媒体：按失败提示，不再发「（没有内容）」", async () => {
+    const adapter = makeAdapter({ ask: vi.fn(async () => ({ text: "", sessionId: "s1" })) });
+    const { delivery, sent } = makeDelivery();
+    const hist = makeHistory();
+    const outcome = await runTurn(spec(), {
+      adapter,
+      policy: policy(),
+      delivery,
+      history: hist.history,
+    });
+    expect(outcome.status).toBe("failed");
+    expect(sent).toHaveLength(1);
+    expect(sent[0].text).toBe("错误：agent 没有返回任何内容");
+    expect(sent[0].text).not.toContain("（没有内容）");
+    expect(hist.finalized[0].status).toBe("failed");
+  });
+
+  it("BrainTurnAdapter 空文本 ok 回合不再自行补「（没有内容）」", () => {
+    const realAdapter = new BrainTurnAdapter({ ctx: {} as never });
+    const draft = realAdapter.formatOutcome({ text: "", status: "ok" }, spec());
+    expect(draft.text).toBe("");
+  });
+
   it("staged 附件：同回合去重、最多 20 个，finalize 时统一交给 sendReplyMedia", async () => {
     let captured: TurnHandle | undefined;
     const sendReplyMedia = vi.fn(

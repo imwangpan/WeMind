@@ -59,7 +59,7 @@ daemon 在发送最终回复前解析这些标记，逐个发媒体，再把剩�
 - 图片解析：`packages/wechat-daemon/src/daemon/messaging/image-reply.ts`。识别 Markdown 图片与裸图 URL，单图 25MB，URL 下载最多 3 次重定向。
 - 连发额度：`canSendMedia(sentCount, limit)` = `sentCount < limit - 1`，始终给最终文字预留最后一条消息。
 - 统一发送：`packages/wechat-daemon/src/daemon/turn/reply-media.ts` 的 `sendReplyMedia()` 按「图片 → 文件/视频 → 剩余文本」发送，失败项合并成说明附在文本后；被敏感名单拦下的附件记入 `SensitiveAllowStore.rememberPending()`，用户回复「允许敏感文件」时由 `fast-lane.ts:311` 先开窗口再 `releasePendingSensitive()` 补发。
-- 回合内核：`packages/wechat-daemon/src/daemon/turn/kernel.ts:335` 在 `replyMode === "reply-media"` 且存在 `draftText` 时调用 `delivery.sendReplyMedia(target, draftText, opts)`；非 `reply-media` 走 `draftMedia` 循环（`:343`）；文本为空且未发出任何媒体时补发 `（没有内容）`。
+- 回合内核：`packages/wechat-daemon/src/daemon/turn/kernel.ts:335` 在 `replyMode === "reply-media"` 且存在 `draftText` 时调用 `delivery.sendReplyMedia(target, draftText, opts)`；非 `reply-media` 走 `draftMedia` 循环（`:343`）；文本为空且未发出任何媒体时，`status === "ok"` 按失败处理并给失败提示（2026-12-22 起不再补发 `（没有内容）`）。
 - 界面约束：微信一条消息不能同时是文本和媒体，所以只能「媒体先、最终文字最后」；连发额度和挂起队列由 `SendPipeline` / `DeliveryService` 统一管。
 
 ### 2.2 控制 MCP 现状
@@ -446,7 +446,7 @@ export type TurnHandle = {
 3. 发送顺序：**暂存媒体（调用顺序）→ 最终文本**。不再解析最终文本里的图片/附件链接，也不存在链接媒体合并与去重。
 4. 去重只在工具提交时按 `sourceKey` 做回合内幂等。
 5. 计数与额度：每个实际尝试发送的媒体都按现有逻辑 `budgetOf(to).count += 1` 并受 `canSendMedia` 限制；额度不足记 `reason: "budget"` 的失败项，最终文本附失败说明，和现在一致。
-6. 文本为空且没有任何媒体发出时，保持现有 `（没有内容）` 兜底；有媒体发出且无文本时，不再补发空文本（现有行为）。
+6. 文本为空且没有任何媒体发出时，`status === "ok"` 按失败处理并给失败提示（2026-12-22 起不再发 `（没有内容）`）；有媒体发出且无文本时，不再补发空文本（现有行为）。
 7. 聊天记录回执：沿用 `receipts` 与 `DeliveryService` 的落库逻辑；暂存媒体使用现有 `DeliveryReceipt` 结构（`kind: image/file`、`media`、`ok`、`error`）。
 
 `sendReplyMedia` 的签名调整（示意）：
@@ -549,7 +549,7 @@ sendReplyMedia(
   - 单测：brain cwd 与 task cwd 传入 `TurnSpec`；相对路径分别按各自 cwd 解析。
   - 单测：brain 按 `owner` 绑定；ACP worker 按 taskId 绑定并校验归属；配置型 worker 缺 `from_task_id` 报错、传错/不属于 owner/非活跃报错；external 拒绝。
   - 单测：proxy 在 worker 进程 env 下把 brain 配置条目来源覆盖为 worker；brain 进程保持 brain。
-  - 单测：暂存发送顺序、额度、失败说明、空文本、`（没有内容）`、回执记录、敏感 pending。
+  - 单测：暂存发送顺序、额度、失败说明、空文本按失败提示、回执记录、敏感 pending。
   - 集成：通过 HTTP MCP 调用 `wemind_attach_file`，验证工具返回、回合结束发送与聊天记录。
 
 ### 阶段 2：切换提示 + 删除链接出站路径 + 能力判定

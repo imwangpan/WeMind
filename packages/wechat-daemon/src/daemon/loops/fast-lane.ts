@@ -20,7 +20,12 @@ import { renderTaskOverview, STATUS_LABEL } from "../../tasks/task-table.js";
 import { LONG_REPLY_THRESHOLD, replyBytes } from "../messaging/md-reply.js";
 import { isOwnerOnly } from "../../ipc/chat-command-specs.js";
 import { handleControl } from "../daemon-control.js";
-import { deliveryTarget, waitForSettledAttachments, type MediaRoute } from "../media-route.js";
+import {
+  appendBatchAttachments,
+  deliveryTarget,
+  waitForSettledAttachments,
+  type MediaRoute,
+} from "../media-route.js";
 import { isFlushWord } from "../messaging/inbound-media.js";
 import { parallelTaskHint } from "../turn/turn-policy.js";
 import { releasePendingSensitive } from "../turn/reply-media.js";
@@ -206,6 +211,8 @@ export async function handleFastItem(deps: FastLaneDeps, item: QueuedMsg): Promi
       if (waited > 0) log.info(`media-route: 等后到的附件 ${waited}ms（#${taskId}）`);
     }
     const batch = mediaRoute.takePending(from);
+    // 默认收件人：收到的附件直接随本条消息交给任务（与大脑一致），不再等文字或「好了」。
+    if (item.attachments?.length) appendBatchAttachments(batch, item.messageId, item.attachments);
     // 队列可能是在**另一条任务**当收件人时攒的（指针过期后重新设过收件人）：按批次归属投递。
     const targetId = deliveryTarget(batch, taskId);
     const flushOnly = batch.items.length > 0 && isFlushWord(item.text);
@@ -321,7 +328,8 @@ export async function handleFastItem(deps: FastLaneDeps, item: QueuedMsg): Promi
       r = "处理指令出错：" + String(e);
     }
     log.info("control:", JSON.stringify(ctrl), "->", r.replace(/\n/g, " | "));
-    await notice(r);
+    // 空串 = 回执由回合内核自己发（如大脑停止），这里不另发一条，避免连发两条停止提示。
+    if (r) await notice(r);
     return;
   }
 
@@ -353,7 +361,7 @@ export async function handleFastItem(deps: FastLaneDeps, item: QueuedMsg): Promi
             sensitiveAllow: ctx.sensitiveAllow,
           });
           log.info("task: stop(bare) -> brain:", r.replace(/\n/g, " | "));
-          await notice(r);
+          if (r) await notice(r);
           return;
         }
         if (target.status !== "running") {
