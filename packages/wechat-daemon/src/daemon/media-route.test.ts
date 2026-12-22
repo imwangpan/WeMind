@@ -3,11 +3,13 @@ import { describe, expect, it } from "vitest";
 import { recipientNote } from "./loops/fast-lane.js";
 import type { InboundAttachment } from "./daemon-routing.js";
 import {
+  appendBatchAttachments,
   decideInboundRoute,
   deliveryTarget,
   MediaRoute,
   waitForSettledAttachments,
 } from "./media-route.js";
+import type { PendingBatch } from "./media-route.js";
 
 /** 队列只存引用，不读内容；用最小占位对象即可。 */
 const att = (id: string) =>
@@ -296,6 +298,26 @@ describe("decideInboundRoute（poller 分拣）", () => {
     });
   });
 
+  it("默认收件人（常驻档）：附件直接交给它，不攒待投递队列", () => {
+    expect(
+      decide({ recipientTaskId: 5, recipientSticky: true, attachmentCount: 2, hasText: false }),
+    ).toEqual({ kind: "recipient", recipientTaskId: 5 });
+    expect(
+      decide({ recipientTaskId: 5, recipientSticky: true, attachmentCount: 1, hasText: true }),
+    ).toEqual({ kind: "recipient", recipientTaskId: 5 });
+  });
+
+  it("默认收件人带附件的命令仍走大脑（命令优先）", () => {
+    expect(
+      decide({
+        recipientTaskId: 5,
+        recipientSticky: true,
+        attachmentCount: 1,
+        hasCommand: true,
+      }),
+    ).toEqual({ kind: "brain" });
+  });
+
   it("有收件人：无前缀文字交给它", () => {
     expect(decide({ recipientTaskId: 5 })).toEqual({ kind: "recipient", recipientTaskId: 5 });
   });
@@ -482,5 +504,26 @@ describe("推送末尾的「无前缀消息归谁」（recipientNote）", () => 
     const route = new MediaRoute(90_000, () => 1_000);
     route.arm("u", 7, "task-7@u");
     expect(recipientNote(route, "u")).toContain("闲置 90 秒会超时");
+  });
+});
+
+describe("appendBatchAttachments（默认收件人附件直接并入当前批）", () => {
+  it("空批次：附件与分组都记下", () => {
+    const batch: PendingBatch = { items: [] as InboundAttachment[], messageIds: [] as string[] };
+    appendBatchAttachments(batch, "m1", [att("a")]);
+    expect(batch.items).toHaveLength(1);
+    expect(batch.messageIds).toEqual(["m1"]);
+    expect(batch.parts).toEqual([{ messageId: "m1", items: [batch.items[0]] }]);
+  });
+
+  it("旧批次没有 parts：先按原 items 补齐分组再追加", () => {
+    const old = att("old");
+    const batch: PendingBatch = { items: [old], messageIds: ["m0"] };
+    appendBatchAttachments(batch, "m1", [att("a")]);
+    expect(batch.items).toHaveLength(2);
+    expect(batch.parts).toEqual([
+      { messageId: "m0", items: [old] },
+      { messageId: "m1", items: [batch.items[1]] },
+    ]);
   });
 });

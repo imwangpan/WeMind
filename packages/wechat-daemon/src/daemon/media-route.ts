@@ -10,6 +10,7 @@ import type { InboundAttachment } from "./daemon-routing.js";
  *  解析顺序是「临时档 → 常驻档 → 大脑」：临时档到期后自动回落到常驻档，不会一路退回大脑。
  *  - 收件人指向某条任务；在它有效期内，非文本消息进「待投递队列」，纯文本（非命令）标记为一起提交；
  *  - 提交点（文本到达 / `好了` / 空闲到期）把队列里的附件与文字**合成一个多模态回合**交给任务；
+ *  - 临时档（`#N`）才攒附件；常驻档（`默认收件人 #N`）与大脑一致：收到附件直接随消息交给任务，不攒也不发「好了」提示；
  *  - 到期（滑动空闲 TTL）自动取消并回执，绝不静默切换归属。
  *
  * 内存态、不落盘：daemon 重启后两档都消失（安全默认——之后的消息回到大脑），pending 也一并丢弃。
@@ -271,6 +272,24 @@ export function deliveryTarget(
   return batch.items.length ? (batch.taskId ?? fallbackTaskId) : fallbackTaskId;
 }
 
+/**
+ * 把一条消息的附件并入待投递批次（保留按消息分组）。
+ * 默认收件人模式收到附件时直接用它把本条消息的附件带进同一回合，不进待投递队列。
+ */
+export function appendBatchAttachments(
+  batch: PendingBatch,
+  messageId: string,
+  items: InboundAttachment[],
+): void {
+  if (!items.length) return;
+  if (!batch.parts?.length && batch.items.length) {
+    batch.parts = [{ messageId: batch.messageIds[0] || undefined, items: [...batch.items] }];
+  }
+  batch.items.push(...items);
+  if (messageId) batch.messageIds.push(messageId);
+  (batch.parts ??= []).push({ messageId: messageId || undefined, items: [...items] });
+}
+
 /** poller 对一条入站消息的分拣结果。 */ export type InboundRoute =
   | { kind: "buffer"; recipientTaskId: number }
   | { kind: "recipient"; recipientTaskId: number }
@@ -285,6 +304,8 @@ export function deliveryTarget(
  */
 export function decideInboundRoute(input: {
   recipientTaskId: number | null;
+  /** 收件人是常驻档（默认收件人）：收到附件直接交给任务，不攒待投递队列。 */
+  recipientSticky?: boolean;
   attachmentCount: number;
   hasText: boolean;
   hasCommand: boolean;
@@ -295,6 +316,7 @@ export function decideInboundRoute(input: {
 }): InboundRoute {
   const {
     recipientTaskId,
+    recipientSticky,
     attachmentCount,
     hasText,
     hasCommand,
@@ -303,8 +325,9 @@ export function decideInboundRoute(input: {
     mcpToBrain,
   } = input;
   if (recipientTaskId !== null && !hasCommand && !delegationReject) {
-    if (attachmentCount > 0) return { kind: "buffer", recipientTaskId };
-    if (hasText) return { kind: "recipient", recipientTaskId };
+    // 临时收件人仍走「附件先攒、文字/好了/超时再交」；默认收件人和大脑一致：附件直接交。
+    if (attachmentCount > 0 && !recipientSticky) return { kind: "buffer", recipientTaskId };
+    if (attachmentCount > 0 || hasText) return { kind: "recipient", recipientTaskId };
   }
   if (delegationReject) return { kind: "fast" };
   if (!mcpToBrain && fastLane) return { kind: "fast" };
