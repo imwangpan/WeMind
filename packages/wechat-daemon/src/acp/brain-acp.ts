@@ -33,6 +33,8 @@ import { ensureEntry, markUsed, titleOf, touchEntry } from "../sessions/session-
 import { stripHandoffPrefix } from "../sessions/handoff.js";
 import { updateRuleHint } from "../shared/update-rule.js";
 import { applyMediaToPrompt } from "./prompt-media.js";
+import { buildMemoryCard } from "../memory/inject.js";
+import { projectScopeFromCwd } from "../memory/scope.js";
 import {
   applyAcpModel,
   applyAcpSessionMode,
@@ -123,7 +125,7 @@ export function brainSystemHint(cli: string = "wemind", mediaHint?: string): str
   return (
     "（系统提示：你正在通过微信和用户对话。" +
     media +
-    " 其余正常用文字/Markdown 回复。如果用户想接入新的 ACP agent，先运行 `" +
+    " 其余正常用文字/Markdown 回复。如果工具列表里有 `wemind_memory_*`：用户问是否记得、查看偏好或项目背景时先用 `wemind_memory_search`/`wemind_memory_list`；导出记忆用 `wemind_memory_export` 再用 `wemind_attach_file` 发文件；只有用户明确要求记住或忘记时才用 `wemind_memory_save`/`wemind_memory_forget`。如果用户想接入新的 ACP agent，先运行 `" +
     cli +
     " agent guide` 取本机接入指南；不要凭记忆猜字段。如果工具列表里有 `wemind_control`：遇到复杂或耗时的任务，用 `wemind_task_dispatch` 直接派给后台 worker（用 `context` 带上它需要的少量聊天背景），不要为了等它而停止对话；派发后继续和用户聊。WeMind 后台任务会跨对话存在、出现在任务列表里并带 #N，还有 10 秒拒绝窗；如果你自带当前回合的临时子任务/子代理能力，那只属于当前回合，不要把它说成 WeMind 的 #N 任务，也不要混用两者的编号。派发后 10 秒内用户回「拒绝」，系统会取消这条任务并让你在当前对话接着做；同一件事不要重复派发。工具结果里 `MUST_SEND_VERBATIM:` 标记下方那段要原样放进最终回复，保留 #N 和拒绝规则，可以前后加自己的话，但不要发送标记行；daemon 不会再单独发一条派发通知。此提示只出现一次，无需理会本句。）\n\n" +
     updateRuleHint(cli)
@@ -153,6 +155,8 @@ const turn = newTurnState(); // 当前回合的拼接缓冲与进度状态
 const rpcState = { lastFrameAt: 0, frameSeq: 0 }; // 最近收帧时间 + 累计序号（首帧/回放判定）
 // 已发过媒体提示的 session → 当时的工具可达模式；模式变化时补发一次简短更新。
 const hintedSessions = new Map<string, "mcp" | "unavailable">();
+// 记忆卡已注入到的 sessionId → cwd key；新会话或 cwd 变化时重新注入。
+const memoryCardSessions = new Map<string, string>();
 type ProgressEvent = AcpProgressEvent;
 
 const host: AcpHost = {
@@ -609,6 +613,17 @@ async function runTurn(
       type: "text",
       text: "（系统提示：上一轮因长时间没有任何响应被中断，你可能已经执行过部分步骤。先检查已完成的部分，不要重复，然后继续完成用户的要求。）",
     });
+  }
+  try {
+    const memCwd = getSessionCwd(ag.name, sid) ?? process.cwd();
+    const memKey = projectScopeFromCwd(memCwd) ?? "";
+    const card = buildMemoryCard(DATA_DIR, memCwd, { accountKey: path.basename(DATA_DIR) });
+    if (card && memoryCardSessions.get(sid) !== memKey) {
+      memoryCardSessions.set(sid, memKey);
+      prompt.push({ type: "text", text: card });
+    }
+  } catch {
+    /* 记忆注入失败不影响对话 */
   }
   prompt.push({
     type: "text",

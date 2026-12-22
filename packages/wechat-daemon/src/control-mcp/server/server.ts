@@ -35,6 +35,10 @@ export type ControlMcpOptions = {
   onTaskStopped?: (id: number | "all" | undefined) => number;
   /** 暂存本轮要随最终回复发出的附件（wemind_attach_file）。 */
   attachFile?: (ctx: AttachFileContext, input: unknown) => Promise<AttachFileResult>;
+  /** 记忆写入开关（账号 memory.enabled）；可传 getter 以实时读取设置。只读查询/导出不受影响。 */
+  memoryEnabled?: boolean | (() => boolean);
+  /** 当前工作目录（供记忆工具解析项目作用域）；proxy 可透传 x-wemind-cwd。 */
+  memoryCwd?: string | (() => string | undefined);
 };
 
 export type ControlMcpHandle = {
@@ -54,6 +58,8 @@ function createControlServer(opts: ControlMcpOptions, ctx: ControlContext): McpS
     { name: "wemind_control", version: opts.version },
     { instructions: ctx.source === "worker" ? WORKER_CONTROL_MCP_GUIDE : CONTROL_MCP_GUIDE },
   );
+  const memoryCwd =
+    ctx.cwd ?? (typeof opts.memoryCwd === "function" ? opts.memoryCwd() : opts.memoryCwd);
   registerControlTools(server, {
     owner: opts.owner,
     dataDir: opts.dataDir,
@@ -65,6 +71,8 @@ function createControlServer(opts: ControlMcpOptions, ctx: ControlContext): McpS
     isBrainTurn: opts.isBrainTurn ? () => opts.isBrainTurn?.(ctx.source) ?? false : undefined,
     delegationEnabled: opts.delegationEnabled,
     onTaskStopped: opts.onTaskStopped,
+    memoryEnabled: opts.memoryEnabled,
+    memoryCwd,
     attachFile: opts.attachFile
       ? (ctx2, input) =>
           opts.attachFile!(
@@ -268,7 +276,9 @@ export async function startControlMcpServer(
       typeof rawTaskId === "string" && Number.isInteger(Number(rawTaskId)) && Number(rawTaskId) > 0
         ? Number(rawTaskId)
         : undefined;
-    contextStorage.run({ source, ...(taskId ? { taskId } : {}) }, () => {
+    const cwdRaw = req.headers["x-wemind-cwd"];
+    const cwd = typeof cwdRaw === "string" && cwdRaw.trim() ? cwdRaw.trim() : undefined;
+    contextStorage.run({ source, ...(taskId ? { taskId } : {}), ...(cwd ? { cwd } : {}) }, () => {
       void mcpNode(req, res).catch((e) => {
         opts.log("warn", "control MCP request failed:", String(e));
         if (!res.headersSent && !res.destroyed) writeJson(res, 500, { error: "internal error" });

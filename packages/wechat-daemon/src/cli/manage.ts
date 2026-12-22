@@ -19,6 +19,7 @@ import { cmdSession, cmdSessionCurrent } from "./subcommands/cli-session.js";
 import { cmdAutostart } from "./subcommands/autostart.js";
 import { cmdLog, LOG_USAGE, parseLogArgs } from "./subcommands/cli-log.js";
 import { cmdChat } from "./subcommands/cli-chat.js";
+import { cmdMemory } from "./subcommands/cli-memory.js";
 import { cmdConfig, cmdEnv, cmdMcp, cmdWorkspace } from "./subcommands/cli-config.js";
 import { cmdControlMcp } from "./subcommands/cli-control-mcp.js";
 import { cmdTui } from "./subcommands/cli-tui.js";
@@ -170,6 +171,9 @@ export async function runManage(argv: string[]): Promise<void> {
       break;
     case "chat":
       print(cmdChat(rest));
+      break;
+    case "memory":
+      print(cmdMemory(rest));
       break;
     case "mcp":
       print(cmdMcp(rest));
@@ -576,6 +580,8 @@ export function helpText(): string {
                                  删除 N 天之前的记录（N=0 全删；daemon 也会按保留策略自动清）
   chat config [days 3|7|14|30|0] [max-mb N|0] [on|off] [--key <key|label>]
                                  记多久 / 库体积上限 / 是否记录（0 = 永久或不限；不给参数显示当前档位）
+  memory [status|list|search|show|history|export|save|forget|rollback|purge] [...args] [--key <key|label>]
+                                 按账号查看/检索/导出/管理记忆（版本可回滚；导出默认落到 <账号目录>/memory/export）
   mcp list|enable|disable|add|remove [--key <key|label>]
                                  管理 brain MCP 激活集 / overlay disable / extra
   control-mcp print-config [--http|--stdio] [--key <key|label>]

@@ -26,6 +26,8 @@ export type ControlContext = {
   source: ControlSource;
   /** 控制 MCP 来自哪条 worker 任务；brain/external 通常没有。 */
   taskId?: number;
+  /** 发起 MCP 请求的客户端工作目录（proxy 透传）；用于记忆作用域解析。 */
+  cwd?: string;
 };
 
 /** wemind_attach_file 的返回值；成功只代表已暂存，不代表已发送。 */

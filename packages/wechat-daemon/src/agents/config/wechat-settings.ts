@@ -22,6 +22,36 @@ import { writeJsonAtomic } from "../../shared/io/atomic-json.js";
 /** 回复风格：目前只有 `concise`（精简）一档；`null` 表示不注入，行为与终端一致。 */
 export type ReplyStyle = "concise";
 
+export type MemorySettings = {
+  /** 总开关；关闭后不注入记忆卡、不自动整理、不提供 memory 工具。 */
+  enabled: boolean;
+  dailyEnabled: boolean;
+  /** 每日整理时间（本机时区，HH:MM，默认 03:00）。 */
+  dailyTime: string;
+  weeklyEnabled: boolean;
+  /** 每周复盘：0=周日 … 6=周六（默认 0）。 */
+  weeklyDay: number;
+  weeklyTime: string;
+  /** 已归档记忆保留天数：0=永久（默认）；超过该天数且不再被其他记忆引用的归档记忆会被清理。 */
+  archivedRetentionDays: number;
+  /** 后台整理使用的 ACP agent 名；null 沿用账号默认 worker（未配则回落大脑）。 */
+  agent: string | null;
+  /** 每周复盘完成后是否发微信短报（默认开启）。 */
+  weeklyNotify: boolean;
+};
+
+export const DEFAULT_MEMORY_SETTINGS: MemorySettings = {
+  enabled: true,
+  dailyEnabled: true,
+  dailyTime: "03:00",
+  weeklyEnabled: true,
+  weeklyDay: 0,
+  weeklyTime: "04:00",
+  archivedRetentionDays: 0,
+  agent: null,
+  weeklyNotify: true,
+};
+
 export type WechatSettings = {
   version: 1;
   replyStyle: ReplyStyle | null;
@@ -29,6 +59,8 @@ export type WechatSettings = {
   delegation: DelegationMode;
   /** 聊天记录：是否写入、保留天数（0=永久）、体积上限（0=不限）。 */
   history: RetentionOptions;
+  /** 记忆系统：总开关、每日整理、每周复盘、归档清理。 */
+  memory: MemorySettings;
 };
 
 export type DelegationMode = "auto" | "off";
@@ -48,6 +80,7 @@ export function defaultWechatSettings(): WechatSettings {
     replyStyle: null,
     delegation: "auto",
     history: normalizeRetention({}),
+    memory: { ...DEFAULT_MEMORY_SETTINGS },
   };
 }
 
@@ -90,6 +123,73 @@ export function normalizeHistory(raw: unknown): {
     days: rec.days as number,
     maxBytes: rec.maxBytes as number,
   });
+  return problems.length ? { value, problem: problems.join("；") } : { value };
+}
+
+/**
+ * 规范化 `memory` 字段：逐项回落默认并汇总 problem；未知键忽略（不删除文件里的手写内容）。
+ * 所有开关默认开启，缺字段与老设置文件都保持默认。
+ */
+export function normalizeMemory(raw: unknown): {
+  value: MemorySettings;
+  problem?: string;
+} {
+  const fallback = (): MemorySettings => ({ ...DEFAULT_MEMORY_SETTINGS });
+  if (raw === undefined || raw === null) return { value: fallback() };
+  if (typeof raw !== "object" || Array.isArray(raw)) {
+    return { value: fallback(), problem: "memory 不是对象，已按默认配置处理" };
+  }
+  const rec = raw as Record<string, unknown>;
+  const problems: string[] = [];
+  const value = fallback();
+  const bool = (
+    key: "enabled" | "dailyEnabled" | "weeklyEnabled" | "weeklyNotify",
+    label: string,
+  ): void => {
+    if (rec[key] === undefined) return;
+    if (typeof rec[key] === "boolean") value[key] = rec[key];
+    else
+      problems.push(
+        `memory.${key} 不是布尔值，${label}已按默认 ${value[key] ? "开启" : "关闭"} 处理`,
+      );
+  };
+  bool("enabled", "总开关");
+  bool("dailyEnabled", "每日整理");
+  bool("weeklyEnabled", "每周复盘");
+  bool("weeklyNotify", "每周复盘通知");
+  const time = (key: "dailyTime" | "weeklyTime", label: string): void => {
+    if (rec[key] === undefined) return;
+    const s = typeof rec[key] === "string" ? rec[key].trim() : "";
+    const m = /^([01]?\d|2[0-3]):([0-5]\d)$/.exec(s);
+    if (m) value[key] = `${m[1].padStart(2, "0")}:${m[2]}`;
+    else problems.push(`memory.${key} 需要 HH:MM（${label}），已按 ${value[key]} 处理`);
+  };
+  time("dailyTime", "每日整理时间");
+  time("weeklyTime", "每周复盘时间");
+  const intValue = (v: unknown): number | undefined => {
+    if (typeof v === "number" && Number.isInteger(v)) return v;
+    if (typeof v === "string" && /^\d+$/.test(v.trim())) return Number(v.trim());
+    return undefined;
+  };
+  if (rec.weeklyDay !== undefined) {
+    const n = intValue(rec.weeklyDay);
+    if (n !== undefined && n >= 0 && n <= 6) value.weeklyDay = n;
+    else problems.push("memory.weeklyDay 只支持 0-6 的整数（0=周日），已按 0 处理");
+  }
+  if (rec.archivedRetentionDays !== undefined) {
+    const n = intValue(rec.archivedRetentionDays);
+    if (n !== undefined && n >= 0 && n <= 3650) value.archivedRetentionDays = n;
+    else problems.push("memory.archivedRetentionDays 只支持 0-3650 的整数（0=永久），已按 0 处理");
+  }
+  if (rec.agent !== undefined) {
+    if (rec.agent === null) value.agent = null;
+    else if (typeof rec.agent === "string") {
+      const name = rec.agent.trim();
+      if (!name) value.agent = null;
+      else if (name.length <= 64) value.agent = name;
+      else problems.push("memory.agent 名称过长（最多 64 字符），已按默认 worker 处理");
+    } else problems.push("memory.agent 需要 agent 名称字符串或 null，已按默认 worker 处理");
+  }
   return problems.length ? { value, problem: problems.join("；") } : { value };
 }
 
@@ -148,8 +248,10 @@ export function readWechatSettings(dir: string = DATA_DIR): {
   const style = normalizeReplyStyle(rec.replyStyle);
   const delegation = normalizeDelegation(rec.delegation);
   const history = normalizeHistory(rec.history);
+  const memory = normalizeMemory(rec.memory);
   const problems: string[] = [];
   if (history.problem) problems.push(history.problem);
+  if (memory.problem) problems.push(memory.problem);
   if (style === undefined)
     problems.push(
       `replyStyle 取值无效（只支持 ${REPLY_STYLE_VALUES.join(" / ")} 或 off/null），已按「不注入回复风格」处理`,
@@ -162,6 +264,7 @@ export function readWechatSettings(dir: string = DATA_DIR): {
       replyStyle: style === undefined ? null : style,
       delegation: delegation === undefined ? "auto" : delegation,
       history: history.value,
+      memory: memory.value,
     },
     ...(problems.length ? { problem: `wechat-settings.json 的 ${problems.join("；")}` } : {}),
   };

@@ -450,6 +450,7 @@ const CLI_GROUPS = [
   ],
   ["AI 与工作区", ["brain", "agent", "workspace"]],
   ["配置与 MCP", ["config", "mcp", "control-mcp"]],
+  ["记忆", ["memory"]],
   ["权限", ["allow", "allowlist", "revoke"]],
   [
     "会话与任务",

@@ -31,6 +31,8 @@ export const CLI_EXAMPLES = {
   "chat clear --days N --yes [--key <key|label>]": "wemind chat clear --days 30 --yes",
   "chat config [days 3|7|14|30|0] [max-mb N|0] [on|off] [--key <key|label>]":
     "wemind chat config days 14 max-mb 500",
+  "memory [status|list|search|show|history|export|save|forget|rollback|purge] [...args] [--key <key|label>]":
+    "wemind memory search 项目约定 --scope all",
 
   "config reply-style [concise|off] [--key <key|label>]": "wemind config reply-style concise",
   "config delegation [auto|off] [--key <key|label>]": "wemind config delegation off",

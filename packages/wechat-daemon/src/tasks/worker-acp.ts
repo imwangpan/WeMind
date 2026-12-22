@@ -12,6 +12,8 @@ import { configFingerprint } from "../agents/config/config-fingerprint.js";
 import { formatMcpPerf, mcpPerfWarnings } from "../agents/config/mcp-perf.js";
 import { agentRuntime, type AgentRuntime } from "../agents/config/runtime.js";
 import { getSessionCwd, setSessionCwd, usableSessionCwd } from "../agents/config/session-cwd.js";
+import { buildMemoryCard } from "../memory/inject.js";
+import { projectScopeFromCwd } from "../memory/scope.js";
 import { ensureWorkspace } from "../agents/config/workspace.js";
 import {
   backupCorruptSessionMap,
@@ -119,6 +121,8 @@ let connSeq = 0;
 
 // 已发过媒体提示的 session（`agent:sessionId`）→ 当时的工具可达模式；模式变化时补发简短更新。
 const hintedSessions = new Map<string, "mcp" | "unavailable">();
+// 记忆卡已注入到的 session → cwd key；新会话或任务 cwd 变化时重新注入。
+const memoryCardSessions = new Map<string, string>();
 
 // ---- 磁盘 session 映射（`<agent>:<sessionKey>` -> sessionId），与 brain 同样按 agent 分开存 ----
 function sessionMapFile(dir: string): string {
@@ -437,6 +441,17 @@ export class WorkerConn {
         type: "text",
         text: "（系统提示：上一轮因长时间没有任何响应被中断，你可能已经执行过部分步骤。先检查已完成的部分，不要重复，然后继续完成用户的要求。）",
       });
+    }
+    try {
+      const memCwd = getSessionCwd(this.agent.name, sid, DATA_DIR) ?? this.effectiveCwd();
+      const memKey = projectScopeFromCwd(memCwd) ?? "";
+      const card = buildMemoryCard(DATA_DIR, memCwd, { accountKey: path.basename(DATA_DIR) });
+      if (card && memoryCardSessions.get(hintKey) !== memKey) {
+        memoryCardSessions.set(hintKey, memKey);
+        prompt.push({ type: "text", text: card });
+      }
+    } catch {
+      /* 记忆注入失败不影响任务 */
     }
     prompt.push({ type: "text", text: instruction || "（继续）" });
     const stop = new AbortController();
