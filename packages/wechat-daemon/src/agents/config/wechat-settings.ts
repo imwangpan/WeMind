@@ -176,10 +176,8 @@ export function normalizeMemory(raw: unknown): {
     if (n !== undefined && n >= 0 && n <= 6) value.weeklyDay = n;
     else problems.push("memory.weeklyDay 只支持 0-6 的整数（0=周日），已按 0 处理");
   }
-  // 兼容旧字段名 retentionDays（含义相同）；新配置统一写 archivedRetentionDays。
-  const rawArchivedRetention = rec.archivedRetentionDays ?? rec.retentionDays;
-  if (rawArchivedRetention !== undefined) {
-    const n = intValue(rawArchivedRetention);
+  if (rec.archivedRetentionDays !== undefined) {
+    const n = intValue(rec.archivedRetentionDays);
     if (n !== undefined && n >= 0 && n <= 3650) value.archivedRetentionDays = n;
     else problems.push("memory.archivedRetentionDays 只支持 0-3650 的整数（0=永久），已按 0 处理");
   }
