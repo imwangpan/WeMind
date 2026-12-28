@@ -78,7 +78,9 @@ function registerScheduledTask(
   const argument = windowsAutostartArgs(cliPath, keys, runner);
   const script = [
     `$action = New-ScheduledTaskAction -Execute ${psQuote(nodePath)} -Argument ${psQuote(argument)}`,
-    "$settings = New-ScheduledTaskSettingsSet -ExecutionTimeLimit ([TimeSpan]::Zero) -MultipleInstances IgnoreNew -StartWhenAvailable",
+    // 电池限制默认是开的（DisallowStartIfOnBatteries / StopIfGoingOnBatteries），笔记本不插电登录时任务会被系统直接中止。
+    // 再加 3 次重试，给「刚开机时网络 / 磁盘还没就绪」这类瞬时失败留个机会。
+    "$settings = New-ScheduledTaskSettingsSet -ExecutionTimeLimit ([TimeSpan]::Zero) -MultipleInstances IgnoreNew -StartWhenAvailable -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -RestartCount 3 -RestartInterval (New-TimeSpan -Minutes 1)",
     // 触发条件绑定当前用户：不写 -User 时，任何用户登录都会触发（多用户机器上会多跑一次）。
     "$trigger = New-ScheduledTaskTrigger -AtLogOn -User ([System.Security.Principal.WindowsIdentity]::GetCurrent().Name)",
     `Register-ScheduledTask -TaskName ${psQuote(name)} -Action $action -Trigger $trigger -Settings $settings -Force | Out-Null`,

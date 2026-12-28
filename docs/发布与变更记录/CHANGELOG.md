@@ -41,6 +41,10 @@
 
 ## [Unreleased]
 
+### Fixed
+
+- **Windows 自启计划任务在电池供电时被系统中止（2026-12-28）**：计划任务默认 `DisallowStartIfOnBatteries` / `StopIfGoingOnBatteries` 为真，笔记本唤醒或开机后用电池登录时，任务进程刚起来就被终止（退出码 0xC000013A），自启静默失败。安装时显式关闭两个电池开关，并加 3 次、每次间隔 1 分钟的重试。
+
 ## [2.8.1] — 2026-12-22
 
 ### Fixed

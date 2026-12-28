@@ -44,6 +44,12 @@ describe("installWindowsAutostart", () => {
     expect(all[3]).toContain("/v wemind-autostart-pm2 /F");
     // 再注册并确认新任务；登录触发条件绑定当前用户，避免多用户机器上任何用户登录都触发
     expect(all.some((c) => c.includes("New-ScheduledTaskTrigger -AtLogOn -User"))).toBe(true);
+    // 计划任务默认「用电池就不启动 / 一拔电源就中止」，笔记本不插电登录时会被系统直接杀掉；同时要有重试兜瞬时失败。
+    const settings = all.find((c) => c.includes("New-ScheduledTaskSettingsSet"));
+    expect(settings).toContain("-AllowStartIfOnBatteries");
+    expect(settings).toContain("-DontStopIfGoingOnBatteries");
+    expect(settings).toContain("-RestartCount 3");
+    expect(settings).toContain("-RestartInterval (New-TimeSpan -Minutes 1)");
     expect(all.some((c) => c.includes("Register-ScheduledTask"))).toBe(true);
     expect(all.at(-1)).toContain("schtasks /Query /TN wemind-autostart");
   });
