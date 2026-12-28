@@ -7,6 +7,8 @@ import {
   accountDir,
   deriveAccountKey,
   registerAccount,
+  setDefaultKey,
+  getDefaultKey,
   listAccounts,
   fetchQRCode,
   pollQRStatus,
@@ -62,6 +64,28 @@ function openFile(p: string): void {
 export type LoginCliDeps = {
   /** 登录成功后自动启动（`--start`）：由入口注入，模块不反向依赖 manage.ts。 */
   startDaemon: (key: string, runner?: string) => { ok: boolean; msg: string; already?: boolean };
+  /** 单测用：确认是否把新账号设为默认；缺省时 TTY 下用 readline 询问。 */
+  confirmDefault?: (question: string) => Promise<boolean>;
+  /** 单测用：是否交互式终端；默认看 stdin/stdout 是否 TTY。 */
+  interactive?: () => boolean;
+};
+
+/** 默认账号影响哪些地方：登录时向用户说明，避免改默认后疑惑。 */
+export const DEFAULT_ACCOUNT_EFFECTS =
+  "默认账号会影响：CLI 里省略账号的会话/任务/日志等命令、外部 Agent 未指定 --key 的控制 MCP、TUI 初始选中的账号。\n" +
+  "不影响：显式写出的账号或 --key、大脑和 worker（始终用各自账号）、start/stop/restart 不带参数（作用于全部账号）。";
+
+export type FinalizeStagingResult = {
+  key: string;
+  msg: string;
+  /** 本次是否新建了账号（同一微信号重登不算）。 */
+  created: boolean;
+  /** 登录前是否一个账号都没有（首个账号自动成为默认）。 */
+  firstAccount: boolean;
+  /** 登录前的默认账号（没有则为 undefined）。 */
+  previousDefault?: string;
+  /** 登录后当前账号是否为默认。 */
+  isDefault: boolean;
 };
 
 /**
@@ -79,13 +103,16 @@ export function createLoginStagingDir(): string {
  * 目录已存在（同一微信号重新扫码）时**并入**而不是报错：只覆盖本次新写的凭证，保留会话/白名单/大脑配置——
  * `logout` 明确保留目录以便重登，若这里拒绝，那条路径与文档承诺的「重新登录」都无法执行。
  */
-export function finalizeStaging(staging: string, label?: string): { key: string; msg: string } {
+export function finalizeStaging(staging: string, label?: string): FinalizeStagingResult {
   const acc = readAccount(staging);
   if (!acc?.botId) throw new Error(`staging 无有效登录（${staging}）`);
   const key = deriveAccountKey(acc.botId);
   const dest = accountDir(key);
   const existed = fs.existsSync(dest);
-  const prevLabel = existed ? listAccounts().find((a) => a.key === key)?.label : undefined;
+  const beforeAccounts = listAccounts();
+  const firstAccount = beforeAccounts.length === 0;
+  const previousDefault = getDefaultKey();
+  const prevLabel = existed ? beforeAccounts.find((a) => a.key === key)?.label : undefined;
   if (existed) {
     if (!fs.statSync(dest).isDirectory())
       throw new Error(`账号路径已存在但不是目录: ${dest}（请先处理该路径再重登）`);
@@ -124,7 +151,79 @@ export function finalizeStaging(staging: string, label?: string): { key: string;
   return {
     key,
     msg: `已登录：key=${key}  label=${meta.label}  botId=${acc.botId}\n目录：${dest}${existed ? "（已并入现有账号，会话与白名单保留）" : ""}`,
+    // 目录存在但注册表里没有（比如接管来的目录）：对用户来说也是新登记账号。
+    created: !existed || !prevLabel,
+    firstAccount,
+    previousDefault,
+    isDefault: getDefaultKey() === key,
   };
+}
+
+function accountLabel(key: string | undefined): string {
+  if (!key) return "（无）";
+  const meta = listAccounts().find((a) => a.key === key);
+  return meta && meta.label !== key ? `${key}（${meta.label}）` : key;
+}
+
+/** 登录后处理默认账号：首个自动默认、第二+新账号询问、--default/--no-default 显式指定。 */
+export async function handleDefaultAccountAfterLogin(
+  info: FinalizeStagingResult,
+  choice: "yes" | "no" | undefined,
+  deps: LoginCliDeps,
+): Promise<void> {
+  const who = accountLabel(info.key);
+  const current = accountLabel(info.previousDefault);
+  if (choice === "yes") {
+    if (!info.isDefault) setDefaultKey(info.key);
+    print(`已将 ${who} 设为默认账号。\n${DEFAULT_ACCOUNT_EFFECTS}`);
+    return;
+  }
+  if (choice === "no") {
+    print(`默认账号保持为 ${current}。\n${DEFAULT_ACCOUNT_EFFECTS}`);
+    return;
+  }
+  if (info.isDefault) {
+    const why =
+      info.created && info.firstAccount ? "首个账号已自动设为默认账号" : "当前账号是默认账号";
+    print(`${why}：${who}。\n${DEFAULT_ACCOUNT_EFFECTS}`);
+    return;
+  }
+  // 已存在且不是默认账号：重登别的号，不打扰。
+  if (!info.created) return;
+  const question = `当前默认账号是 ${current}。要把刚登录的 ${who} 设为默认账号吗？[y/N]`;
+  const interactive = deps.interactive
+    ? deps.interactive()
+    : !!process.stdin.isTTY && !!process.stdout.isTTY;
+  if (interactive) {
+    let yes = false;
+    try {
+      if (deps.confirmDefault) yes = await deps.confirmDefault(question);
+      else {
+        const { createInterface } = await import("node:readline/promises");
+        const rl = createInterface({ input: process.stdin, output: process.stdout });
+        try {
+          const answer = (await rl.question(`${question} `)).trim().toLowerCase();
+          yes = answer === "y" || answer === "yes" || answer === "是";
+        } finally {
+          rl.close();
+        }
+      }
+    } catch {
+      yes = false;
+    }
+    if (yes) {
+      setDefaultKey(info.key);
+      print(`已将 ${who} 设为默认账号。\n${DEFAULT_ACCOUNT_EFFECTS}`);
+    } else {
+      print(
+        `默认账号保持为 ${current}。要修改可运行：wemind set-default ${info.key}\n${DEFAULT_ACCOUNT_EFFECTS}`,
+      );
+    }
+    return;
+  }
+  print(
+    `${question} 当前不是交互式终端，默认账号保持为 ${current}。要修改可运行：wemind set-default ${info.key}\n${DEFAULT_ACCOUNT_EFFECTS}`,
+  );
 }
 
 /** 一条命令完成扫码登录：自刷新二维码 + 终端码 + 自动开图 + 自动登记（→ 可选自动启动）。 */
@@ -133,10 +232,11 @@ export async function cmdLogin(
   autoStart: boolean,
   runner: string | undefined,
   deps: LoginCliDeps,
+  defaultChoice?: "yes" | "no",
 ): Promise<void> {
   const staging = createLoginStagingDir();
   try {
-    await loginInto(staging, label, autoStart, runner, deps);
+    await loginInto(staging, label, autoStart, runner, deps, defaultChoice);
   } finally {
     // 归档成功时目录已被 rename 走（这里是空操作）；超时/Ctrl+C/失败时清掉二维码与临时凭证。
     try {
@@ -153,6 +253,7 @@ async function loginInto(
   autoStart: boolean,
   runner: string | undefined,
   deps: LoginCliDeps,
+  defaultChoice?: "yes" | "no",
 ): Promise<void> {
   const png = path.join(staging, "login-code.png");
   const overall = Date.now() + 15 * 60 * 1000;
@@ -212,16 +313,17 @@ async function loginInto(
         }
       }
       print("\n登录成功，正在登记…");
-      const { key, msg } = finalizeStaging(staging, label);
-      print(msg);
-      await unpauseIfRunning(key);
+      const info = finalizeStaging(staging, label);
+      print(info.msg);
+      await handleDefaultAccountAfterLogin(info, defaultChoice, deps);
+      await unpauseIfRunning(info.key);
       if (autoStart) {
-        const r = deps.startDaemon(key, runner);
+        const r = deps.startDaemon(info.key, runner);
         if (r.already) print(r.msg);
-        else if (r.ok) print(`已启动 daemon（账号 ${key}）。`);
-        else console.error(`启动 daemon 失败（账号 ${key}），原因见上方输出。`);
+        else if (r.ok) print(`已启动 daemon（账号 ${info.key}）。`);
+        else console.error(`启动 daemon 失败（账号 ${info.key}），原因见上方输出。`);
       } else {
-        print(`启动：wemind start ${key}`);
+        print(`启动：wemind start ${info.key}`);
       }
       return;
     }

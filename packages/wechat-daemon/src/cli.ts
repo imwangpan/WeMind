@@ -9,6 +9,7 @@ import { cliHook } from "./cli/cli-dispatch.js";
 import { runDaemon } from "./index.js";
 import { runManage } from "./cli/manage.js";
 import { runWatchdog } from "./cli/watchdog-runner.js";
+import { runHubWatchdog } from "./control-mcp/hub/manager.js";
 import { runApplyOrchestrator } from "./cli/apply-orchestrator.js";
 import { preloadAgentAdapters } from "./agents/agent-adapter-loader.js";
 const log = createLogger("wechat-daemon");
@@ -22,6 +23,7 @@ async function main(): Promise<unknown> {
   // daemon 的单实例守卫必须先于第三方 adapter 顶层代码执行：重复启动不应先跑插件再退出。
   if (hook === "daemon") return runDaemon();
   if (hook === "watchdog") return runWatchdog();
+  if (hook === "hub-watchdog") return runHubWatchdog();
   // 独立更新编排进程（由系统计划任务/脱离进程启动）：不加载任何 adapter，升级后也不依赖旧进程继续跑。
   if (argv[0] === "_apply") {
     const id = argv[1];
@@ -35,10 +37,15 @@ async function main(): Promise<unknown> {
 }
 
 main().catch((err: unknown) => {
-  const target = hook === "watchdog" ? watchdogLog : hook === "daemon" ? log : cliLog;
+  const target =
+    hook === "watchdog" || hook === "hub-watchdog" ? watchdogLog : hook === "daemon" ? log : cliLog;
   // CLI 是给人看的：配置错/参数错只报一句，别把整段堆栈倒进微信终端。
   // daemon/watchdog 的崩溃仍要完整堆栈（后台事故靠日志定位）。
-  const showStack = hook === "daemon" || hook === "watchdog" || !!process.env.WEMIND_DEBUG;
+  const showStack =
+    hook === "daemon" ||
+    hook === "watchdog" ||
+    hook === "hub-watchdog" ||
+    !!process.env.WEMIND_DEBUG;
   target.error(
     "fatal:",
     showStack ? describeError(err, import.meta.url) : String((err as Error)?.message ?? err),

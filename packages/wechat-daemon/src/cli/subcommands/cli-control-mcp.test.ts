@@ -9,7 +9,7 @@ import {
   renderControlConfig,
   resolveProxySource,
 } from "./cli-control-mcp.js";
-import { CONTROL_MCP_GUIDE } from "../../control-mcp/shared/instructions.js";
+import { CONTROL_HUB_GUIDE } from "../../control-mcp/shared/instructions.js";
 import type { ControlRuntime } from "../../control-mcp/shared/protocol.js";
 import { stableExecPath } from "../../shared/launcher-env.js";
 
@@ -142,8 +142,8 @@ describe("control-mcp print-config", () => {
     });
   });
 
-  it("instructions 打印共享说明", async () => {
-    await expect(cmdControlMcp(["instructions"])).resolves.toBe(CONTROL_MCP_GUIDE);
+  it("instructions 打印多账号 hub 说明", async () => {
+    await expect(cmdControlMcp(["instructions"])).resolves.toBe(CONTROL_HUB_GUIDE);
   });
 });
 

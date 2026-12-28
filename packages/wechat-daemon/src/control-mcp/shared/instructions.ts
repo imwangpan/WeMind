@@ -98,3 +98,18 @@ CLI equivalents (same behavior in a shell)
 - \`wemind task-whoami --json\` ↔ \`wemind_whoami\` (CLI also checks the parent process chain, so it can work for config-file workers where MCP whoami returns null).
 
 Do not use this server for trivial chat, for reading WeChat messages, or for tasks that depend on the current conversation.`;
+
+export const CONTROL_HUB_GUIDE = `WeMind control MCP（多账号 hub）把本机所有已登记账号的控制工具集中到一个 MCP 服务。
+
+选账号
+- 账号相关工具都可以带可选参数 \`account\`（账号 key 或 label）；省略时使用默认账号，不会回退到其它账号。
+- 先调用 \`wemind_account_list\` 查看所有账号、默认账号与运行状态；返回 { default, accounts: [{ key, label, default, running }] }。
+- \`wemind_whoami\` / \`wemind_daemon_status\` / 任务与记忆工具都会路由到所选账号的 daemon；目标账号没在运行时返回明确错误，先让用户执行 \`wemind start <key>\`。
+- 工具只转发一次，不会跨账号重试。
+
+账号无关工具
+- \`wemind_help\`、\`wemind_agent_guide\`、\`wemind_agent_spec\`、\`wemind_agent_list\`、\`wemind_agent_check\` 由 hub 本地执行，没有账号也能用。
+
+配置
+- 客户端配置：\`wemind control-mcp print-config --http\`；需要固定账号时加 \`--key <key|label>\`。
+- 停掉某个账号的 daemon（\`wemind stop <key>\`）不影响 hub；\`wemind stop\`（不带账号）会连同 hub 一起停。`;

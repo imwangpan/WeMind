@@ -8,6 +8,8 @@ import { mcpAdapterForFile, mcpConfigPath } from "../agents/managed/mcp-adapters
 import { agentRuntime } from "../agents/config/runtime.js";
 import { controlBrainConfigEntry } from "../agents/managed/mcp-brain.js";
 import { pickKey } from "../cli/cli-context.js";
+import { ensureControlHub } from "./hub/manager.js";
+import { readHubRuntime } from "./hub/state.js";
 
 const log = createLogger("wechat-daemon/control-mcp");
 
@@ -33,34 +35,42 @@ export type ControlConfigInstallResult = {
 
 export type ControlConfigEntry = {
   name: string;
-  definition: { command: string; args: string[]; env?: Record<string, string> };
+  definition: {
+    command?: string;
+    args?: string[];
+    env?: Record<string, string>;
+    type?: string;
+    url?: string;
+    headers?: Record<string, string>;
+    [key: string]: unknown;
+  };
 };
 
 function isObject(v: unknown): v is Record<string, unknown> {
   return !!v && typeof v === "object" && !Array.isArray(v);
 }
 
-function sameEnv(a: unknown, b: unknown): boolean {
-  const aa = isObject(a) ? a : {};
-  const bb = isObject(b) ? b : {};
-  const ak = Object.keys(aa).sort();
-  const bk = Object.keys(bb).sort();
-  return ak.length === bk.length && ak.every((k, i) => k === bk[i] && aa[k] === bb[k]);
+function sameValue(a: unknown, b: unknown): boolean {
+  if (a === b) return true;
+  if (Array.isArray(a) || Array.isArray(b)) {
+    return (
+      Array.isArray(a) &&
+      Array.isArray(b) &&
+      a.length === b.length &&
+      a.every((v, i) => sameValue(v, b[i]))
+    );
+  }
+  if (isObject(a) && isObject(b)) {
+    const ak = Object.keys(a).sort();
+    const bk = Object.keys(b).sort();
+    return ak.length === bk.length && ak.every((k, i) => k === bk[i] && sameValue(a[k], b[k]));
+  }
+  return false;
 }
 
 function sameEntry(a: unknown, b: unknown): boolean {
   if (!isObject(a) || !isObject(b)) return false;
-  const aa = a as { command?: unknown; args?: unknown; env?: unknown };
-  const bb = b as { command?: unknown; args?: unknown; env?: unknown };
-  if (!Array.isArray(aa.args) || !Array.isArray(bb.args)) return false;
-  const aArgs = aa.args;
-  const bArgs = bb.args;
-  return (
-    aa.command === bb.command &&
-    aArgs.length === bArgs.length &&
-    aArgs.every((v, i) => v === bArgs[i]) &&
-    sameEnv(aa.env, bb.env)
-  );
+  return sameValue(a, b);
 }
 
 function backupFile(file: string): string | undefined {
@@ -88,18 +98,48 @@ function requireConfigAgent(
   if (rt.mode === "managed") {
     throw new Error("managed 模式会自动写副本配置，不需要手动 install；直接启动 daemon 即可。");
   }
-  return { ag, file: mcpConfigPath(ag, rt.configDir), key: pickKey(keySelector) };
+  return {
+    ag,
+    file: mcpConfigPath(ag, rt.configDir),
+    key: keySelector ? pickKey(keySelector) : "default",
+  };
 }
 
-function buildEntry(
-  opts: ControlConfigInstallOptions,
-  key: string,
-): { name: string; definition: { command: string; args: string[] } } {
-  const entry = controlBrainConfigEntry(opts.cliEntry, process.env, key, true);
-  if (!entry) {
-    throw new Error("当前 CLI 入口不是构建后的 .js，无法生成 proxy 命令；请先 npm run build。");
+function hubEntryDefinition(): ControlConfigEntry["definition"] {
+  const hub = readHubRuntime();
+  return hub
+    ? {
+        type: "http",
+        url: hub.url,
+        headers: { Authorization: `Bearer ${hub.token}` },
+      }
+    : {};
+}
+
+function buildEntry(opts: ControlConfigInstallOptions): { key: string; entry: ControlConfigEntry } {
+  if (opts.key) {
+    const key = pickKey(opts.key);
+    const entry = controlBrainConfigEntry(opts.cliEntry, process.env, key, true);
+    if (!entry) {
+      throw new Error("当前 CLI 入口不是构建后的 .js，无法生成 proxy 命令；请先 npm run build。");
+    }
+    return { key, entry };
   }
-  return entry;
+  const ensured = ensureControlHub({ cliPath: opts.cliEntry ?? process.argv[1] });
+  if (!ensured.ok) throw new Error(ensured.msg);
+  const hub = readHubRuntime();
+  if (!hub) throw new Error("控制 MCP hub 还没就绪，无法生成 HTTP 配置。");
+  return {
+    key: "default",
+    entry: {
+      name: "wemind_control",
+      definition: {
+        type: "http",
+        url: hub.url,
+        headers: { Authorization: `Bearer ${hub.token}` },
+      },
+    },
+  };
 }
 
 /** 测试与 CLI 共用的底层写入；调用方负责解析 agent、路径和账号 key。 */
@@ -212,9 +252,9 @@ export function installControlConfig(
   agentName: string,
   opts: ControlConfigInstallOptions = {},
 ): ControlConfigInstallResult {
-  const { ag, file, key } = requireConfigAgent(agentName, opts.key);
-  const entry = buildEntry(opts, key);
-  return installControlConfigAt(ag, file, key, entry, { dryRun: opts.dryRun });
+  const { ag, file } = requireConfigAgent(agentName, opts.key);
+  const built = buildEntry(opts);
+  return installControlConfigAt(ag, file, built.key, built.entry, { dryRun: opts.dryRun });
 }
 
 /** 从 direct 的真实配置里移除 `wemind_control`；不触碰其它 MCP。 */
@@ -223,8 +263,10 @@ export function removeControlConfig(
   keySelector?: string,
 ): ControlConfigInstallResult {
   const { ag, file, key } = requireConfigAgent(agentName, keySelector);
-  const entry = buildEntry({}, key);
-  return removeControlConfigAt(ag, file, key, entry);
+  const built = keySelector
+    ? buildEntry({ key: keySelector })
+    : { key, entry: { name: "wemind_control", definition: hubEntryDefinition() } };
+  return removeControlConfigAt(ag, file, built.key, built.entry);
 }
 
 export function controlConfigStatus(
@@ -232,6 +274,8 @@ export function controlConfigStatus(
   keySelector?: string,
 ): ControlConfigInstallResult {
   const { ag, file, key } = requireConfigAgent(agentName, keySelector);
-  const entry = buildEntry({}, key);
-  return controlConfigStatusAt(ag, file, key, entry);
+  const built = keySelector
+    ? buildEntry({ key: keySelector })
+    : { key, entry: { name: "wemind_control", definition: hubEntryDefinition() } };
+  return controlConfigStatusAt(ag, file, built.key, built.entry);
 }

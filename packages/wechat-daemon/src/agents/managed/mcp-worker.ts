@@ -23,6 +23,10 @@ import { overlayDisableSet, overlayExtraServers, readOverlay } from "../config/o
 import { stableExecPath } from "../../shared/launcher-env.js";
 const log = createLogger("wechat-daemon/mcp");
 
+function accountKeyFor(dir: string): string {
+  return process.env.WECHAT_ACCOUNT?.trim() || path.basename(dir);
+}
+
 /**
  * worker 的 MCP 策略：与 brain 并列，但默认**继承全量 MCP**（仅排除 wechat，防它把消息发回自己），
  * 因为没人在旁边逐个加载工具，任务需要开箱即用的完整能力。
@@ -147,11 +151,7 @@ function applyWorkerCopy(ag: ResolvedAgent, rt?: AgentRuntime, dir: string = DAT
   for (const name of Object.keys(servers)) {
     if (normalizeMcpName(name) === "wemind_control") delete servers[name];
   }
-  const control = workerControlConfigEntry(
-    undefined,
-    process.env,
-    process.env.WECHAT_ACCOUNT?.trim() || undefined,
-  );
+  const control = workerControlConfigEntry(undefined, process.env, accountKeyFor(dir));
   if (control) servers[control.name] = control.definition;
   const file = workerMcpJson(ag, rt);
   mcpAdapterForFile(ag, file).writeCatalog(file, servers);
@@ -196,12 +196,7 @@ export function workerSessionMcpServers(
   // 配置文件型 worker（managed + 非 acp）已经把控制条目写进副本；
   // 再从 ACP 追加一份会启动两个同名 MCP，工具列表也会重复。
   if (rt?.mode === "managed" && ag.mcpDelivery !== "acp") return base;
-  const control = workerControlServer(
-    undefined,
-    process.env,
-    process.env.WECHAT_ACCOUNT?.trim() || undefined,
-    taskId,
-  );
+  const control = workerControlServer(undefined, process.env, accountKeyFor(dir), taskId);
   if (!control) return base;
   // direct 的真实配置里可能有 brain 条目；从本次会话列表里剔掉，换成 worker 角色。
   return [...base.filter((s) => normalizeMcpName(s.name) !== "wemind_control"), control];

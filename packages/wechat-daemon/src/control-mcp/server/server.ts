@@ -84,14 +84,14 @@ function createControlServer(opts: ControlMcpOptions, ctx: ControlContext): McpS
   return server;
 }
 
-function bearerToken(req: http.IncomingMessage): string | null {
+export function bearerToken(req: http.IncomingMessage): string | null {
   const raw = req.headers.authorization;
   if (!raw) return null;
   const match = /^Bearer\s+(.+)$/i.exec(raw);
   return match?.[1]?.trim() || null;
 }
 
-function tokenMatches(given: string | null, expected: string): boolean {
+export function tokenMatches(given: string | null, expected: string): boolean {
   if (!given) return false;
   const a = Buffer.from(given, "utf-8");
   const b = Buffer.from(expected, "utf-8");
@@ -104,13 +104,13 @@ function hostnameOf(host: string | undefined): string | null {
   return host.split(":")[0]?.toLowerCase() || null;
 }
 
-function allowedHost(host: string | undefined): boolean {
+export function allowedHost(host: string | undefined): boolean {
   const hostname = hostnameOf(host);
   if (!hostname) return true; // HTTP/1.0 客户端可能没有 Host；默认仍受 token 保护。
   return hostname === "127.0.0.1" || hostname === "localhost" || hostname === "[::1]";
 }
 
-function allowedOrigin(origin: string | undefined): boolean {
+export function allowedOrigin(origin: string | undefined): boolean {
   if (!origin) return true;
   if (origin === "null") return true; // file:// 页面等本地客户端
   try {
@@ -124,7 +124,7 @@ function allowedOrigin(origin: string | undefined): boolean {
   }
 }
 
-function writeJson(res: http.ServerResponse, status: number, body: unknown): void {
+export function writeJson(res: http.ServerResponse, status: number, body: unknown): void {
   const text = JSON.stringify(body);
   res.writeHead(status, {
     "content-type": "application/json; charset=utf-8",
@@ -134,7 +134,7 @@ function writeJson(res: http.ServerResponse, status: number, body: unknown): voi
   res.end(text);
 }
 
-function writeUnauthorized(res: http.ServerResponse): void {
+export function writeUnauthorized(res: http.ServerResponse): void {
   res.writeHead(401, {
     "content-type": "application/json; charset=utf-8",
     "www-authenticate": 'Bearer realm="wemind-control"',

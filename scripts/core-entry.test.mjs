@@ -66,10 +66,12 @@ describe("core 是 JIT 源码包（source-first）", () => {
     // 管理命令的 fatal 出口用 log.child("cli")：前缀与级别由 logger 生成，调用点不再自带前缀，也不能退回裸 console.error。
     expect(cli).toContain('const cliLog = log.child("cli")');
     expect(cli).toContain(
-      'const target = hook === "watchdog" ? watchdogLog : hook === "daemon" ? log : cliLog',
+      'hook === "watchdog" || hook === "hub-watchdog" ? watchdogLog : hook === "daemon" ? log : cliLog',
     );
     // CLI 面向人：默认只报 err.message，只有 daemon/watchdog 或 WEMIND_DEBUG 才带堆栈。
-    expect(cli).toContain('const showStack = hook === "daemon" || hook === "watchdog"');
+    expect(cli).toContain('hook === "daemon" ||');
+    expect(cli).toContain('hook === "watchdog" ||');
+    expect(cli).toContain('hook === "hub-watchdog" ||');
     expect(cli).toContain("showStack ? describeError(err, import.meta.url)");
     expect(cli).not.toContain('console.error("error:"');
     expect(readText("packages/wechat-daemon/src/daemon/boot/instance.ts")).toContain(

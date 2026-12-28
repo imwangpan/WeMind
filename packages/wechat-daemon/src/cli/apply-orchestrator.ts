@@ -14,6 +14,7 @@ import {
 import { bridgePidOf } from "../ipc/control-bridge.js";
 import { readPid } from "./cli-context.js";
 import { existingDaemon, startDaemon, stopDaemon } from "./process-lifecycle.js";
+import { controlHubStatus, ensureControlHub, stopControlHub } from "../control-mcp/hub/manager.js";
 import { activeTaskBlockMessage, checkActiveApplyTasks } from "./apply-tasks.js";
 import {
   adoptApplyLock,
@@ -241,6 +242,34 @@ function runningKeys(): string[] {
         return false;
       }
     });
+}
+
+function hubIsRunning(root: string): boolean {
+  try {
+    return controlHubStatus(root).running;
+  } catch {
+    return false;
+  }
+}
+
+function stopHubForApply(root: string, id: string): { ok: boolean; msg: string } {
+  const result = stopControlHub();
+  appendApplyLog(
+    id,
+    result.ok ? `已停止控制 MCP hub：${result.msg}` : `停止控制 MCP hub 失败：${result.msg}`,
+    root,
+  );
+  return result;
+}
+
+function ensureHubAfterApply(cliPath: string, id: string, root: string): string | undefined {
+  const result = ensureControlHub({ cliPath });
+  if (result.ok) {
+    appendApplyLog(id, `控制 MCP hub：${result.msg}`, root);
+    return undefined;
+  }
+  appendApplyLog(id, `控制 MCP hub 启动失败：${result.msg}`, root);
+  return `控制 MCP hub 启动失败：${result.msg}`;
 }
 
 function stopKeys(
@@ -659,6 +688,7 @@ async function runRebuild(
   }
 
   const originalRunning = runningKeys();
+  const hubWasRunning = hubIsRunning(root);
   setStatus("stopping", `准备更新，将停止 ${originalRunning.length} 个运行中的账号`, {
     details: { running: originalRunning, stopped: [] },
   });
@@ -685,6 +715,22 @@ async function runRebuild(
     });
     return;
   }
+  if (hubWasRunning) {
+    const stopHub = stopHubForApply(root, id);
+    if (!stopHub.ok) {
+      const restored = await restartOld(stop.stopped, plan.runner, id, root);
+      ensureHubAfterApply(plan.cliPath, id, root);
+      const text = `❌ WeMind 源码更新失败：${stopHub.msg}，未改动构建文件；已尝试恢复已停服务。`;
+      notifyKeys(originalRunning, text, id, root);
+      setStatus("failed", text, {
+        errors: [stopHub.msg, ...restored.errors],
+        rolledBack: restored.errors.length === 0,
+        ...(restored.errors.length ? { recoveryRequired: true } : {}),
+        details: { stopped: stop.stopped, restored: restored.healthy },
+      });
+      return;
+    }
+  }
   await sleep(400, signal);
   assertNotCancelled(signal);
 
@@ -697,12 +743,17 @@ async function runRebuild(
     const restored = fileOk
       ? await restartOld(stop.stopped, plan.runner, id, root)
       : { healthy: [], errors: [] };
+    const hubError =
+      fileOk && restored.errors.length === 0 && hubWasRunning
+        ? ensureHubAfterApply(plan.cliPath, id, root)
+        : undefined;
     const errors = [
       `替换构建产物失败：${(error as Error).message}`,
       ...rollbackErrors,
       ...restored.errors,
+      ...(hubError ? [hubError] : []),
     ];
-    const rolledBack = fileOk && restored.errors.length === 0;
+    const rolledBack = fileOk && restored.errors.length === 0 && !hubError;
     const text = rolledBack
       ? `❌ WeMind 源码更新失败：替换文件失败，已恢复旧版本并重启服务。详见 wemind update-status。`
       : `❌ WeMind 源码更新失败：替换文件失败且旧版本/服务回滚不完整，未启动混合代码。详见 wemind update-status。`;
@@ -719,9 +770,15 @@ async function runRebuild(
 
   if (!plan.restart) {
     // 先落成功终态，再做备份清理：清理中途崩溃不会被下一轮误判为失败的 starting 现场而回滚出混合版本。
-    setStatus("success", "源码重建完成（已按 --no-restart 不启动账号）。", {
-      details: { stopped: stop.stopped },
-    });
+    setStatus(
+      "success",
+      hubWasRunning
+        ? "源码重建完成（已按 --no-restart 不启动账号，控制 MCP hub 已停止）。"
+        : "源码重建完成（已按 --no-restart 不启动账号）。",
+      {
+        details: { stopped: stop.stopped },
+      },
+    );
     const backupErrors = removeRebuildBackups(plan.packages ?? [], id);
     if (backupErrors.length > 0) {
       for (const warning of backupErrors) appendApplyLog(id, warning, root);
@@ -754,6 +811,10 @@ async function runRebuild(
   );
   assertNotCancelled(signal);
   if (start.ok) {
+    const hubWarning =
+      start.started.length > 0 || hubWasRunning
+        ? ensureHubAfterApply(plan.cliPath, id, root)
+        : undefined;
     const text =
       stop.stopped.length > 0
         ? `✅ WeMind 源码更新完成，服务已恢复（重启 ${stop.stopped.length} 个账号）。`
@@ -762,7 +823,10 @@ async function runRebuild(
       details: { stopped: stop.stopped, started: start.started },
     });
     notifyKeys(stop.stopped, text, id, root);
-    const backupErrors = removeRebuildBackups(plan.packages ?? [], id);
+    const backupErrors = [
+      ...(hubWarning ? [hubWarning] : []),
+      ...removeRebuildBackups(plan.packages ?? [], id),
+    ];
     if (backupErrors.length > 0) {
       for (const warning of backupErrors) appendApplyLog(id, warning, root);
       setStatus("success", `${text}（注意：${backupErrors[0]}）`, {
@@ -801,14 +865,18 @@ async function runRebuild(
   }
 
   const restored = await restartOld(stop.stopped, plan.runner, id, root);
+  const hubError =
+    restored.errors.length === 0 && hubWasRunning
+      ? ensureHubAfterApply(plan.cliPath, id, root)
+      : undefined;
   const detail = start.errors[0] ?? "启动校验未通过";
-  const rolledBack = restored.errors.length === 0;
+  const rolledBack = restored.errors.length === 0 && !hubError;
   const text = rolledBack
     ? `❌ WeMind 源码更新失败：新版本启动校验未通过（${detail}），已回滚旧版本并恢复 ${restored.healthy.length} 个账号。详见 wemind update-status。`
-    : `⚠️ WeMind 源码更新失败且旧版本恢复不完整：${restored.errors[0]}。详见 wemind update-status。`;
+    : `⚠️ WeMind 源码更新失败且旧版本恢复不完整：${hubError ?? restored.errors[0]}。详见 wemind update-status。`;
   notifyKeys(affected, text, id, root);
   setStatus("failed", text, {
-    errors: [...start.errors, ...restored.errors],
+    errors: [...start.errors, ...restored.errors, ...(hubError ? [hubError] : [])],
     rolledBack,
     ...(rolledBack ? {} : { recoveryRequired: true }),
     details: { stopped: stop.stopped, started: attempted, restored: restored.healthy },
@@ -844,6 +912,7 @@ async function runUpgrade(
     ? (npmPlan.tui.targetVersion ?? npmPlan.targetVersion ?? npmPlan.tag)
     : undefined;
   const originalRunning = runningKeys();
+  const hubWasRunning = hubIsRunning(root);
   setStatus("stopping", `准备升级，将停止 ${originalRunning.length} 个运行中的账号`, {
     details: { running: originalRunning, stopped: [] },
   });
@@ -869,6 +938,22 @@ async function runUpgrade(
       details: { stopped: stop.stopped, restored: restored.healthy },
     });
     return;
+  }
+  if (hubWasRunning) {
+    const stopHub = stopHubForApply(root, id);
+    if (!stopHub.ok) {
+      const restored = await restartOld(stop.stopped, plan.runner, id, root);
+      ensureHubAfterApply(plan.cliPath, id, root);
+      const text = `❌ WeMind 升级失败：${stopHub.msg}，未安装新版本；已尝试恢复已停服务。`;
+      notifyKeys(originalRunning, text, id, root);
+      setStatus("failed", text, {
+        errors: [stopHub.msg, ...restored.errors],
+        rolledBack: restored.errors.length === 0,
+        ...(restored.errors.length ? { recoveryRequired: true } : {}),
+        details: { stopped: stop.stopped, restored: restored.healthy },
+      });
+      return;
+    }
   }
   assertNotCancelled(signal);
 
@@ -899,7 +984,11 @@ async function runUpgrade(
     const restored = oldCliOk
       ? await restartOld(stop.stopped, plan.runner, id, root)
       : { healthy: [], errors: [] };
-    const rolledBack = oldCliOk && restored.errors.length === 0;
+    const hubError =
+      oldCliOk && restored.errors.length === 0 && hubWasRunning
+        ? ensureHubAfterApply(plan.cliPath, id, root)
+        : undefined;
+    const rolledBack = oldCliOk && restored.errors.length === 0 && !hubError;
     const text = rolledBack
       ? `❌ WeMind 升级失败：npm 安装失败，旧版本已保留并恢复服务。详见 wemind update-status。`
       : `⚠️ WeMind 升级失败且旧版本/服务恢复不完整。详见 wemind update-status。`;
@@ -909,6 +998,7 @@ async function runUpgrade(
         `npm install 失败：${install.out.slice(-1000)}`,
         ...recoverErrors,
         ...restored.errors,
+        ...(hubError ? [hubError] : []),
       ],
       rolledBack,
       ...(rolledBack ? {} : { recoveryRequired: true }),
@@ -958,13 +1048,23 @@ async function runUpgrade(
     const restored = oldCliOk
       ? await restartOld(stop.stopped, plan.runner, id, root)
       : { healthy: [], errors: [] };
-    const rolledBack = oldCliOk && rollbackErrors.length === 0 && restored.errors.length === 0;
+    const hubError =
+      oldCliOk && restored.errors.length === 0 && hubWasRunning
+        ? ensureHubAfterApply(plan.cliPath, id, root)
+        : undefined;
+    const rolledBack =
+      oldCliOk && rollbackErrors.length === 0 && restored.errors.length === 0 && !hubError;
     const text = rolledBack
       ? `❌ WeMind 升级失败：新版本校验未通过，已回滚并恢复旧版本服务。详见 wemind update-status。`
       : `❌ WeMind 升级失败，新版本校验未通过且回滚不完整。详见 wemind update-status。`;
     notifyKeys(originalRunning, text, id, root);
     setStatus("failed", text, {
-      errors: [`新版本校验失败：${verifyNew.out}`, ...rollbackErrors, ...restored.errors],
+      errors: [
+        `新版本校验失败：${verifyNew.out}`,
+        ...rollbackErrors,
+        ...restored.errors,
+        ...(hubError ? [hubError] : []),
+      ],
       rolledBack,
       ...(rolledBack ? {} : { recoveryRequired: true }),
       details: { stopped: stop.stopped, restored: restored.healthy, warnings },
@@ -975,7 +1075,9 @@ async function runUpgrade(
   assertNotCancelled(signal);
   const newVersion = installedCliVersion(npmPlan.root) ?? npmPlan.targetVersion ?? "新版本";
   if (!plan.restart) {
-    const text = `升级完成（CLI ${newVersion}）；按 --no-restart 未启动之前运行的账号。`;
+    const text = hubWasRunning
+      ? `升级完成（CLI ${newVersion}）；按 --no-restart 未启动之前运行的账号，控制 MCP hub 已停止。`
+      : `升级完成（CLI ${newVersion}）；按 --no-restart 未启动之前运行的账号。`;
     setStatus("success", text, { details: { stopped: stop.stopped, warnings } });
     return;
   }
@@ -998,12 +1100,17 @@ async function runUpgrade(
   );
   assertNotCancelled(signal);
   if (start.ok) {
+    const hubWarning =
+      start.started.length > 0 || hubWasRunning
+        ? ensureHubAfterApply(plan.cliPath, id, root)
+        : undefined;
+    if (hubWarning) warnings.push(hubWarning);
     const text =
       stop.stopped.length > 0
         ? `✅ WeMind 已升级到 v${newVersion}，服务已恢复（重启 ${stop.stopped.length} 个账号）。`
         : `✅ WeMind 已升级到 v${newVersion}（当前没有运行中的账号）。`;
     notifyKeys(stop.stopped, text, id, root);
-    setStatus("success", text, {
+    setStatus("success", hubWarning ? `${text}（注意：${hubWarning}）` : text, {
       details: { stopped: stop.stopped, started: start.started, warnings },
     });
     return;
@@ -1048,14 +1155,24 @@ async function runUpgrade(
   const restored = oldCliOk
     ? await restartOld(stop.stopped, plan.runner, id, root)
     : { healthy: [], errors: [] };
-  const rolledBack = oldCliOk && rollbackErrors.length === 0 && restored.errors.length === 0;
+  const hubError =
+    oldCliOk && rollbackErrors.length === 0 && restored.errors.length === 0 && hubWasRunning
+      ? ensureHubAfterApply(plan.cliPath, id, root)
+      : undefined;
+  const rolledBack =
+    oldCliOk && rollbackErrors.length === 0 && restored.errors.length === 0 && !hubError;
   const detail = start.errors[0] ?? "启动校验未通过";
   const text = rolledBack
     ? `❌ WeMind 升级到 v${newVersion} 后启动校验未通过（${detail}），已回滚到 v${npmPlan.oldVersion} 并恢复服务。详见 wemind update-status。`
     : `⚠️ WeMind 升级到 v${newVersion} 失败，且旧版本恢复不完整。详见 wemind update-status。`;
   notifyKeys(affected, text, id, root);
   setStatus("failed", text, {
-    errors: [...start.errors, ...rollbackErrors, ...restored.errors],
+    errors: [
+      ...start.errors,
+      ...rollbackErrors,
+      ...restored.errors,
+      ...(hubError ? [hubError] : []),
+    ],
     rolledBack,
     ...(rolledBack ? {} : { recoveryRequired: true }),
     details: { stopped: stop.stopped, started: attempted, restored: restored.healthy, warnings },

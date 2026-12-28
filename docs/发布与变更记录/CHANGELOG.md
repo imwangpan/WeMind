@@ -4,6 +4,13 @@
 
 > **版本边界**：下面每个 `## [x.y.z]` 段只记**该版本发布时**的行为。发布之后才改的行为进 `## [Unreleased]`，不要回改已发布版本的条目——用户装的 1.4.0 与条目描述必须对得上。各版本条目里的源码路径是**发布当时**的路径；2026-11-06 起 `src/` 已分层，旧路径不再存在，现行位置见 [`docs/ai/代码地图.md`](../ai/代码地图.md)。
 
+## [Unreleased]
+
+### Added
+
+- **控制 MCP 多账号统一入口**：新增全局 hub（`<根>/control-hub.json`，默认 `127.0.0.1:8777`，持久 token），`wemind start` 自动拉起；`control-mcp print-config` 默认输出 hub HTTP 配置，无 key 的 stdio proxy 变为多账号 stdio hub；所有账号相关工具新增可选 `account` 参数与 `wemind_account_list`；`control-mcp install` 无 key 写 hub 配置，带 key 保留旧的钉死账号配置。账号目录 HTTP 端点与 brain/worker 钉死模式不变。
+- **默认账号流程**：首个登录账号自动成为默认账号；登录第二个起在交互终端询问是否切换默认，可用 `--default` / `--no-default` 显式指定；`set-default` 输出默认账号影响范围。
+
 ## [2.4.3] — 2026-12-19
 
 ### Fixed

@@ -39,6 +39,10 @@ import {
 } from "../config/overlay.js";
 const log = createLogger("wechat-daemon/mcp");
 
+function accountKeyFor(dir: string): string {
+  return process.env.WECHAT_ACCOUNT?.trim() || path.basename(dir);
+}
+
 /**
  * brain 的 MCP 策略：
  * - `direct`（默认）：Agent 直接加载自己的完整真实配置，WeMind 不写文件、不改 MCP；
@@ -283,11 +287,7 @@ export function applyBrainCopy(ag: ResolvedAgent, rt?: AgentRuntime, dir: string
   );
   const servers: Record<string, unknown> = {};
   for (const n of active) servers[n] = cat[n];
-  const control = controlBrainConfigEntry(
-    undefined,
-    process.env,
-    process.env.WECHAT_ACCOUNT?.trim() || undefined,
-  );
+  const control = controlBrainConfigEntry(undefined, process.env, accountKeyFor(dir));
   if (control) servers[control.name] = control.definition;
   else delete servers.wemind_control;
   const file = brainMcpJson(ag, rt);
@@ -441,7 +441,7 @@ export function activeMcpServers(
   rt?: AgentRuntime,
   dir: string = DATA_DIR,
 ) {
-  const accountKey = process.env.WECHAT_ACCOUNT?.trim() || undefined;
+  const accountKey = accountKeyFor(dir);
   if (rt?.mode === "direct")
     return withControlBrain(overlayExtraAcpServers(ag, dir), ag, accountKey);
   if (ag.mcpDelivery !== "acp") {

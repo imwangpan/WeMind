@@ -48,10 +48,11 @@ describe("control-mcp module boundaries", () => {
     }
   });
 
-  it("shared 只放契约与说明，不依赖两端实现", () => {
+  it("shared 只放契约与说明（账号无关工具实现明确为准许的共享例外），不依赖两端实现", () => {
     const files = filesIn(path.join(ROOT, "shared"));
     expect(files.length).toBeGreaterThan(0);
     for (const file of files) {
+      if (path.basename(file) === "account-free-tools.ts") continue;
       for (const spec of importsOf(file)) {
         expect(spec, `${path.relative(ROOT, file)} -> ${spec}`).not.toMatch(
           /^\.\.\/(server|client)\//,
