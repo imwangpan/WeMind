@@ -483,7 +483,16 @@ export async function handleFastItem(deps: FastLaneDeps, item: QueuedMsg): Promi
         return;
       }
       case "computerContinue": {
-        const r = handoffToComputer(from, tcmd.id);
+        const hadRecipient = mediaRoute.recipient(from)?.taskId;
+        let r = await handoffToComputer(from, tcmd.id);
+        if (listTasks(from).find((t) => t.id === tcmd.id)?.status === "on_computer") {
+          const dropped = purgeMediaRouteForStopped(ctx, from, tcmd.id);
+          if (dropped > 0) r += "\n（还有 " + dropped + " 个暂存的附件没有提交，已一并丢弃。）";
+          if (hadRecipient !== undefined && mediaRoute.recipient(from)?.taskId !== hadRecipient) {
+            const left = mediaRoute.stickyRecipient(from);
+            r += left ? `\n📭 收件人回退到常驻 #${left.taskId}。` : "\n📭 收件人已回到大脑。";
+          }
+        }
         log.info(`task: computer-continue(#${tcmd.id}) ->`, r.replace(/\n/g, " | "));
         await notice(r);
         return;

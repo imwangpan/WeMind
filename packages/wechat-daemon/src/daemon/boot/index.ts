@@ -462,8 +462,13 @@ export async function runDaemon(): Promise<void> {
       if (ackId) writeTaskAck(DATA_DIR, ackId, text);
       return text;
     },
-    computerContinue: (to: string, id: number, ackId?: string) => {
-      return handoffToComputer(to, id, ackId);
+    computerContinue: async (to: string, id: number, ackId?: string) => {
+      const r = await handoffToComputer(to, id);
+      if (listTasks(to).find((t) => t.id === id)?.status === "on_computer") {
+        purgeMediaRouteForStopped(ctx, to, id);
+      }
+      if (ackId) writeTaskAck(DATA_DIR, ackId, r);
+      return r;
     },
     restore: async (to: string, id?: number, query?: string, ackId?: string) => {
       const r = await restoreTask(to, id, query, ackId);

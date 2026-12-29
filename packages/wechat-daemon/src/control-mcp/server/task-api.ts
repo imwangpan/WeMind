@@ -68,6 +68,7 @@ export function taskView(t: Task, full = false): TaskView {
     startedAt: t.startedAt || null,
     cwd: t.cwd ?? null,
     origin: t.origin ?? null,
+    ...(t.sessionId ? { sessionId: t.sessionId } : {}),
     ...(t.lastOutput ? { lastOutput: full ? t.lastOutput : clip(t.lastOutput) } : {}),
     ...(t.summary ? { summary: t.summary } : {}),
     queuedMessages: t.pendingInjects?.length ?? 0,

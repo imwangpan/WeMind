@@ -135,6 +135,8 @@ export type Task = {
   sessionId?: string;
   /** 刚从电脑端交回、还没在微信侧跑过：下一轮用中性「交接」提示。 */
   fromComputer?: boolean;
+  /** 转回电脑继续时，等本轮结算并释放进程后再回执的等待者。 */
+  computerSettleWaiters?: Array<() => void>;
 };
 
 /** 同一任务的消息投递串行化：先到的插话/排队决定顺序，后到的不越过它。 */
@@ -922,12 +924,21 @@ export function createTaskRuntime(deps: TaskRuntimeDeps) {
     const ag = task.ag;
     if (!ag) {
       log.error(`task ${task.id} 没有 agent（内部错误）`);
+      settleComputerHandoff(task);
+      return;
+    }
+    if ((task.status as string) === "on_computer") {
+      settleComputerHandoff(task);
       return;
     }
     task.status = "running";
     emitState();
     const got = await acquire(ag, task.id, task.cwd);
     if (!got.ok) {
+      if ((task.status as string) === "on_computer") {
+        settleComputerHandoff(task);
+        return;
+      }
       const msg = `⚠️ 任务 #${task.id} 没起得来：${got.problem}`;
       // 续跑（`strictResume`）起不来 ≠ 新派发起不来：新任务从没跑过，删掉是对；续跑的记录必须留着——
       // 用户是照着「修好后回「#n 继续」」的提示来的，删掉记录等于把编号和会话键一起丢了，还得重派一条。
@@ -951,6 +962,14 @@ export function createTaskRuntime(deps: TaskRuntimeDeps) {
       ackIf(task.ackId, msg); // 本地命令要的是「到底派上了没有」——这里才是答案
       return;
     }
+    if ((task.status as string) === "on_computer") {
+      // 起进程期间被转回电脑继续：新进程直接丢掉，不绑定到任务上。
+      drop(got.conn);
+      settleComputerHandoff(task);
+      emitState();
+      log.info(`task ${task.id} 转电脑继续：起进程后直接释放`);
+      return;
+    }
     let conn = got.conn;
     task.conn = conn;
     conn.setCwd(task.cwd);
@@ -972,11 +991,20 @@ export function createTaskRuntime(deps: TaskRuntimeDeps) {
       if (!task.conn) {
         const again = await acquire(ag, task.id, task.cwd);
         if (!again.ok) {
+          if ((task.status as string) === "on_computer") {
+            settleComputerHandoff(task);
+            break;
+          }
           task.status = "interrupted";
           task.lastOutput = `⚠️ 任务 #${task.id} 续跑没起得来：${again.problem}`;
           persist();
           emitState();
           pushTaskText(task, task.lastOutput, "interrupted");
+          break;
+        }
+        if ((task.status as string) === "on_computer") {
+          drop(again.conn);
+          settleComputerHandoff(task);
           break;
         }
         conn = again.conn;
@@ -1169,6 +1197,7 @@ export function createTaskRuntime(deps: TaskRuntimeDeps) {
     }
     emitState();
     log.info(`task ${task.id} loop ended`);
+    settleComputerHandoff(task);
   }
 
   function reason(e: unknown): string {
@@ -1475,11 +1504,32 @@ export function createTaskRuntime(deps: TaskRuntimeDeps) {
     return map[sessionKey(task.agent, task.key)];
   }
 
+  /** 会话 ID 只允许安全字符：它会被拼进用户复制的恢复命令，不能让元字符/选项混进来。 */
+  const SAFE_SESSION_ID = /^[A-Za-z0-9_][A-Za-z0-9._:@/+=-]{0,511}$/;
+
+  function isSafeSessionId(sid: string): boolean {
+    return SAFE_SESSION_ID.test(sid);
+  }
+
+  function settleComputerHandoff(task: Task): void {
+    const waiters = task.computerSettleWaiters;
+    task.computerSettleWaiters = undefined;
+    for (const wake of waiters ?? []) wake();
+  }
+
   /** 在电脑上续跑这个会话的命令/提示。 */
   function localResumeText(task: Task): string {
     const sid = sessionIdForTask(task);
     if (!sid) {
       return "这条任务还没记录会话 ID，暂时没法在电脑上接着做；先让它在微信里跑一轮，再来转回电脑。";
+    }
+    if (!isSafeSessionId(sid)) {
+      const lines = [
+        "这条任务的会话 ID 含特殊字符，没法安全地拼出恢复命令；请在电脑上用对应 agent 的「恢复会话」功能打开它。",
+      ];
+      if (task.cwd) lines.push(`工作目录：${task.cwd}`);
+      lines.push("电脑上继续时微信端不会同时跑同一个会话；做完后再用 wemind_task_handoff 交回来。");
+      return lines.join("\n");
     }
     const got = resolveTaskAgent(task.agent);
     const tpl = got.ok ? got.ag.resumeCommand?.trim() : undefined;
@@ -1520,8 +1570,12 @@ export function createTaskRuntime(deps: TaskRuntimeDeps) {
   function handoffTask(to: string, input: HandoffTaskInput): HandoffTaskResult {
     const sid = String(input.sessionId ?? "").trim();
     if (!sid) return { ok: false, code: "invalid_argument", text: "session_id 不能为空。" };
-    if (sid.length > 512 || Array.from(sid).some((ch) => ch.charCodeAt(0) <= 0x1f || /\s/.test(ch)))
-      return { ok: false, code: "invalid_argument", text: "session_id 格式不对。" };
+    if (!isSafeSessionId(sid))
+      return {
+        ok: false,
+        code: "invalid_argument",
+        text: "session_id 格式不对（只能包含字母、数字和 . _ - : @ / + =，且以字母、数字或下划线开头，最长 512 个字符）。",
+      };
     const got = resolveTaskAgent(input.agent);
     if (!got.ok)
       return { ok: false, code: "invalid_argument", text: `agent 用不了：${got.problem}` };
@@ -1541,7 +1595,10 @@ export function createTaskRuntime(deps: TaskRuntimeDeps) {
         text: `这个会话已经在任务 #${busy.id} 里（${STATUS_LABEL[busy.status]}）。先在微信里结束/停掉它，再交回来。`,
       };
     }
-    const parked = same.find((t) => t.status === "on_computer");
+    // 同一会话已有「待电脑继续」或「待继续」记录时复用原编号：否则两条任务会指向同一个会话，
+    // 之后「全部继续」/`#N 继续` 可能同时拉起两个 worker 写同一个会话文件。
+    const parked =
+      same.find((t) => t.status === "on_computer") ?? same.find((t) => t.status === "interrupted");
     const id = parked ? parked.id : takeNextId(store, to);
     const key = taskKeyOf(id, to);
     try {
@@ -1562,8 +1619,10 @@ export function createTaskRuntime(deps: TaskRuntimeDeps) {
       parked.sessionId = sid;
       parked.fromComputer = true;
       parked.restored = false;
+      parked.strictResume = false;
       parked.stopping = false;
       parked.stoppedAt = undefined;
+      parked.alarm = 0;
       if (cwd) parked.cwd = cwd;
       if (summary) parked.summary = summary;
       if (input.origin) parked.origin = input.origin;
@@ -1607,7 +1666,7 @@ export function createTaskRuntime(deps: TaskRuntimeDeps) {
   }
 
   /** 微信「电脑继续 <编号>」：停在当前这一步、保留记录，把会话交回电脑继续。 */
-  function handoffToComputer(to: string, id: number, ackId?: string): string {
+  async function handoffToComputer(to: string, id: number, ackId?: string): Promise<string> {
     const done = (r: string, _ok = false): string => {
       ackIf(ackId, r);
       return r;
@@ -1619,14 +1678,34 @@ export function createTaskRuntime(deps: TaskRuntimeDeps) {
     if (task.status === "pending")
       return done(`任务 #${id} 还没开始跑，没有可恢复的会话。要取消发「结束任务 ${id}」。`);
     const sid = sessionIdForTask(task);
-    if (sid) task.sessionId = sid;
+    if (!sid) {
+      return done(
+        `任务 #${id} 还没记录会话 ID，暂时没法在电脑上继续；先让它在微信里跑一轮，再来转回电脑。`,
+      );
+    }
+    task.sessionId = sid;
     task.fromComputer = false;
     if (task.status === "running") {
+      // 先挂等待者再发停止信号：runTask 收尾真正 drop/release 进程后再唤醒，
+      // 避免恢复命令在旧 worker 还没退出时就被用户粘贴执行，造成同一会话双写。
+      const settled = new Promise<void>((resolve) => {
+        (task.computerSettleWaiters ??= []).push(resolve);
+      });
       task.status = "on_computer";
       task.stopping = true;
       task.stoppedAt = Date.now();
       const viaKernel = activeTurns.stop(`task:${task.id}`, "stop");
-      if (!viaKernel) task.conn?.cancelTurn(task.key);
+      const viaConn = !viaKernel && task.conn?.cancelTurn(task.key);
+      if (!viaKernel && !viaConn && task.conn) {
+        // 既没有内核回合也没有可取消连接：强制丢掉连接，让 runTask 的本轮尽快以失败/停止收尾。
+        try {
+          if (typeof task.conn.detachSession === "function") task.conn.detachSession(task.key);
+        } finally {
+          drop(task.conn);
+          task.conn = undefined;
+        }
+      }
+      await settled;
     } else if (task.status === "waiting") {
       task.status = "on_computer";
       const resolver = task.injectResolver;
@@ -1640,7 +1719,7 @@ export function createTaskRuntime(deps: TaskRuntimeDeps) {
     task.alarm = 0;
     persist();
     emitState();
-    log.info(`task ${task.id} 已转回电脑继续（session=${sid ?? "?"}, agent=${task.agent}）`);
+    log.info(`task ${task.id} 已转回电脑继续（session=${sid}, agent=${task.agent}）`);
     return done(`🖥️ 任务 #${id} 已转回电脑继续，微信这边先停着。\n${localResumeText(task)}`, true);
   }
 
@@ -1821,13 +1900,15 @@ export function createTaskRuntime(deps: TaskRuntimeDeps) {
     emitState();
     if (!targets.length) {
       if (id === "all") {
-        const purged = purgeInterrupted(intr);
+        const purged = purgeInterrupted([...intr, ...onComputer]);
         stopped.push(...purged);
         if (purged.length) {
           persist();
           emitState();
         }
-        const extra = purged.length ? ` 另清掉 ${purged.length} 条待继续的记录。` : "";
+        const extra = purged.length
+          ? ` 另清掉 ${purged.length} 条待继续/待电脑继续的记录（${listIds(purged)}）。`
+          : "";
         return done(
           `🛑 已取消 ${pendingTargets.length} 条还没开始的任务，当前没有正在运行的任务。${extra}`,
           true,
@@ -1856,10 +1937,10 @@ export function createTaskRuntime(deps: TaskRuntimeDeps) {
       );
     }
     if (id === "all") {
-      const purged = purgeInterrupted(intr);
+      const purged = purgeInterrupted([...intr, ...onComputer]);
       stopped.push(...purged);
       const extra = purged.length
-        ? `\n🧹 另清掉 ${purged.length} 条待继续的记录（${listIds(purged)}）。`
+        ? `\n🧹 另清掉 ${purged.length} 条待继续/待电脑继续的记录（${listIds(purged)}）。`
         : "";
       const held = pendingTargets.length
         ? `，并取消 ${pendingTargets.length} 条还没开始的任务`
@@ -1990,6 +2071,12 @@ export function createTaskRuntime(deps: TaskRuntimeDeps) {
   }
 
   /** 校验并恢复一条已结束任务：只接回原会话，不自动运行，状态停在「等你回复」。 */
+  function existingTaskHint(task: Task): string {
+    if (task.status === "on_computer")
+      return `#${task.id} 已转电脑继续，微信这边不接消息。要查恢复方式发「电脑继续 ${task.id}」；在电脑上继续后用 wemind_task_handoff 交回来。`;
+    return `#${task.id} 还在任务列表里（${STATUS_LABEL[task.status]}），直接发消息就行，不用恢复。`;
+  }
+
   async function restoreEndedCandidate(
     to: string,
     cand: EndedTaskCandidate,
@@ -1997,7 +2084,7 @@ export function createTaskRuntime(deps: TaskRuntimeDeps) {
   ): Promise<string> {
     const existing = tasks.get(cand.taskId);
     if (existing && existing.userId === to) {
-      const r = `#${cand.taskId} 还在任务列表里（${STATUS_LABEL[existing.status]}），直接发消息就行，不用恢复。`;
+      const r = existingTaskHint(existing);
       ackIf(ackId, r);
       return r;
     }
@@ -2092,10 +2179,7 @@ export function createTaskRuntime(deps: TaskRuntimeDeps) {
     };
     if (id !== undefined) {
       const existing = tasks.get(id);
-      if (existing && existing.userId === to)
-        return done(
-          `#${id} 还在任务列表里（${STATUS_LABEL[existing.status]}），直接发消息就行，不用恢复。`,
-        );
+      if (existing && existing.userId === to) return done(existingTaskHint(existing));
     }
     const hist = openHistoryForRead(storeDir);
     if (!hist) return done("❌ 还没有聊天记录，找不到可恢复的已结束任务。");

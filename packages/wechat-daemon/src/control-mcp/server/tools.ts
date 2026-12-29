@@ -113,6 +113,7 @@ function taskView(t: Task) {
     started_at: t.startedAt || null,
     cwd: t.cwd ?? null,
     origin: t.origin ?? null,
+    ...(t.sessionId ? { session_id: t.sessionId } : {}),
     last_output: clip(t.lastOutput),
     ...(t.summary ? { summary: t.summary } : {}),
     queued_messages: t.pendingInjects?.length ?? 0,

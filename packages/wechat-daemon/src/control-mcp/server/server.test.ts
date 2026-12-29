@@ -714,4 +714,35 @@ describe("brain 回合的派发", () => {
     expect(textOf(result)).toContain("delegation: off");
     await client.close();
   });
+
+  it("wemind_task_list 输出待电脑继续状态和 session_id", async () => {
+    fs.writeFileSync(
+      path.join(dir, "tasks.json"),
+      JSON.stringify({
+        version: 1,
+        tasks: [
+          {
+            id: 3,
+            userId: "owner-1",
+            agent: "codex",
+            key: "task-3@owner-1",
+            status: "on_computer",
+            turns: 1,
+            startedAt: 1,
+            sessionId: "sess-tool-3",
+          },
+        ],
+        nextId: { "owner-1": 4 },
+      }),
+    );
+    resetTasksForTest(dir);
+    initTasks(dir);
+    const started = await start();
+    const client = await connect(started);
+    const list = await client.callTool({ name: "wemind_task_list", arguments: {} });
+    expect(list.isError).not.toBe(true);
+    expect(textOf(list)).toContain("待电脑继续");
+    expect(textOf(list)).toContain("sess-tool-3");
+    await client.close();
+  });
 });

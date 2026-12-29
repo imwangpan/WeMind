@@ -179,6 +179,42 @@ describe("scanTaskInbox：命令分发编排", () => {
     expect(remaining(h.dir)).toEqual([]);
   });
 
+  it("handoff 与 computerContinue 命令按字段分发", async () => {
+    const h = setup();
+    writeCmd(h.dir, "001-handoff.json", {
+      kind: "handoff",
+      sessionId: " sess-1 ",
+      agent: "codex",
+      cwd: "D:/work",
+      summary: "做一半",
+      ack: "a1",
+    });
+    writeCmd(h.dir, "002-computer-continue.json", { kind: "computerContinue", id: 7, ack: "a2" });
+    await scanTaskInbox(h.dir, "owner", h.ops);
+    expect(h.calls).toEqual(["handoff:sess-1:codex:a1", "computerContinue:7:a2"]);
+    expect(remaining(h.dir)).toEqual([]);
+  });
+
+  it("computerContinue 会等异步结果，异常时写回 ❌ ack", async () => {
+    const h = setup();
+    const logs: string[] = [];
+    h.ops.log = (...args) => logs.push(args.map(String).join(" "));
+    h.ops.computerContinue = async () => "✅ 已转电脑继续 #7";
+    writeCmd(h.dir, "001-computer-continue.json", { kind: "computerContinue", id: 7, ack: "a1" });
+    await scanTaskInbox(h.dir, "owner", h.ops);
+    await new Promise((r) => setTimeout(r, 0));
+    expect(logs.join("\n")).toContain("✅ 已转电脑继续 #7");
+    expect(logs.join("\n")).not.toContain("[object Promise]");
+
+    h.ops.computerContinue = async () => {
+      throw new Error("坏了");
+    };
+    writeCmd(h.dir, "002-computer-continue.json", { kind: "computerContinue", id: 8, ack: "a2" });
+    await scanTaskInbox(h.dir, "owner", h.ops);
+    await new Promise((r) => setTimeout(r, 0));
+    expect(h.acks).toContainEqual({ id: "a2", text: "❌ 转电脑继续请求执行出错：Error: 坏了" });
+  });
+
   it("收件箱目录不存在 → 静默跳过", async () => {
     const h = setup();
     fs.rmSync(taskInboxDir(h.dir), { recursive: true, force: true });

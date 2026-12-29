@@ -174,12 +174,16 @@ export async function scanTaskInbox(
             "❌ 需要任务编号：wemind task-computer-continue <编号>",
           );
         } else {
-          const r = ops.computerContinue(
-            owner,
-            id,
-            cmd.ack === undefined ? undefined : String(cmd.ack),
-          );
-          ops.log("info", `local task computer-continue(#${id}):`, String(r).slice(0, 80));
+          const ackId = cmd.ack === undefined ? undefined : String(cmd.ack);
+          void (async () => {
+            try {
+              const r = await ops.computerContinue(owner, id, ackId);
+              ops.log("info", `local task computer-continue(#${id}):`, String(r).slice(0, 80));
+            } catch (e) {
+              ops.log("error", `local task computer-continue(#${id}) error:`, String(e));
+              ops.writeAck(ackId, `❌ 转电脑继续请求执行出错：${String(e)}`);
+            }
+          })();
         }
       } else if (cmd.kind === "stop" || cmd.kind === "end") {
         const ids = Array.isArray(cmd.ids)
