@@ -88,23 +88,22 @@
 
 在临时 `WEMIND_HOME`、临时账号数据（默认 `acct-a`，含 `acct-a`/`acct-b`）和端口 `18777` 下，通过临时目录或单次命令参数接入固定控制 MCP，让真实 Agent 调用 `wemind_account_list`；未改动真实 `~/.wemind` 和各 Agent 现有配置。
 
-| Agent              | 版本    | 接入方式                                                                     | 结果                                      |
-| ------------------ | ------- | ---------------------------------------------------------------------------- | ----------------------------------------- |
-| pi                 | 1.12.0  | HTTP 固定配置（`print-config --http`，`type:http`）写入临时 `mcp.json`       | 通过；返回默认账号和两个账号              |
-| OpenCode           | 2.6.7   | 原生 `mcp.wemind_control`（`type:remote`）                                   | 通过；返回同样账号列表（见下方格式差距）  |
-| Codex              | 0.180.0 | 固定 stdio `node <cli.js> control-mcp proxy`，命令参数注入临时 `WEMIND_HOME` | 通过；返回同样账号列表                    |
-| Gemini CLI         | 0.74.1  | 固定 HTTP 条目（`type:http`，`url`）写入临时 `settings.json`                 | 通过；返回同样账号列表                    |
-| Cline              | 3.0.77  | 原生配置 `type:streamableHttp`，`CLINE_MCP_SETTINGS_PATH` 指向临时配置       | 通过；`toolCallCount:1`，返回同样账号列表 |
-| GitHub Copilot CLI | 1.0.129 | `--additional-mcp-config` 加载固定 HTTP 配置                                 | 通过；返回同样账号列表                    |
-| Claude Code        | 2.1.358 | `claude -p` 多种临时配置/模型尝试                                            | 未完成；`-p` 全部超时无输出               |
+| Agent              | 版本    | 接入方式                                                                     | 结果                                             |
+| ------------------ | ------- | ---------------------------------------------------------------------------- | ------------------------------------------------ |
+| pi                 | 1.12.0  | HTTP 固定配置（`print-config --http`，`type:http`）写入临时 `mcp.json`       | 通过；返回默认账号和两个账号                     |
+| OpenCode           | 2.6.7   | HTTP 固定配置（`mcp.servers.wemind_control`，`type:remote`）                 | 通过；`mcp connected tools=22`，返回同样账号列表 |
+| Codex              | 0.180.0 | 固定 stdio `node <cli.js> control-mcp proxy`，命令参数注入临时 `WEMIND_HOME` | 通过；返回同样账号列表                           |
+| Gemini CLI         | 0.74.1  | 固定 HTTP 条目（`type:http`，`url`）写入临时 `settings.json`                 | 通过；返回同样账号列表                           |
+| Cline              | 3.0.77  | 原生配置 `type:streamableHttp`，`CLINE_MCP_SETTINGS_PATH` 指向临时配置       | 通过；`toolCallCount:1`，返回同样账号列表        |
+| GitHub Copilot CLI | 1.0.129 | `--additional-mcp-config` 加载固定 HTTP 配置                                 | 通过；返回同样账号列表                           |
+| Claude Code        | 2.1.358 | 临时 Claude 配置目录 + `--mcp-config` 固定 HTTP 配置                         | 通过；返回同样账号列表                           |
 
-各 Agent 实测均使用本机现有模型/网关，部分需要临时覆盖默认模型（默认模型名已失效或不可用，与本改动无关）：OpenCode `tencent/hy4.1-flash`、Codex `auto/deepseek-v4.1-flash`、Gemini `auto/hy4.1-flash`、Cline `workbuddy-ai/deepseek-v4.1-flash`、Copilot `magpie/auto/deepseek-v4.1-flash`、pi 沿用现有默认模型。
+各 Agent 实测均使用本机现有模型/网关，部分需要临时覆盖默认模型（默认模型名已失效或不可用，与本改动无关）：OpenCode `tencent/hy4.1-flash`、Codex `auto/deepseek-v4.1-flash`、Gemini `auto/hy4.1-flash`、Cline `workbuddy-ai/deepseek-v4.1-flash`、Copilot `magpie/auto/deepseek-v4.1-flash`、pi 沿用现有默认模型。Claude Code 实测时临时把配置里的 `ANTHROPIC_BASE_URL` 改到可用网关 `http://127.0.0.1:3425`；本机真实 `~/.claude/settings.json` 当前指向 `http://127.0.0.1:18787/bili/http://127.0.0.1:3425`，18787 未监听，按原配置运行会超时。
 
 实测发现的安装格式差距（尚未修改，另案处理）：
 
-- Cline：`wemind control-mcp install --agent cline` 当前写出的条目是 `type:http` 的 `mcp.json`；真实 Cline CLI 只识别 `type:streamableHttp`，且默认读取 `data/settings/cline_mcp_settings.json`（仅在设置 `CLINE_MCP_SETTINGS_PATH` 时读指定文件）。直接用安装输出接入时工具列表里没有 `wemind_control`；把类型改为 `streamableHttp` 后同一路径配置可正常调用。
-- OpenCode：真实配置使用顶层 `mcp.<name>` + `type:remote`；WeMind 定义当前按 `mcp.servers.<name>` 写入，真实 CLI 不加载该形状。
-- Claude Code：本机 `claude -p` 简单提示也超时无输出，无法确认是配置问题还是本机 CLI/网关问题，因此没有完成真实调用数据。
+- Cline：存在两处格式不匹配。类型定义只接受 `stdio` / `sse` / `streamableHttp`，WeMind 写的是 `type:http`；路径上 Cline CLI 默认读 `$CLINE_DATA_DIR/settings/cline_mcp_settings.json`（默认 `~/.cline/data/settings/cline_mcp_settings.json`）或 `CLINE_MCP_SETTINGS_PATH`，而 WeMind direct 安装写 `~/.cline/mcp.json`（managed 模式会用 env 指到副本 `mcp.json`，所以路径问题只在脱离 WeMind 的直接启动时出现）。把类型改为 `streamableHttp` 且路径/环境变量对齐后，真实 Cline 调用成功。
+- OpenCode：容器形状本身是对的。`opencode mcp add --global` 会写 `mcp.servers.<name>`；用 `mcp.servers.wemind_control` + `type:remote` 时日志显示 `mcp connected tools=22`。WeMind 写的 `type:http` 不被识别，OpenCode 日志明确报 `configuration normalization diagnostic ... path=$.mcp.servers.wemind_control kind=invalid action="skipped malformed recognized value"`；只需把 OpenCode 的传输类型写成 `remote`，不是 `mcp.servers` 容器问题。
 
 ### CLI 与自动化测试
 
