@@ -249,7 +249,79 @@ describe("电脑 ↔ 微信任务移交", () => {
     expect(resolved).toBe(true);
     expect(text).toContain("codex resume sess-run");
     expect(drop).toHaveBeenCalled();
-    expect(listTasks("u1").find((t) => t.id === task.id)?.status).toBe("on_computer");
+    const parked = listTasks("u1").find((t) => t.id === task.id);
+    expect(parked?.status).toBe("on_computer");
+    expect(parked?.stopping).toBeFalsy();
+    expect(parked?.stoppedAt).toBeUndefined();
+  });
+
+  it("重复发电脑继续会一起等待旧 worker 结算后才返回恢复命令", async () => {
+    const { conn, turn } = startRunningTask("sess-dup");
+    await vi.waitFor(() => expect(conn.ask).toHaveBeenCalled());
+    const task = listTasks("u1").find((t) => t.status === "running")!;
+
+    const first = handoffToComputer("u1", task.id);
+    await Promise.resolve();
+    let secondResolved = false;
+    const second = handoffToComputer("u1", task.id).then((r) => {
+      secondResolved = true;
+      return r;
+    });
+    await Promise.resolve();
+    expect(secondResolved).toBe(false);
+
+    turn.reject(new TurnStoppedError("（半截）"));
+    const [a, b] = await Promise.all([first, second]);
+    expect(a).toContain("codex resume sess-dup");
+    expect(b).toContain("codex resume sess-dup");
+  });
+
+  it("等待期间任务被结束：不返回恢复命令、不复活记录", async () => {
+    const { conn, turn } = startRunningTask("sess-deleted");
+    await vi.waitFor(() => expect(conn.ask).toHaveBeenCalled());
+    const task = listTasks("u1").find((t) => t.status === "running")!;
+
+    const pending = handoffToComputer("u1", task.id);
+    await Promise.resolve();
+    const stopText = stopTask("u1", task.id);
+    expect(stopText).toContain("已清掉");
+    const text = await pending;
+    expect(text).toContain("已经结束");
+    expect(text).not.toContain("codex resume");
+    expect(listTasks("u1")).toHaveLength(0);
+
+    turn.reject(new TurnStoppedError("（半截）"));
+    await new Promise((r) => setTimeout(r, 0));
+  });
+
+  it("旧 worker 不响应时等待超时，不给恢复命令且强制丢弃连接", async () => {
+    const { conn, turn } = startRunningTask("sess-timeout");
+    await vi.waitFor(() => expect(conn.ask).toHaveBeenCalled());
+    const task = listTasks("u1").find((t) => t.status === "running")!;
+
+    vi.useFakeTimers();
+    let text = "";
+    try {
+      const pending = handoffToComputer("u1", task.id);
+      await vi.advanceTimersByTimeAsync(10_000);
+      text = await pending;
+    } finally {
+      vi.useRealTimers();
+    }
+    expect(text).toContain("还没停");
+    expect(text).not.toContain("codex resume");
+    expect(drop).toHaveBeenCalled();
+    const parked = listTasks("u1").find((t) => t.id === task.id);
+    expect(parked?.status).toBe("on_computer");
+    expect(parked?.stopping).toBe(true);
+
+    turn.reject(new TurnStoppedError("（半截）"));
+    await new Promise((r) => setTimeout(r, 0));
+    const again = await handoffToComputer("u1", task.id);
+    expect(again).toContain("codex resume sess-timeout");
+    const settled = listTasks("u1").find((t) => t.id === task.id);
+    expect(settled?.stopping).toBeFalsy();
+    expect(settled?.stoppedAt).toBeUndefined();
   });
 
   it("handoff 复用 interrupted 任务而不是新建", () => {

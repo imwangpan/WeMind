@@ -137,6 +137,10 @@ export type Task = {
   fromComputer?: boolean;
   /** 转回电脑继续时，等本轮结算并释放进程后再回执的等待者。 */
   computerSettleWaiters?: Array<() => void>;
+  /** 转回电脑继续正在等旧 worker 结算；重复请求要一起等，不能提前返回恢复命令。 */
+  computerHandoffPending?: boolean;
+  /** 旧 worker 已经结算完成（等待超时后最终结算时，下一次请求能直接完成回执）。 */
+  computerHandoffSettled?: boolean;
 };
 
 /** 同一任务的消息投递串行化：先到的插话/排队决定顺序，后到的不越过它。 */
@@ -915,7 +919,7 @@ export function createTaskRuntime(deps: TaskRuntimeDeps) {
   }
 
   /** 任务循环：每轮 ask → 推送本轮输出 → 等用户回话 → 续跑。绝不在 mainLoop 里 await 它。 */
-  async function runTask(
+  async function runTaskInner(
     task: Task,
     firstInstruction: string,
     firstImages?: PromptImage[],
@@ -1198,6 +1202,37 @@ export function createTaskRuntime(deps: TaskRuntimeDeps) {
     emitState();
     log.info(`task ${task.id} loop ended`);
     settleComputerHandoff(task);
+  }
+
+  async function runTask(
+    task: Task,
+    firstInstruction: string,
+    firstImages?: PromptImage[],
+    firstMeta?: TaskMessageMeta,
+  ): Promise<void> {
+    try {
+      await runTaskInner(task, firstInstruction, firstImages, firstMeta);
+    } catch (e) {
+      // 未捕获异常也要尽量断开连接并唤醒等待「电脑继续」的请求，不能让微信消息处理永久挂起。
+      const conn = task.conn;
+      if (conn) {
+        try {
+          if (typeof conn.detachSession === "function") conn.detachSession(task.key);
+        } catch {
+          /* best-effort */
+        }
+        try {
+          if ((task.status as string) === "on_computer") drop(conn);
+          else release(conn);
+        } catch {
+          /* best-effort */
+        }
+        task.conn = undefined;
+      }
+      throw e;
+    } finally {
+      settleComputerHandoff(task);
+    }
   }
 
   function reason(e: unknown): string {
@@ -1511,10 +1546,64 @@ export function createTaskRuntime(deps: TaskRuntimeDeps) {
     return SAFE_SESSION_ID.test(sid);
   }
 
+  const HANDOFF_SETTLE_TIMEOUT_MS = 10_000;
+
   function settleComputerHandoff(task: Task): void {
+    if (task.computerHandoffPending) task.computerHandoffSettled = true;
     const waiters = task.computerSettleWaiters;
     task.computerSettleWaiters = undefined;
     for (const wake of waiters ?? []) wake();
+  }
+
+  /** 等旧 worker 结算；超时返回 timeout，避免 worker 不响应时微信消息处理永久挂起。 */
+  function waitForComputerSettle(task: Task): Promise<"settled" | "timeout"> {
+    if (task.computerHandoffSettled) return Promise.resolve("settled");
+    return new Promise((resolve) => {
+      let finished = false;
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      const onSettle = () => finish("settled");
+      const finish = (result: "settled" | "timeout") => {
+        if (finished) return;
+        finished = true;
+        if (timer) clearTimeout(timer);
+        if (result === "timeout") {
+          const list = task.computerSettleWaiters;
+          if (list) {
+            const idx = list.indexOf(onSettle);
+            if (idx >= 0) list.splice(idx, 1);
+          }
+        }
+        resolve(result);
+      };
+      timer = setTimeout(() => finish("timeout"), HANDOFF_SETTLE_TIMEOUT_MS);
+      (task.computerSettleWaiters ??= []).push(onSettle);
+    });
+  }
+
+  function handoffTimeoutText(task: Task): string {
+    return `⏳ 任务 #${task.id} 的旧 worker 还没停下来，先别在电脑上打开同一会话；稍等几秒再发一次「电脑继续 ${task.id}」确认。`;
+  }
+
+  /** 等待结算并确认任务还在后，统一清理状态并返回恢复命令；任务已删则绝不 persist/emit 成功。 */
+  function completeComputerHandoff(
+    task: Task,
+    id: number,
+    done: (r: string, ok?: boolean) => string,
+  ): string {
+    if (tasks.get(id) !== task) {
+      return done(`🛑 任务 #${id} 已经结束，没有可继续的会话。`);
+    }
+    task.computerHandoffPending = false;
+    task.computerHandoffSettled = false;
+    task.stopping = false;
+    task.stoppedAt = undefined;
+    task.alarm = 0;
+    persist();
+    emitState();
+    log.info(
+      `task ${task.id} 已转回电脑继续（session=${sessionIdForTask(task) ?? ""}, agent=${task.agent}）`,
+    );
+    return done(`🖥️ 任务 #${id} 已转回电脑继续，微信这边先停着。\n${localResumeText(task)}`, true);
   }
 
   /** 在电脑上续跑这个会话的命令/提示。 */
@@ -1673,8 +1762,18 @@ export function createTaskRuntime(deps: TaskRuntimeDeps) {
     };
     const task = tasks.get(id);
     if (!task || task.userId !== to) return done(taskNotFoundMessage(to, id));
-    if (task.status === "on_computer")
+    if (task.status === "on_computer") {
+      if (task.computerHandoffPending) {
+        // 上一次「电脑继续」还在等旧 worker 退出：这次也要等，不能直接给恢复命令。
+        const waited = await waitForComputerSettle(task);
+        if (tasks.get(id) !== task) {
+          return done(`🛑 任务 #${id} 已经结束，没有可继续的会话。`);
+        }
+        if (waited === "timeout") return done(handoffTimeoutText(task));
+        return completeComputerHandoff(task, id, done);
+      }
       return done(`🖥️ 任务 #${id} 已经是「待电脑继续」。\n${localResumeText(task)}`, true);
+    }
     if (task.status === "pending")
       return done(`任务 #${id} 还没开始跑，没有可恢复的会话。要取消发「结束任务 ${id}」。`);
     const sid = sessionIdForTask(task);
@@ -1688,12 +1787,14 @@ export function createTaskRuntime(deps: TaskRuntimeDeps) {
     if (task.status === "running") {
       // 先挂等待者再发停止信号：runTask 收尾真正 drop/release 进程后再唤醒，
       // 避免恢复命令在旧 worker 还没退出时就被用户粘贴执行，造成同一会话双写。
-      const settled = new Promise<void>((resolve) => {
-        (task.computerSettleWaiters ??= []).push(resolve);
-      });
+      task.computerHandoffPending = true;
+      task.computerHandoffSettled = false;
+      const settled = waitForComputerSettle(task);
       task.status = "on_computer";
       task.stopping = true;
       task.stoppedAt = Date.now();
+      persist();
+      emitState();
       const viaKernel = activeTurns.stop(`task:${task.id}`, "stop");
       const viaConn = !viaKernel && task.conn?.cancelTurn(task.key);
       if (!viaKernel && !viaConn && task.conn) {
@@ -1705,8 +1806,31 @@ export function createTaskRuntime(deps: TaskRuntimeDeps) {
           task.conn = undefined;
         }
       }
-      await settled;
-    } else if (task.status === "waiting") {
+      const waited = await settled;
+      if (tasks.get(id) !== task) {
+        return done(`🛑 任务 #${id} 已经结束，没有可继续的会话。`);
+      }
+      if (waited === "timeout") {
+        // 超时也不能给恢复命令：先强制结束旧 worker，状态保留 on_computer，让用户稍后再确认。
+        const conn = task.conn;
+        if (conn) {
+          try {
+            if (typeof conn.detachSession === "function") conn.detachSession(task.key);
+          } catch {
+            /* best-effort */
+          }
+          try {
+            drop(conn);
+          } catch {
+            /* best-effort */
+          }
+          task.conn = undefined;
+        }
+        return done(handoffTimeoutText(task));
+      }
+      return completeComputerHandoff(task, id, done);
+    }
+    if (task.status === "waiting") {
       task.status = "on_computer";
       const resolver = task.injectResolver;
       if (resolver) {
@@ -1716,11 +1840,7 @@ export function createTaskRuntime(deps: TaskRuntimeDeps) {
     } else if (task.status === "interrupted") {
       task.status = "on_computer";
     }
-    task.alarm = 0;
-    persist();
-    emitState();
-    log.info(`task ${task.id} 已转回电脑继续（session=${sid}, agent=${task.agent}）`);
-    return done(`🖥️ 任务 #${id} 已转回电脑继续，微信这边先停着。\n${localResumeText(task)}`, true);
+    return completeComputerHandoff(task, id, done);
   }
 
   /** 结束任务：停 worker、清状态、唤醒退出循环。`id` 缺省＝唯一那条；`"all"`＝全部（连「待继续」的记录一起清）；数组＝结束多条。 */
@@ -1734,6 +1854,7 @@ export function createTaskRuntime(deps: TaskRuntimeDeps) {
     for (const t of list) {
       tasks.delete(t.id);
       removeStoredTask(store, t.id);
+      settleComputerHandoff(t);
       purged.push(t.id);
     }
     return purged;
@@ -1852,6 +1973,7 @@ export function createTaskRuntime(deps: TaskRuntimeDeps) {
       if (t && t.userId === to && t.status === "on_computer") {
         tasks.delete(id);
         removeStoredTask(store, id);
+        settleComputerHandoff(t);
         stopped.push(id);
         persist();
         emitState();
