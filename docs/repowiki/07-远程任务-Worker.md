@@ -342,7 +342,7 @@ worker 之间不建立直连 socket，也不互相暴露 ACP stdin；**daemon �
 
 通道按延迟从低到高：
 
-1. **控制 MCP（首选）**：ACP 型 worker 在 `session/new|resume` 时拿到带 `--source worker` 的 `wemind_control`；配置文件型 worker 在 `managed` 副本里拿到同样的条目。worker 只看到 `wemind_help`、`wemind_daemon_status`、`wemind_whoami`、`wemind_task_list`、`wemind_task_status`、`wemind_task_inject`，看不到派发/结束工具。
+1. **控制 MCP（首选）**：ACP 型 worker 在 `session/new|resume` 时拿到固定命令 `wemind control-mcp proxy`，并注入 `WEMIND_CONTROL_ROLE=worker`、`WEMIND_CONTROL_ACCOUNT=<账号>`；配置文件型 worker 在 `managed` 副本里拿到同样的条目和环境变量。worker 只看到 `wemind_help`、`wemind_daemon_status`、`wemind_whoami`、`wemind_task_list`、`wemind_task_status`、`wemind_task_inject`、`wemind_attach_file`，看不到 `wemind_account_list` 和派发/恢复/移交/结束工具。
 2. **JSON CLI（无 MCP 兜底）**：`node <dist/cli.js> task-list --json`、`task-show <id> --json`、`task-reply <id> "..." --from <自己的任务编号> --json` 直接调用 daemon 本地 `POST /api/tasks`，不经过 `task-inbox/` 的 1 秒扫描；`task-whoami [--task <id>] --json` 只读对应账号的本地 `tasks.json`，不走 daemon。
 3. **`task-inbox/` 文件桥**：继续服务旧 CLI 和人类命令，但不再是 Agent 协作主路径。
 
@@ -359,7 +359,7 @@ worker 之间不建立直连 socket，也不互相暴露 ACP stdin；**daemon �
 - 协作消息头带发送方编号、摘要、agent、状态（如 `#7（修登录 bug · codex · 进行中）`），并单独给出可直接复制的回信命令 `task-reply <发送方编号> "…" --from <自己编号> --json`（`expectsReply` 注明「需要回复」）。
 - 失败提示可发现：目标编号不存在时列出本账号已有任务（最多 5 条，带摘要和剩余总数）；worker 缺身份提示末尾带 `CLI 用 --from <编号>（不知道编号跑 wemind task-whoami）`；超长正文（>16000 字）先给长度与上限，并提示拆条或写成文件只发路径（HTTP 与 MCP 同一文案）。
 - `task-end` 无论单条、数组、`all` 还是省略编号，都按实际结束的任务编号清理媒体指针与暂存；失败/未结束的编号不会被误清。`task-stop` 不清理（记录还留着）。
-- `WEMIND_CONTROL_ROLE=worker` 优先于存量配置里的 `--source brain`；`WEMIND_CONTROL_WORKER=0` 或 `WEMIND_CONTROL_MCP=0` 可关掉 worker 控制 MCP。关闭后仍可用 JSON CLI。
+- worker 控制 MCP 由 daemon 注入 `WEMIND_CONTROL_ROLE=worker` 和固定账号 `WEMIND_CONTROL_ACCOUNT`，不依赖旧 `--source` / `--key` 配置；`WEMIND_CONTROL_WORKER=0` 或 `WEMIND_CONTROL_MCP=0` 可关掉 worker 控制 MCP。关闭后仍可用 JSON CLI。
 
 回执语义：
 
@@ -417,7 +417,8 @@ worker 指向真实目录 + 默认免审批（内置预设各用自己 agent 的
 | `WEMIND_TASK_SCAN_MS`          | 1000                      | daemon 扫描 `task-inbox/` 与 `control-inbox/` 的间隔                                                                                       |
 | `WEMIND_CONTROL_TIMEOUT_MS`    | 30000                     | CLI 等 daemon 回话的上限（`brain switch` 自动放大）                                                                                        |
 | `WEMIND_CONTROL_WORKER`        | 开启                      | 设为 `0`/`false`/`off`/`no` 时关闭 worker 控制 MCP 注入                                                                                    |
-| `WEMIND_CONTROL_ROLE`          | —                         | 控制 MCP/CLI 的角色来源；worker 进程由 WeMind 注入 `worker`，优先于存量 `--source`                                                         |
+| `WEMIND_CONTROL_ROLE`          | —                         | 控制 MCP/CLI 的角色来源；brain/worker 进程由 WeMind 注入 `brain` 或 `worker`                                                               |
+| `WEMIND_CONTROL_ACCOUNT`       | —                         | brain/worker 的控制 MCP 固定账号 key；由 WeMind 注入，必填，不能通过工具参数切换                                                           |
 | `WEMIND_CLI`                   | —                         | worker prompt 里的 CLI 入口覆盖；未设置时用 daemon 的 `process.argv[1]`                                                                    |
 | `WEMIND_TASK_ID`               | —                         | 控制 MCP proxy 当前会话的任务编号；只放在单会话的 MCP env，不放 worker 主进程 env                                                          |
 

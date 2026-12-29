@@ -6,8 +6,6 @@ import { WEMIND_ROOT, createLogger } from "@wemind/wechat-ilink-core";
 import { resolveAgentByName, type ResolvedAgent } from "../agents/brain-agents.js";
 import { mcpAdapterForFile, mcpConfigPath } from "../agents/managed/mcp-adapters.js";
 import { agentRuntime } from "../agents/config/runtime.js";
-import { controlBrainConfigEntry } from "../agents/managed/mcp-brain.js";
-import { pickKey } from "../cli/cli-context.js";
 import { ensureControlHub } from "./hub/manager.js";
 import {
   HUB_DEFAULT_PORT,
@@ -21,7 +19,6 @@ import {
 const log = createLogger("wechat-daemon/control-mcp");
 
 export type ControlConfigInstallOptions = {
-  key?: string;
   cliEntry?: string;
   dryRun?: boolean;
   root?: string;
@@ -30,7 +27,6 @@ export type ControlConfigInstallOptions = {
 export type ControlConfigInstallResult = {
   agent: string;
   file: string;
-  key: string;
   entry: ControlConfigEntry;
   before?: unknown;
   after?: unknown;
@@ -90,10 +86,7 @@ function backupFile(file: string): string | undefined {
   return backup;
 }
 
-function requireConfigAgent(
-  agentName: string,
-  keySelector?: string,
-): { ag: ResolvedAgent; file: string; key: string } {
+function requireConfigAgent(agentName: string): { ag: ResolvedAgent; file: string } {
   const ag = resolveAgentByName(agentName);
   if (!ag.realHome) throw new Error(`Agent「${agentName}」没有可写入的配置目录。`);
   if (ag.mcpDelivery !== "config") {
@@ -109,7 +102,6 @@ function requireConfigAgent(
   return {
     ag,
     file: mcpConfigPath(ag, rt.configDir),
-    key: keySelector ? pickKey(keySelector) : "default",
   };
 }
 
@@ -138,15 +130,7 @@ export function hubEntryDefinition(root: string = WEMIND_ROOT): ControlConfigEnt
 export function buildEntry(
   opts: ControlConfigInstallOptions,
   root: string = opts.root ?? WEMIND_ROOT,
-): { key: string; entry: ControlConfigEntry } {
-  if (opts.key) {
-    const key = pickKey(opts.key);
-    const entry = controlBrainConfigEntry(opts.cliEntry, process.env, key, true);
-    if (!entry) {
-      throw new Error("当前 CLI 入口不是构建后的 .js，无法生成 proxy 命令；请先 npm run build。");
-    }
-    return { key, entry };
-  }
+): ControlConfigEntry {
   if (opts.dryRun) {
     // dry-run 不能拉起 hub；只确保 token 已持久化，用于生成与真实安装一致的预览。
     ensureHubToken(root);
@@ -156,17 +140,13 @@ export function buildEntry(
   }
   const definition = hubEntryDefinition(root);
   if (!definition.url) throw new Error("控制 MCP hub 还没就绪，无法生成 HTTP 配置。");
-  return {
-    key: "default",
-    entry: { name: "wemind_control", definition },
-  };
+  return { name: "wemind_control", definition };
 }
 
-/** 测试与 CLI 共用的底层写入；调用方负责解析 agent、路径和账号 key。 */
+/** 测试与 CLI 共用的底层写入；调用方负责解析 agent 与配置路径。 */
 export function installControlConfigAt(
   ag: ResolvedAgent,
   file: string,
-  key: string,
   entry: ControlConfigEntry,
   opts: { dryRun?: boolean } = {},
 ): ControlConfigInstallResult {
@@ -187,7 +167,6 @@ export function installControlConfigAt(
   return {
     agent: ag.name,
     file,
-    key,
     entry,
     before,
     after: next[entry.name],
@@ -203,7 +182,6 @@ export function installControlConfigAt(
 export function removeControlConfigAt(
   ag: ResolvedAgent,
   file: string,
-  key: string,
   entry: ControlConfigEntry,
 ): ControlConfigInstallResult {
   const adapter = mcpAdapterForFile(ag, file);
@@ -213,7 +191,6 @@ export function removeControlConfigAt(
     return {
       agent: ag.name,
       file,
-      key,
       entry,
       changed: false,
       installed: false,
@@ -229,7 +206,6 @@ export function removeControlConfigAt(
   return {
     agent: ag.name,
     file,
-    key,
     entry,
     before,
     backup,
@@ -243,7 +219,6 @@ export function removeControlConfigAt(
 export function controlConfigStatusAt(
   ag: ResolvedAgent,
   file: string,
-  key: string,
   entry: ControlConfigEntry,
 ): ControlConfigInstallResult {
   const current = mcpAdapterForFile(ag, file).readCatalog(file);
@@ -251,7 +226,6 @@ export function controlConfigStatusAt(
   return {
     agent: ag.name,
     file,
-    key,
     entry,
     before,
     changed: before !== undefined && !sameEntry(before, entry.definition),
@@ -272,30 +246,24 @@ export function installControlConfig(
   agentName: string,
   opts: ControlConfigInstallOptions = {},
 ): ControlConfigInstallResult {
-  const { ag, file } = requireConfigAgent(agentName, opts.key);
-  const built = buildEntry(opts);
-  return installControlConfigAt(ag, file, built.key, built.entry, { dryRun: opts.dryRun });
+  const { ag, file } = requireConfigAgent(agentName);
+  const entry = buildEntry(opts);
+  return installControlConfigAt(ag, file, entry, { dryRun: opts.dryRun });
 }
 
 /** 从 direct 的真实配置里移除 `wemind_control`；不触碰其它 MCP。 */
-export function removeControlConfig(
-  agentName: string,
-  keySelector?: string,
-): ControlConfigInstallResult {
-  const { ag, file, key } = requireConfigAgent(agentName, keySelector);
-  const built = keySelector
-    ? buildEntry({ key: keySelector })
-    : { key, entry: { name: "wemind_control", definition: hubEntryDefinition() } };
-  return removeControlConfigAt(ag, file, built.key, built.entry);
+export function removeControlConfig(agentName: string): ControlConfigInstallResult {
+  const { ag, file } = requireConfigAgent(agentName);
+  return removeControlConfigAt(ag, file, {
+    name: "wemind_control",
+    definition: hubEntryDefinition(),
+  });
 }
 
-export function controlConfigStatus(
-  agentName: string,
-  keySelector?: string,
-): ControlConfigInstallResult {
-  const { ag, file, key } = requireConfigAgent(agentName, keySelector);
-  const built = keySelector
-    ? buildEntry({ key: keySelector })
-    : { key, entry: { name: "wemind_control", definition: hubEntryDefinition() } };
-  return controlConfigStatusAt(ag, file, built.key, built.entry);
+export function controlConfigStatus(agentName: string): ControlConfigInstallResult {
+  const { ag, file } = requireConfigAgent(agentName);
+  return controlConfigStatusAt(ag, file, {
+    name: "wemind_control",
+    definition: hubEntryDefinition(),
+  });
 }

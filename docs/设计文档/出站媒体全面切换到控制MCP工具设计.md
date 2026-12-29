@@ -65,7 +65,7 @@ daemon 在发送最终回复前解析这些标记，逐个发媒体，再把剩�
 ### 2.2 控制 MCP 现状
 
 - `packages/wechat-daemon/src/control-mcp/server/server.ts`：daemon 内托管 Streamable HTTP MCP，只绑 `127.0.0.1` 临时端口，路径 `/mcp`，Bearer token（每线程随机生成），写入账号目录的 `control-mcp.json`。
-- `packages/wechat-daemon/src/control-mcp/client/proxy.ts`：`wemind control-mcp proxy` 以 stdio 暴露，`tools/list`、`tools/call` 每次动态转发给 daemon，不缓存工具表；请求头带 `x-wemind-source` 和 `x-wemind-task-id`（取环境变量 `WEMIND_TASK_ID`）。`tools/call` 失败不自动重放，避免重复动作。
+- `packages/wechat-daemon/src/control-mcp/client/hub-proxy.ts`：`wemind control-mcp proxy` 以 stdio 暴露，`tools/list`、`tools/call` 每次动态转发给 daemon，不缓存工具表；请求头带 `x-wemind-source` 和 `x-wemind-task-id`（取环境变量 `WEMIND_TASK_ID`）。`tools/call` 失败不自动重放，避免重复动作。
 - 工具面：`packages/wechat-daemon/src/control-mcp/server/tools.ts` 注册 `wemind_help`、`wemind_whoami`、`wemind_daemon_status`、`wemind_agent_*`、`wemind_task_*`，全部带 `wemind_` 前缀；目前没有媒体工具。
 - 说明文本：`packages/wechat-daemon/src/control-mcp/shared/instructions.ts` 的 `CONTROL_MCP_GUIDE`（brain 视角）与 `WORKER_CONTROL_MCP_GUIDE`（worker 视角），通过 MCP `instructions` 下发。
 - 注入路径：
@@ -368,7 +368,7 @@ export function controlToolsAvailability(
 
 ### 6.2 proxy 与 daemon 改动
 
-- `control-mcp/client/proxy.ts` 的 `connectBackend()`：
+- `control-mcp/client/hub-proxy.ts` 的 `connectBackend()`：
   - **来源角色修正**：`source` 优先取 `process.env.WEMIND_CONTROL_ROLE`（`brain` / `worker`），没有才用启动参数 `--source`。原因：direct 配置型 worker 的真实配置里可能装的是 brain 角色条目；worker 进程 env 已由 `worker-acp.ts` 注入 `WEMIND_CONTROL_ROLE=worker`，proxy 应把请求来源改为 worker，否则会按 brain 绑定回合、拿到 brain 权限。brain 进程没有该环境变量，行为不变。
   - 保留 `x-wemind-task-id`（取 `WEMIND_TASK_ID`），仅 ACP 投递的 worker 会话条目有它；其余场景不带。
   - 不新增 `x-wemind-user-id`。
@@ -517,7 +517,7 @@ sendReplyMedia(
 | `packages/wechat-daemon/src/control-mcp/server/tools.ts`                        | 注册 `wemind_attach_file` 工具 schema（含 `from_task_id`），转发给 `deps.attachFile`；external 由 daemon 回调拒绝                                                                    |
 | `packages/wechat-daemon/src/control-mcp/server/server.ts`                       | `ControlMcpOptions` / `ControlToolDeps` 增加 `attachFile` 回调并透传                                                                                                                 |
 | `packages/wechat-daemon/src/control-mcp/shared/instructions.ts`                 | 两份 guide 增加 `wemind_attach_file` 与 `from_task_id` 说明，删除链接媒体写法                                                                                                        |
-| `packages/wechat-daemon/src/control-mcp/client/proxy.ts`                        | `source` 优先取 `WEMIND_CONTROL_ROLE` 环境变量；保留 task 头（仅 ACP worker 会话条目有 `WEMIND_TASK_ID`）                                                                            |
+| `packages/wechat-daemon/src/control-mcp/client/hub-proxy.ts`                    | `source` 优先取 `WEMIND_CONTROL_ROLE` 环境变量；保留 task 头（仅 ACP worker 会话条目有 `WEMIND_TASK_ID`）                                                                            |
 | `packages/wechat-daemon/src/daemon/turn/contracts.ts`                           | 新增 `TurnSpec.cwd`、`StagedAttachment` / `StageAttachmentResult`；`TurnHandle.cwd`、`TurnHandle.stageAttachment`；`DeliveryPort.sendReplyMedia` 扩展 staged 参数                    |
 | `packages/wechat-daemon/src/daemon/turn/kernel.ts`                              | 创建暂存闭包并放入 handle；finalize 只发送暂存媒体；移除最终文本链接解析；停止/异常清理                                                                                              |
 | `packages/wechat-daemon/src/daemon/turn/` 下新文件 `attach-file.ts`             | 目标解析、相对路径解析、URL 下载（图片复用 `resolveImageBytes`，文件/视频简单下载）、校验、敏感 pending、任务绑定到 `ActiveTurnRegistry` handle；对外暴露 `onAttachFile(ctx, input)` |

@@ -9,9 +9,10 @@ It does NOT receive WeChat messages. It manages the daemon owner's background ta
 
 Prerequisites
 - The daemon must be running: \`wemind start\` (or \`wemind start --all\`).
-- stdio clients: \`wemind control-mcp proxy\` (the CLI must be installed).
-- HTTP clients: \`wemind control-mcp print-config\` prints the URL and headers.
+- stdio clients: the fixed command \`wemind control-mcp proxy\` (the CLI must be installed).
+- HTTP clients: the fixed hub entry \`wemind control-mcp print-config\` prints the URL and headers.
 - If the daemon is not running, this server cannot work; do not try to start a second WeChat bot.
+- Account identity: WeMind's own brain/worker processes are pinned by \`WEMIND_CONTROL_ROLE\` and \`WEMIND_CONTROL_ACCOUNT\` and cannot switch accounts. External clients share one config; pass optional \`account\` (key or label) on a tool call to choose an account, or omit it to use the default account. There is no session-level account selection state.
 
 Tools
 - \`wemind_daemon_status\`: check whether the daemon is reachable and see task counts.
@@ -57,10 +58,11 @@ Restarting
 - Command semantics: \`start\` only starts (an already running daemon is reported, not replaced), \`stop\` only stops, \`restart\` stops the whole chain first and then starts. \`start\`, \`stop\` and \`restart\` without arguments all target **all** registered accounts (each account is a separate process, so touching one leaves the others on old code).
 
 Configuration
-- \`wemind control-mcp print-config\`: HTTP JSON config (includes Authorization when auth is enabled).
-- \`wemind control-mcp print-config --stdio\`: stdio proxy config.
+- Fixed HTTP entry: \`http://127.0.0.1:8777/mcp\` with a persistent token that survives restarts and upgrades; \`wemind control-mcp print-config\` prints it (includes Authorization when auth is enabled).
+- Fixed stdio command: \`wemind control-mcp proxy\`; \`wemind control-mcp print-config --stdio\` prints a client config for it. All clients share the same command; do not add \`--key\` or \`--source\`.
 - Config-file clients (for example pi or Copilot in direct mode): run \`wemind control-mcp install --agent <name>\` once. Managed mode writes the copy automatically.
 - \`wemind control-mcp status --agent <name>\` / \`remove --agent <name>\`: check or remove the entry.
+- Old configs containing \`--key\`/\`--source\` are no longer supported: reinstall with \`wemind control-mcp install --agent <name>\` or replace with the fixed stdio command.
 - \`wemind control-mcp instructions\`: print this guide.
 - \`WEMIND_CONTROL_MCP=0\`: disable the local control endpoint.
 - \`WEMIND_CONTROL_AUTH=0\`: disable Bearer auth on loopback (Host/Origin checks remain).`;
@@ -74,9 +76,10 @@ You cannot dispatch new tasks or stop tasks; ask an existing task or the user in
 
 Prerequisites
 - The daemon must be running: \`wemind start\`.
-- stdio clients: \`wemind control-mcp proxy\`.
-- HTTP clients: \`wemind control-mcp print-config\` prints the URL and headers.
+- stdio clients: the fixed command \`wemind control-mcp proxy\`; WeMind injects your fixed role and account, so do not add \`--key\`/\`--source\`.
+- HTTP clients: \`wemind control-mcp print-config\` prints the fixed URL and headers.
 - If the daemon is not running, this server cannot work.
+- Your account is fixed to this worker's WeMind account; you cannot switch accounts or pass an \`account\` argument.
 
 Tools available to a worker
 - \`wemind_daemon_status\`: check whether the daemon is reachable.
@@ -112,6 +115,11 @@ export const CONTROL_HUB_GUIDE = `WeMind control MCP（多账号 hub）把本机
 账号无关工具
 - \`wemind_help\`、\`wemind_agent_guide\`、\`wemind_agent_spec\`、\`wemind_agent_list\`、\`wemind_agent_check\` 由 hub 本地执行，没有账号也能用。
 
+账号与角色
+- 外部客户端共用一份固定配置，工具调用时可选传 \`account\`（key 或 label）；省略走默认账号，不会回退到其它账号。没有会话级切换状态。
+- WeMind 自己启动的 brain/worker 由环境变量固定账号和角色（\`WEMIND_CONTROL_ACCOUNT\` / \`WEMIND_CONTROL_ROLE\`），工具面不暴露 \`account\` 参数，不能切换账号；worker 还过滤掉派发/恢复/移交/结束工具。
 配置
-- 客户端配置：\`wemind control-mcp print-config --http\`；需要固定账号时加 \`--key <key|label>\`。
+- 固定 HTTP 入口：\`http://127.0.0.1:8777/mcp\`，token 持久保存，重启/升级不变；\`wemind control-mcp print-config --http\` 打印。
+- 固定 stdio 命令：\`wemind control-mcp proxy\`；\`wemind control-mcp print-config --stdio\` 打印。所有客户端共用同一条命令，不再支持 \`--key\`/\`--source\`。
+- 旧配置里的 \`--key\`/\`--source\` 已失效：重新运行 \`wemind control-mcp install --agent <名字>\`，或按文档更新为固定命令。
 - 停掉某个账号的 daemon（\`wemind stop <key>\`）不影响 hub；\`wemind stop\`（不带账号）会连同 hub 一起停。`;

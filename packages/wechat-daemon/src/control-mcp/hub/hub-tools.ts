@@ -3,10 +3,15 @@ import { z } from "zod";
 
 import { CLI_VERSION } from "../../shared/version.js";
 import { registerAccountFreeTools } from "../shared/account-free-tools.js";
-import { CONTROL_HUB_GUIDE } from "../shared/instructions.js";
+import {
+  CONTROL_HUB_GUIDE,
+  CONTROL_MCP_GUIDE,
+  WORKER_CONTROL_MCP_GUIDE,
+} from "../shared/instructions.js";
 import {
   ACCOUNT_ARG_SHAPE,
   CONTROL_ACCOUNT_TOOLS,
+  controlToolAllowedForSource,
   type ControlAccountToolName,
 } from "../shared/tool-catalog.js";
 import type { ControlContext } from "../shared/protocol.js";
@@ -34,51 +39,66 @@ function jsonResult(text: string, data: unknown): HubCallResult {
  * hub HTTP 服务与 stdio hub 模式共用这一份实现。
  */
 export function createHubServer(opts: HubServerOptions): McpServer {
+  const pinnedAccount = opts.context.account?.trim() || undefined;
+  const guide = pinnedAccount
+    ? opts.context.source === "worker"
+      ? WORKER_CONTROL_MCP_GUIDE
+      : CONTROL_MCP_GUIDE
+    : CONTROL_HUB_GUIDE;
   const server = new McpServer(
     { name: "wemind_control_hub", version: opts.version ?? CLI_VERSION },
-    { instructions: CONTROL_HUB_GUIDE },
+    { instructions: guide },
   );
 
-  registerAccountFreeTools(server, { helpText: CONTROL_HUB_GUIDE });
+  registerAccountFreeTools(server, { helpText: guide });
 
-  server.registerTool(
-    "wemind_account_list",
-    {
-      title: "List WeMind accounts",
-      description:
-        "List all registered WeMind accounts, the default account, and whether each account's daemon is running. No token is exposed.",
-      inputSchema: {},
-    },
-    async () => {
-      const data = accountListData(opts.root);
-      const lines = data.accounts.length
-        ? data.accounts.map(
-            (a) =>
-              `${a.default ? "*" : " "} ${a.key}（${a.label}）${a.running ? "运行中" : "未运行"}`,
-          )
-        : ["还没有登录任何账号。"];
-      return jsonResult(
-        `默认账号：${data.default ?? "无"}\n${lines.join("\n")}\n${JSON.stringify(data, null, 2)}`,
-        data,
-      ) as never;
-    },
-  );
+  // 外部共享配置才需要列账号；WeMind 内部 brain/worker 已固定账号，不暴露其它账号。
+  if (!pinnedAccount) {
+    server.registerTool(
+      "wemind_account_list",
+      {
+        title: "List WeMind accounts",
+        description:
+          "List all registered WeMind accounts, the default account, and whether each account's daemon is running. No token is exposed.",
+        inputSchema: {},
+      },
+      async () => {
+        const data = accountListData(opts.root);
+        const lines = data.accounts.length
+          ? data.accounts.map(
+              (a) =>
+                `${a.default ? "*" : " "} ${a.key}（${a.label}）${a.running ? "运行中" : "未运行"}`,
+            )
+          : ["还没有登录任何账号。"];
+        return jsonResult(
+          `默认账号：${data.default ?? "无"}\n${lines.join("\n")}\n${JSON.stringify(data, null, 2)}`,
+          data,
+        ) as never;
+      },
+    );
+  }
 
   for (const def of CONTROL_ACCOUNT_TOOLS) {
-    const shape: z.ZodRawShape = { ...def.shape, ...ACCOUNT_ARG_SHAPE };
+    if (!controlToolAllowedForSource(def.name, opts.context.source)) continue;
+    // 固定账号的内部会话不暴露 account 参数，避免模型试图切账号；外部配置才带可选 account。
+    const shape: z.ZodRawShape = pinnedAccount
+      ? { ...def.shape }
+      : { ...def.shape, ...ACCOUNT_ARG_SHAPE };
+    const inputSchema =
+      def.name === "wemind_attach_file" ? z.object(shape).strict() : z.object(shape);
     server.registerTool(
       def.name,
       {
         title: def.title,
         description: def.description,
         ...(def.annotations ? { annotations: def.annotations } : {}),
-        inputSchema: z.object(shape as z.ZodRawShape).strict(),
+        inputSchema,
       },
       async (args: Record<string, unknown>) => {
         try {
           const { account, ...rest } = args;
           return (await callHubTool(
-            typeof account === "string" ? account : undefined,
+            pinnedAccount ?? (typeof account === "string" ? account : undefined),
             def.name as ControlAccountToolName,
             rest,
             { ...(opts.root ? { root: opts.root } : {}), context: opts.context },

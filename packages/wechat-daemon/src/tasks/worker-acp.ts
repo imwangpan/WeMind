@@ -2,7 +2,11 @@ import path from "node:path";
 import fs from "node:fs";
 
 import { createLogger, DATA_DIR } from "@wemind/wechat-ilink-core";
-import { ensureWorkerHome, workerSessionMcpServers } from "../agents/managed/mcp-worker.js";
+import {
+  ensureWorkerHome,
+  workerAccountKey,
+  workerSessionMcpServers,
+} from "../agents/managed/mcp-worker.js";
 import {
   controlToolsAvailability,
   mediaReplyHint,
@@ -546,10 +550,11 @@ export class WorkerConn {
       direct: rt.mode === "direct",
     }); // 父进程 env → 副本目录（direct 跳过）→ 预设 env（direct 跳过）→ 预设 envDefaults
     if (process.argv[1] && /\.[cm]?js$/i.test(process.argv[1])) env.WEMIND_CLI = process.argv[1];
-    // 角色必须由进程注入：存量配置里的 --source brain 不能把 worker 变成主管。
+    // 角色和账号必须由进程注入：旧配置里的参数不能把 worker 变成主管或换账号。
     // 任务编号不在这里写：连接会在多条任务间复用，环境变量会过期；
     // ACP 会话的控制条目按会话带编号，配置文件型 worker 用 from_task_id 显式传。
     env.WEMIND_CONTROL_ROLE = "worker";
+    env.WEMIND_CONTROL_ACCOUNT = workerAccountKey(DATA_DIR);
     if (kept.length) log.info(`${this.id} env defaults kept from parent: ${kept.join(",")}`);
     prepareAgent(this.agent); // 启动前落盘 agent 需要的派生配置（DSH 的 session-root patch）
     const cwd = rt.cwd;

@@ -11,6 +11,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { startControlHubServer } from "./service.js";
 import { ensureHubToken, explicitHubPortFromEnv, readHubToken } from "./state.js";
 import { callHubTool } from "./router.js";
+import { createHubServer } from "./hub-tools.js";
 import { ensureControlHubAsync } from "./manager.js";
 import { killProcessTrees } from "../../shared/process/kill-tree.js";
 import type { ControlContext } from "../shared/protocol.js";
@@ -91,6 +92,26 @@ async function startFakeDaemon(
       server.closeAllConnections?.();
     },
   });
+}
+
+async function startPinnedHub(context: ControlContext): Promise<string> {
+  const mcp = createHubServer({ version: "1.0.0", root, context });
+  const handler = createMcpHandler(() => mcp, { responseMode: "auto" });
+  const node = toNodeHandler(handler);
+  const http = await import("node:http");
+  const server = http.createServer((req, res) => {
+    void node(req, res);
+  });
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", () => resolve()));
+  const addr = server.address();
+  const port = typeof addr === "object" && addr ? addr.port : 0;
+  servers.push({
+    close: async () => {
+      await new Promise<void>((resolve) => server.close(() => resolve()));
+      server.closeAllConnections?.();
+    },
+  });
+  return `http://127.0.0.1:${port}/mcp`;
 }
 
 const ctx: ControlContext = { source: "external" };
@@ -215,6 +236,61 @@ describe("hub HTTP 服务", () => {
     const accounts = await client.callTool({ name: "wemind_account_list", arguments: {} });
     expect(JSON.stringify(accounts.structuredContent)).toContain("aaaa1111aaaa1111");
     await client.close();
+  });
+
+  it("固定账号的 brain/worker 不暴露 account 与账号列表，按注入身份路由", async () => {
+    writeRegistry(
+      root,
+      {
+        aaaa1111aaaa1111: { label: "小明", addedAt: 1 },
+        bbbb2222bbbb2222: { label: "小红", addedAt: 2 },
+      },
+      "aaaa1111aaaa1111",
+    );
+    await startFakeDaemon(path.join(root, "aaaa1111aaaa1111"), "A");
+    await startFakeDaemon(path.join(root, "bbbb2222bbbb2222"), "B");
+
+    const brainUrl = await startPinnedHub({
+      source: "brain",
+      account: "bbbb2222bbbb2222",
+    });
+    const brain = new Client({ name: "test", version: "1.0.0" }, { capabilities: {} });
+    await brain.connect(new StreamableHTTPClientTransport(new URL(brainUrl)));
+    const brainTools = await brain.listTools();
+    const brainNames = brainTools.tools.map((t) => t.name);
+    expect(brainNames).not.toContain("wemind_account_list");
+    expect(brainNames).toContain("wemind_task_dispatch");
+    expect(
+      brainTools.tools.find((t) => t.name === "wemind_whoami")?.inputSchema.properties,
+    ).not.toHaveProperty("account");
+    expect(firstText(await brain.callTool({ name: "wemind_whoami", arguments: {} }))).toContain(
+      '"owner":"B"',
+    );
+    await brain.close();
+
+    const workerUrl = await startPinnedHub({
+      source: "worker",
+      account: "bbbb2222bbbb2222",
+      taskId: 9,
+    });
+    const worker = new Client({ name: "test", version: "1.0.0" }, { capabilities: {} });
+    await worker.connect(new StreamableHTTPClientTransport(new URL(workerUrl)));
+    const workerTools = await worker.listTools();
+    const workerNames = workerTools.tools.map((t) => t.name);
+    expect(workerNames).not.toContain("wemind_account_list");
+    expect(workerNames).not.toContain("wemind_task_dispatch");
+    expect(workerNames).not.toContain("wemind_task_restore");
+    expect(workerNames).not.toContain("wemind_task_handoff");
+    expect(workerNames).not.toContain("wemind_task_stop");
+    expect(workerNames).toContain("wemind_task_inject");
+    expect(workerNames).toContain("wemind_attach_file");
+    expect(
+      workerTools.tools.find((t) => t.name === "wemind_whoami")?.inputSchema.properties,
+    ).not.toHaveProperty("account");
+    expect(firstText(await worker.callTool({ name: "wemind_whoami", arguments: {} }))).toContain(
+      '"owner":"B"',
+    );
+    await worker.close();
   });
 
   it("hub 关闭重启后 token 保持不变，已安装配置不会失效", async () => {

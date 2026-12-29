@@ -119,7 +119,8 @@ describe("worker 副本（pi）", () => {
 
     const servers = readJson(path.join(workerCfg, "mcp.json")).mcpServers;
     expect(Object.keys(servers).sort()).toEqual(["demo", "wemind_control"]);
-    expect(servers.wemind_control.args).toContain("worker");
+    expect(servers.wemind_control.env.WEMIND_CONTROL_ROLE).toBe("worker");
+    expect(servers.wemind_control.args).not.toContain("worker");
     expect(servers.wemind_control.args).not.toContain("brain");
   });
 });

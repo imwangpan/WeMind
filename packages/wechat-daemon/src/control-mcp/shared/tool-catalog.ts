@@ -333,6 +333,21 @@ export const CONTROL_ACCOUNT_TOOLS: readonly ControlAccountToolDef[] = [
 
 export const CONTROL_ACCOUNT_TOOL_NAMES = new Set<string>(CONTROL_ACCOUNT_TOOLS.map((t) => t.name));
 
+/** worker 不能派发、恢复、移交或结束任务；hub 与 daemon 共用这一份名单，避免两边漂移。 */
+export const WORKER_FORBIDDEN_TOOL_NAMES = new Set<ControlAccountToolName>([
+  "wemind_task_dispatch",
+  "wemind_task_restore",
+  "wemind_task_handoff",
+  "wemind_task_stop",
+]);
+
+export function controlToolAllowedForSource(
+  name: ControlAccountToolName,
+  source: "brain" | "worker" | "external",
+): boolean {
+  return !(source === "worker" && WORKER_FORBIDDEN_TOOL_NAMES.has(name));
+}
+
 const CONTROL_ACCOUNT_TOOL_BY_NAME = new Map<ControlAccountToolName, ControlAccountToolDef>(
   CONTROL_ACCOUNT_TOOLS.map((tool) => [tool.name, tool]),
 );

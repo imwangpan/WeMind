@@ -10,7 +10,7 @@ daemon 是 WeMind 的「完全体」：一个不依赖任何客户端、自己�
 
 <!-- BEGIN:auto daemon-files -->
 
-`src/` 是 **13 个一级目录及其二级目录**下的 225 个非测试源文件（另有 169 个与源码同目录的测试）。
+`src/` 是 **13 个一级目录及其二级目录**下的 223 个非测试源文件（另有 167 个与源码同目录的测试）。
 <!-- END:auto daemon-files -->
 
 下表按目录给出每个文件的职责。分层设计与迁移记录见 [`docs/设计文档/源码目录分层设计.md`](../设计文档/源码目录分层设计.md)。
@@ -115,7 +115,7 @@ packages/wechat-daemon/src/
 │   └── chat-commands.ts      # 整串锚定匹配与帮助渲染（COMMAND_SPECS 在 specs）
 ├── control-mcp/              # 本机控制 MCP：daemon 自己在 127.0.0.1 开的端点（→ 10.8）
 │   ├── server/               # server.ts（HTTP/SSE、Host 与 Origin 校验）/ tools.ts（7 个工具）/ runtime.ts
-│   ├── client/               # proxy.ts、proxy-backend.ts：stdio 客户端把调用转给本地端点
+│   ├── client/               # hub-proxy.ts：固定 stdio 客户端把调用转给本地 hub/账号
 │   ├── shared/               # protocol.ts（control-mcp.json 契约）/ instructions.ts（工具说明）/ runtime.ts
 │   └── config-install.ts     # control-mcp install/remove：给 config 型 Agent 写 MCP 副本
 └── shared/                   # 通用工具

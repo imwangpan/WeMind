@@ -8,8 +8,8 @@ import { createHubServer } from "../hub/hub-tools.js";
 
 const log = createLogger("control-mcp");
 
-function envSource(): ControlSource {
-  const role = process.env.WEMIND_CONTROL_ROLE;
+function envSource(env: NodeJS.ProcessEnv = process.env): ControlSource {
+  const role = env.WEMIND_CONTROL_ROLE?.trim().toLowerCase();
   return role === "brain" || role === "worker" ? role : "external";
 }
 
@@ -18,19 +18,35 @@ export type HubProxy = {
 };
 
 /**
- * stdio 外部代理的多账号模式：不依赖 hub 进程，直接按账号读取各 daemon 的 runtime 转发。
+ * 从进程环境构造 stdio 代理的身份：WeMind 托管的 brain/worker 必须同时带角色和固定账号，
+ * 缺账号时直接报错，避免悄悄落到默认账号操作错账号；外部客户端没有固定账号。
  */
-export async function runHubProxy(): Promise<void> {
-  const rawTaskId = process.env.WEMIND_TASK_ID?.trim();
+export function hubProxyContext(env: NodeJS.ProcessEnv = process.env): ControlContext {
+  const source = envSource(env);
+  const account = env.WEMIND_CONTROL_ACCOUNT?.trim() || undefined;
+  if ((source === "brain" || source === "worker") && !account) {
+    throw new Error(
+      `缺少 WEMIND_CONTROL_ACCOUNT：${source} 角色的控制 MCP 必须由 WeMind 注入固定账号。`,
+    );
+  }
+  const rawTaskId = env.WEMIND_TASK_ID?.trim();
   const taskId =
     rawTaskId && Number.isInteger(Number(rawTaskId)) && Number(rawTaskId) > 0
       ? Number(rawTaskId)
       : undefined;
-  const context: ControlContext = {
-    source: envSource(),
+  return {
+    source,
+    ...(account ? { account } : {}),
     ...(taskId ? { taskId } : {}),
     ...(process.cwd() ? { cwd: process.cwd() } : {}),
   };
+}
+
+/**
+ * 固定 stdio 入口：所有客户端都启动它，由 hub 按工具调用参数或注入的身份路由到账号 daemon。
+ */
+export async function runHubProxy(): Promise<void> {
+  const context = hubProxyContext();
   const server = createHubServer({ version: CLI_VERSION, context });
   const transport = new StdioServerTransport();
   await server.connect(transport);

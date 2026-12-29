@@ -339,16 +339,10 @@ export function defaultControlEntry(): string | undefined {
   return /\.(?:js|mjs|cjs)$/i.test(self) ? self : process.argv[1];
 }
 
-/** proxy 子进程需要知道自定义根目录/数据目录，否则会回落到默认 ~/.wemind。 */
+/** proxy 子进程需要知道自定义根目录，否则会回落到默认 ~/.wemind。 */
 export function controlEntryEnv(env: NodeJS.ProcessEnv): { name: string; value: string }[] {
-  const out: { name: string; value: string }[] = [];
   const home = env.WEMIND_HOME?.trim();
-  if (home) out.push({ name: "WEMIND_HOME", value: home });
-  const dataDir = env.WECHAT_DATA_DIR?.trim();
-  if (dataDir) out.push({ name: "WECHAT_DATA_DIR", value: dataDir });
-  const runtime = env.WEMIND_CONTROL_RUNTIME?.trim();
-  if (runtime) out.push({ name: "WEMIND_CONTROL_RUNTIME", value: runtime });
-  return out;
+  return home ? [{ name: "WEMIND_HOME", value: home }] : [];
 }
 
 /** 生成条目本身；配置管理命令不受 WEMIND_CONTROL_BRAIN 影响。 */
@@ -366,15 +360,12 @@ function controlBrainEntry(
   return {
     name: "wemind_control",
     command: stableExecPath(process.execPath),
-    args: [
-      path.resolve(cliEntry),
-      "control-mcp",
-      "proxy",
-      "--source",
-      "brain",
-      ...(accountKey ? ["--key", accountKey] : []),
+    args: [path.resolve(cliEntry), "control-mcp", "proxy"],
+    env: [
+      ...controlEntryEnv(env),
+      { name: "WEMIND_CONTROL_ROLE", value: "brain" },
+      ...(accountKey ? [{ name: "WEMIND_CONTROL_ACCOUNT", value: accountKey }] : []),
     ],
-    env: controlEntryEnv(env),
   };
 }
 

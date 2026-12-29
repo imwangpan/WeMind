@@ -15,20 +15,23 @@ import {
 
 describe("brain 控制 MCP 注入", () => {
   it("构建后的 CLI 入口：给 brain 一个 stdio proxy 条目", () => {
-    const servers = controlBrainServer("/opt/wemind/dist/cli.js", {});
+    const servers = controlBrainServer("/opt/wemind/dist/cli.js", {}, "acct-1");
     expect(servers).toHaveLength(1);
     expect(servers[0]).toMatchObject({
       name: "wemind_control",
       command: stableExecPath(process.execPath),
-      env: [],
     });
     expect(servers[0]?.args).toEqual([
       expect.stringMatching(/dist[\\/]cli\.js$/),
       "control-mcp",
       "proxy",
-      "--source",
-      "brain",
     ]);
+    expect(servers[0]?.env).toEqual(
+      expect.arrayContaining([
+        { name: "WEMIND_CONTROL_ROLE", value: "brain" },
+        { name: "WEMIND_CONTROL_ACCOUNT", value: "acct-1" },
+      ]),
+    );
   });
 
   it("WEMIND_CONTROL_BRAIN=0 / WEMIND_CONTROL_MCP=0 时关闭", () => {
@@ -45,7 +48,7 @@ describe("brain 控制 MCP 注入", () => {
     expect(controlBrainServer("", {})).toEqual([]);
   });
 
-  it("config 条目与 ACP 条目同源，并带上自定义数据目录 env", () => {
+  it("config 条目与 ACP 条目同源，并带上自定义根目录 env", () => {
     const entry = controlBrainConfigEntry(
       "/opt/wemind/dist/cli.js",
       {
@@ -61,15 +64,11 @@ describe("brain 控制 MCP 注入", () => {
       expect.stringMatching(/dist[\\/]cli\.js$/),
       "control-mcp",
       "proxy",
-      "--source",
-      "brain",
-      "--key",
-      "acct-1",
     ]);
     expect(entry?.definition.env).toEqual({
       WEMIND_HOME: "C:/custom-home",
-      WECHAT_DATA_DIR: "C:/custom-data",
-      WEMIND_CONTROL_RUNTIME: "C:/custom-data/control-mcp.json",
+      WEMIND_CONTROL_ROLE: "brain",
+      WEMIND_CONTROL_ACCOUNT: "acct-1",
     });
   });
 });
@@ -84,6 +83,7 @@ describe("worker 控制 MCP 注入", () => {
     expect(server?.env).toEqual(
       expect.arrayContaining([
         { name: "WEMIND_CONTROL_ROLE", value: "worker" },
+        { name: "WEMIND_CONTROL_ACCOUNT", value: "acct-1" },
         { name: "WEMIND_TASK_ID", value: "9" },
       ]),
     );
@@ -91,10 +91,6 @@ describe("worker 控制 MCP 注入", () => {
       expect.stringMatching(/dist[\\/]cli\.js$/),
       "control-mcp",
       "proxy",
-      "--source",
-      "worker",
-      "--key",
-      "acct-1",
     ]);
   });
 
@@ -109,8 +105,15 @@ describe("worker 控制 MCP 注入", () => {
 
   it("配置文件型 worker 不在 ACP 里重复追加；条目里带 worker 角色", () => {
     const entry = workerControlConfigEntry("/opt/wemind/dist/cli.js", {}, "acct-1");
-    expect(entry?.definition.args).toContain("worker");
-    expect(entry?.definition.env).toMatchObject({ WEMIND_CONTROL_ROLE: "worker" });
+    expect(entry?.definition.args).toEqual([
+      expect.stringMatching(/dist[\\/]cli\.js$/),
+      "control-mcp",
+      "proxy",
+    ]);
+    expect(entry?.definition.env).toMatchObject({
+      WEMIND_CONTROL_ROLE: "worker",
+      WEMIND_CONTROL_ACCOUNT: "acct-1",
+    });
 
     const servers = workerSessionMcpServers(
       { name: "pi", mcpDelivery: "config" } as never,

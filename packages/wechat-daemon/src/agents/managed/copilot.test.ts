@@ -113,6 +113,12 @@ describe("Copilot 副本", () => {
       args: ["demo-server.js"],
       env: { DEMO: "1" },
     });
-    expect(workerMcp.mcpServers.wemind_control?.args).toContain("worker");
+    const control = workerMcp.mcpServers.wemind_control as {
+      args?: string[];
+      env?: Record<string, string>;
+    };
+    expect(control.args?.slice(-2)).toEqual(["control-mcp", "proxy"]);
+    expect(control.env?.WEMIND_CONTROL_ROLE).toBe("worker");
+    expect(control.env?.WEMIND_CONTROL_ACCOUNT).toBe("data");
   });
 });
