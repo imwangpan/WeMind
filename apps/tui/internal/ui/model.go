@@ -1214,7 +1214,7 @@ type taskFilterOption struct {
 }
 
 func (m Model) taskFilterOptions() []taskFilterOption {
-	total, running, waiting, interrupted := 0, 0, 0, 0
+	total, running, waiting, interrupted, onComputer := 0, 0, 0, 0, 0
 	for _, acc := range m.accounts {
 		for _, task := range m.snap.Tasks[acc.Key] {
 			total++
@@ -1225,6 +1225,8 @@ func (m Model) taskFilterOptions() []taskFilterOption {
 				waiting++
 			case "interrupted":
 				interrupted++
+			case "on_computer":
+				onComputer++
 			}
 		}
 	}
@@ -1233,6 +1235,7 @@ func (m Model) taskFilterOptions() []taskFilterOption {
 		{"running", "运行", running},
 		{"waiting", "等你", waiting},
 		{"interrupted", "待继续", interrupted},
+		{"on_computer", "待电脑", onComputer},
 	}
 }
 
@@ -1244,6 +1247,8 @@ func (m *Model) cycleStatusFilter() {
 		m.statusFilter = "waiting"
 	case "waiting":
 		m.statusFilter = "interrupted"
+	case "interrupted":
+		m.statusFilter = "on_computer"
 	default:
 		m.statusFilter = ""
 	}

@@ -41,6 +41,10 @@
 
 ## [Unreleased]
 
+### Added
+
+- **任务在电脑与微信间接力（2026-12-29）**：新增任务状态 `on_computer`（待电脑继续），不占并发、不接微信消息、重启保留；控制 MCP 新增 `wemind_task_handoff`（本地 Agent 会话接回为「等你回复」任务，同会话活跃任务拒绝、待电脑继续任务复用编号）；微信新增 `电脑继续 <编号>`（及 `/computer-continue`、CLI `wemind task-computer-continue`）把任务交回电脑并给出本地恢复命令；CLI 新增 `wemind task-handoff`；Agent 定义新增可选 `resumeCommand`；UI/TUI 同步状态与计数。
+
 ### Fixed
 
 - **Windows 自启计划任务在电池供电时被系统中止（2026-12-28）**：计划任务默认 `DisallowStartIfOnBatteries` / `StopIfGoingOnBatteries` 为真，笔记本唤醒或开机后用电池登录时，任务进程刚起来就被终止（退出码 0xC000013A），自启静默失败。安装时显式关闭两个电池开关，并加 3 次、每次间隔 1 分钟的重试。

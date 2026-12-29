@@ -195,6 +195,7 @@ export function registerControlTools(server: McpServer, deps: ControlToolDeps): 
         running: tasks.filter((t) => t.status === "running").length,
         waiting: tasks.filter((t) => t.status === "waiting").length,
         interrupted: tasks.filter((t) => t.status === "interrupted").length,
+        on_computer: tasks.filter((t) => t.status === "on_computer").length,
         total: tasks.length,
       };
       const status = {
@@ -711,6 +712,65 @@ export function registerControlTools(server: McpServer, deps: ControlToolDeps): 
         } catch (e) {
           deps.log("warn", "control-mcp: restore failed:", String(e));
           return errorResult("internal_error", `恢复任务失败：${String(e)}`);
+        }
+      },
+    );
+    server.registerTool(
+      "wemind_task_handoff",
+      {
+        title: "Hand a local agent session to WeMind",
+        description:
+          'Hand a local agent session (by session_id) to WeMind as a task. Use this when unfinished work done by an agent on this computer should continue in WeChat. The caller must first stop writing to that session locally. The task is added as "等你回复" without auto-running; a running/waiting task on the same agent+session is rejected, and an existing on_computer task with the same session reuses its task id. CLI equivalent: wemind task-handoff <session-id> [--agent <name>] [--cwd <dir>] [--summary <text>].',
+        inputSchema: z.object({
+          session_id: z
+            .string()
+            .trim()
+            .min(1)
+            .max(512)
+            .describe("Agent session id to continue in WeMind."),
+          agent: z
+            .string()
+            .trim()
+            .min(1)
+            .optional()
+            .describe("Agent name that owns the session; defaults to the worker agent."),
+          cwd: z.string().trim().min(1).optional().describe("Working directory of the session."),
+          summary: z.string().trim().min(1).max(2000).optional().describe("Short task summary."),
+          requestId: z
+            .string()
+            .trim()
+            .min(1)
+            .optional()
+            .describe("Idempotency key for retrying the same handoff request."),
+        }),
+      },
+      async ({ session_id, agent, cwd, summary, requestId }) => {
+        try {
+          const response = await handleTaskApi(
+            {
+              owner,
+              source: deps.source,
+              ...(deps.fromTaskId !== undefined ? { fromTaskId: deps.fromTaskId } : {}),
+              log: deps.log,
+              ...(deps.onTaskStopped ? { onTaskStopped: deps.onTaskStopped } : {}),
+            },
+            {
+              action: "handoff",
+              sessionId: session_id,
+              ...(agent ? { agent } : {}),
+              ...(cwd ? { cwd } : {}),
+              ...(summary ? { summary } : {}),
+              ...(requestId ? { requestId } : {}),
+            },
+          );
+          if (!response.ok) {
+            return structuredResult(response.error.message, response.error, true);
+          }
+          const data = response.data as { text: string; taskId: number; status: string };
+          return structuredResult(data.text, data);
+        } catch (e) {
+          deps.log("warn", "control-mcp: handoff failed:", String(e));
+          return errorResult("internal_error", `移交任务失败：${String(e)}`);
         }
       },
     );

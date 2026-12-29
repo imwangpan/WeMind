@@ -218,6 +218,15 @@ const CLI_NOTES = {
     usage: "task-restore [编号|关键词] [<key|label>]",
     desc: "恢复已结束的任务：带编号直接接回原会话；带关键词或不带编号只列候选",
   },
+  "task-handoff": {
+    usage:
+      "task-handoff <会话 ID> [<key|label>] [--agent <名字>] [--cwd <目录>] [--summary <摘要>]",
+    desc: "把电脑上的本地 Agent 会话交给 WeMind，接回为「等你回复」任务（不自动运行）",
+  },
+  "task-computer-continue": {
+    usage: "task-computer-continue <编号> [<key|label>]",
+    desc: "把一条任务转回电脑继续（状态变为「待电脑继续」并给出本地恢复命令）",
+  },
 };
 
 /**
@@ -466,6 +475,8 @@ const CLI_GROUPS = [
       "task-stop",
       "task-end",
       "task-restore",
+      "task-handoff",
+      "task-computer-continue",
       "chat",
     ],
   ],

@@ -38,6 +38,14 @@ function setup() {
       calls.push(`restore:${id ?? ""}:${query ?? ""}:${ackId ?? ""}`);
       return "ok";
     },
+    handoff: (_owner, input, ackId) => {
+      calls.push(`handoff:${input.sessionId}:${input.agent ?? ""}:${ackId ?? ""}`);
+      return "ok";
+    },
+    computerContinue: (_owner, id, ackId) => {
+      calls.push(`computerContinue:${id}:${ackId ?? ""}`);
+      return "ok";
+    },
     writeAck: (id, text) => acks.push({ id, text }),
     log: () => {},
   };

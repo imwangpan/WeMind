@@ -48,6 +48,7 @@ type Overview struct {
 		Running     int `json:"running"`
 		Waiting     int `json:"waiting"`
 		Interrupted int `json:"interrupted"`
+		OnComputer  int `json:"on_computer"`
 	} `json:"tasks"`
 }
 

@@ -99,6 +99,11 @@ const FIELD_GUIDES: Record<string, SpecFieldGuide> = {
     mode: "probe",
     where: "探针读 initialize 的 loadSession/sessionCapabilities.resume，并实际试 load/resume",
   },
+  resumeCommand: {
+    mode: "manual",
+    where:
+      "该 agent 在本机终端恢复会话的命令模板；按 agent 官方 CLI 文档填写，用 {sessionId} 作占位符",
+  },
   replayOnLoad: {
     mode: "deep",
     where: "探针 --deep 在 load/resume 后观察是否仍有历史帧回放",

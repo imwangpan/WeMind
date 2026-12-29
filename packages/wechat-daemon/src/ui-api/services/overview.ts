@@ -35,6 +35,7 @@ export function getOverview(input: {
       running: count("running"),
       waiting: count("waiting"),
       interrupted: count("interrupted"),
+      on_computer: count("on_computer"),
     },
   };
 }

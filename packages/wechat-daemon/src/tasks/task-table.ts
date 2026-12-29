@@ -25,6 +25,7 @@ export const STATUS_ICON: Record<string, string> = {
   running: "▶️",
   waiting: "💬",
   interrupted: "⏸️",
+  on_computer: "🖥️",
 };
 
 export const STATUS_LABEL: Record<string, string> = {
@@ -32,6 +33,7 @@ export const STATUS_LABEL: Record<string, string> = {
   running: "运行中",
   waiting: "等你回复",
   interrupted: "待继续",
+  on_computer: "待电脑继续",
 };
 
 /** 未知状态原样显示，别把新状态显示成空白。 */
@@ -180,7 +182,7 @@ export function renderTaskTable(
 export function renderTaskOverview(tasks: { status: string }[]): string {
   const count = (status: string): number => tasks.filter((t) => t.status === status).length;
   // 为 0 的状态不显示：一句话里塞四个「0 条」看不出重点。
-  const parts = ["running", "waiting", "pending", "interrupted"]
+  const parts = ["running", "waiting", "pending", "interrupted", "on_computer"]
     .map((s) => ({ s, n: count(s) }))
     .filter((x) => x.n > 0)
     .map((x) => `${statusLabel(x.s)} ${x.n}`);
@@ -198,5 +200,7 @@ export function renderTaskOverview(tasks: { status: string }[]): string {
     "`结束任务 <编号>`｜`结束全部任务`",
   ];
   if (count("interrupted")) lines.push("`全部继续` 把「待继续」的任务全部恢复运行");
+  if (count("on_computer"))
+    lines.push("`电脑继续 <编号>` 看如何在电脑上接着做「待电脑继续」的任务");
   return lines.join("\n");
 }

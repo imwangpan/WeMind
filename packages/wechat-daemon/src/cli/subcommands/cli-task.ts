@@ -214,6 +214,44 @@ export async function cmdTaskResumeAll(sel?: string): Promise<string> {
   return await taskOutcome(key, ackId, "已提交「待继续」的全部任务，能不能起来看随后的推送。");
 }
 
+/** `task-handoff`：把本地 Agent 的未完成会话交给 WeMind 任务（等待微信继续）。 */
+export async function cmdTaskHandoff(
+  sessionId: string,
+  opts: { agent?: string; cwd?: string; summary?: string } = {},
+  sel?: string,
+): Promise<string> {
+  const key = pickKey(sel);
+  requireDaemonAlive(key);
+  const sid = sessionId.trim();
+  if (!sid) return "❌ 需要会话 ID：wemind task-handoff <session-id> [<key|label>]";
+  const timeoutMs = 15_000;
+  const ackId = writeTaskCmd(
+    key,
+    {
+      kind: "handoff",
+      sessionId: sid,
+      ...(opts.agent ? { agent: opts.agent } : {}),
+      ...(opts.cwd ? { cwd: opts.cwd } : {}),
+      ...(opts.summary ? { summary: opts.summary } : {}),
+    },
+    timeoutMs,
+  );
+  return await taskOutcome(key, ackId, `已提交会话 ${sid} 的移交请求。`, timeoutMs, true, {
+    timeoutFailed: true,
+    timeoutText: `❌ 移交请求结果未确认：等了 ${Math.round(timeoutMs / 1000)} 秒没等到 daemon 答复。用 task-list 核对。`,
+  });
+}
+
+/** `task-computer-continue`：把任务交回电脑继续，返回本地恢复会话的命令。 */
+export async function cmdTaskComputerContinue(id: number, sel?: string): Promise<string> {
+  const key = pickKey(sel);
+  requireDaemonAlive(key);
+  if (!Number.isInteger(id) || id <= 0)
+    return "❌ 需要任务编号：wemind task-computer-continue <编号>";
+  const ackId = writeTaskCmd(key, { kind: "computerContinue", id });
+  return await taskOutcome(key, ackId, `已请求把 #${id} 号任务交回电脑继续。`);
+}
+
 /**
  * `task-restore`：带编号恢复已结束任务（接回原会话，状态变为「等你回复」，不自动运行）；
  * 带关键词或不带参数只列出候选。与其它任务命令一样经 `task-inbox/` 交给 daemon 执行。

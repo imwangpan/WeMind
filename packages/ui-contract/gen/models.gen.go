@@ -87,6 +87,7 @@ const (
 // Defines values for TaskStatus.
 const (
 	Interrupted TaskStatus = "interrupted"
+	OnComputer  TaskStatus = "on_computer"
 	Pending     TaskStatus = "pending"
 	Running     TaskStatus = "running"
 	Waiting     TaskStatus = "waiting"
@@ -414,6 +415,7 @@ type OverviewDaemon struct {
 // OverviewTasks defines model for OverviewTasks.
 type OverviewTasks struct {
 	Interrupted int `json:"interrupted"`
+	OnComputer  int `json:"on_computer"`
 	Pending     int `json:"pending"`
 	Running     int `json:"running"`
 	Total       int `json:"total"`

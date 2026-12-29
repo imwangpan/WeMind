@@ -46,6 +46,8 @@ import { handleControlRequest } from "../daemon-control.js";
 import { clearTurnMarker, readTurnMarker } from "../turn/turn-marker.js";
 import {
   dispatchTask,
+  handoffTask,
+  handoffToComputer,
   injectTask,
   listTasks,
   stopTask,
@@ -450,6 +452,19 @@ export async function runDaemon(): Promise<void> {
       return stopTask(to, id, ackId, {}, mode);
     },
     writeAck: (ackId: string | undefined, text: string) => writeTaskAck(DATA_DIR, ackId, text),
+    handoff: (
+      to: string,
+      input: { sessionId: string; agent?: string; cwd?: string; summary?: string },
+      ackId?: string,
+    ) => {
+      const r = handoffTask(to, { ...input, origin: "cli" });
+      const text = r.ok ? r.text : `❌ ${r.text}`;
+      if (ackId) writeTaskAck(DATA_DIR, ackId, text);
+      return text;
+    },
+    computerContinue: (to: string, id: number, ackId?: string) => {
+      return handoffToComputer(to, id, ackId);
+    },
     restore: async (to: string, id?: number, query?: string, ackId?: string) => {
       const r = await restoreTask(to, id, query, ackId);
       log.info(`task: restore(local ${id ?? query ?? "recent"}) ->`, r.replace(/\n/g, " | "));

@@ -7,6 +7,7 @@ import {
 import {
   dispatchTask,
   findRecipientTask,
+  handoffToComputer,
   injectTask,
   liveTasks,
   listTasks,
@@ -478,6 +479,12 @@ export async function handleFastItem(deps: FastLaneDeps, item: QueuedMsg): Promi
       case "restore": {
         const r = await restoreTask(from, tcmd.id, tcmd.query);
         log.info(`task: restore(${tcmd.id ?? tcmd.query ?? "recent"}) ->`, r.replace(/\n/g, " | "));
+        await notice(r);
+        return;
+      }
+      case "computerContinue": {
+        const r = handoffToComputer(from, tcmd.id);
+        log.info(`task: computer-continue(#${tcmd.id}) ->`, r.replace(/\n/g, " | "));
         await notice(r);
         return;
       }

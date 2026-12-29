@@ -435,6 +435,14 @@ worker 指向真实目录 + 默认免审批（内置预设各用自己 agent 的
 
 **已实测（2026-10-29）**：同 agent 并发（opencode 两条）一轮样本未见互踩（长期风险仍在）；被强杀后 DSH（`resume`）/opencode（`load`）能接回原任务会话；qoder 任务续跑已实测（2026-10-27，1.1.78）。**仍未单独测**：`taskkill /T /F` 在 `session/load` 途中、以及杀池中某个特定 pid 的行为。结论与测量脚本见 [开发指南的端到端验收](11-开发指南.md)。
 
+## 7.10 任务移交（电脑 ↔ 微信）
+
+- 状态机新增 `on_computer`（待电脑继续）：任务记录、会话映射、cwd 保留，不占 worker 并发、不接微信消息、不参与自动恢复，daemon 重启保持该状态。
+- `tasks/task-runtime.ts` 的 `handoffTask()`：电脑端本地会话交进微信，写 `worker-sessions.json` 与 `session-cwd.json`，同 session 已有活跃任务拒绝（`task_busy`），已有 `on_computer` 任务复用编号回 `waiting`，否则新建 `waiting` 任务。控制 MCP 对外是 `wemind_task_handoff`，CLI 是 `wemind task-handoff`。
+- `handoffToComputer()`：微信指令 `电脑继续 <编号>`（`/computer-continue`、CLI `wemind task-computer-continue`）把任务转 `on_computer`；running 时停本轮并释放/丢弃 worker，回复本地恢复命令（来自 agent 定义的 `resumeCommand`，未配则回退会话 ID/工作目录）。
+- 单写者：同一 `sessionId` 顺序恢复可行，并发恢复会互相覆盖会话文件，所以交接前必须停掉另一侧；详见 [`docs/设计文档/任务移交（电脑↔微信）设计与实现.md`](../设计文档/任务移交（电脑↔微信）设计与实现.md)。
+- 测试：`tasks/task-handoff.test.ts`；UI 契约/TUI 的任务状态计数与筛选同步包含 `on_computer`。
+
 ---
 
 接下来：[8. 数据存储与多账号](08-数据存储与多账号.md) 梳理所有写入磁盘文件与多账号机制。

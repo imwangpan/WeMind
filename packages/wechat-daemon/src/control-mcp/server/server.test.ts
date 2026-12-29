@@ -21,6 +21,7 @@ const TOOLS = [
   "wemind_task_dispatch",
   "wemind_task_inject",
   "wemind_task_restore",
+  "wemind_task_handoff",
   "wemind_task_stop",
   "wemind_whoami",
   "wemind_agent_guide",
@@ -389,7 +390,7 @@ describe("控制 MCP HTTP 端点", () => {
     }
   });
 
-  it("列出 20 个工具，并能读取 daemon/任务状态", async () => {
+  it("列出 21 个工具，并能读取 daemon/任务状态", async () => {
     const started = await start();
     const client = await connect(started);
     const tools = await client.listTools();

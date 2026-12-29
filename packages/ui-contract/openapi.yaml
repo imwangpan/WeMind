@@ -551,7 +551,7 @@ components:
           format: int64
     TaskStatus:
       type: string
-      enum: [pending, running, waiting, interrupted]
+      enum: [pending, running, waiting, interrupted, on_computer]
     Task:
       type: object
       required: [id, agent, status, statusLabel, turns, startedAt, durationMs, summary]
@@ -645,7 +645,7 @@ components:
           nullable: true
     OverviewTasks:
       type: object
-      required: [total, pending, running, waiting, interrupted]
+      required: [total, pending, running, waiting, interrupted, on_computer]
       properties:
         total:
           type: integer
@@ -656,6 +656,8 @@ components:
         waiting:
           type: integer
         interrupted:
+          type: integer
+        on_computer:
           type: integer
     Logs:
       type: object

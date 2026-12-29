@@ -7,6 +7,7 @@
   "shell": true,
   "envDefaults": { "INITIAL_AGENT_MODE": "agent-full-access" },
   "sessionMode": "agent-full-access",
+  "resumeCommand": "codex resume {sessionId}",
   "realHome": "~/.codex",
   "catalogFile": "config.toml",
   "acpMcpServers": true,

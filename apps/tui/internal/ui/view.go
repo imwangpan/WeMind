@@ -304,7 +304,7 @@ func (m Model) renderBody(w, h int) []string {
 	return nil
 }
 
-func (m Model) counts() (online, running, waiting, interrupted, total int) {
+func (m Model) counts() (online, running, waiting, interrupted, onComputer, total int) {
 	total = len(m.accounts)
 	for _, a := range m.accounts {
 		if a.HasRuntime {
@@ -314,13 +314,14 @@ func (m Model) counts() (online, running, waiting, interrupted, total int) {
 			running += ov.Tasks.Running
 			waiting += ov.Tasks.Waiting
 			interrupted += ov.Tasks.Interrupted
+			onComputer += ov.Tasks.OnComputer
 		}
 	}
 	return
 }
 
 func (m Model) renderOverview(w, h int) []string {
-	online, running, waiting, interrupted, total := m.counts()
+	online, running, waiting, interrupted, onComputer, total := m.counts()
 	lines := make([]string, 0, h)
 	if w >= 60 {
 		cards := [][]string{
@@ -330,10 +331,13 @@ func (m Model) renderOverview(w, h int) []string {
 			m.kpiCard("待继续", fmt.Sprint(interrupted), m.theme.Muted, w),
 		}
 		lines = append(lines, joinCards(cards)...)
+		if onComputer > 0 {
+			lines = append(lines, m.theme.fg(m.theme.Muted).Render(fmt.Sprintf("待电脑继续 %d", onComputer)))
+		}
 		lines = append(lines, "", "")
 	} else {
 		lines = append(lines, m.theme.fg(m.theme.Muted).Render(
-			fmt.Sprintf("账号 %d/%d  ·  运行 %d  ·  等你 %d  ·  待继续 %d", online, total, running, waiting, interrupted)))
+			fmt.Sprintf("账号 %d/%d  ·  运行 %d  ·  等你 %d  ·  待继续 %d  ·  待电脑 %d", online, total, running, waiting, interrupted, onComputer)))
 	}
 	headers := []string{"账号", "状态", "任务", "大脑", "运行"}
 	widths := []int{14, 8, 8, max(10, w-52), 8}
@@ -926,6 +930,8 @@ func taskIcon(status string) string {
 		return "…"
 	case "interrupted":
 		return "‖"
+	case "on_computer":
+		return "🖥"
 	default:
 		return "·"
 	}

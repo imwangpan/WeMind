@@ -2,9 +2,9 @@
 
 export const TASK_API_VERSION = 1 as const;
 
-export type TaskApiAction = "list" | "show" | "reply" | "dispatch" | "stop" | "restore";
+export type TaskApiAction = "list" | "show" | "reply" | "dispatch" | "stop" | "restore" | "handoff";
 
-export type TaskApiStatus = "pending" | "running" | "waiting" | "interrupted";
+export type TaskApiStatus = "pending" | "running" | "waiting" | "interrupted" | "on_computer";
 
 export type TaskApiDelivery = "immediate" | "queued" | "resumed" | "steered";
 
@@ -21,6 +21,8 @@ export type TaskView = {
   lastOutput?: string;
   /** 派发时由任务说明截出的摘要；旧任务没有。 */
   summary?: string;
+  /** 当前绑定的 agent 会话 ID；转回电脑继续时用来生成 resume 命令。 */
+  sessionId?: string;
   queuedMessages: number;
 };
 
@@ -28,6 +30,7 @@ export type TaskApiErrorCode =
   | "invalid_argument"
   | "task_not_found"
   | "task_forbidden"
+  | "task_busy"
   | "worker_dispatch_disabled"
   | "worker_identity_required"
   | "self_message_forbidden"
@@ -88,7 +91,15 @@ export type TaskApiRequest =
       requestId?: string;
     }
   | { action: "stop"; taskId?: number | "all"; taskIds?: number[]; mode?: "stop" | "end" }
-  | { action: "restore"; taskId?: number; query?: string; requestId?: string };
+  | { action: "restore"; taskId?: number; query?: string; requestId?: string }
+  | {
+      action: "handoff";
+      sessionId: string;
+      agent?: string;
+      cwd?: string;
+      summary?: string;
+      requestId?: string;
+    };
 
 export type TaskApiReplyData = {
   taskId: number;
@@ -107,6 +118,12 @@ export type TaskApiStopData = {
 };
 
 export type TaskApiRestoreData = {
+  text: string;
+};
+
+export type TaskApiHandoffData = {
+  taskId: number;
+  status: "waiting" | "on_computer";
   text: string;
 };
 

@@ -441,6 +441,7 @@ describe("任务指令", () => {
       "task.resumeAll",
       "task.stop",
       "task.restore",
+      "task.computerContinue",
       "task.end",
     ]);
   });

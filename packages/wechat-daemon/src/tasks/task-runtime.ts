@@ -10,7 +10,15 @@ import { acquire, drop, release, poolSummary } from "./worker-pool.js";
 import { STATUS_ICON, STATUS_LABEL, since } from "./task-table.js";
 import { formatUsage } from "../shared/usage.js";
 import { effectiveWorkerCwd, PROMPT_ALARM_MS, type WorkerConn } from "./worker-acp.js";
-import { getSessionCwd, usableSessionCwd } from "../agents/config/session-cwd.js";
+import { getSessionCwd, setSessionCwd, usableSessionCwd } from "../agents/config/session-cwd.js";
+import {
+  backupCorruptSessionMap,
+  readSessionMapStrict,
+  sessionKey,
+  touchSessionMapEntry,
+  workerSessionMapPath,
+  writeSessionMap,
+} from "../sessions/session-map.js";
 import { openHistoryForRead } from "../history/query.js";
 import {
   findEndedTaskById,
@@ -123,6 +131,10 @@ export type Task = {
   alarm?: 0 | 1 | 2;
   /** 从聊天记录恢复出来的任务：下一条消息用「历史恢复」版中性提示，不冒充中断或重启。 */
   restored?: boolean;
+  /** 当前绑定的 agent 会话 ID；转回电脑继续时生成 resume 命令。 */
+  sessionId?: string;
+  /** 刚从电脑端交回、还没在微信侧跑过：下一轮用中性「交接」提示。 */
+  fromComputer?: boolean;
 };
 
 /** 同一任务的消息投递串行化：先到的插话/排队决定顺序，后到的不越过它。 */
@@ -323,13 +335,16 @@ export function createTaskRuntime(deps: TaskRuntimeDeps) {
       if (t.origin) s.origin = t.origin;
       if (t.usage) s.usage = t.usage;
       if (t.restored) s.restored = true;
+      if (t.sessionId) s.sessionId = t.sessionId;
       return s;
     });
     saveTaskStore(store, storeDir);
   }
 
   function emitState(): void {
-    const live = [...tasks.values()].filter((t) => t.status !== "interrupted");
+    const live = [...tasks.values()].filter(
+      (t) => t.status === "pending" || t.status === "running" || t.status === "waiting",
+    );
     const primary = live.sort((a, b) => b.startedAt - a.startedAt)[0];
     const snap: TaskStateSnapshot = {
       active: !!primary,
@@ -608,6 +623,11 @@ export function createTaskRuntime(deps: TaskRuntimeDeps) {
       out.push(
         `「待继续」= 进程不在了，发「#${intr[0].id} 继续」接着运行；想全部继续就发「全部继续」，想连续发消息先发「#<编号>」设为收件人，不要的用「结束任务 <编号>」清掉。`,
       );
+    const onComputer = all.filter((t) => t.status === "on_computer");
+    if (onComputer.length)
+      out.push(
+        `「待电脑继续」= 已交给电脑上的 Agent 接着做，微信不会自动恢复；发「电脑继续 ${onComputer[0]!.id}」看如何在电脑上接着做。`,
+      );
     return out.join("\n\n");
   }
 
@@ -742,6 +762,7 @@ export function createTaskRuntime(deps: TaskRuntimeDeps) {
       waiting: 1,
       running: 2,
       interrupted: 3,
+      on_computer: 4,
     };
     const picked = listTasks(userId)
       .sort((a, b) => rank[a.status] - rank[b.status] || a.id - b.id)
@@ -756,6 +777,7 @@ export function createTaskRuntime(deps: TaskRuntimeDeps) {
       } else if (t.status === "waiting") extra = "等你回复";
       else if (t.status === "running")
         extra = t.startedAt ? `已跑 ${since(now - t.startedAt)}` : "正在启动";
+      else if (t.status === "on_computer") extra = "待电脑继续";
       else extra = "待继续";
       lines.push(`#${t.id} ${extra}（${t.agent}）`);
     }
@@ -1051,6 +1073,8 @@ export function createTaskRuntime(deps: TaskRuntimeDeps) {
               task.stopping = false;
               task.stoppedAt = undefined;
               task.turns += 1;
+              const sid = conn.sessionIdOf(task.key);
+              if (sid) task.sessionId = sid;
               const usage = conn.usageOf(task.key);
               if (usage) task.usage = usage;
               task.lastOutput = `🤖【${label}】\n${body}`;
@@ -1058,6 +1082,11 @@ export function createTaskRuntime(deps: TaskRuntimeDeps) {
             return `🤖【${label}】\n${body}${replyFooter(task, "result")}`;
           },
           formatStopped: (raw) => {
+            if (task.status === "on_computer") {
+              task.stopping = false;
+              task.stoppedAt = undefined;
+              return "";
+            }
             const clean = stripWorkerContextEcho(raw);
             task.stopping = false;
             task.stoppedAt = undefined;
@@ -1108,6 +1137,7 @@ export function createTaskRuntime(deps: TaskRuntimeDeps) {
         task.alarm = 0; // 报警只对「这一轮」有效：跑完/中断就归零，下次从 0 计
       }
       if (tasks.get(task.id) !== task) break;
+      if ((task.status as string) === "on_computer") break;
       task.status = "waiting";
       persist();
       emitState(); // → waiting（task-list 可见「等你回复」）
@@ -1119,6 +1149,7 @@ export function createTaskRuntime(deps: TaskRuntimeDeps) {
       }
       payload = await waitForInject(task); // null = stop
       if (tasks.get(task.id) === task) {
+        if ((task.status as string) === "on_computer") break;
         task.status = "running";
         persist();
         emitState();
@@ -1131,7 +1162,8 @@ export function createTaskRuntime(deps: TaskRuntimeDeps) {
       try {
         if (typeof conn.detachSession === "function") conn.detachSession(task.key);
       } finally {
-        release(conn);
+        if ((task.status as string) === "on_computer") drop(conn);
+        else release(conn);
         task.conn = undefined;
       }
     }
@@ -1212,7 +1244,7 @@ export function createTaskRuntime(deps: TaskRuntimeDeps) {
     task: Task,
     instruction: string,
     images?: PromptImage[],
-    mode: "resume" | "restart" | "restored" = "resume",
+    mode: "resume" | "restart" | "restored" | "handoff" = "resume",
     meta?: TaskMessageMeta,
   ): ResumeResult {
     const got = resolveTaskAgent(task.agent);
@@ -1226,12 +1258,16 @@ export function createTaskRuntime(deps: TaskRuntimeDeps) {
     }
     task.ag = got.ag;
     task.strictResume = true; // 续跑要求「上下文真的接上」：恢复失败要报错，不能静默换空会话
+    const fromComputer = task.fromComputer === true;
+    task.fromComputer = false;
     const prefix =
       mode === "restart"
         ? "（daemon 重启过，会话已从磁盘接回；接着处理下面这条消息。）"
-        : mode === "restored"
-          ? "（这条任务之前已结束，现在从历史恢复；先根据上下文确认进度，再处理下面这条消息。）"
-          : `（这条任务上一轮没跑完就中断了，现在续跑；上下文按会话恢复。动手前先核对上一步是否已经产生副作用，避免重复。）${recapForResume(task.lastOutput)}`;
+        : mode === "handoff" || fromComputer
+          ? "（这个会话刚从电脑端交回 WeMind，接着下面这条消息继续。动手前先核对上下文里的进度，别重复已经做过的动作。）"
+          : mode === "restored"
+            ? "（这条任务之前已结束，现在从历史恢复；先根据上下文确认进度，再处理下面这条消息。）"
+            : `（这条任务上一轮没跑完就中断了，现在续跑；上下文按会话恢复。动手前先核对上一步是否已经产生副作用，避免重复。）${recapForResume(task.lastOutput)}`;
     task.restored = false;
     // 续跑提示是系统附注，不是用户原话：有 meta 时放进 notes，历史里 input_text 仍只存原话。
     const resumeMeta: TaskMessageMeta | undefined = meta
@@ -1245,7 +1281,7 @@ export function createTaskRuntime(deps: TaskRuntimeDeps) {
         text: `⏳ 正在接回 #${task.id} 号任务的会话（${got.ag.name}）。`,
       };
     }
-    if (mode === "restored") {
+    if (mode === "restored" || mode === "handoff" || fromComputer) {
       return {
         ok: true,
         text: `⏳ 正在按 #${task.id} 号任务继续（${got.ag.name}）。`,
@@ -1330,6 +1366,11 @@ export function createTaskRuntime(deps: TaskRuntimeDeps) {
     }
 
     const task = target!;
+    if (task.status === "on_computer") {
+      return fail(
+        `#${task.id} 已转电脑继续，微信这边不处理它的消息。要清掉记录发「结束任务 ${task.id}」，或在电脑上做完后用 wemind_task_handoff 交回来。`,
+      );
+    }
     opts.onTaskId?.(task.id);
     const sender = meta?.fromTaskId ? tasks.get(meta.fromTaskId) : undefined;
     const senderSummary = sender?.summary?.replace(/…$/, "").trim();
@@ -1345,7 +1386,8 @@ export function createTaskRuntime(deps: TaskRuntimeDeps) {
       ? `[协作消息 ${meta.messageId} 来自 ${senderLabel}]\n${replyLine}\n${body}`
       : body;
     const resume = (mode?: "restart" | "restored"): string => {
-      const r = resumeTask(task, messageText, opts.images, mode, meta);
+      const effective = task.fromComputer ? "handoff" : mode;
+      const r = resumeTask(task, messageText, opts.images, effective, meta);
       if (!r.ok) {
         opts.onFailure?.("internal_error");
         return fail(r.text);
@@ -1410,6 +1452,198 @@ export function createTaskRuntime(deps: TaskRuntimeDeps) {
     return run;
   }
 
+  /** 读 worker 会话表；文件坏了先备份再当空表用。 */
+  function readWorkerSessionMap(): Record<string, string> {
+    const file = workerSessionMapPath(storeDir);
+    try {
+      return readSessionMapStrict(file);
+    } catch (e) {
+      const backup = backupCorruptSessionMap(file);
+      log.warn(
+        `worker 会话表读不了，已${backup ? `备份到 ${backup}` : "放弃"}：${e instanceof Error ? e.message : String(e)}`,
+      );
+      return {};
+    }
+  }
+
+  /** 任务绑定的会话 ID：优先内存/任务字段，兜底读 worker-sessions.json（旧任务靠它）。 */
+  function sessionIdForTask(task: Task): string | undefined {
+    if (task.sessionId) return task.sessionId;
+    const live = task.conn?.sessionIdOf?.(task.key);
+    if (live) return live;
+    const map = readWorkerSessionMap();
+    return map[sessionKey(task.agent, task.key)];
+  }
+
+  /** 在电脑上续跑这个会话的命令/提示。 */
+  function localResumeText(task: Task): string {
+    const sid = sessionIdForTask(task);
+    if (!sid) {
+      return "这条任务还没记录会话 ID，暂时没法在电脑上接着做；先让它在微信里跑一轮，再来转回电脑。";
+    }
+    const got = resolveTaskAgent(task.agent);
+    const tpl = got.ok ? got.ag.resumeCommand?.trim() : undefined;
+    let cwd = task.cwd;
+    if (!cwd) {
+      try {
+        cwd = getSessionCwd(task.agent, sid, storeDir);
+      } catch {
+        /* 读不到 cwd 就直接用 resident cwd 兜底 */
+      }
+    }
+    const lines = ["在电脑上接着做："];
+    if (cwd) lines.push(`工作目录：${cwd}`);
+    if (tpl) {
+      lines.push(`运行：${tpl.replace(/\{sessionId\}/g, sid)}`);
+    } else {
+      lines.push(`用 ${task.agent} 的「恢复会话」功能打开这个会话：`);
+      lines.push(`会话 ID：${sid}`);
+      if (!cwd) lines.push(`工作目录：${effectiveWorkerCwd()}`);
+    }
+    lines.push("电脑上继续时微信端不会同时跑同一个会话；做完后再用 wemind_task_handoff 交回来。");
+    return lines.join("\n");
+  }
+
+  type HandoffTaskInput = {
+    sessionId: string;
+    agent?: string;
+    cwd?: string;
+    summary?: string;
+    origin?: "brain" | "user" | "mcp" | "cli";
+  };
+
+  type HandoffTaskResult =
+    | { ok: true; taskId: number; reused: boolean; text: string }
+    | { ok: false; code: "invalid_argument" | "task_busy"; text: string };
+
+  /** 电脑上的本地 Agent 把会话交给 WeMind：只接回会话、停在「等你回复」，不自动开跑。 */
+  function handoffTask(to: string, input: HandoffTaskInput): HandoffTaskResult {
+    const sid = String(input.sessionId ?? "").trim();
+    if (!sid) return { ok: false, code: "invalid_argument", text: "session_id 不能为空。" };
+    if (sid.length > 512 || Array.from(sid).some((ch) => ch.charCodeAt(0) <= 0x1f || /\s/.test(ch)))
+      return { ok: false, code: "invalid_argument", text: "session_id 格式不对。" };
+    const got = resolveTaskAgent(input.agent);
+    if (!got.ok)
+      return { ok: false, code: "invalid_argument", text: `agent 用不了：${got.problem}` };
+    const ag = got.ag;
+    const cwd = input.cwd?.trim() || undefined;
+    const summary = input.summary?.trim() ? taskSummary(input.summary.trim(), 80) : undefined;
+    const same = [...tasks.values()]
+      .filter((t) => t.userId === to && t.agent === ag.name && sessionIdForTask(t) === sid)
+      .sort((a, b) => a.id - b.id);
+    const busy = same.find(
+      (t) => t.status === "running" || t.status === "waiting" || t.status === "pending",
+    );
+    if (busy) {
+      return {
+        ok: false,
+        code: "task_busy",
+        text: `这个会话已经在任务 #${busy.id} 里（${STATUS_LABEL[busy.status]}）。先在微信里结束/停掉它，再交回来。`,
+      };
+    }
+    const parked = same.find((t) => t.status === "on_computer");
+    const id = parked ? parked.id : takeNextId(store, to);
+    const key = taskKeyOf(id, to);
+    try {
+      const map = readWorkerSessionMap();
+      touchSessionMapEntry(map, sessionKey(ag.name, key), sid);
+      writeSessionMap(workerSessionMapPath(storeDir), map);
+      if (cwd) setSessionCwd(ag.name, sid, cwd, storeDir);
+    } catch (e) {
+      return {
+        ok: false,
+        code: "invalid_argument",
+        text: `会话映射写不了：${e instanceof Error ? e.message : String(e)}`,
+      };
+    }
+    if (parked) {
+      parked.status = "waiting";
+      parked.ag = ag;
+      parked.sessionId = sid;
+      parked.fromComputer = true;
+      parked.restored = false;
+      parked.stopping = false;
+      parked.stoppedAt = undefined;
+      if (cwd) parked.cwd = cwd;
+      if (summary) parked.summary = summary;
+      if (input.origin) parked.origin = input.origin;
+      persist();
+      emitState();
+      log.info(
+        `task ${parked.id} handed off from computer (session=${sid}, agent=${ag.name}, reused)`,
+      );
+      return {
+        ok: true,
+        taskId: parked.id,
+        reused: true,
+        text: `✅ 已把 #${parked.id} 号任务接回 WeMind（${ag.name}）。\n状态：等你回复。微信里直接发消息就会接着这个会话继续，不会自动开跑。`,
+      };
+    }
+    const task: Task = {
+      id,
+      userId: to,
+      agent: ag.name,
+      key,
+      status: "waiting",
+      turns: 0,
+      startedAt: 0,
+      ag,
+      cwd,
+      sessionId: sid,
+      fromComputer: true,
+      summary: summary ?? taskSummary(`电脑端会话 ${sid.slice(0, 8)}`, 80),
+      ...(input.origin ? { origin: input.origin } : {}),
+    };
+    tasks.set(task.id, task);
+    persist();
+    emitState();
+    log.info(`task ${task.id} handed off from computer (session=${sid}, agent=${ag.name})`);
+    return {
+      ok: true,
+      taskId: task.id,
+      reused: false,
+      text: `✅ 已交给 WeMind：#${task.id} 号任务（${ag.name}）。\n状态：等你回复。微信里直接发消息就会接着这个会话继续，不会自动开跑。`,
+    };
+  }
+
+  /** 微信「电脑继续 <编号>」：停在当前这一步、保留记录，把会话交回电脑继续。 */
+  function handoffToComputer(to: string, id: number, ackId?: string): string {
+    const done = (r: string, _ok = false): string => {
+      ackIf(ackId, r);
+      return r;
+    };
+    const task = tasks.get(id);
+    if (!task || task.userId !== to) return done(taskNotFoundMessage(to, id));
+    if (task.status === "on_computer")
+      return done(`🖥️ 任务 #${id} 已经是「待电脑继续」。\n${localResumeText(task)}`, true);
+    if (task.status === "pending")
+      return done(`任务 #${id} 还没开始跑，没有可恢复的会话。要取消发「结束任务 ${id}」。`);
+    const sid = sessionIdForTask(task);
+    if (sid) task.sessionId = sid;
+    task.fromComputer = false;
+    if (task.status === "running") {
+      task.status = "on_computer";
+      task.stopping = true;
+      task.stoppedAt = Date.now();
+      const viaKernel = activeTurns.stop(`task:${task.id}`, "stop");
+      if (!viaKernel) task.conn?.cancelTurn(task.key);
+    } else if (task.status === "waiting") {
+      task.status = "on_computer";
+      const resolver = task.injectResolver;
+      if (resolver) {
+        task.injectResolver = undefined;
+        resolver(null);
+      }
+    } else if (task.status === "interrupted") {
+      task.status = "on_computer";
+    }
+    task.alarm = 0;
+    persist();
+    emitState();
+    log.info(`task ${task.id} 已转回电脑继续（session=${sid ?? "?"}, agent=${task.agent}）`);
+    return done(`🖥️ 任务 #${id} 已转回电脑继续，微信这边先停着。\n${localResumeText(task)}`, true);
+  }
+
   /** 结束任务：停 worker、清状态、唤醒退出循环。`id` 缺省＝唯一那条；`"all"`＝全部（连「待继续」的记录一起清）；数组＝结束多条。 */
   function listIds(ids: number[]): string {
     return ids.map((id) => `#${id}`).join("、");
@@ -1450,14 +1684,23 @@ export function createTaskRuntime(deps: TaskRuntimeDeps) {
     const live = liveTasks(to);
     const intr = interruptedTasks(to);
     const pending = pendingTasks(to);
+    const onComputer = [...tasks.values()]
+      .filter((t) => t.userId === to && t.status === "on_computer")
+      .sort((a, b) => a.id - b.id);
     if (id === undefined && live.length === 0 && pending.length === 0) {
       // daemon 重启后内存无任务，但 task-state.json 可能残留 active/waiting（幽灵任务）→ 仍要写入磁盘 idle
       persist();
       emitState();
-      const hint = intr.length
-        ? `有 ${intr.length} 条「待继续」的任务记录（回「#<编号> 继续」接着运行，或「结束任务 <编号>」清掉）。`
-        : "";
-      return done(`当前没有正在运行的任务。${hint}`);
+      const hints: string[] = [];
+      if (intr.length)
+        hints.push(
+          `有 ${intr.length} 条「待继续」的任务记录（回「#<编号> 继续」接着运行，或「结束任务 <编号>」清掉）。`,
+        );
+      if (onComputer.length)
+        hints.push(
+          `有 ${onComputer.length} 条「待电脑继续」的任务记录（发「电脑继续 <编号>」看如何接着做，或「结束任务 <编号>」清掉）。`,
+        );
+      return done(`当前没有正在运行的任务。${hints.join("")}`);
     }
     if (id === undefined && live.length > 1) {
       const rows = live.map((t) => `#${t.id} [${t.agent}] ${STATUS_LABEL[t.status]}`).join("  ");
@@ -1493,18 +1736,27 @@ export function createTaskRuntime(deps: TaskRuntimeDeps) {
           return done(
             `#${id} 是「待继续」（上次没跑完），现在没有在跑的回合——直接发消息就能接着干。`,
           );
+        if (t && t.userId === to && t.status === "on_computer")
+          return done(
+            `#${id} 已转电脑继续，微信这边没有在跑的回合。要清掉记录发「结束任务 ${id}」。`,
+          );
         return done(`没有 #${id} 号正在运行的任务。发「任务列表」看现有编号。`);
       }
       if (id === undefined) return done("当前没有正在运行的任务。");
       if (id === "all") {
-        // 「结束全部任务」要连「待继续」的记录一起清：否则用户以为收完了，列表里还挂着一串
-        const purged = purgeInterrupted(intr);
+        // 「结束全部任务」要连「待继续 / 待电脑继续」的记录一起清：否则用户以为收完了，列表里还挂着一串
+        const purged = purgeInterrupted([...intr, ...onComputer]);
         if (!purged.length)
           return done("没有要结束的任务：当前没有正在运行的任务，也没有待继续的。");
         stopped.push(...purged);
         persist();
         emitState();
-        return done(`🧹 已清掉 ${purged.length} 条待继续的任务记录（${listIds(purged)}）。`, true);
+        return done(
+          onComputer.length
+            ? `🧹 已清掉 ${purged.length} 条任务记录（含「待电脑继续」：${listIds(onComputer.map((t) => t.id))}）。`
+            : `🧹 已清掉 ${purged.length} 条待继续的任务记录（${listIds(purged)}）。`,
+          true,
+        );
       }
       const t = tasks.get(id);
       if (t && t.userId === to && t.status === "interrupted") {
@@ -1517,6 +1769,14 @@ export function createTaskRuntime(deps: TaskRuntimeDeps) {
           `🧹 已清掉 #${id} 号任务的记录（它没有完成，之后不会再出现在任务列表里）。`,
           true,
         );
+      }
+      if (t && t.userId === to && t.status === "on_computer") {
+        tasks.delete(id);
+        removeStoredTask(store, id);
+        stopped.push(id);
+        persist();
+        emitState();
+        return done(`🧹 已清掉 #${id} 号任务的记录（电脑端的会话不受影响）。`, true);
       }
       return done(`没有 #${id} 号正在运行的任务。发「任务列表」看现有编号。`);
     }
@@ -1799,6 +2059,7 @@ export function createTaskRuntime(deps: TaskRuntimeDeps) {
       cwd,
       ag: got.ag,
       restored: true,
+      sessionId: cand.sessionId,
     };
     if (cand.snippet.trim()) task.lastOutput = cand.snippet.trim();
     if (
@@ -1904,5 +2165,8 @@ export function createTaskRuntime(deps: TaskRuntimeDeps) {
     resetTasksForTest,
     resumeAllInterrupted,
     restoreTask,
+    handoffTask,
+    handoffToComputer,
+    localResumeText,
   };
 }

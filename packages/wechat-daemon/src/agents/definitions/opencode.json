@@ -14,6 +14,7 @@
   "mcpConfigFile": "opencode.json",
   "catalogFile": "opencode.json",
   "env": { "OPENCODE_DISABLE_PROJECT_CONFIG": "1" },
+  "resumeCommand": "opencode --session {sessionId}",
   "adapter": { "module": "builtin:opencode", "apiVersion": 1 },
   "notes": [
     "Windows 上是 npm shim（PATH 只有 opencode.cmd），故 shell:true + 裸名 binWin。",
