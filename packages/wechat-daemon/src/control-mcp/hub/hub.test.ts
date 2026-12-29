@@ -287,10 +287,61 @@ describe("hub HTTP 服务", () => {
     expect(
       workerTools.tools.find((t) => t.name === "wemind_whoami")?.inputSchema.properties,
     ).not.toHaveProperty("account");
+    expect(workerTools.tools.find((t) => t.name === "wemind_task_list")?.description).toContain(
+      "before sending a message to another task",
+    );
     expect(firstText(await worker.callTool({ name: "wemind_whoami", arguments: {} }))).toContain(
       '"owner":"B"',
     );
     await worker.close();
+  });
+
+  it("配置型 direct 用 role+account 固定身份并按角色过滤工具", async () => {
+    writeRegistry(root, { aaaa1111aaaa1111: { label: "小明", addedAt: 1 } }, "aaaa1111aaaa1111");
+    await startFakeDaemon(path.join(root, "aaaa1111aaaa1111"), "A");
+    const hub = await startControlHubServer({
+      root,
+      port: 0,
+      version: "1.0.0",
+      log: () => undefined,
+    });
+    servers.push(hub);
+    const client = new Client({ name: "test", version: "1.0.0" }, { capabilities: {} });
+    await client.connect(
+      new StreamableHTTPClientTransport(new URL(hub.runtime.url), {
+        requestInit: { headers: { authorization: `Bearer ${hub.runtime.token}` } },
+      }),
+    );
+    const listed = await client.listTools();
+    const whoamiProps = listed.tools.find((t) => t.name === "wemind_whoami")?.inputSchema
+      .properties;
+    expect(whoamiProps).toHaveProperty("account");
+    expect(whoamiProps).toHaveProperty("role");
+    expect(
+      firstText(
+        await client.callTool({
+          name: "wemind_whoami",
+          arguments: { role: "worker", account: "aaaa1111aaaa1111" },
+        }),
+      ),
+    ).toContain('"owner":"A"');
+    expect(
+      firstText(
+        await client.callTool({
+          name: "wemind_task_stop",
+          arguments: { role: "worker", account: "aaaa1111aaaa1111", task_id: 1 },
+        }),
+      ),
+    ).toContain("不适用于 worker");
+    expect(
+      firstText(
+        await client.callTool({
+          name: "wemind_whoami",
+          arguments: { role: "brain" },
+        }),
+      ),
+    ).toContain("必须同时传 account");
+    await client.close();
   });
 
   it("hub 关闭重启后 token 保持不变，已安装配置不会失效", async () => {

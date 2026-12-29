@@ -163,6 +163,7 @@ export type ResolvedAgent = {
   mcpFormat: string;
   mcpConfigFile: string;
   catalogFile: string;
+  mcpHttpType?: string;
   env: Record<string, string>;
   /** 预设给的「默认环境变量」：父进程已设同名变量时不覆盖（用于审批类开关，部署方可以收紧）。 */
   envDefaults: Record<string, string>;
@@ -487,6 +488,7 @@ function resolveAgentCore(
     mcpFormat: resolvedMcpFormat(preset.mcpFormat, preset.hooks),
     mcpConfigFile: preset.mcpConfigFile ?? "settings/mcp.json",
     catalogFile: preset.catalogFile ?? "settings/mcp.json",
+    ...(preset.mcpHttpType ? { mcpHttpType: preset.mcpHttpType } : {}),
     env: preset.env ?? {},
     envDefaults: preset.envDefaults ?? {},
     hooks: preset.hooks,

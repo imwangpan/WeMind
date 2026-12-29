@@ -83,6 +83,10 @@ const FIELD_GUIDES: Record<string, SpecFieldGuide> = {
     mode: "manual",
     where: "agent 文档里的 MCP 配置路径；探针不读它的配置格式",
   },
+  mcpHttpType: {
+    mode: "manual",
+    where: "该 Agent 配置支持的 HTTP MCP 传输 type（缺省 http；看 Agent 文档或实际配置示例）",
+  },
   catalogFile: {
     mode: "manual",
     where: "列出用户已有 MCP 的只读来源；通常与 mcpConfigFile 相同或在其附近",

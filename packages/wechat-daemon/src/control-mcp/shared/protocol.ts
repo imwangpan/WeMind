@@ -30,6 +30,8 @@ export type ControlContext = {
   taskId?: number;
   /** 发起 MCP 请求的客户端工作目录（proxy 透传）；用于记忆作用域解析。 */
   cwd?: string;
+  /** 调用方显式的数据目录（前台直跑/自定义 WECHAT_DATA_DIR 时用于直连该账号 runtime）。 */
+  dataDir?: string;
 };
 
 /** wemind_attach_file 的返回值；成功只代表已暂存，不代表已发送。 */

@@ -17,6 +17,7 @@
   "mcpFormat": "mcpServers",
   "mcpConfigFile": "mcp.json",
   "catalogFile": "data/settings/cline_mcp_settings.json",
+  "mcpHttpType": "streamableHttp",
   "credentialFiles": ["data/settings/providers.json", "data/settings/models.json"],
   "adapter": { "module": "builtin:cline-credentials", "apiVersion": 1 },
   "notes": [

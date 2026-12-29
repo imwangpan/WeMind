@@ -13,6 +13,7 @@
   "mcpFormat": "mcp.servers",
   "mcpConfigFile": "opencode.json",
   "catalogFile": "opencode.json",
+  "mcpHttpType": "remote",
   "env": { "OPENCODE_DISABLE_PROJECT_CONFIG": "1" },
   "resumeCommand": "opencode --session {sessionId}",
   "adapter": { "module": "builtin:opencode", "apiVersion": 1 },

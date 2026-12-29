@@ -58,7 +58,7 @@ wemind control-mcp print-config --http
 wemind control-mcp print-config --stdio     # 直接打印这段配置
 ```
 
-`proxy` 没有参数，所有客户端共用这一条命令：工具列表包含 `account` 可选参数和 `wemind_account_list`，每次调用按 `account` 连接目标账号 daemon（省略走默认账号），不需要 hub 进程在运行，也不写死 token。WeMind 内部的 brain / worker 也走这条命令，但由 daemon 注入 `WEMIND_CONTROL_ROLE` 和 `WEMIND_CONTROL_ACCOUNT`，只看到当前角色可用工具、只路由到固定账号，不暴露 `account` 参数。旧配置里的 `--key` / `--source` 会直接报错并提示重新 `wemind control-mcp install --agent <名字>`。
+`proxy` 没有参数，所有客户端共用这一条命令：工具列表包含 `account` 可选参数和 `wemind_account_list`，每次调用按 `account` 连接目标账号 daemon（省略走默认账号），不需要 hub 进程在运行，也不写死 token。WeMind 内部的 brain / worker 在 ACP 会话或 managed 配置副本里也走这条命令，由 daemon 注入 `WEMIND_CONTROL_ROLE` 和 `WEMIND_CONTROL_ACCOUNT`，只看到当前角色可用工具、只路由到固定账号，不暴露 `account` 参数。默认 `direct` 模式下，使用共享 HTTP 配置的 brain / worker 由 WeMind 在首轮系统提示里要求模型显式传固定 `role` 和 `account`，hub 同样按角色过滤工具、隐藏 `account` 与账号列表。旧配置里的 `--key` / `--source` 会直接报错并提示重新 `wemind control-mcp install --agent <名字>`。
 
 ### 接法三：写进 Agent 自己的配置文件
 
@@ -78,11 +78,11 @@ wemind control-mcp remove --agent pi         # 卸载
 
 **依据**：`packages/wechat-daemon/src/cli/subcommands/cli-control-mcp.ts:USAGE`、`packages/wechat-daemon/src/control-mcp/config-install.ts`、`packages/wechat-daemon/src/control-mcp/hub/manager.ts`。
 
-**worker 的自动注入**：daemon 给 ACP worker 建会话时会下发固定命令 `wemind control-mcp proxy`，并注入 `WEMIND_CONTROL_ROLE=worker`、`WEMIND_CONTROL_ACCOUNT=<当前账号>`；配置文件型 worker 在 `managed` 副本里也会拿到同样的固定条目和环境变量。worker 只看得到 `wemind_help`、`wemind_daemon_status`、`wemind_whoami`、`wemind_task_list`、`wemind_task_status`、`wemind_task_inject`、`wemind_attach_file`；派发/结束工具不会出现在工具列表里。`WEMIND_CONTROL_WORKER=0` 或 `WEMIND_CONTROL_MCP=0` 可以关掉这条注入，关闭后 worker 仍可用 JSON CLI 给已有任务发消息（但无法回传媒体）。
+**worker 的自动注入**：daemon 给 ACP worker 建会话时会下发固定命令 `wemind control-mcp proxy`，并注入 `WEMIND_CONTROL_ROLE=worker`、`WEMIND_CONTROL_ACCOUNT=<当前账号>`；配置文件型 worker 在 `managed` 副本里也会拿到同样的固定条目和环境变量。direct 下的配置型 worker 读共享 HTTP 配置时，WeMind 在首轮系统提示里要求每次显式传 `role=worker` 和固定 `account`（报参数错误则去掉后重试）；hub 按角色过滤，worker 只看得到 `wemind_help`、`wemind_daemon_status`、`wemind_whoami`、`wemind_task_list`、`wemind_task_status`、`wemind_task_inject`、`wemind_attach_file`，派发/恢复/移交/结束工具不会出现在工具列表里。`WEMIND_CONTROL_WORKER=0` 或 `WEMIND_CONTROL_MCP=0` 可以关掉这条注入，关闭后 worker 仍可用 JSON CLI 给已有任务发消息（但无法回传媒体）。
 
 ## 10.3 工具（按角色）
 
-外部客户端（HTTP hub 或固定 stdio proxy）下，所有**账号相关工具**额外带可选参数 `account`（账号 key 或唯一 label）；不传走默认账号，传了不存在的账号会报错并列出可用账号，不会回退到其它账号。WeMind 内部的 brain / worker 由环境变量固定角色和账号，工具参数里没有 `account`，也不会暴露 `wemind_account_list` 或该角色不可用的工具（如 worker 的派活、恢复、移交、结束）。账号无关工具（`wemind_help`、`wemind_agent_guide`、`wemind_agent_spec`、`wemind_agent_list`、`wemind_agent_check`）在 hub 进程本地执行，忽略 `account`。
+外部客户端（HTTP hub 或固定 stdio proxy）下，所有**账号相关工具**额外带可选参数 `account`（账号 key 或唯一 label）；不传走默认账号，传了不存在的账号会报错并列出可用账号，不会回退到其它账号。WeMind 内部的 brain / worker 由环境变量（ACP / managed）或首轮提示要求显式传固定 `role` 与 `account`（配置型 direct）固定身份；固定身份下工具参数里没有 `account`，也不会暴露 `wemind_account_list` 或该角色不可用的工具（如 worker 的派活、恢复、移交、结束）。账号无关工具（`wemind_help`、`wemind_agent_guide`、`wemind_agent_spec`、`wemind_agent_list`、`wemind_agent_check`）在 hub 进程本地执行，忽略 `account`。
 
 | 工具                   | 参数                                                                  | 干什么                                                                                               | worker 可用 |
 | ---------------------- | --------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------- | ----------- |
@@ -164,24 +164,24 @@ wemind_task_restore "登录"     → 按关键词搜已结束任务，只列候�
 
 ## 10.6 安全与开关
 
-| 项                        | 默认        | 说明                                                                                         |
-| ------------------------- | ----------- | -------------------------------------------------------------------------------------------- |
-| 监听地址                  | `127.0.0.1` | 账号端点和 hub 都只本机可连                                                                  |
-| 鉴权                      | 开          | 账号端点 Bearer 在账号目录的 `control-mcp.json`；hub 的持久 token 在 `<根>/control-hub.json` |
-| Host/Origin 检查          | 开          | 只接受本机来源；关了鉴权也仍然检查                                                           |
-| `WEMIND_CONTROL_MCP=0`    | —           | 完全关掉本地控制端点与 hub 自动启动                                                          |
-| `WEMIND_CONTROL_AUTH=0`   | —           | 关掉账号端点 Bearer 鉴权（Host/Origin 仍然生效；hub 始终要求 Bearer）                        |
-| `WEMIND_CONTROL_WORKER=0` | 开启        | 关掉 worker 自动注入；worker 仍可用 JSON CLI                                                 |
-| `WEMIND_CONTROL_ROLE`     | —           | brain/worker 进程由 WeMind 注入 `brain` 或 `worker`，决定可用工具和提示词                    |
-| `WEMIND_CONTROL_ACCOUNT`  | —           | brain/worker 进程由 WeMind 注入固定账号 key，必须存在，不能通过工具参数切换                  |
-| `WEMIND_CONTROL_HUB_PORT` | `8777`      | 改全局 hub 端口；改完需重启 hub 并更新客户端配置                                             |
+| 项                        | 默认        | 说明                                                                                                                                     |
+| ------------------------- | ----------- | ---------------------------------------------------------------------------------------------------------------------------------------- |
+| 监听地址                  | `127.0.0.1` | 账号端点和 hub 都只本机可连                                                                                                              |
+| 鉴权                      | 开          | 账号端点 Bearer 在账号目录的 `control-mcp.json`；hub 的持久 token 在 `<根>/control-hub.token`，另有 `<根>/control-hub.port` 记录监听端口 |
+| Host/Origin 检查          | 开          | 只接受本机来源；关了鉴权也仍然检查                                                                                                       |
+| `WEMIND_CONTROL_MCP=0`    | —           | 完全关掉本地控制端点与 hub 自动启动                                                                                                      |
+| `WEMIND_CONTROL_AUTH=0`   | —           | 关掉账号端点 Bearer 鉴权（Host/Origin 仍然生效；hub 始终要求 Bearer）                                                                    |
+| `WEMIND_CONTROL_WORKER=0` | 开启        | 关掉 worker 自动注入；worker 仍可用 JSON CLI                                                                                             |
+| `WEMIND_CONTROL_ROLE`     | —           | ACP / managed 配置型 brain/worker 由 WeMind 注入 `brain` 或 `worker`；direct 配置型改由首轮系统提示让模型显式传 `role`                   |
+| `WEMIND_CONTROL_ACCOUNT`  | —           | ACP / managed 配置型 brain/worker 由 WeMind 注入固定账号 key，必须存在；direct 配置型由提示要求随 `role` 一起显式传固定账号              |
+| `WEMIND_CONTROL_HUB_PORT` | `8777`      | 改全局 hub 端口；改完需重启 hub 并更新客户端配置                                                                                         |
 
 **边界**：
 
 - 关鉴权只适合完全信任的本机环境；同一台机器上的其它程序就能派任务、停任务。
-- `control-mcp.json` 与 `control-hub.json` 里都有 token，别提交到仓库或发给别人。
+- `control-mcp.json` 与 `control-hub.token` 里都有 token，别提交到仓库或发给别人。
 - 控制桥只接受 agent 名和纯数据，不接受 `bin`/`args`/`shell`——避免变成任意命令执行。
-- **这是防误用，不是强隔离**：同一 OS 用户仍可直接读 runtime token、伪造本地 HTTP。`direct` Agent 如果自己配置了 HTTP 版 `wemind_control`，WeMind 不改用户配置，进程 env 也不能给这个 HTTP 条目降权。
+- **这是防误用，不是强隔离**：同一 OS 用户仍可直接读 runtime token、伪造本地 HTTP。`direct` Agent 如果自己配置了 HTTP 版 `wemind_control`，WeMind 不改用户配置；配置型 direct 的 brain/worker 身份靠模型按首轮提示传 `role`/`account`，不传时 hub 会当外部客户端处理，不能当安全边界。
 
 **依据**：`packages/wechat-daemon/src/control-mcp/server/server.ts:startControlMcpServer`、`AGENTS.md` 硬约束“控制桥只收 agent 名和纯数据”。
 

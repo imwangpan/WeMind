@@ -170,4 +170,47 @@ describe("stdio proxy 身份来自环境变量", () => {
       source: "external",
     });
   });
+
+  it("external 不继承残留的账号和任务变量，但保留显式数据目录", () => {
+    const ctx = hubProxyContext({
+      WEMIND_CONTROL_ROLE: "external",
+      WEMIND_CONTROL_ACCOUNT: "account-b",
+      WEMIND_TASK_ID: "9",
+      WECHAT_DATA_DIR: "C:/custom-data",
+    });
+    expect(ctx.source).toBe("external");
+    expect(ctx.account).toBeUndefined();
+    expect(ctx.taskId).toBeUndefined();
+    expect(ctx.dataDir).toBe("C:/custom-data");
+  });
+
+  it("worker 透传数据目录，brain 也保留数据目录", () => {
+    expect(
+      hubProxyContext({
+        WEMIND_CONTROL_ROLE: "worker",
+        WEMIND_CONTROL_ACCOUNT: "account-b",
+        WEMIND_TASK_ID: "9",
+        WECHAT_DATA_DIR: "C:/custom-data",
+      }),
+    ).toMatchObject({
+      source: "worker",
+      account: "account-b",
+      taskId: 9,
+      dataDir: "C:/custom-data",
+    });
+    expect(
+      hubProxyContext({
+        WEMIND_CONTROL_ROLE: "brain",
+        WEMIND_CONTROL_ACCOUNT: "account-a",
+        WEMIND_TASK_ID: "9",
+      }),
+    ).toMatchObject({ source: "brain", account: "account-a" });
+    expect(
+      hubProxyContext({
+        WEMIND_CONTROL_ROLE: "brain",
+        WEMIND_CONTROL_ACCOUNT: "account-a",
+        WEMIND_TASK_ID: "9",
+      }).taskId,
+    ).toBeUndefined();
+  });
 });

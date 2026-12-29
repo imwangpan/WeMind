@@ -342,7 +342,12 @@ export function defaultControlEntry(): string | undefined {
 /** proxy 子进程需要知道自定义根目录，否则会回落到默认 ~/.wemind。 */
 export function controlEntryEnv(env: NodeJS.ProcessEnv): { name: string; value: string }[] {
   const home = env.WEMIND_HOME?.trim();
-  return home ? [{ name: "WEMIND_HOME", value: home }] : [];
+  const dataDir = env.WECHAT_DATA_DIR?.trim();
+  const out: { name: string; value: string }[] = [];
+  if (home) out.push({ name: "WEMIND_HOME", value: home });
+  // 前台用 WECHAT_DATA_DIR 直跑时，stdio proxy 靠它直连该账号，不再只查全局账号注册表。
+  if (dataDir) out.push({ name: "WECHAT_DATA_DIR", value: dataDir });
+  return out;
 }
 
 /** 生成条目本身；配置管理命令不受 WEMIND_CONTROL_BRAIN 影响。 */

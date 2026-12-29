@@ -12,7 +12,7 @@ Prerequisites
 - stdio clients: the fixed command \`wemind control-mcp proxy\` (the CLI must be installed).
 - HTTP clients: the fixed hub entry \`wemind control-mcp print-config\` prints the URL and headers.
 - If the daemon is not running, this server cannot work; do not try to start a second WeChat bot.
-- Account identity: WeMind's own brain/worker processes are pinned by \`WEMIND_CONTROL_ROLE\` and \`WEMIND_CONTROL_ACCOUNT\` and cannot switch accounts. External clients share one config; pass optional \`account\` (key or label) on a tool call to choose an account, or omit it to use the default account. There is no session-level account selection state.
+- Account identity: WeMind's own brain/worker processes are pinned by \`WEMIND_CONTROL_ROLE\` and \`WEMIND_CONTROL_ACCOUNT\` and cannot switch accounts. External clients share one config; pass optional \`account\` (key or label) on a tool call to choose an account, or omit it to use the default account. There is no session-level account selection state. When a direct-mode brain/worker reads a fixed HTTP config instead of injected process env, it passes \`role\` plus its fixed \`account\` on each account-tool call; those calls stay pinned and are filtered the same way.
 
 Tools
 - \`wemind_daemon_status\`: check whether the daemon is reachable and see task counts.
@@ -118,6 +118,7 @@ export const CONTROL_HUB_GUIDE = `WeMind control MCP（多账号 hub）把本机
 账号与角色
 - 外部客户端共用一份固定配置，工具调用时可选传 \`account\`（key 或 label）；省略走默认账号，不会回退到其它账号。没有会话级切换状态。
 - WeMind 自己启动的 brain/worker 由环境变量固定账号和角色（\`WEMIND_CONTROL_ACCOUNT\` / \`WEMIND_CONTROL_ROLE\`），工具面不暴露 \`account\` 参数，不能切换账号；worker 还过滤掉派发/恢复/移交/结束工具。
+- 配置型 direct brain/worker 读取的是真实 Agent 配置里的固定 HTTP 连接，拿不到进程环境变量，由 WeMind 在首轮系统提示里要求调用账号工具时显式传 \`role\` 和固定 \`account\`；hub 仍按固定身份处理，不能切账号，worker 工具仍按角色过滤。
 配置
 - 固定 HTTP 入口：\`http://127.0.0.1:8777/mcp\`，token 持久保存，重启/升级不变；\`wemind control-mcp print-config --http\` 打印。
 - 固定 stdio 命令：\`wemind control-mcp proxy\`；\`wemind control-mcp print-config --stdio\` 打印。所有客户端共用同一条命令，不再支持 \`--key\`/\`--source\`。

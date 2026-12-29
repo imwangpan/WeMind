@@ -23,21 +23,25 @@ export type HubProxy = {
  */
 export function hubProxyContext(env: NodeJS.ProcessEnv = process.env): ControlContext {
   const source = envSource(env);
-  const account = env.WEMIND_CONTROL_ACCOUNT?.trim() || undefined;
+  // external 客户端（含被 worker 启动的外部子进程）只认自身角色，不透传残留的账号/任务身份。
+  const rawAccount = env.WEMIND_CONTROL_ACCOUNT?.trim() || undefined;
+  const account = source === "brain" || source === "worker" ? rawAccount : undefined;
   if ((source === "brain" || source === "worker") && !account) {
     throw new Error(
       `缺少 WEMIND_CONTROL_ACCOUNT：${source} 角色的控制 MCP 必须由 WeMind 注入固定账号。`,
     );
   }
-  const rawTaskId = env.WEMIND_TASK_ID?.trim();
+  const rawTaskId = source === "worker" ? env.WEMIND_TASK_ID?.trim() : undefined;
   const taskId =
     rawTaskId && Number.isInteger(Number(rawTaskId)) && Number(rawTaskId) > 0
       ? Number(rawTaskId)
       : undefined;
+  const dataDir = env.WECHAT_DATA_DIR?.trim() || undefined;
   return {
     source,
     ...(account ? { account } : {}),
     ...(taskId ? { taskId } : {}),
+    ...(dataDir ? { dataDir } : {}),
     ...(process.cwd() ? { cwd: process.cwd() } : {}),
   };
 }

@@ -67,6 +67,7 @@ describe("brain 控制 MCP 注入", () => {
     ]);
     expect(entry?.definition.env).toEqual({
       WEMIND_HOME: "C:/custom-home",
+      WECHAT_DATA_DIR: "C:/custom-data",
       WEMIND_CONTROL_ROLE: "brain",
       WEMIND_CONTROL_ACCOUNT: "acct-1",
     });

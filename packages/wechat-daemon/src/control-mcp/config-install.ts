@@ -4,7 +4,7 @@ import path from "node:path";
 import { WEMIND_ROOT, createLogger } from "@wemind/wechat-ilink-core";
 
 import { resolveAgentByName, type ResolvedAgent } from "../agents/brain-agents.js";
-import { mcpAdapterForFile, mcpConfigPath } from "../agents/managed/mcp-adapters.js";
+import { mcpAdapterForFile } from "../agents/managed/mcp-adapters.js";
 import { agentRuntime } from "../agents/config/runtime.js";
 import { ensureControlHub } from "./hub/manager.js";
 import {
@@ -99,17 +99,24 @@ function requireConfigAgent(agentName: string): { ag: ResolvedAgent; file: strin
   if (rt.mode === "managed") {
     throw new Error("managed 模式会自动写副本配置，不需要手动 install；直接启动 daemon 即可。");
   }
+  // direct 读取真实配置；catalogFile 才是 agent 实际加载 MCP 的文件（Cline 是 data/settings/...，
+  // 不是 managed 副本用的 mcpConfigFile 相对路径）。
+  const relative = ag.catalogFile || ag.mcpConfigFile || "settings/mcp.json";
   return {
     ag,
-    file: mcpConfigPath(ag, rt.configDir),
+    file: path.resolve(rt.configDir, relative),
   };
 }
 
-export function hubEntryDefinition(root: string = WEMIND_ROOT): ControlConfigEntry["definition"] {
+export function hubEntryDefinition(
+  root: string = WEMIND_ROOT,
+  ag?: Pick<ResolvedAgent, "mcpHttpType">,
+): ControlConfigEntry["definition"] {
+  const type = ag?.mcpHttpType || "http";
   const hub = readHubRuntime(root);
   if (hub) {
     return {
-      type: "http",
+      type,
       url: hub.url,
       headers: { Authorization: `Bearer ${hub.token}` },
     };
@@ -121,7 +128,7 @@ export function hubEntryDefinition(root: string = WEMIND_ROOT): ControlConfigEnt
   // 优先显式环境变量；否则用上次实际监听并持久化的端口（自定义端口停 hub 后也能比对一致），最后才回退默认端口。
   const port = explicitHubPortFromEnv() ?? readHubPort(root) ?? HUB_DEFAULT_PORT;
   return {
-    type: "http",
+    type,
     url: `http://127.0.0.1:${port}/mcp`,
     headers: { Authorization: `Bearer ${token}` },
   };
@@ -130,6 +137,7 @@ export function hubEntryDefinition(root: string = WEMIND_ROOT): ControlConfigEnt
 export function buildEntry(
   opts: ControlConfigInstallOptions,
   root: string = opts.root ?? WEMIND_ROOT,
+  ag?: Pick<ResolvedAgent, "mcpHttpType">,
 ): ControlConfigEntry {
   if (opts.dryRun) {
     // dry-run 不能拉起 hub；只确保 token 已持久化，用于生成与真实安装一致的预览。
@@ -138,7 +146,7 @@ export function buildEntry(
     const ensured = ensureControlHub({ cliPath: opts.cliEntry ?? process.argv[1], root });
     if (!ensured.ok) throw new Error(ensured.msg);
   }
-  const definition = hubEntryDefinition(root);
+  const definition = hubEntryDefinition(root, ag);
   if (!definition.url) throw new Error("控制 MCP hub 还没就绪，无法生成 HTTP 配置。");
   return { name: "wemind_control", definition };
 }
@@ -247,7 +255,7 @@ export function installControlConfig(
   opts: ControlConfigInstallOptions = {},
 ): ControlConfigInstallResult {
   const { ag, file } = requireConfigAgent(agentName);
-  const entry = buildEntry(opts);
+  const entry = buildEntry(opts, undefined, ag);
   return installControlConfigAt(ag, file, entry, { dryRun: opts.dryRun });
 }
 
@@ -256,7 +264,7 @@ export function removeControlConfig(agentName: string): ControlConfigInstallResu
   const { ag, file } = requireConfigAgent(agentName);
   return removeControlConfigAt(ag, file, {
     name: "wemind_control",
-    definition: hubEntryDefinition(),
+    definition: hubEntryDefinition(undefined, ag),
   });
 }
 
@@ -264,6 +272,6 @@ export function controlConfigStatus(agentName: string): ControlConfigInstallResu
   const { ag, file } = requireConfigAgent(agentName);
   return controlConfigStatusAt(ag, file, {
     name: "wemind_control",
-    definition: hubEntryDefinition(),
+    definition: hubEntryDefinition(undefined, ag),
   });
 }

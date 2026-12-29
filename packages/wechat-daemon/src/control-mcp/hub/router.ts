@@ -1,3 +1,5 @@
+import path from "node:path";
+
 import { Client, StreamableHTTPClientTransport } from "@modelcontextprotocol/client";
 import { WEMIND_ROOT } from "@wemind/wechat-ilink-core";
 
@@ -60,7 +62,18 @@ export async function callHubTool(
   opts: HubToolCallOptions,
 ): Promise<HubCallResult> {
   const root = opts.root ?? WEMIND_ROOT;
-  const target = resolveHubAccount(selector, root);
+  const dataDir = opts.context.dataDir?.trim();
+  const customDir = dataDir ? path.resolve(dataDir) : undefined;
+  const customKey = customDir ? path.basename(customDir) : undefined;
+  const useCustom =
+    !!customDir &&
+    (!selector ||
+      selector === customKey ||
+      ((opts.context.source === "brain" || opts.context.source === "worker") &&
+        selector === opts.context.account));
+  const target = useCustom
+    ? { key: customKey!, label: customKey!, dataDir: customDir! }
+    : resolveHubAccount(selector, root);
   const runtime = readControlRuntimeFile(`${target.dataDir}/${CONTROL_RUNTIME_FILE}`);
   const startHint = `先运行 wemind start ${target.key}。`;
   if (!runtime) {

@@ -6,7 +6,11 @@ import { afterEach, describe, expect, it } from "vitest";
 
 import type { ResolvedAgent } from "../brain-agents.js";
 import type { AgentRuntime } from "../config/runtime.js";
-import { controlToolsAvailability, mediaReplyHint } from "./control-availability.js";
+import {
+  configDirectControlHint,
+  controlToolsAvailability,
+  mediaReplyHint,
+} from "./control-availability.js";
 
 const dirs: string[] = [];
 function tmpDir(): string {
@@ -115,6 +119,37 @@ describe("controlToolsAvailability", () => {
       via: "acp",
       reason: "acp-session",
     });
+  });
+});
+
+describe("configDirectControlHint", () => {
+  it("配置型 direct 可用时要求显式带 role 和固定 account", () => {
+    process.env.WEMIND_CONTROL_BRAIN = "1";
+    const dir = tmpDir();
+    writeControlEntry(dir);
+    const ag = agent();
+    const hint = configDirectControlHint("brain", ag, runtime("direct", dir), "acct-a");
+    expect(hint).toContain('role: "brain"');
+    expect(hint).toContain('account: "acct-a"');
+    expect(hint).toContain("wemind_account_list");
+  });
+
+  it("managed、ACP 投递或配置缺失时不提示", () => {
+    process.env.WEMIND_CONTROL_BRAIN = "1";
+    const dir = tmpDir();
+    writeControlEntry(dir);
+    expect(configDirectControlHint("brain", agent(), runtime("managed", dir), "acct-a")).toBeNull();
+    expect(
+      configDirectControlHint(
+        "brain",
+        agent({ acpMcpServers: true }),
+        runtime("direct", dir),
+        "acct-a",
+      ),
+    ).toBeNull();
+    expect(
+      configDirectControlHint("brain", agent(), runtime("direct", tmpDir()), "acct-a"),
+    ).toBeNull();
   });
 });
 

@@ -13,7 +13,7 @@
 目标：
 
 - **固定一份配置**：所有 Agent 共用同一个 HTTP 地址或同一条 stdio 命令；WeMind 重启、停止再启动、升级后配置不变。
-- **区分账号和角色**：WeMind 自己启动的 brain/worker 进程由环境变量固定账号和角色，不允许切换；外部 Agent 用同一份配置，通过工具的可选 `account` 参数选择账号，不传时走默认账号。
+- **区分账号和角色**：WeMind 自己启动的 brain/worker 不允许切换账号——ACP 型由进程环境/会话配置固定，配置型 direct 由首轮系统提示要求每次显式传固定 `role` 和 `account`；外部 Agent 用同一份配置，通过工具的可选 `account` 参数选择账号，不传时走默认账号。
 - **无状态**：不引入 `wemind_use_account` 之类的会话级选择状态；每次调用显式参数优先，否则默认账号。
 - **不耦合第三方应用**：WeMind 只提供固定入口和配置示例，不负责写 magpie 等第三方应用的配置。
 - **旧配置不兼容**：`--key`、`--source` 等旧参数和旧配置全部删除；遇到旧参数给出明确升级提示。
@@ -39,22 +39,25 @@
 - proxy 根据进程环境决定身份：
   - `WEMIND_CONTROL_ROLE=brain|worker`：WeMind 自己启动的 brain/worker，角色固定；同时必须带 `WEMIND_CONTROL_ACCOUNT=<账号 key>`，账号固定，工具面不暴露 `account` 参数，也不允许切换账号。
   - 没有上述环境变量：外部客户端，角色为 `external`；工具面提供可选 `account` 参数，省略时走默认账号。
-- brain/worker 的条目由 WeMind 在启动或写托管副本时生成，args 始终是 `[cliEntry, "control-mcp", "proxy"]`，账号/角色只通过环境变量传入，不写进 args。
-- 配置型 Agent 的 `wemind_control` 配置由 `wemind control-mcp install --agent <name>` 写入固定 HTTP 配置（也支持 `print-config --stdio` 手动配置固定 stdio 命令）。
+- brain/worker 的条目由 WeMind 在启动或写托管副本时生成，args 始终是 `[cliEntry, "control-mcp", "proxy"]`；ACP 型在会话/进程环境里注入 `WEMIND_CONTROL_ROLE` 和 `WEMIND_CONTROL_ACCOUNT`。
+- 配置型 Agent 的 `wemind_control` 配置由 `wemind control-mcp install --agent <name>` 写入固定 HTTP 配置（也支持 `print-config --stdio` 手动配置固定 stdio 命令）。默认 `homeMode=direct` 不写 Agent 配置，brain/worker 使用共享 HTTP 配置时无法靠环境变量固定身份，因此由 WeMind 在首轮系统提示里要求模型显式传 `role`（`brain`/`worker`）和固定 `account`；提示同时提醒，若报角色/账号参数错误就去掉这两个参数重试，避免不支持的模型卡在旧配置上。
+- stdio 代理的账号目录：proxy 优先用 `WEMIND_CONTROL_ACCOUNT`，其次由 WeMind 条目传入的 `WECHAT_DATA_DIR` 定位；前台直跑且数据目录不在默认根下时仍能找到账号。hub 收到带 `dataDir` 且未选账号（或选中的就是该目录）的内部请求时，直接按该目录的 `control-mcp.json` 路由。
 
 ### 账号与角色解析
 
-| 调用来源          | 角色       | 账号来源                                         | 工具面                                                                  |
-| ----------------- | ---------- | ------------------------------------------------ | ----------------------------------------------------------------------- |
-| WeMind brain      | `brain`    | `WEMIND_CONTROL_ACCOUNT`（进程注入）             | 该账号工具，隐藏 `account` 参数                                         |
-| WeMind worker     | `worker`   | `WEMIND_CONTROL_ACCOUNT`（进程注入）             | 该账号工具，隐藏 `account` 参数，并过滤掉 dispatch/restore/handoff/stop |
-| 外部 HTTP 客户端  | `external` | 工具参数 `account`（key 或 label），否则默认账号 | 全部账号相关工具 + `wemind_account_list`                                |
-| 外部 stdio 客户端 | `external` | 同外部 HTTP                                      | 同外部 HTTP                                                             |
+| 调用来源          | 角色       | 账号来源                                                                                                | 工具面                                                                  |
+| ----------------- | ---------- | ------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------- |
+| WeMind brain      | `brain`    | ACP：`WEMIND_CONTROL_ACCOUNT`（进程/会话注入）；配置型 direct：首轮提示 + 显式 `role=brain`、`account`  | 该账号工具，隐藏 `account` 参数                                         |
+| WeMind worker     | `worker`   | ACP：`WEMIND_CONTROL_ACCOUNT`（进程/会话注入）；配置型 direct：首轮提示 + 显式 `role=worker`、`account` | 该账号工具，隐藏 `account` 参数，并过滤掉 dispatch/restore/handoff/stop |
+| 外部 HTTP 客户端  | `external` | 工具参数 `account`（key 或 label），否则默认账号                                                        | 全部账号相关工具 + `wemind_account_list`                                |
+| 外部 stdio 客户端 | `external` | 同外部 HTTP                                                                                             | 同外部 HTTP                                                             |
 
 - `account` 参数只出现在未固定账号的 hub 工具面；`wemind_account_list` 也只在未固定账号时提供。
 - 默认账号沿用现有账号体系：注册的第一个账号自动成为默认账号；`wemind set-default <key>` 可修改；登录第二个账号时提示当前默认账号并询问是否切换。
 - hub 把每次调用路由到目标账号 daemon 的 `/mcp`，只转发一次，不跨账号重试；目标账号 daemon 没运行时返回明确错误。
 - 请求上下文头只保留 `x-wemind-cwd`（项目作用域），忽略外部传入的 `x-wemind-source`/`x-wemind-task-id`，防止伪造角色或任务身份。
+- 配置型 direct 的 brain/worker 与外部客户端共用同一份 HTTP 配置，身份靠模型按首轮提示显式传参；hub 按 `role` 过滤工具面（worker 禁用 dispatch/restore/handoff/stop），`wemind_account_list` 和可切换 `account` 只对未固定角色/账号的外部客户端开放。它用于让配置型 Agent 遵循固定账号，不是安全边界。
+- stdio proxy 只从受信任的进程环境读取身份：只有 `WEMIND_CONTROL_ROLE=brain|worker` 时才读 `WEMIND_CONTROL_ACCOUNT`，只有 `worker` 才读 `WEMIND_TASK_ID`；外部 Agent 启动的孙进程即使残留账号/任务环境变量也不会被当成内部 worker。
 
 ### 工具目录与角色过滤
 
@@ -72,6 +75,7 @@
 
 ## 兼容性与升级
 
+- `WECHAT_DATA_DIR` 未放弃兼容：brain/worker 的托管 stdio 条目把它传给 proxy；代理与控制 hub 的请求上下文都支持带 `dataDir`，前台直跑且数据目录不在默认根下时仍能按目录找账号。
 - 旧 `--key`/`--source` 配置不兼容：升级后旧 stdio 条目会启动失败并提示重新安装；不自动改写用户配置。
 - 旧 HTTP 配置里的 token 继续有效：hub 首次启动时会把旧 `control-hub.json` 里的 token 迁移到 `control-hub.token`（如果独立 token 文件还不存在），避免所有旧 HTTP 配置升级后 401。
 - WeMind 托管的 brain/worker 条目在启动或写副本时自动换成固定命令 + 环境变量，不需要用户手动改。
@@ -100,10 +104,10 @@
 
 各 Agent 实测均使用本机现有模型/网关，部分需要临时覆盖默认模型（默认模型名已失效或不可用，与本改动无关）：OpenCode `tencent/hy4.1-flash`、Codex `auto/deepseek-v4.1-flash`、Gemini `auto/hy4.1-flash`、Cline `workbuddy-ai/deepseek-v4.1-flash`、Copilot `magpie/auto/deepseek-v4.1-flash`、pi 沿用现有默认模型。Claude Code 实测时临时把配置里的 `ANTHROPIC_BASE_URL` 改到可用网关 `http://127.0.0.1:3425`；本机真实 `~/.claude/settings.json` 当前指向 `http://127.0.0.1:18787/bili/http://127.0.0.1:3425`，18787 未监听，按原配置运行会超时。
 
-实测发现的安装格式差距（尚未修改，另案处理）：
+实测发现并已修复的安装格式差距：
 
-- Cline：存在两处格式不匹配。类型定义只接受 `stdio` / `sse` / `streamableHttp`，WeMind 写的是 `type:http`；路径上 Cline CLI 默认读 `$CLINE_DATA_DIR/settings/cline_mcp_settings.json`（默认 `~/.cline/data/settings/cline_mcp_settings.json`）或 `CLINE_MCP_SETTINGS_PATH`，而 WeMind direct 安装写 `~/.cline/mcp.json`（managed 模式会用 env 指到副本 `mcp.json`，所以路径问题只在脱离 WeMind 的直接启动时出现）。把类型改为 `streamableHttp` 且路径/环境变量对齐后，真实 Cline 调用成功。
-- OpenCode：容器形状本身是对的。`opencode mcp add --global` 会写 `mcp.servers.<name>`；用 `mcp.servers.wemind_control` + `type:remote` 时日志显示 `mcp connected tools=22`。WeMind 写的 `type:http` 不被识别，OpenCode 日志明确报 `configuration normalization diagnostic ... path=$.mcp.servers.wemind_control kind=invalid action="skipped malformed recognized value"`；只需把 OpenCode 的传输类型写成 `remote`，不是 `mcp.servers` 容器问题。
+- Cline：Agent 定义新增 `mcpHttpType: "streamableHttp"`，direct 安装路径改为 `catalogFile` 指向的 `data/settings/cline_mcp_settings.json`（保留 managed 副本的 `CLINE_MCP_SETTINGS_PATH` 方式）；`config-install.test.ts` 覆盖写出的类型和路径。
+- OpenCode：Agent 定义新增 `mcpHttpType: "remote"`，安装到 `mcp.servers.wemind_control` 并写 `type:remote`；`config-install.test.ts` 覆盖。容器形状本来就是对的，不是 `mcp.servers` 问题。
 
 ### CLI 与自动化测试
 
@@ -112,8 +116,8 @@
 - `wemind control-mcp print-config --stdio`：输出固定 `node <cli.js> control-mcp proxy`，无 `--key` / `--source`。
 - `wemind control-mcp print-config --key abc`、`wemind control-mcp proxy --source brain`：均退出码 1，并提示「旧版 --key/--source 配置已不再支持：请重新运行 wemind control-mcp install --agent <名字> 更新配置，或按文档使用固定命令 wemind control-mcp proxy。」
 - `wemind control-mcp hub start --json` → 已启动；`print-config --http` 输出固定 `http://127.0.0.1:18777/mcp` + Bearer token；`hub status --json` 返回 `running: true`；`hub stop --json` 正常停止；token 持久化在 `control-hub.token`。
-- 自动化测试：`npx vitest run` 覆盖 `hub.test.ts`、`cli-control-mcp.test.ts`、`config-install.test.ts`、`mcp-brain-control.test.ts`、`pi.test.ts`、`boundaries.test.ts`，6 个文件 55 项全部通过；包含固定身份（brain/worker 隐藏 `account` 参数与账号列表、worker 隐藏派发/恢复/移交/结束工具）和旧参数报错。
-- `npm run docs:tables` 通过；`npm run verify` 全部通过（197 个测试文件，2177 项通过 / 8 项跳过，含类型检查、lint、格式、文档守卫）。
+- 自动化测试：第一轮 `npx vitest run` 覆盖 `hub.test.ts`、`cli-control-mcp.test.ts`、`config-install.test.ts`、`mcp-brain-control.test.ts`、`pi.test.ts`、`boundaries.test.ts`，6 个文件 55 项全部通过；评审修复后定向跑 7 个测试文件 87 项全部通过（新增配置型 direct 固定角色/账号过滤、worker 工具描述、旧环境变量隔离、dataDir 路由、Cline/OpenCode 格式等用例）。
+- `npm run docs:tables` 通过；评审修复后 `npm run verify` 全部通过（197 个测试文件，2183 项通过 / 8 项跳过，含类型检查、lint、格式、文档守卫）。
 
 ## 关键文件
 

@@ -165,6 +165,17 @@ describe("config 型 Agent 的控制 MCP 安装", () => {
     }
   });
 
+  it("hubEntryDefinition 按 Agent 类型生成 HTTP type（Cline / OpenCode）", () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "wemind-control-type-"));
+    dirs.push(dir);
+    const root = path.join(dir, "root");
+    writeHubToken("tok", root);
+    writeHubPort(8777, root);
+    expect(hubEntryDefinition(root, { mcpHttpType: "streamableHttp" }).type).toBe("streamableHttp");
+    expect(hubEntryDefinition(root, { mcpHttpType: "remote" }).type).toBe("remote");
+    expect(hubEntryDefinition(root)).toMatchObject({ type: "http" });
+  });
+
   it("dry-run 只读持久 token 生成预览，不拉起 hub", () => {
     const root = fs.mkdtempSync(path.join(os.tmpdir(), "wemind-hub-dry-"));
     dirs.push(root);

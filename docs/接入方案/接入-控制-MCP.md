@@ -26,7 +26,7 @@ Claude Desktop / Cursor / 外部脚本
 
 - **daemon 是唯一持有微信连接、任务表、worker 池和发送通道的进程**；控制 MCP 是每个账号 daemon 的本地面。
 - **hub 是多账号统一入口**：所有账号共用同一地址和 token，工具多一个可选 `account` 参数；省略时走默认账号，传 `key` 或唯一 `label` 路由到对应 daemon。工具列表里还多一个 `wemind_account_list`。
-- **brain、worker 不走 hub**：它们使用固定的 stdio 命令 `wemind control-mcp proxy`，由 daemon 注入 `WEMIND_CONTROL_ROLE` 和 `WEMIND_CONTROL_ACCOUNT`，不依赖默认账号，也不暴露 `account` 参数。
+- **brain、worker 的身份固定方式**：ACP 型和 managed 配置副本使用固定 stdio 命令 `wemind control-mcp proxy`，由 daemon 注入 `WEMIND_CONTROL_ROLE` 和 `WEMIND_CONTROL_ACCOUNT`，不依赖默认账号，也不暴露 `account` 参数。direct 配置型 brain/worker 读共享 HTTP 配置，由首轮系统提示要求显式传固定 `role` 和 `account`；hub 按角色过滤工具面。
 - 外部客户端可以不传 `account`（走默认账号），也可以在每次调用时指定（如 `account: "主号"`）。
 - 它**不**轮询微信、不持有 bot token、不暴露 `get_messages` / `send_text_message`，所以不会和 daemon 抢消息。
 
@@ -39,7 +39,9 @@ Claude Desktop / Cursor / 外部脚本
 hub 是独立于账号 daemon 的本机服务，状态和日志在数据根目录：
 
 ```text
-<数据根>/control-hub.json   # {protocol,url,port,token,pid,version,startedAt}；POSIX 0600，首次运行生成并持久复用
+<数据根>/control-hub.json   # 全局 hub 运行时（url/port/pid/version/startedAt）
+<数据根>/control-hub.token  # 持久 Bearer token；POSIX 0600，首次生成后重启/升级不变
+<数据根>/control-hub.port   # 上次实际监听端口，hub 停止后 status 仍能据此比对
 <数据根>/logs/control-hub.log
 ```
 
@@ -88,17 +90,17 @@ wemind control-mcp remove --agent pi     # 卸载
 
 也可以直接写 `command: "wemind", args: ["control-mcp", "proxy"]`。Windows 上让客户端启动 `node.exe` + JS 文件，不要直接启动 `.cmd` / `.bat`；`print-config --stdio` 会优先打印 `process.execPath` + 当前 CLI 的 JS 入口。
 
-brain / worker 也走同一条固定命令，但由 daemon 注入 `WEMIND_CONTROL_ROLE`（`brain` 或 `worker`）和 `WEMIND_CONTROL_ACCOUNT`（固定账号 key）；此时工具列表按角色过滤，不出现 `account` 参数，也不会暴露 `wemind_account_list`。缺少 `WEMIND_CONTROL_ACCOUNT` 会直接报错，避免落到默认账号。
+brain / worker 在 ACP 会话或 managed 配置副本里也走同一条固定命令，由 daemon 注入 `WEMIND_CONTROL_ROLE`（`brain` 或 `worker`）和 `WEMIND_CONTROL_ACCOUNT`（固定账号 key）；此时工具列表按角色过滤，不出现 `account` 参数，也不会暴露 `wemind_account_list`，缺少账号会直接报错。direct 配置型 brain/worker 使用共享 HTTP 配置时，由 WeMind 首轮系统提示要求每次显式传 `role` 和固定 `account`，hub 按同样规则过滤；报参数错误时提示去掉这两个参数重试。
 
 proxy 启动时**不连接** daemon：MCP 客户端可以先起、daemon 后起；首次 `tools/list` / `tools/call` 才会连接并在失败时返回可操作错误。
 
 proxy 的环境变量：
 
-| 变量                     | 说明                                                                     |
-| ------------------------ | ------------------------------------------------------------------------ |
-| `WEMIND_CONTROL_ROLE`    | 仅 WeMind 内部注入：`brain` / `worker`；外部客户端不设置，按外部角色处理 |
-| `WEMIND_CONTROL_ACCOUNT` | 仅 WeMind 内部注入：固定账号 key；brain/worker 必填，外部客户端不设置    |
-| `WEMIND_HOME`            | WeMind 数据根目录；自定义账号根目录时随配置传给 proxy                    |
+| 变量                     | 说明                                                                                                                            |
+| ------------------------ | ------------------------------------------------------------------------------------------------------------------------------- |
+| `WEMIND_CONTROL_ROLE`    | ACP / managed 配置型由 WeMind 注入 `brain` / `worker`；外部客户端不设置，按外部角色处理；direct 配置型改由首轮提示显式传 `role` |
+| `WEMIND_CONTROL_ACCOUNT` | 仅 WeMind 内部注入：固定账号 key；brain/worker 必填，外部客户端不设置                                                           |
+| `WEMIND_HOME`            | WeMind 数据根目录；自定义账号根目录时随配置传给 proxy                                                                           |
 
 ### 3.1 brain 自动注入（默认开启）
 
@@ -129,7 +131,7 @@ wemind control-mcp remove --agent pi
 
 - 写入前生成 `<配置文件>.wemind-backup-<时间戳>`；由 `McpAdapter` 严格读取 + 原子写，保留其它 MCP 和配置键；文件语法坏了直接报错，不覆盖。
 - 条目形状固定为 `{ type: "http", url: "http://127.0.0.1:8777/mcp", headers: { Authorization: "Bearer <hub token>" } }`，安装前会确保 hub 在运行。
-- 不依赖 `WECHAT_DATA_DIR` 等账号环境变量，token 已写进 headers；旧版带 `--key` / `--source` 的配置不再兼容，`status` 会标记「已安装但已过期」，跑一次 `install --agent <名>` 更新为固定 HTTP 配置。
+- 外部客户端固定 HTTP 配置不依赖 `WECHAT_DATA_DIR` 等账号环境变量，token 已写进 headers；旧版带 `--key` / `--source` 的配置不再兼容，`status` 会标记「已安装但已过期」，跑一次 `install --agent <名>` 更新为固定 HTTP 配置。WeMind 托管 stdio 条目仍会传 `WECHAT_DATA_DIR`，支持前台直跑和自定义数据目录。
 - 配置型 Agent 只在启动/新会话时读配置；写完要重启该 Agent（或发「新会话」）。
 - 只支持 `mcpDelivery: "config"` 的 Agent；`acp` 型请直接用自动注入，`managed` 会自动写副本，不需要 install。
 
@@ -146,21 +148,21 @@ wemind control-mcp remove --agent pi
       "type": "http",
       "url": "http://127.0.0.1:8777/mcp",
       "headers": {
-        "Authorization": "Bearer <control-hub.json 里的 token>"
+        "Authorization": "Bearer <control-hub.token 里的 token>"
       }
     }
   }
 }
 ```
 
-- hub 只绑 `127.0.0.1`，不要改写成 `0.0.0.0`；token 首次生成后持久保存在 `control-hub.json`，重启不变，删掉文件会重新生成（旧配置随后 401，需要重跑 `print-config` / `install`）。
+- hub 只绑 `127.0.0.1`，不要改写成 `0.0.0.0`；token 首次生成后持久保存在 `control-hub.token`，重启不变，删掉 token 文件会重新生成（旧配置随后 401，需要重跑 `print-config` / `install`）。
 - 调用账号相关工具时传入 `account`（key 或唯一 label）；不传时使用默认账号；传了不存在的账号报错并列出可用账号，不回退到其它账号。
 - `/health`（GET/HEAD）不需要 token，返回 `{ok,role:"hub",protocol,version,pid}`，可用于探活。
 - 远程访问当前**不做**；以后要远程再上 gateway/TLS，不要直接把端口暴露到公网。
 
 ## 5. 工具
 
-外部客户端（固定 stdio proxy 或 HTTP hub）下，所有账号相关工具都多一个可选参数 `account`（key 或唯一 label）；不传走默认账号。账号无关工具（`wemind_help`、`wemind_agent_guide`、`wemind_agent_spec`、`wemind_agent_list`、`wemind_agent_check`）在 hub 进程本地执行，`account` 会被忽略。WeMind 内部的 brain / worker 由 `WEMIND_CONTROL_ROLE` + `WEMIND_CONTROL_ACCOUNT` 固定角色和账号：工具参数里没有 `account`，不暴露 `wemind_account_list` 和该角色不可用的工具。
+外部客户端（固定 stdio proxy 或 HTTP hub）下，所有账号相关工具都多一个可选参数 `account`（key 或唯一 label）；不传走默认账号。账号无关工具（`wemind_help`、`wemind_agent_guide`、`wemind_agent_spec`、`wemind_agent_list`、`wemind_agent_check`）在 hub 进程本地执行，`account` 会被忽略。WeMind 内部的 brain / worker 由 `WEMIND_CONTROL_ROLE` + `WEMIND_CONTROL_ACCOUNT`（ACP / managed）或首轮提示显式传 `role` + `account`（direct 配置型）固定角色和账号：固定身份下工具参数里没有 `account`，不暴露 `wemind_account_list` 和该角色不可用的工具。
 
 | 工具                   | 参数                                                                   | 返回 / 行为                                                                                                                            |
 | ---------------------- | ---------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------- |
@@ -184,7 +186,7 @@ wemind control-mcp remove --agent pi
 
 `wemind_attach_file` 是当前唯一的出站媒体入口：最终回复里的 Markdown 图片 / 附件链接不再解析。`source` 支持本地绝对/相对路径（相对当前回合 cwd）、`file://`、`http(s)` URL；单回合最多 20 个，同来源去重。`external` 会话拒绝；brain 绑定 `brain:<owner>` 活跃回合；worker 用会话任务号或 `from_task_id` 绑定（配置型 worker 必填），必须属于当前 owner。敏感文件返回 `SENSITIVE_FILE` 并记入待补发；成功只表示“已接收，将随最终回复发出”，不是已发送。
 
-控制 MCP 的进程角色由 daemon 注入的 `WEMIND_CONTROL_ROLE=brain|worker` 决定，外部客户端不设置该变量；`WEMIND_CONTROL_ACCOUNT` 对 brain/worker 必填。`WEMIND_TASK_ID` 仍会作为 `x-wemind-task-id` 传给 daemon。
+控制 MCP 的进程角色主要由 daemon 注入的 `WEMIND_CONTROL_ROLE=brain|worker` 决定，外部客户端不设置该变量；配置型 direct 的 brain/worker 则在共享 HTTP 工具调用里显式传 `role` 和固定 `account`，由首轮系统提示引导。`WEMIND_CONTROL_ACCOUNT` 对 ACP / managed 配置型的 brain/worker 必填。stdio proxy 只在角色是 `brain`/`worker` 时读取账号环境变量、只在 `worker` 时读取 `WEMIND_TASK_ID`，避免外部子进程继承残留身份。
 
 `wemind_task_handoff` 的 `session_id` 必须非空；同一个 `sessionId` 同一时间只能有一个写者（电脑端与 WeMind 不能同时写），交回电脑用微信指令「电脑继续 <编号>」。
 
@@ -204,13 +206,13 @@ brain 回合内的派发默认进入 10 秒 `pending`：工具返回 `MUST_SEND_
 
 ## 6. 安全边界（本地同用户，从简但不裸奔）
 
-- 只监听 `127.0.0.1`；账号 daemon 的 Bearer token 每次启动随机生成，写在 `control-mcp.json`（POSIX 0600；Windows 依赖用户目录 ACL）；hub 的 token 首次生成后持久保存在 `control-hub.json`，端口和地址固定。
+- 只监听 `127.0.0.1`；账号 daemon 的 Bearer token 每次启动随机生成，写在 `control-mcp.json`（POSIX 0600；Windows 依赖用户目录 ACL）；hub 的 token 首次生成后持久保存在 `control-hub.token`，上次端口记在 `control-hub.port`；端口和地址固定。
 - 本机同用户、只想省掉 token 时，给 **daemon** 设 `WEMIND_CONTROL_AUTH=0`（`false`/`off`/`no` 等价）：关闭账号端点 Bearer，只保留 Host/Origin 校验。hub 始终要求 Bearer，不受它影响。
 - 校验 Host 为 `127.0.0.1` / `localhost` / `[::1]`，Origin 为本地或 `null`；请求体上限 4 MiB。
 - 工具只接收纯数据：没有 `user` / `bin` / `args` / `shell` 参数；操作对象永远是 daemon 的 `owner`。
 - 不暴露微信收发工具，避免第二个 poller / 回环。
 - 本机同用户的其它进程本来就能读账号目录；token 主要防误连和跨机访问，不是强隔离。
-- **worker 角色不是强隔离**：`WEMIND_CONTROL_ROLE` 只约束 WeMind 注入的 stdio proxy；`direct` Agent 自己配置的 HTTP 版 `wemind_control` 不会被 env 降权。需要强隔离时用独立 OS 用户、容器或任务级 token。
+- **worker 角色不是强隔离**：`WEMIND_CONTROL_ROLE` 只约束 WeMind 注入的 stdio proxy；配置型 direct 的 brain/worker 身份依赖模型按提示传 `role`/`account`，不传时 hub 按外部客户端处理，`direct` Agent 自己配置的 HTTP 版不会被 env 降权。需要强隔离时用独立 OS 用户、容器或任务级 token。
 
 ## 7. 故障排查
 

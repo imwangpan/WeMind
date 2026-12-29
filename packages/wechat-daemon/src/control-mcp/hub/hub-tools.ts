@@ -34,6 +34,15 @@ function jsonResult(text: string, data: unknown): HubCallResult {
   };
 }
 
+// 配置型 direct Agent 通过固定 HTTP 配置连 hub，进程环境变量到不了工具侧；
+// 由调用方在工具参数里显式声明内部角色（仅 WeMind 自己的 prompt 会传）。
+const ROLE_ARG_SHAPE = {
+  role: z
+    .enum(["brain", "worker"])
+    .optional()
+    .describe("WeMind 内部角色（配置型 direct brain/worker 传入）；外部客户端不要传。"),
+} satisfies z.ZodRawShape;
+
 /**
  * 构造多账号工具面：账号无关工具本地执行；账号相关工具追加可选 account 参数并转发到目标 daemon。
  * hub HTTP 服务与 stdio hub 模式共用这一份实现。
@@ -83,26 +92,50 @@ export function createHubServer(opts: HubServerOptions): McpServer {
     // 固定账号的内部会话不暴露 account 参数，避免模型试图切账号；外部配置才带可选 account。
     const shape: z.ZodRawShape = pinnedAccount
       ? { ...def.shape }
-      : { ...def.shape, ...ACCOUNT_ARG_SHAPE };
+      : { ...def.shape, ...ACCOUNT_ARG_SHAPE, ...ROLE_ARG_SHAPE };
     const inputSchema =
       def.name === "wemind_attach_file" ? z.object(shape).strict() : z.object(shape);
+    const description =
+      opts.context.source === "worker"
+        ? (def.workerDescription ?? def.description)
+        : def.description;
     server.registerTool(
       def.name,
       {
         title: def.title,
-        description: def.description,
+        description,
         ...(def.annotations ? { annotations: def.annotations } : {}),
         inputSchema,
       },
       async (args: Record<string, unknown>) => {
         try {
-          const { account, ...rest } = args;
-          return (await callHubTool(
-            pinnedAccount ?? (typeof account === "string" ? account : undefined),
-            def.name as ControlAccountToolName,
-            rest,
-            { ...(opts.root ? { root: opts.root } : {}), context: opts.context },
-          )) as never;
+          const { account, role: rawRole, ...rest } = args;
+          const requestedRole =
+            !pinnedAccount && (rawRole === "brain" || rawRole === "worker") ? rawRole : undefined;
+          if (!pinnedAccount && rawRole !== undefined && !requestedRole) {
+            return errorResult(`无效的 role：${String(rawRole)}（只接受 brain / worker）`) as never;
+          }
+          const effectiveRole = pinnedAccount
+            ? opts.context.source
+            : (requestedRole ?? opts.context.source);
+          if (!controlToolAllowedForSource(def.name, effectiveRole)) {
+            return errorResult(`工具 ${def.name} 不适用于 ${effectiveRole} 角色。`) as never;
+          }
+          const selector =
+            pinnedAccount ??
+            (typeof account === "string" && account.trim() ? account.trim() : undefined);
+          if (!pinnedAccount && requestedRole && !selector) {
+            return errorResult(
+              `配置型 ${effectiveRole} 调用 ${def.name} 时必须同时传 account。`,
+            ) as never;
+          }
+          const context: ControlContext = { ...opts.context, source: effectiveRole };
+          if (selector) context.account = selector;
+          else delete context.account;
+          return (await callHubTool(selector, def.name as ControlAccountToolName, rest, {
+            ...(opts.root ? { root: opts.root } : {}),
+            context,
+          })) as never;
         } catch (e) {
           return errorResult(e instanceof Error ? e.message : String(e)) as never;
         }
