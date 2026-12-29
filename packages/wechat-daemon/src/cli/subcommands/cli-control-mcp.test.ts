@@ -7,9 +7,10 @@ import {
   controlDataDir,
   controlProxyEnv,
   renderControlConfig,
+  renderControlStatus,
   resolveProxySource,
 } from "./cli-control-mcp.js";
-import { CONTROL_MCP_GUIDE } from "../../control-mcp/shared/instructions.js";
+import { CONTROL_HUB_GUIDE } from "../../control-mcp/shared/instructions.js";
 import type { ControlRuntime } from "../../control-mcp/shared/protocol.js";
 import { stableExecPath } from "../../shared/launcher-env.js";
 
@@ -142,8 +143,41 @@ describe("control-mcp print-config", () => {
     });
   });
 
-  it("instructions 打印共享说明", async () => {
-    await expect(cmdControlMcp(["instructions"])).resolves.toBe(CONTROL_MCP_GUIDE);
+  it("instructions 打印多账号 hub 说明", async () => {
+    await expect(cmdControlMcp(["instructions"])).resolves.toBe(CONTROL_HUB_GUIDE);
+  });
+});
+
+describe("control-mcp status 文案", () => {
+  const base = {
+    agent: "pi",
+    file: "C:/agent/mcp.json",
+    key: "default",
+    entry: {
+      name: "wemind_control",
+      definition: { type: "http", url: "http://127.0.0.1:8777/mcp" },
+    },
+    changed: false,
+    installed: true,
+    matches: true,
+    dryRun: false,
+  };
+
+  it("已安装且与当前定义一致", () => {
+    expect(renderControlStatus(base)).toContain("已安装：");
+    expect(renderControlStatus(base)).not.toContain("过期");
+  });
+
+  it("已安装但配置不一致时提示已过期", () => {
+    const text = renderControlStatus({ ...base, changed: true, matches: false });
+    expect(text).toContain("已安装但已过期：");
+    expect(text).toContain("重新运行 wemind control-mcp install");
+  });
+
+  it("未安装时只提示未安装", () => {
+    expect(renderControlStatus({ ...base, installed: false, changed: true, matches: false })).toBe(
+      "未安装：C:/agent/mcp.json",
+    );
   });
 });
 

@@ -1,6 +1,6 @@
 # 接入控制 MCP（本机 Agent 管理 WeMind 任务）
 
-> 最后核对：2026-12-07
+> 最后核对：2026-12-28
 >
 > 适用：WeMind daemon（`wemind`）正在运行，你想让 brain 之外的 Agent——Claude Desktop、Cursor、OpenCode、自己的脚本——查询/派发/回复/结束这台机器上的 WeMind 任务。
 >
@@ -11,57 +11,72 @@
 ## 1. 它是什么
 
 ```text
-Claude Desktop / Cursor / brain
-        │  stdio（bridge）或 HTTP（直连）
+Claude Desktop / Cursor / 外部脚本
+        │  HTTP（hub）或 stdio（hub 模式 / 钉死某个账号）
         ▼
-wemind control-mcp proxy  ── 127.0.0.1 + Bearer ──►  daemon 内的控制 MCP 端点
-                                                    │
-                                                    ├─ 任务表（tasks.json）
-                                                    ├─ worker 进程池
-                                                    └─ 微信发送通道（结果仍推给登录者）
+控制 MCP hub（127.0.0.1:8777，固定入口 + 持久 token）
+        │  按 account 参数或默认账号路由
+        ▼
+对应账号 daemon 内的控制 MCP 端点（127.0.0.1 + Bearer）
+        │
+        ├─ 任务表（tasks.json）
+        ├─ worker 进程池
+        └─ 微信发送通道（结果仍推给登录者）
 ```
 
-- **daemon 是唯一持有微信连接、任务表、worker 池和发送通道的进程**；控制 MCP 只是它的本地面。
-- `wemind control-mcp proxy` 是随 CLI 提供的 **stdio bridge**：读 daemon 写的 `control-mcp.json`，把 `tools/list` / `tools/call` 原样转发。
-- 支持 Streamable HTTP 的客户端可以跳过 bridge，直接连本地端点。
+- **daemon 是唯一持有微信连接、任务表、worker 池和发送通道的进程**；控制 MCP 是每个账号 daemon 的本地面。
+- **hub 是多账号统一入口**：所有账号共用同一地址和 token，工具多一个可选 `account` 参数；省略时走默认账号，传 `key` 或唯一 `label` 路由到对应 daemon。工具列表里还多一个 `wemind_account_list`。
+- **brain、worker 不走 hub**：它们始终使用钉死自己账号的 stdio proxy（`--key <key>`），不依赖默认账号，也不传递 `account` 参数。
+- 外部客户端可以不传 `account`（走默认账号），也可以在每次调用时指定（如 `account: "主号"`）。
 - 它**不**轮询微信、不持有 bot token、不暴露 `get_messages` / `send_text_message`，所以不会和 daemon 抢消息。
 
 ## 2. 前提
 
-1. daemon 已启动：`wemind start`（或 `wemind login --start`）。
-2. 控制端点默认开启；如果设过 `WEMIND_CONTROL_MCP=0`，先去掉。
-3. 需要访问**登录者自己的任务**：工具只操作当前 daemon 的 `owner`，不能跨账号。
+1. daemon 已启动：`wemind start`（或 `wemind login --start`）；`wemind start` 会同时确保 hub 在运行。
+2. 控制端点和 hub 默认开启；如果设过 `WEMIND_CONTROL_MCP=0`，不会自动启动 hub，`hub start` 也会拒绝（已运行的 hub 仍会被 `hub stop` 停止）。
+3. **账号相关工具**操作的是某个账号 daemon 的 `owner`；通过 `account` 参数选择账号，不能跨账号。账号无关工具在 hub 进程里本地执行，不需要任何 daemon 在运行。
 
-`print-config --stdio` 只生成配置，不需要 daemon 在跑；proxy 本身也可以先启动，首次工具调用时才需要 daemon。
-
-daemon 启动后会在账号目录写：
+hub 是独立于账号 daemon 的本机服务，状态和日志在数据根目录：
 
 ```text
-<账号目录>/control-mcp.json   # {protocol,pid,url,token,auth,version,startedAt}；POSIX 0600，Windows 依赖用户目录 ACL
+<数据根>/control-hub.json   # {protocol,url,port,token,pid,version,startedAt}；POSIX 0600，首次运行生成并持久复用
+<数据根>/logs/control-hub.log
 ```
 
-daemon 退出时删除。bridge 默认读这个文件；也可以手动指定 URL/token。daemon 重启后 token 会变，bridge 在下一次调用时重新读取并重连；失败的那一次调用重试即可。
+hub 默认监听 `http://127.0.0.1:8777/mcp`，端口可用 `WEMIND_CONTROL_HUB_PORT` 修改（改后需要重启 hub，并更新外部配置）。端口被占时启动失败并写明原因，不会自动换端口。
 
-### 2.1 直接打印配置
+每个账号 daemon 仍只在自己的账号目录写：
 
-打印现成配置：
+```text
+<账号目录>/control-mcp.json   # {protocol,pid,url,token,auth,version,startedAt}
+```
+
+轮询时按选中的账号读取对应 daemon 的 runtime；daemon 重启后下一次调用自动重连。
+
+### 2.1 直接打印配置与管理 hub
 
 ```bash
-wemind control-mcp print-config          # HTTP 直连，带 Authorization
-wemind control-mcp print-config --stdio  # stdio proxy 配置，不写 token
-wemind control-mcp proxy                 # 启动 stdio proxy（由客户端拉起）
+wemind control-mcp hub status            # 查看 hub 是否运行（不打印 token）
+wemind control-mcp hub start|stop|restart
+wemind control-mcp print-config          # 不带 key：输出 hub 固定地址（默认账号入口）
+wemind control-mcp print-config --stdio  # 不带 key：输出多账号 stdio hub 模式配置
+wemind control-mcp print-config --key <key|label>          # 某个账号的 HTTP 直连（随机端口，钉死）
+wemind control-mcp print-config --key <key|label> --stdio  # 某个账号的 stdio proxy（钉死）
+wemind control-mcp proxy                 # 没有 --key 且无账号环境时：stdio hub 模式
 wemind control-mcp instructions          # 打印给 Agent 看的说明
-wemind control-mcp install --agent pi    # 配置型 Agent：写一次 wemind_control；managed 自动写副本
-wemind control-mcp status --agent pi     # 查看是否已安装
+wemind control-mcp install --agent pi    # 不带 key：给配置型 Agent 写 hub HTTP 配置（不依赖账号）
+wemind control-mcp install --agent pi --key <key|label>    # 钉死某个账号的旧式配置
+wemind control-mcp status --agent pi     # 查看是否已安装；entry 不匹配时标记「已安装但已过期」
 wemind control-mcp remove --agent pi     # 卸载
-wemind control-mcp print-config --key <key|label>  # 指定账号；省略用默认账号
 ```
 
-输出可以直接贴进支持 `mcpServers` 的客户端配置。`WEMIND_CONTROL_AUTH=0` 时 HTTP 配置会自动省略 `Authorization`。HTTP 模式会先探活 `/health` 并核对 pid；runtime 文件还在但 daemon 已退出时直接报错，不会打印旧 token。`--stdio --key <key|label>` 会把账号写进 proxy 的 `args`；当前 shell 的 `WEMIND_HOME` / `WECHAT_DATA_DIR` / `WEMIND_CONTROL_RUNTIME` 会写进配置的 `env`，避免客户端启动 proxy 时丢失账号上下文。
+`print-config` 输出可以直接贴进支持 `mcpServers` 的客户端配置。不带 `--key` 的 HTTP 输出指向 hub；hub 未运行时会先启动它。`--key` 的 HTTP 模式仍保持原来的 daemon 探活逻辑（先探活 `/health` 并核对 pid）。`WEMIND_CONTROL_AUTH=0` 只影响账号 daemon，hub 始终要求 Bearer token；`--stdio --key <key|label>` 会把账号写进 proxy 的 `args`，当前 shell 的 `WEMIND_HOME` / `WECHAT_DATA_DIR` / `WEMIND_CONTROL_RUNTIME` 会写进配置的 `env`。
 
-## 3. 接法一：stdio proxy（兼容性最好）
+## 3. 接法一：stdio（或不带 key 的 stdio hub 模式）
 
 适合 Claude Desktop、Cursor 等“客户端拉起子进程”的 MCP 配置。先安装 CLI（`npm i -g @wemind/cli`），确保 `wemind` 在 PATH 上；然后让 `wemind control-mcp print-config --stdio` 打印配置。
+
+不带 `--key` 的 proxy 是 **stdio hub 模式**：工具列表包含所有账号相关工具（多一个可选 `account` 参数）和 `wemind_account_list`；它**不需要 hub 进程在运行**，每次调用直接连接目标账号 daemon。
 
 ```json
 {
@@ -76,24 +91,27 @@ wemind control-mcp print-config --key <key|label>  # 指定账号；省略用默
 
 也可以直接写 `command: "wemind", args: ["control-mcp", "proxy"]`。Windows 上让客户端启动 `node.exe` + JS 文件，不要直接启动 `.cmd` / `.bat`；`print-config --stdio` 会优先打印 `process.execPath` + 当前 CLI 的 JS 入口。
 
-proxy 启动时**不连接** daemon：MCP 客户端可以先起、daemon 后起；首次 `tools/list` / `tools/call` 才会连接并在失败时返回可操作错误。daemon 重启后下一次 `tools/list` 会自动重读 `control-mcp.json` 并重连；失败的 `tools/call` 重试一次即可。
+钉死某个账号：`print-config --stdio --key <key|label>`，或设置账号环境变量（`WECHAT_ACCOUNT` / `WECHAT_DATA_DIR` / `WEMIND_CONTROL_RUNTIME`）时 proxy 保持旧行为：只连那个账号，不出现 `account` 参数。
+
+proxy 启动时**不连接** daemon：MCP 客户端可以先起、daemon 后起；首次 `tools/list` / `tools/call` 才会连接并在失败时返回可操作错误。
 
 bridge 的环境变量（可选）：
 
-| 变量                     | 说明                                                  |
-| ------------------------ | ----------------------------------------------------- |
-| `WEMIND_CONTROL_URL`     | 完整 MCP 地址，如 `http://127.0.0.1:54321/mcp`        |
-| `WEMIND_CONTROL_TOKEN`   | 与 URL 配套的 Bearer token；**两个必须同时设置**      |
-| `WEMIND_CONTROL_RUNTIME` | 直接指定 `control-mcp.json` 路径，优先于账号目录      |
-| `WEMIND_HOME`            | WeMind 数据根目录；自定义账号根目录时随配置传给 proxy |
-| `WECHAT_DATA_DIR`        | 账号数据目录；不设时按 `WECHAT_ACCOUNT` 推导          |
+| 变量                     | 说明                                                         |
+| ------------------------ | ------------------------------------------------------------ |
+| `WEMIND_CONTROL_URL`     | 完整 MCP 地址，如 `http://127.0.0.1:8777/mcp`                |
+| `WEMIND_CONTROL_TOKEN`   | 与 URL 配套的 Bearer token；**两个必须同时设置**             |
+| `WEMIND_CONTROL_RUNTIME` | 直接指定 `control-mcp.json` 路径，优先于账号目录（钉死模式） |
+| `WECHAT_ACCOUNT`         | 指定账号（key/label）后 proxy 变为钉死该账号的旧模式         |
+| `WECHAT_DATA_DIR`        | 账号数据目录；设置后 proxy 钉死该账号                        |
+| `WEMIND_HOME`            | WeMind 数据根目录；自定义账号根目录时随配置传给 proxy        |
 
 ### 3.1 brain 自动注入（默认开启）
 
 brain 是 daemon 启动的 ACP Agent。daemon 在建立 ACP 会话时，会通过 `activeMcpServers()` 自动把 `wemind_control` 这个 stdio proxy 条目加进 `session/new`（以及 `session/load` / `session/resume`）的 `mcpServers`：
 
 - `direct`：ACP 型只影响本次 ACP 会话，不写 Agent 的真实配置文件；config 型走下面的 `install`；
-- `managed`：ACP 型直接下发；`mcpDelivery: "config"` 的 Agent（pi / Copilot）由 `ensureBrainHome()` → `applyBrainCopy()` 把 `wemind_control` 写进账号副本的 MCP 配置，关闭 `WEMIND_CONTROL_BRAIN=0` / `WEMIND_CONTROL_MCP=0` 时删除旧条目；
+- `managed`：ACP 型直接下发；`mcpDelivery: "config"` 的 Agent（pi / Copilot）由 `ensureBrainHome()` → `applyBrainCopy()` 把 `wemind_control` 写进账号副本的 MCP 配置，**条目始终带 `--key <账号>`**，不随默认账号变化；关闭 `WEMIND_CONTROL_BRAIN=0` / `WEMIND_CONTROL_MCP=0` 时删除旧条目；
 - 关闭：`WEMIND_CONTROL_BRAIN=0`（只关 brain 注入，外部 MCP 不受影响）；
 - 旧会话：如果当前会话已经建立、加载时没有这个条目，发一次「新会话」即可。
 
@@ -101,7 +119,7 @@ brain 回合内调用 `wemind_task_dispatch` 会先进入 **10 秒 `pending`**�
 
 如果不想用 ACP 自动注入，仍可手动配置：用 `wemind control-mcp print-config --stdio` 生成条目，按 Agent 的 MCP 配置方式加进去，重开会话后让它先调 `wemind_help`。不要把 `wemind-mcp` 配给 brain。那是另一个微信 poller。
 
-**worker 的自动注入（2026-12-07）**：daemon 给 ACP worker 建会话时也会下发 `wemind_control`，但 `--source worker`：worker 只看到列任务、看详情、补话三个任务工具，`wemind_task_dispatch` / `wemind_task_stop` 不注册。`managed` 的配置文件型 worker 会在副本里拿到同样的条目；`WEMIND_CONTROL_WORKER=0` / `WEMIND_CONTROL_MCP=0` 可关闭。worker 之间不直连，所有消息仍由 daemon 排队、投递和审计。
+**worker 的自动注入（2026-12-07）**：daemon 给 ACP worker 建会话时也会下发 `wemind_control`，但 `--source worker` 且始终带 `--key <账号>`：worker 只看到列任务、看详情、补话三个任务工具，`wemind_task_dispatch` / `wemind_task_stop` 不注册。`managed` 的配置文件型 worker 会在副本里拿到同样的条目；`WEMIND_CONTROL_WORKER=0` / `WEMIND_CONTROL_MCP=0` 可关闭。worker 之间不直连，所有消息仍由 daemon 排队、投递和审计。
 
 worker 的 ACP 会话控制条目会把当前任务编号放进这次 MCP 进程的 `WEMIND_TASK_ID`；连接复用时不把编号放进 worker 主进程 env。配置文件型 worker 的 MCP 进程可能复用，因此 `wemind_task_inject` 需要显式 `from_task_id`，CLI 对应 `--from <编号>`。不传会返回 `worker_identity_required`；给自己发消息返回 `self_message_forbidden`。
 
@@ -110,48 +128,52 @@ worker 的 ACP 会话控制条目会把当前任务编号放进这次 MCP 进程
 `pi`、Copilot 这类 Agent 不读 ACP `session/new.mcpServers`，只在启动时读自己的 MCP 配置文件。`managed` 下不用管；`direct` 下执行一次：
 
 ```bash
-wemind control-mcp install --agent pi          # 默认账号
-wemind control-mcp install --agent copilot --key <key|label>
+wemind control-mcp install --agent pi                     # 不带 key：写入 hub 固定入口（多账号，省略 account 走默认账号）
+wemind control-mcp install --agent copilot --key <key|label>  # 带 key：钉死某个账号的旧式配置
 wemind control-mcp status --agent pi
 wemind control-mcp remove --agent pi
 ```
 
 - 写入前生成 `<配置文件>.wemind-backup-<时间戳>`；由 `McpAdapter` 严格读取 + 原子写，保留其它 MCP 和配置键；文件语法坏了直接报错，不覆盖。
-- 自定义了 `WEMIND_HOME` / `WECHAT_DATA_DIR` / `WEMIND_CONTROL_RUNTIME` 时，install 会把这些值一并写进条目的 `env`；MCP 客户端不会继承你当前 shell 的环境，靠这份 env 才能找到同一个 daemon。
-- 条目形状是 `{ command: <node>, args: [<dist/cli.js>, "control-mcp", "proxy", "--key", <key>] }`；不写 token，proxy 读 runtime 自动重连。
-- 多个账号共用同一个 Agent 真实 home 时，`--key` 决定连哪个 daemon；默认账号可省略。换账号就再 install 一次。
+- 不带 `--key` 时条目形状是 `{ type: "http", url: "http://127.0.0.1:8777/mcp", headers: { Authorization: "Bearer <hub token>" } }`，安装前会确保 hub 在运行。带 `--key` 时仍写 `{ command: <node>, args: [<dist/cli.js>, "control-mcp", "proxy", "--key", <key>] }`。
+- 自定义了 `WEMIND_HOME` / `WECHAT_DATA_DIR` / `WEMIND_CONTROL_RUNTIME` 时，`--key` 方会把相关值写进条目的 `env`；hub 版不依赖这些变量，token 已写进 headers。
+- 升级后旧条目仍可用（旧 `--key` 生效），但 `status` 会提示「已安装但已过期」；跑一次 `install --agent <名>` 更新为 hub 版（或继续用 `--key`）。
 - 配置型 Agent 只在启动/新会话时读配置；写完要重启该 Agent（或发「新会话」）。
 - 只支持 `mcpDelivery: "config"` 的 Agent；`acp` 型请直接用自动注入，`managed` 会自动写副本，不需要 install。
 
 这条路径刻意不自动执行：`direct` 模式下 daemon 不偷偷改 Agent 的真实配置，把写入时机交给用户。
 
-## 4. 接法二：HTTP 直连
+## 4. 接法二：HTTP 直连（hub）
 
-支持 Streamable HTTP 的客户端可以直接连：
+支持 Streamable HTTP 的客户端可以直接连 hub：
 
 ```json
 {
   "mcpServers": {
     "wemind_control": {
       "type": "http",
-      "url": "http://127.0.0.1:54321/mcp",
+      "url": "http://127.0.0.1:8777/mcp",
       "headers": {
-        "Authorization": "Bearer <control-mcp.json 里的 token>"
+        "Authorization": "Bearer <control-hub.json 里的 token>"
       }
     }
   }
 }
 ```
 
-- 只绑 `127.0.0.1`，不要改写成 `0.0.0.0`。
-- `/health`（GET/HEAD）不需要 token，返回 `{ok,protocol,version,pid}`，可用于探活。
+- hub 只绑 `127.0.0.1`，不要改写成 `0.0.0.0`；token 首次生成后持久保存在 `control-hub.json`，重启不变，删掉文件会重新生成（旧配置随后 401，需要重跑 `print-config` / `install`）。
+- 调用账号相关工具时传入 `account`（key 或唯一 label）；不传时使用默认账号；传了不存在的账号报错并列出可用账号，不回退到其它账号。
+- `/health`（GET/HEAD）不需要 token，返回 `{ok,role:"hub",protocol,version,pid}`，可用于探活。
 - 远程访问当前**不做**；以后要远程再上 gateway/TLS，不要直接把端口暴露到公网。
 
 ## 5. 工具
 
+hub 模式（stdio hub 或 HTTP）下，所有工具都多一个可选参数 `account`（key 或唯一 label）；不传走默认账号。账号无关工具（`wemind_help`、`wemind_agent_guide`、`wemind_agent_spec`、`wemind_agent_list`、`wemind_agent_check`）在 hub 进程本地执行，`account` 会被忽略。
+
 | 工具                   | 参数                                                                   | 返回 / 行为                                                                                                                      |
 | ---------------------- | ---------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------- |
 | `wemind_help`          | 无                                                                     | 返回本页的使用说明（前提、接法、工具、委派流程）                                                                                 |
+| `wemind_account_list`  | 无                                                                     | 列出已登记账号：`key`、`label`、是否为默认、daemon 是否在运行（`{default,accounts}`）                                            |
 | `wemind_whoami`        | 无                                                                     | 返回当前控制 MCP 的 `from_task_id`、`can_dispatch`、`owner`、`source`                                                            |
 | `wemind_daemon_status` | 无                                                                     | daemon 版本、pid、登录者、数据目录、任务计数                                                                                     |
 | `wemind_task_list`     | 无                                                                     | 文本任务表 + JSON；含编号、agent、状态、轮次、cwd、最近结果                                                                      |
@@ -187,8 +209,8 @@ brain 回合内的派发默认进入 10 秒 `pending`：工具返回 `MUST_SEND_
 
 ## 6. 安全边界（本地同用户，从简但不裸奔）
 
-- 只监听 `127.0.0.1`；Bearer token 每次 daemon 启动随机生成，写在 `control-mcp.json`（POSIX 0600；Windows 依赖用户目录 ACL）。
-- 本机同用户、只想省掉 token 时，给 **daemon** 设 `WEMIND_CONTROL_AUTH=0`（`false`/`off`/`no` 等价）：关闭 Bearer，只保留 Host/Origin 校验；`print-config` 不再输出 `Authorization`。bridge 仍然可以带 token，服务端会忽略。
+- 只监听 `127.0.0.1`；账号 daemon 的 Bearer token 每次启动随机生成，写在 `control-mcp.json`（POSIX 0600；Windows 依赖用户目录 ACL）；hub 的 token 首次生成后持久保存在 `control-hub.json`，端口和地址固定。
+- 本机同用户、只想省掉 token 时，给 **daemon** 设 `WEMIND_CONTROL_AUTH=0`（`false`/`off`/`no` 等价）：关闭账号端点 Bearer，只保留 Host/Origin 校验；`print-config --key` 不再输出 `Authorization`。hub 始终要求 Bearer，不受它影响。
 - 校验 Host 为 `127.0.0.1` / `localhost` / `[::1]`，Origin 为本地或 `null`；请求体上限 4 MiB。
 - 工具只接收纯数据：没有 `user` / `bin` / `args` / `shell` 参数；操作对象永远是 daemon 的 `owner`。
 - 不暴露微信收发工具，避免第二个 poller / 回环。
@@ -197,13 +219,15 @@ brain 回合内的派发默认进入 10 秒 `pending`：工具返回 `MUST_SEND_
 
 ## 7. 故障排查
 
-| 现象                                                     | 处理                                                                                                                                                    |
-| -------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `wemind control-mcp proxy` 提示找不到 `control-mcp.json` | 先 `wemind start`；确认 `WEMIND_CONTROL_MCP` 不是 `0`                                                                                                   |
-| HTTP 401                                                 | token 不是当前 daemon 的；bridge 会在下一次调用时重读 `control-mcp.json`；如果 daemon 设了 `WEMIND_CONTROL_AUTH=0`，不要再带 Authorization 或重启客户端 |
-| 连接被拒绝                                               | daemon 已退出或端口已关；启动 daemon 后重试，bridge 会自动重连                                                                                          |
-| 工具返回“没有 #N 号任务”                                 | 编号属于当前登录者；任务已结束或换了账号                                                                                                                |
-| 工具列表为空 / 握手失败                                  | 先用 `wemind_daemon_status` 探活；确认 bridge 与 daemon 是同一账号目录                                                                                  |
+| 现象                                                     | 处理                                                                                                                    |
+| -------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------- |
+| `wemind control-mcp proxy` 提示找不到 `control-mcp.json` | 确认目标账号已 `wemind start`；若用了 `--key` 检查账号是否正确；确认 `WEMIND_CONTROL_MCP` 不是 `0`                      |
+| hub 401 / 连接被拒绝                                     | 看 `wemind control-mcp hub status`；没运行就 `wemind control-mcp hub start`；token 变了重新 `print-config` 或 `install` |
+| hub 端口被占                                             | 停止占用 8777 的程序，或设 `WEMIND_CONTROL_HUB_PORT` 换端口后重启并更新客户端配置                                       |
+| 工具报“默认账号的 daemon 没在运行”                       | 按提示执行 `wemind start <key>`，或用 `account` 指定其它账号                                                            |
+| 工具报“找不到账号 / label 对应多个账号”                  | 用 `wemind_account_list` 查看可用账号；label 重名时传 key                                                               |
+| 工具返回“没有 #N 号任务”                                 | 编号属于所选账号；任务已结束或换了账号                                                                                  |
+| 工具列表为空 / 握手失败                                  | 先用 `wemind_account_list` 或 `wemind_daemon_status` 探活；确认 bridge/HTTP 指向正确的 hub 或账号                       |
 
 ## 8. 与 `wemind-mcp` 的区别
 

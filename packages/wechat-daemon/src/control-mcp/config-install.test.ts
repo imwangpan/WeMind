@@ -6,10 +6,13 @@ import { afterEach, describe, expect, it } from "vitest";
 
 import type { ResolvedAgent } from "../agents/brain-agents.js";
 import {
+  buildEntry,
   controlConfigStatusAt,
+  hubEntryDefinition,
   installControlConfigAt,
   removeControlConfigAt,
 } from "./config-install.js";
+import { writeHubPort, writeHubToken } from "./hub/state.js";
 
 function agent(file: string): ResolvedAgent {
   return {
@@ -130,5 +133,47 @@ describe("config 型 Agent 的控制 MCP 安装", () => {
       /无法解析|不写入/,
     );
     expect(fs.readFileSync(file, "utf-8")).toBe(before);
+  });
+
+  it("hub 停止后仍能按持久 token 还原相同条目，不会误判过期", () => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), "wemind-hub-entry-"));
+    dirs.push(root);
+    writeHubToken("tok-persist", root);
+    const def = hubEntryDefinition(root);
+    expect(def.url).toMatch(/^http:\/\/127\.0\.0\.1:\d+\/mcp$/);
+    expect(def.headers?.Authorization).toBe("Bearer tok-persist");
+  });
+
+  it("hub 停止后按上次实际端口比对，自定义端口不误判过期", () => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), "wemind-hub-port-"));
+    dirs.push(root);
+    const prev = process.env.WEMIND_CONTROL_HUB_PORT;
+    delete process.env.WEMIND_CONTROL_HUB_PORT;
+    try {
+      writeHubToken("tok-port", root);
+      writeHubPort(19_001, root);
+      const def = hubEntryDefinition(root);
+      expect(def.url).toBe("http://127.0.0.1:19001/mcp");
+      const file = makeFile({ mcpServers: { wemind_control: def } });
+      const status = controlConfigStatusAt(agent(file), file, "default", {
+        name: "wemind_control",
+        definition: def,
+      });
+      expect(status.matches).toBe(true);
+      expect(status.changed).toBe(false);
+    } finally {
+      if (prev === undefined) delete process.env.WEMIND_CONTROL_HUB_PORT;
+      else process.env.WEMIND_CONTROL_HUB_PORT = prev;
+    }
+  });
+
+  it("dry-run 只读持久 token 生成预览，不拉起 hub", () => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), "wemind-hub-dry-"));
+    dirs.push(root);
+    const built = buildEntry({ dryRun: true, root, cliEntry: "C:/wemind/dist/cli.js" });
+    expect(built.key).toBe("default");
+    expect(built.entry.definition.url).toMatch(/^http:\/\/127\.0\.0\.1:\d+\/mcp$/);
+    expect(fs.existsSync(path.join(root, "control-hub.json"))).toBe(false);
+    expect(fs.existsSync(path.join(root, "hub-wrapper.pid"))).toBe(false);
   });
 });

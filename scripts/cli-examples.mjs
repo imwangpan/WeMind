@@ -6,7 +6,7 @@
  * 改写法原文会连带提醒改示例，防止示例和真实参数脱节。
  */
 export const CLI_EXAMPLES = {
-  "login [--label 名] [--start]": "wemind login --label 工作号 --start",
+  "login [--label 名] [--start] [--default|--no-default]": "wemind login --label 工作号 --start",
   list: "wemind list",
   "log [key|label] [--lines N] [--errors] [--file N]": "wemind log --errors --lines 200",
   start: "wemind start",
@@ -41,8 +41,9 @@ export const CLI_EXAMPLES = {
   "config wechat show|edit <agent>": "wemind config wechat show codex",
   "mcp list|enable|disable|add|remove [--key <key|label>]": "wemind mcp list",
   "control-mcp print-config [--http|--stdio] [--key <key|label>]":
-    "wemind control-mcp print-config --http",
+    "wemind control-mcp print-config --stdio",
   "control-mcp proxy [--key <key|label>]": "wemind control-mcp proxy",
+  "control-mcp hub start|stop|status|restart [--json]": "wemind control-mcp hub status --json",
   "control-mcp install --agent <name> [--key <key|label>] [--dry-run] [--json]":
     "wemind control-mcp install --agent codex --dry-run",
   "control-mcp remove --agent <name> [--json]": "wemind control-mcp remove --agent codex",

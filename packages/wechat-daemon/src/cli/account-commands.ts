@@ -162,8 +162,16 @@ export function cmdDelete(sel: string): string {
   } catch (e) {
     throw new Error(`删除目录失败: ${String(e)}`);
   }
-  unregisterAccount(key);
-  return `账号 ${key} 已删除（${stop.msg}，已移除目录与注册）。`;
+  const prevDefault = getDefaultKey();
+  const removed = unregisterAccount(key);
+  const nextDefault = removed.nextDefault ?? getDefaultKey();
+  if (prevDefault === key) {
+    const notice = nextDefault
+      ? `\n默认账号已自动改为 ${nextDefault}（按登记时间最早的账号接替）。`
+      : `\n已没有账号，默认账号置空。`;
+    return `账号 ${key} 已删除（${stop.msg}，已移除目录与注册）。${notice}`;
+  }
+  return `账号 ${key} 已删除（${stop.msg}，已移除目录与注册，默认账号未变）。`;
 }
 
 export function cmdStart(sel?: string, runner?: string): string {

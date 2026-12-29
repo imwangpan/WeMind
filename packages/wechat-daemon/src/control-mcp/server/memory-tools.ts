@@ -7,37 +7,12 @@ import fs from "node:fs";
 import path from "node:path";
 
 import type { McpServer } from "@modelcontextprotocol/server";
-import { z } from "zod";
 
 import { memoryServiceFor } from "../../memory/service.js";
 import { memoryDbPath } from "../../memory/store.js";
 import { listTasks } from "../../tasks/task-manager.js";
+import { controlToolRegistration } from "../shared/tool-catalog.js";
 import type { ControlToolDeps } from "./tools.js";
-
-const MEMORY_SCOPE = z
-  .string()
-  .trim()
-  .optional()
-  .describe(
-    "auto (default: global + current project) | all | global | project | project:<key>. Cross-project experience: scope=all.",
-  );
-const MEMORY_KIND = z
-  .string()
-  .trim()
-  .optional()
-  .describe("preference | rule | fact | profile | reference | procedure | episode");
-const MEMORY_STATUS = z
-  .string()
-  .trim()
-  .optional()
-  .describe("Default active for search; list default active,candidate. Comma-separated or all.");
-const MEMORY_CWD = z
-  .string()
-  .trim()
-  .optional()
-  .describe(
-    "Project directory used to resolve auto/project scope. Pass the current workspace path when available.",
-  );
 
 function ok(text: string, data: unknown) {
   return {
@@ -83,23 +58,16 @@ export function registerMemoryTools(server: McpServer, deps: ControlToolDeps): v
 
   server.registerTool(
     "wemind_memory_search",
-    {
-      title: "Search WeMind long-term memory",
-      annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true },
-      description:
-        'Search this account\'s long-term memory. Default scope="auto" = global + current project; use scope="all" to find experience from other projects. Returns active memories by default. Pass cwd (workspace path) when known. CLI equivalent: `wemind memory search <query>`.',
-      inputSchema: z
-        .object({
-          query: z.string().trim().min(1).describe("Keywords to search."),
-          scope: MEMORY_SCOPE,
-          kind: MEMORY_KIND,
-          status: MEMORY_STATUS,
-          limit: z.number().int().min(1).max(30).optional().describe("Default 10, max 30."),
-          cwd: MEMORY_CWD,
-        })
-        .strict(),
-    },
-    async ({ query, scope, kind, status, limit, cwd }) => {
+    controlToolRegistration("wemind_memory_search"),
+    async (input) => {
+      const { query, scope, kind, status, limit, cwd } = input as {
+        query: string;
+        scope?: string;
+        kind?: string;
+        status?: string;
+        limit?: number;
+        cwd?: string;
+      };
       try {
         if (!dbExists()) {
           return ok("还没有记忆库（尚无保存或整理过的记忆）。", {
@@ -148,22 +116,15 @@ export function registerMemoryTools(server: McpServer, deps: ControlToolDeps): v
 
   server.registerTool(
     "wemind_memory_list",
-    {
-      title: "List WeMind long-term memories",
-      annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true },
-      description:
-        'List memories for "你还记得什么/查看记忆" requests. Defaults to active + candidate, limit 50 (max 200). For a short WeChat reply show at most 20 / ~1500 chars and suggest export for the rest.',
-      inputSchema: z
-        .object({
-          scope: MEMORY_SCOPE,
-          kind: MEMORY_KIND,
-          status: MEMORY_STATUS,
-          limit: z.number().int().min(1).max(200).optional(),
-          cwd: MEMORY_CWD,
-        })
-        .strict(),
-    },
-    async ({ scope, kind, status, limit, cwd }) => {
+    controlToolRegistration("wemind_memory_list"),
+    async (input) => {
+      const { scope, kind, status, limit, cwd } = input as {
+        scope?: string;
+        kind?: string;
+        status?: string;
+        limit?: number;
+        cwd?: string;
+      };
       try {
         if (!dbExists()) return ok("还没有记忆。", { count: 0, items: [] });
         const items = withService((svc) =>
@@ -194,13 +155,9 @@ export function registerMemoryTools(server: McpServer, deps: ControlToolDeps): v
 
   server.registerTool(
     "wemind_memory_show",
-    {
-      title: "Show one WeMind memory with evidence",
-      annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true },
-      description: "Show full text, why, status, version and source quotes for one memory id.",
-      inputSchema: z.object({ id: z.string().trim().min(1) }).strict(),
-    },
-    async ({ id }) => {
+    controlToolRegistration("wemind_memory_show"),
+    async (input) => {
+      const { id } = input as { id: string };
       try {
         if (!dbExists()) return fail("MEMORY_NOT_FOUND", `没有这条记忆：${id}`);
         const found = withService((svc) => svc.show(id));
@@ -232,68 +189,34 @@ export function registerMemoryTools(server: McpServer, deps: ControlToolDeps): v
 
   server.registerTool(
     "wemind_memory_save",
-    {
-      title: "Save or replace a WeMind long-term memory",
-      annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false },
-      description:
-        "Save one durable memory. Requires text + kind + why + quote (user's original words or chat excerpt). Use confirmed=true ONLY when the user explicitly said to remember / confirmed saving; otherwise omit it and the memory becomes a candidate pending weekly review. If a similar memory should be replaced, pass replaces=<id> after listing/searching. Duplicate text returns the existing id. Never record user_id.",
-      inputSchema: z
-        .object({
-          text: z.string().trim().min(4).describe("One self-contained memory sentence."),
-          kind: z.enum([
-            "preference",
-            "rule",
-            "fact",
-            "profile",
-            "reference",
-            "procedure",
-            "episode",
-          ]),
-          scope: MEMORY_SCOPE,
-          why: z.string().trim().min(4).describe("Why this is worth remembering."),
-          quote: z
-            .string()
-            .trim()
-            .min(1)
-            .describe("Verbatim user words or chat excerpt as evidence."),
-          confirmed: z
-            .boolean()
-            .optional()
-            .describe("True only if user explicitly asked/confirmed to remember."),
-          replaces: z
-            .string()
-            .trim()
-            .min(1)
-            .optional()
-            .describe("Old memory id to supersede atomically."),
-          turn_id: z
-            .number()
-            .int()
-            .positive()
-            .optional()
-            .describe(
-              "Optional chat turn id; the server derives session_id and source time from it.",
-            ),
-          cwd: MEMORY_CWD,
-        })
-        .strict(),
-    },
+    controlToolRegistration("wemind_memory_save"),
     async (input) => {
+      const args = input as {
+        text: string;
+        kind: "preference" | "rule" | "fact" | "profile" | "reference" | "procedure" | "episode";
+        scope?: string;
+        why: string;
+        quote: string;
+        confirmed?: boolean;
+        replaces?: string;
+        turn_id?: number;
+        cwd?: string;
+      };
       try {
         if (!memoryWritable()) {
           return fail("MEMORY_DISABLED", "记忆系统当前已关闭，不能保存或修改记忆。");
         }
         const result = withService((svc) =>
           svc.save({
-            text: input.text,
-            kind: input.kind,
-            ...(input.scope ? { scope: input.scope } : {}),
-            cwd: input.cwd ?? defaultCwd(),
-            why: input.why,
-            quote: input.quote,
-            ...(input.confirmed ? { confirmed: true } : {}),
-            ...(input.replaces ? { replaces: input.replaces } : {}),
-            ...(input.turn_id ? { turnId: input.turn_id } : {}),
+            text: args.text,
+            kind: args.kind,
+            ...(args.scope ? { scope: args.scope } : {}),
+            cwd: args.cwd ?? defaultCwd(),
+            why: args.why,
+            quote: args.quote,
+            ...(args.confirmed ? { confirmed: true } : {}),
+            ...(args.replaces ? { replaces: args.replaces } : {}),
+            ...(args.turn_id ? { turnId: args.turn_id } : {}),
             origin: "agent",
             actor: "mcp",
           }),
@@ -322,19 +245,9 @@ export function registerMemoryTools(server: McpServer, deps: ControlToolDeps): v
 
   server.registerTool(
     "wemind_memory_forget",
-    {
-      title: "Archive a WeMind long-term memory",
-      annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true },
-      description:
-        "Soft-delete: mark memory archived (kept in version history and reversible via CLI rollback). Use when the user says to forget it. Physical purge is CLI-only (`wemind memory purge <id> --yes`) and the Agent must not run purge.",
-      inputSchema: z
-        .object({
-          id: z.string().trim().min(1),
-          reason: z.string().trim().min(1).optional(),
-        })
-        .strict(),
-    },
-    async ({ id, reason }) => {
+    controlToolRegistration("wemind_memory_forget"),
+    async (input) => {
+      const { id, reason } = input as { id: string; reason?: string };
       try {
         if (!memoryWritable()) {
           return fail("MEMORY_DISABLED", "记忆系统当前已关闭，不能归档或修改记忆。");
@@ -354,28 +267,18 @@ export function registerMemoryTools(server: McpServer, deps: ControlToolDeps): v
 
   server.registerTool(
     "wemind_memory_export",
-    {
-      title: "Export WeMind memories to a file",
-      annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true },
-      description:
-        'Write a read-only export into the account memory/export directory (no arbitrary path allowed). Returns path, bytes and count; then send it to the user with wemind_attach_file(source=path, kind="file"). Default markdown includes active + candidate, no full history; use include_history only for backups. Avoid sending more than one export file per user request.',
-      inputSchema: z
-        .object({
-          format: z.enum(["md", "json", "jsonl"]).optional().describe("Default md."),
-          scope: MEMORY_SCOPE,
-          status: MEMORY_STATUS,
-          kind: MEMORY_KIND,
-          include_history: z.boolean().optional(),
-          limit: z.number().int().min(1).max(2000).optional(),
-          inline: z
-            .boolean()
-            .optional()
-            .describe("When <= 64KB, also return exported text in structured data."),
-          cwd: MEMORY_CWD,
-        })
-        .strict(),
-    },
-    async ({ format, scope, status, kind, include_history, limit, inline, cwd }) => {
+    controlToolRegistration("wemind_memory_export"),
+    async (input) => {
+      const { format, scope, status, kind, include_history, limit, inline, cwd } = input as {
+        format?: "md" | "json" | "jsonl";
+        scope?: string;
+        status?: string;
+        kind?: string;
+        include_history?: boolean;
+        limit?: number;
+        inline?: boolean;
+        cwd?: string;
+      };
       try {
         if (!dbExists()) return fail("MEMORY_EMPTY", "还没有记忆可以导出。");
         const fmt = format ?? "md";

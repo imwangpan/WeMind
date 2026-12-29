@@ -69,6 +69,7 @@ import {
 } from "./account-commands.js";
 import { scheduleRestart } from "./scheduled-restart.js";
 import { restartDaemon, startDaemon } from "./process-lifecycle.js";
+import { ensureControlHub, restartControlHub, stopControlHub } from "../control-mcp/hub/manager.js";
 import { CLI_VERSION, versionLine } from "../shared/version.js";
 import { renderHelp, foldWidth, parseTaskIdList } from "../ipc/chat-commands.js";
 import { preloadAgentAdapters } from "../agents/agent-adapter-loader.js";
@@ -96,6 +97,11 @@ const LEGACY_STAGING = path.join(WEMIND_ROOT, ".staging");
 export async function runManage(argv: string[]): Promise<void> {
   // cli.ts 已预加载；这里再调一次是幂等的，方便测试/其它入口直接调用 runManage。
   await preloadAgentAdapters();
+  const hubMsg = (): string => {
+    const r = ensureControlHub();
+    return r.disabled ? "" : r.msg;
+  };
+  const withHub = (out: string, msg: string): string => (msg ? `${out}\n${msg}` : out);
   const cmd = argv.shift();
   const rest = [...argv];
   // autostart 的 --key / --label 是**子命令参数**：跳过下面的全局开关解析，否则会被 takeValue("--label") 抽走。
@@ -122,6 +128,20 @@ export async function runManage(argv: string[]): Promise<void> {
   const si = takesStart ? rest.indexOf("--start") : -1;
   const autoStart = si >= 0;
   if (autoStart) rest.splice(si, 1);
+  let loginDefaultChoice: "yes" | "no" | undefined;
+  if (cmd === "login") {
+    const yesIdx = rest.indexOf("--default");
+    const noIdx = rest.indexOf("--no-default");
+    if (yesIdx >= 0 && noIdx >= 0) throw new Error("--default 与 --no-default 不能同时使用");
+    if (yesIdx >= 0) {
+      loginDefaultChoice = "yes";
+      rest.splice(yesIdx, 1);
+    }
+    if (noIdx >= 0) {
+      loginDefaultChoice = "no";
+      rest.splice(noIdx, 1);
+    }
+  }
   const cwd = takesTaskFlags ? takeValue("--cwd") : undefined;
   const runner = takesRunner ? takeValue("--runner") : undefined;
   if (runner && !["builtin", "pm2"].includes(runner.toLowerCase()))
@@ -143,7 +163,7 @@ export async function runManage(argv: string[]): Promise<void> {
       print(versionLine());
       break;
     case "login":
-      await cmdLogin(label, autoStart, runner, { startDaemon });
+      await cmdLogin(label, autoStart, runner, { startDaemon }, loginDefaultChoice);
       break;
     case "list":
       print(cmdList());
@@ -219,15 +239,18 @@ export async function runManage(argv: string[]): Promise<void> {
     case "start": {
       // 省略参数 = 启动**所有**已登记账号（与 restart 一致，避免“只起一个号”的意外分叉）
       const sel = accountSelection(rest);
-      if (sel.all) print(cmdStartAll(runner));
-      else if (sel.keys.length > 1) print(cmdStartKeys(sel.keys, runner));
-      else print(cmdStart(sel.keys[0], runner));
+      const out = sel.all
+        ? cmdStartAll(runner)
+        : sel.keys.length > 1
+          ? cmdStartKeys(sel.keys, runner)
+          : cmdStart(sel.keys[0], runner);
+      print(withHub(out, hubMsg()));
       break;
     }
     case "stop": {
       // 省略参数 = 停止**所有**已登记账号；只停一个要显式写 key/label
       const sel = accountSelection(rest);
-      if (sel.all) print(cmdStopAll());
+      if (sel.all) print(`${cmdStopAll()}\n${stopControlHub().msg}`);
       else if (sel.keys.length > 1) print(cmdStopKeys(sel.keys));
       else print(cmdStop(sel.keys[0]));
       break;
@@ -254,9 +277,9 @@ export async function runManage(argv: string[]): Promise<void> {
         if (!r.ok) process.exitCode = 1;
         break;
       }
-      if (sel.all) print(cmdRestartAll(runner));
-      else if (sel.keys.length > 1) print(cmdRestartKeys(sel.keys, runner));
-      else print(cmdRestart(sel.keys[0], runner));
+      if (sel.all) print(`${cmdRestartAll(runner)}\n${restartControlHub()}`);
+      else if (sel.keys.length > 1) print(withHub(cmdRestartKeys(sel.keys, runner), hubMsg()));
+      else print(withHub(cmdRestart(sel.keys[0], runner), hubMsg()));
       break;
     }
     case "task":
@@ -541,16 +564,16 @@ export function helpText(): string {
   return `WeMind 多账号管理（wemind v${CLI_VERSION}）
 用法: wemind <command>            其余：wemind version | help
 
-  login [--label 名] [--start]   一条命令完成扫码登录：自刷新二维码 + 自动登记（--start 顺带启动 daemon）
+  login [--label 名] [--start] [--default|--no-default]   一条命令完成扫码登录：自刷新二维码 + 自动登记（首个账号自动默认；第二个起会询问是否设为默认；--start 顺带启动 daemon）
   list                           列出账号、别名、运行状态（含 brain 进程与 worker 池）
   log [key|label] [--lines N] [--errors] [--file N]
                                  看该账号 daemon.log 尾部（默认 50 行、全量日志；--errors 只筛错误行；--file 1 看轮转文件）
-  start                          启动所有已登记账号（已在运行的只提示，不重复启动）
+  start                          启动所有已登记账号并确保控制 MCP hub 运行（已在运行的只提示，不重复启动）
   start <key|label> [<key>…]     只启动写出的账号（--all 同义于省略）
-  stop                           停止所有已登记账号（连带各自 brain 与全部 worker 进程树）
-  stop <key|label> [<key>…]      只停止写出的账号（--all 同义于省略）
-  restart                        重启所有已登记账号（先停整条链，停干净再起；--all 同义）
-  restart <key|label> [<key>…]   只重启写出的账号（一般不必要；多号分两次起会各跑一套旧代码）
+  stop                           停止所有已登记账号（连带各自 brain、worker 进程树与控制 MCP hub）
+  stop <key|label> [<key>…]      只停止写出的账号（--all 同义于省略；hub 保持运行）
+  restart                        重启所有已登记账号，并重启控制 MCP hub（先停整条链，停干净再起）
+  restart <key|label> [<key>…]   只重启写出的账号（hub 保持运行）
   restart --detach [--delay 秒]  交给系统延迟重启整条链（默认 30 秒；Agent 重启自己只能用它）
   autostart install [--all|--key <key>|--label 名]
                                  安装开机自启（默认所有账号；检测到 PM2 优先用 PM2，否则用系统触发器）
@@ -585,15 +608,17 @@ export function helpText(): string {
   mcp list|enable|disable|add|remove [--key <key|label>]
                                  管理 brain MCP 激活集 / overlay disable / extra
   control-mcp print-config [--http|--stdio] [--key <key|label>]
-                                 打印控制 MCP 客户端配置（HTTP 带 token；stdio 用 wemind control-mcp proxy）
+                                 打印控制 MCP 客户端配置：省略 --key 输出多账号 hub 固定入口；带 --key 输出该账号钉死配置
   control-mcp proxy [--key <key|label>]
-                                 stdio 代理：供 MCP 客户端启动，把请求转给运行中的 daemon
+                                 stdio 代理：省略 --key 时为多账号 stdio hub（每次调用按 account 连接对应账号 daemon）；带 --key 钉死该账号
+  control-mcp hub start|stop|status|restart [--json]
+                                 管理全局控制 MCP hub（默认固定入口 http://127.0.0.1:8777/mcp）
   control-mcp install --agent <name> [--key <key|label>] [--dry-run] [--json]
-                                 把 wemind_control 写进 config 型 Agent 的真实配置（先备份）
+                                 把 wemind_control 写进 config 型 Agent 的真实配置（先备份）：省略 --key 写 hub HTTP 配置，带 --key 写钉死该账号的 stdio 配置
   control-mcp remove --agent <name> [--json]
                                  从 config 型 Agent 的真实配置移除 wemind_control
   control-mcp status --agent <name> [--json]
-                                 查看 wemind_control 是否已写入该 Agent 的配置
+                                 查看 wemind_control 是否已写入该 Agent 的配置（含已过期提示）
   control-mcp instructions     打印给 Agent 看的使用/配置说明
   tui [--install]               打开 TUI 运维面板（未安装时提示；--install 先装再开）
   tui install [--from-file 包.tgz]
@@ -611,7 +636,7 @@ export function helpText(): string {
   logout <key|label>             停 daemon + 通知下线 + 清凭证（保留目录，可重登）
   delete <key|label>             停 daemon + 删除目录 + 移除注册
   label <key|label> <新别名>     改别名
-  set-default <key|label>        设默认账号
+  set-default <key|label>        设默认账号（省略 --key 的账号类命令与 hub 默认路由都走它）
   adopt <key> [--label 名]       把已存在的账号目录登记进注册表
   allowlist <key|label>          查看该账号的登录者白名单(allowFrom)
   allow <key|label> <userId>     （手动放行）把某 userId 加进白名单（正常只会有登录者本人）

@@ -95,6 +95,24 @@ describe("账号注册表（默认账号 / 别名）", () => {
     expect(api.getDefaultKey()).toBeUndefined();
   });
 
+  it("删掉默认账号 → 按 addedAt 最早接替", () => {
+    const meta = { botId: "x@x", userId: "u", baseUrl: "https://x", label: "x" };
+    fs.writeFileSync(
+      path.join(home, "accounts.json"),
+      JSON.stringify({
+        default: "aaa",
+        accounts: {
+          aaa: { ...meta, key: "aaa", addedAt: 1 },
+          ccc: { ...meta, key: "ccc", addedAt: 200 },
+          bbb: { ...meta, key: "bbb", addedAt: 100 },
+        },
+      }),
+      "utf-8",
+    );
+    api.unregisterAccount("aaa");
+    expect(api.getDefaultKey()).toBe("bbb");
+  });
+
   it("陈旧锁文件（>10s）会被清理，写入继续", () => {
     const lock = path.join(home, "accounts.json.lock");
     fs.writeFileSync(lock, "stale", "utf-8");

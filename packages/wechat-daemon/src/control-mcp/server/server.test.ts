@@ -401,6 +401,8 @@ describe("控制 MCP HTTP 端点", () => {
       idempotentHint: true,
     });
     expect(JSON.stringify(attach?.inputSchema)).toContain('"additionalProperties":false');
+    const statusTool = tools.tools.find((t) => t.name === "wemind_task_status");
+    expect(JSON.stringify(statusTool?.inputSchema)).not.toContain('"additionalProperties":false');
     expect(attach?.description).toContain("25 MB");
     expect(attach?.description).toContain("200 MB");
     expect(client.getInstructions()).toContain("wemind_task_dispatch");

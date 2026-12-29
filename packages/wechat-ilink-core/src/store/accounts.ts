@@ -94,8 +94,10 @@ export function listAccounts(): AccountMeta[] {
 export function getDefaultKey(): string | undefined {
   const reg = loadRegistry();
   if (reg.default && reg.accounts[reg.default]) return reg.default;
-  const keys = Object.keys(reg.accounts);
-  return keys.length ? keys[0] : undefined;
+  const sorted = Object.values(reg.accounts).sort(
+    (a, b) => a.addedAt - b.addedAt || a.key.localeCompare(b.key),
+  );
+  return sorted.length ? sorted[0].key : undefined;
 }
 
 export function setDefaultKey(key: string): void {
@@ -130,15 +132,30 @@ export function registerAccount(
 }
 
 /** 移除注册表中的账号条目（不删除磁盘目录，由调用方决定）。 */
-export function unregisterAccount(key: string): void {
-  withRegistryLock(() => {
+export function unregisterAccount(key: string): {
+  previousDefault?: string;
+  nextDefault?: string;
+} {
+  return withRegistryLock(() => {
     const reg = loadRegistry();
+    const previousDefault = reg.default && reg.accounts[reg.default] ? reg.default : undefined;
+    const wasDefault = reg.default === key || previousDefault === key;
     delete reg.accounts[key];
-    if (reg.default === key) {
-      const rest = Object.keys(reg.accounts);
-      reg.default = rest.length ? rest[0] : undefined;
+    if (wasDefault || (reg.default && !reg.accounts[reg.default])) {
+      // 删掉默认账号：按登记时间最早的账号接替，结果稳定且符合「首个登录的账号优先」的直觉。
+      const rest = Object.values(reg.accounts).sort(
+        (a, b) => a.addedAt - b.addedAt || a.key.localeCompare(b.key),
+      );
+      reg.default = rest.length ? rest[0].key : undefined;
     }
     saveRegistry(reg);
+    if (wasDefault) {
+      return {
+        previousDefault: previousDefault ?? key,
+        ...(reg.default ? { nextDefault: reg.default } : {}),
+      };
+    }
+    return { previousDefault: undefined, ...(reg.default ? { nextDefault: reg.default } : {}) };
   });
 }
 

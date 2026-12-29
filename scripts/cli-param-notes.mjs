@@ -22,6 +22,9 @@ export const PARAM_NOTES = {
   "login --label":
     "给这次登录的账号起个别名，之后 list 和 --label 都能用它。不写就用 botId 派生的 key 当名字。",
   "login --start": "登录成功后顺手把这个账号的 daemon 启动起来。只登录、不打算常驻时不要加。",
+  "login --default":
+    "把这个账号设为默认账号。首个账号自动成为默认，不用加；第二个起登录时默认会询问，脚本里可用它直接确认。",
+  "login --no-default": "不把这个账号设为默认，也不询问。",
 
   "log --lines": "显示最后多少行，默认 50，允许 1–2000。排查时临时调大，别长期开太大。",
   "log --errors": "只看错误行，先过滤掉正常日志再看。",
@@ -45,9 +48,10 @@ export const PARAM_NOTES = {
   "config --file":
     "要改的文件，相对该 agent 的真实配置目录。默认取它的 settingsBase / mcpConfigFile / settings.json；只能指向这个目录里面，越界会被拒绝。",
 
-  "control-mcp --http": "生成直连本地控制端点的配置（带 token），要求 daemon 正在运行。",
+  "control-mcp --http":
+    "生成直连本地控制端点的配置（带 token）。不带 --key 时输出 hub 固定入口（需 hub 在运行）；带 --key 时要求该账号 daemon 正在运行。",
   "control-mcp --stdio":
-    "生成 stdio 代理配置：客户端启动 wemind control-mcp proxy，由它把请求转给 daemon。生成时不需要 daemon 在跑。",
+    "生成 stdio 代理配置：客户端启动 wemind control-mcp proxy。不带 --key 时是 stdio hub 多账号模式，不需要 hub 进程在跑；带 --key 时钉死该账号，生成时不需要 daemon 在跑。",
   "control-mcp --agent": "要对哪个 Agent 的真实配置动手：装、删、查都按这个名字找。",
   "tui --install": "打开面板前先全局安装最新 TUI；不写时如果还没装，会先告诉你装哪条命令。",
   "tui --from-file": "从本地元包 .tgz 安装；平台包仍从 registry 取（需已缓存或联网）。",

@@ -678,7 +678,7 @@ describe("gen-docs-tables", () => {
     const table = renderCliTable(
       ["login", "adopt"],
       [
-        { usage: "login [--label 名] [--start]", desc: "登录" },
+        { usage: "login [--label 名] [--start] [--default|--no-default]", desc: "登录" },
         { usage: "adopt <key> [--label 名]", desc: "登记" },
       ],
     );

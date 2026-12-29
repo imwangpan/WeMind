@@ -38,6 +38,7 @@ import { createTaskRuntime } from "../../tasks/task-runtime.js";
 import { createHistoryPort } from "../turn/history-port.js";
 import { defaultActiveTurns } from "../turn/active-registry.js";
 import { onAttachFile } from "../turn/attach-file.js";
+import { ensureControlHubAsync } from "../../control-mcp/hub/manager.js";
 import { normalizeInbound } from "../turn/inbound.js";
 import { DeliveryService } from "../turn/delivery.js";
 import { ProgressService } from "../turn/progress.js";
@@ -530,6 +531,14 @@ export async function runDaemon(): Promise<void> {
   } catch (e) {
     log.warn("控制 MCP 启动失败（不影响微信）:", describeError(e, import.meta.url));
   }
+  // 全局多账号控制 hub：异步确保在运行，不阻塞 daemon 启动链路；失败同样只告警。
+  void ensureControlHubAsync()
+    .then((hub) => {
+      if (!hub.ok) log.warn("控制 MCP hub 启动失败（不影响微信）:", hub.msg);
+    })
+    .catch((e) => {
+      log.warn("控制 MCP hub 启动失败（不影响微信）:", describeError(e, import.meta.url));
+    });
   // 本机 UI API：TUI/Web 的唯一数据入口；同样只告警，不影响微信收发。
   try {
     const { startUiApiServer } = await import("../../ui-api/server.js");

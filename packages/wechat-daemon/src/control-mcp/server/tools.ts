@@ -2,7 +2,6 @@ import fs from "node:fs";
 import path from "node:path";
 
 import type { McpServer } from "@modelcontextprotocol/server";
-import { z } from "zod";
 
 import {
   dispatchTask,
@@ -17,26 +16,12 @@ import {
 import { statusLabel } from "../../tasks/task-table.js";
 import { brainUsageOf } from "../../acp/brain-acp.js";
 import { getAgent } from "../../agents/agent-slot.js";
-import {
-  builtinDefinitionNames,
-  findAgentDefinition,
-  findAgentDefinitionSource,
-  findBrokenAgentDefinition,
-  getAgentRegistry,
-} from "../../agents/agent-registry.js";
-import { presetAvailable } from "../../agents/brain-agents.js";
-import { agentsDir } from "../../agents/agent-paths.js";
-import {
-  formatAgentDefinitionProblems,
-  validateAgentDefinition,
-} from "../../agents/agent-definition.js";
-import { agentGuideJson, agentGuideText } from "../../agents/agent-guide.js";
-import { agentSpecJson, agentSpecMarkdown } from "../../agents/agent-spec.js";
-import { cliCommand } from "../../cli/cli-invocation.js";
 import { formatUsage } from "../../shared/usage.js";
 import type { LeveledLog } from "../../shared/io/leveled-log.js";
 import type { TaskDelegation } from "../../daemon/task-delegation.js";
 import { CONTROL_MCP_GUIDE, WORKER_CONTROL_MCP_GUIDE } from "../shared/instructions.js";
+import { registerAccountFreeTools } from "../shared/account-free-tools.js";
+import { controlToolRegistration } from "../shared/tool-catalog.js";
 import { randomUUID } from "node:crypto";
 import type { AttachFileResult, ControlSource } from "../shared/protocol.js";
 import type { AttachFileContext } from "../../daemon/turn/attach-file.js";
@@ -70,13 +55,6 @@ export type ControlToolDeps = {
 const INSTRUCTION_MAX = 4_000;
 const MESSAGE_MAX = 16_000;
 const LAST_OUTPUT_MAX = 2_000;
-
-function textResult(text: string, isError = false) {
-  return {
-    content: [{ type: "text" as const, text }],
-    ...(isError ? { isError: true } : {}),
-  };
-}
 
 function structuredResult(text: string, data: unknown, isError = false) {
   return {
@@ -141,52 +119,31 @@ export function registerControlTools(server: McpServer, deps: ControlToolDeps): 
   const { owner } = deps;
   const isWorker = deps.source === "worker";
 
-  server.registerTool(
-    "wemind_help",
-    {
-      title: "WeMind control MCP help",
-      description:
-        "Show how to use and configure this WeMind control MCP server: prerequisites, tool list, delegation workflow, and client configuration.",
-      inputSchema: z.object({}),
-    },
-    async () => textResult(isWorker ? WORKER_CONTROL_MCP_GUIDE : CONTROL_MCP_GUIDE),
-  );
+  registerAccountFreeTools(server, {
+    helpText: isWorker ? WORKER_CONTROL_MCP_GUIDE : CONTROL_MCP_GUIDE,
+  });
 
-  server.registerTool(
-    "wemind_whoami",
-    {
-      title: "Know which WeMind task you are",
-      description:
-        "Return which WeMind task this MCP session belongs to: from_task_id (same as ControlToolDeps.fromTaskId), can_dispatch, owner and source. from_task_id is null when this MCP server has no task id (for example a config-file worker sharing one MCP process); in that case read your task id from the first task prompt (你的任务编号是 #N). Use it before replying to a collaboration message if you forgot your own id; CLI equivalent: wemind task-whoami --json (also checks the parent process chain).",
-      inputSchema: z.object({}),
-    },
-    async () => {
-      const taskId = deps.fromTaskId ?? null;
-      const data = {
-        from_task_id: taskId,
-        can_dispatch: !isWorker,
-        owner,
-        source: deps.source,
-      };
-      const role = isWorker
-        ? "Worker role: this MCP lets you read and message existing background tasks; you cannot dispatch or stop tasks."
-        : "You can read, dispatch, message and stop background tasks.";
-      const text =
-        taskId === null
-          ? `你在 WeMind 里没有任务编号（source: ${deps.source}）。${role}${isWorker ? "\n配置型 worker 的 MCP 进程没有任务编号：从首轮任务提示里的「你的任务编号是 #N」读编号，或跑 CLI wemind task-whoami --json。" : ""}\n${jsonText(data)}`
-          : `你是 WeMind 任务 #${taskId}（owner ${owner}）。${role}\n${jsonText(data)}`;
-      return structuredResult(text, data);
-    },
-  );
+  server.registerTool("wemind_whoami", controlToolRegistration("wemind_whoami"), async () => {
+    const taskId = deps.fromTaskId ?? null;
+    const data = {
+      from_task_id: taskId,
+      can_dispatch: !isWorker,
+      owner,
+      source: deps.source,
+    };
+    const role = isWorker
+      ? "Worker role: this MCP lets you read and message existing background tasks; you cannot dispatch or stop tasks."
+      : "You can read, dispatch, message and stop background tasks.";
+    const text =
+      taskId === null
+        ? `你在 WeMind 里没有任务编号（source: ${deps.source}）。${role}${isWorker ? "\n配置型 worker 的 MCP 进程没有任务编号：从首轮任务提示里的「你的任务编号是 #N」读编号，或跑 CLI wemind task-whoami --json。" : ""}\n${jsonText(data)}`
+        : `你是 WeMind 任务 #${taskId}（owner ${owner}）。${role}\n${jsonText(data)}`;
+    return structuredResult(text, data);
+  });
 
   server.registerTool(
     "wemind_daemon_status",
-    {
-      title: "WeMind daemon status",
-      description:
-        "Read the local WeMind daemon status: version, pid, owner, data directory, and task counts. Use this first to check whether the daemon is reachable.",
-      inputSchema: z.object({}),
-    },
+    controlToolRegistration("wemind_daemon_status"),
     async () => {
       const tasks = listTasks(owner);
       const brainUsage = brainUsageOf(owner);
@@ -215,163 +172,8 @@ export function registerControlTools(server: McpServer, deps: ControlToolDeps): 
   );
 
   server.registerTool(
-    "wemind_agent_guide",
-    {
-      title: "WeMind agent onboarding guide",
-      description:
-        "Read the local guide for wiring an ACP agent into WeMind: field contract, probe, validate, install and verify commands, with this machine's command prefix. Use it first when the user asks to connect an agent.",
-      inputSchema: z.object({
-        format: z
-          .enum(["text", "json"])
-          .optional()
-          .describe("json returns the same guide structured."),
-      }),
-    },
-    async ({ format }) => {
-      const cli = cliCommand();
-      if (format === "json") {
-        const data = agentGuideJson(cli);
-        return structuredResult(jsonText(data), data);
-      }
-      return textResult(agentGuideText(cli));
-    },
-  );
-
-  server.registerTool(
-    "wemind_agent_spec",
-    {
-      title: "WeMind agent definition spec",
-      description:
-        "Read the agent definition field contract (the same source `agent spec` prints): every field, constraints, adapter hooks and commands. Unknown fields are rejected, so read this before writing a definition.",
-      inputSchema: z.object({
-        format: z
-          .enum(["markdown", "json"])
-          .optional()
-          .describe("json returns the spec plus JSON Schema."),
-      }),
-    },
-    async ({ format }) => {
-      const cli = cliCommand();
-      if (format === "json") {
-        const data = agentSpecJson(cli);
-        return structuredResult(jsonText(data), data);
-      }
-      return textResult(agentSpecMarkdown(cli));
-    },
-  );
-
-  server.registerTool(
-    "wemind_agent_list",
-    {
-      title: "List WeMind agents",
-      description:
-        "List agent definitions on this machine: builtin, local or package source, availability, and the last probe record. Use it to discover existing names before adding a definition.",
-      inputSchema: z.object({}),
-    },
-    async () => {
-      const dir = agentsDir();
-      const registry = getAgentRegistry();
-      const builtin = builtinDefinitionNames();
-      const names = [
-        ...builtin,
-        ...Object.keys(registry.definitions)
-          .filter((n) => !builtin.includes(n))
-          .sort(),
-        ...Object.keys(registry.broken).filter((n) => !builtin.includes(n)),
-      ];
-      const agents = names.map((name) => {
-        const source = findAgentDefinitionSource(name);
-        const broken = findBrokenAgentDefinition(name);
-        const def = findAgentDefinition(name);
-        const kind = !source || source.kind === "builtin" ? "builtin" : source.kind;
-        return {
-          name,
-          source: kind,
-          file: kind === "builtin" ? null : (source?.file ?? null),
-          available: broken ? false : presetAvailable(name),
-          broken: broken ? formatAgentDefinitionProblems(broken.problems) : [],
-          probe: def?.probe ?? null,
-        };
-      });
-      const lines = [`定义目录：${dir}${fs.existsSync(dir) ? "" : "（不存在）"}`, ""];
-      for (const a of agents) {
-        const tag = a.source === "package" ? "数据包" : a.source === "local" ? "本机" : "内置";
-        const probeText = a.probe
-          ? `${a.probe.at}${a.probe.agentVersion ? `（agent ${a.probe.agentVersion}）` : ""}`
-          : "（未探测）";
-        lines.push(
-          `${a.name}  ${tag}  ${a.available ? "✅" : "❌"}  ${probeText}${a.broken.length ? `  损坏：${a.broken[0]}` : ""}`,
-        );
-      }
-      lines.push("", `接入步骤：${cliCommand()} agent guide`);
-      const data = { definition_dir: dir, agents };
-      return structuredResult(`${lines.join("\n")}\n\n${jsonText(data)}`, data);
-    },
-  );
-
-  server.registerTool(
-    "wemind_agent_check",
-    {
-      title: "Validate an agent definition (no spawn)",
-      description:
-        "Validate one agent definition against the schema without starting the agent process: unknown fields, types, versions and cross-field requirements are all reported at once. Only checks the file — a real handshake still needs `agent check <name>` in a shell.",
-      inputSchema: z.object({
-        target: z
-          .string()
-          .min(1)
-          .describe("Agent name (installed definition) or a path to a .json definition file."),
-      }),
-    },
-    async ({ target }) => {
-      const looksLikeFile =
-        /\.json$/i.test(target) || target.includes("/") || target.includes("\\");
-      let file: string | null = null;
-      if (looksLikeFile) file = path.resolve(target);
-      else {
-        const broken = findBrokenAgentDefinition(target);
-        if (broken) {
-          const data = {
-            ok: false,
-            target,
-            file: broken.file,
-            problems: formatAgentDefinitionProblems(broken.problems),
-          };
-          return structuredResult(jsonText(data), data, true);
-        }
-        file = findAgentDefinitionSource(target)?.file ?? null;
-        if (!file) {
-          const data = {
-            ok: false,
-            target,
-            code: "agent_not_found",
-            message: `没有名为 ${target} 的定义。`,
-          };
-          return structuredResult(jsonText(data), data, true);
-        }
-      }
-      let raw: unknown;
-      try {
-        raw = JSON.parse(fs.readFileSync(file, "utf8"));
-      } catch (e) {
-        const data = { ok: false, target, file, problems: [`读取/解析失败：${String(e)}`] };
-        return structuredResult(jsonText(data), data, true);
-      }
-      const result = validateAgentDefinition(raw);
-      const problems = result.ok ? [] : formatAgentDefinitionProblems(result.problems);
-      const data = { ok: result.ok, target, file, problems };
-      return structuredResult(jsonText(data), data, !result.ok);
-    },
-  );
-
-  server.registerTool(
     "wemind_task_list",
-    {
-      title: "List WeMind tasks",
-      description: isWorker
-        ? "List the tasks owned by this WeMind account. Shows task id, goal summary, agent, status, turns, working directory, and the most recent output. Use it before sending a message to another task. CLI equivalent: wemind task-list --json."
-        : "List the tasks owned by this WeMind account. Shows task id, goal summary, agent, status, turns, working directory, and the most recent output. Use it before dispatching or stopping a task. CLI equivalent: wemind task-list --json.",
-      inputSchema: z.object({}),
-    },
+    controlToolRegistration("wemind_task_list", { worker: isWorker }),
     async () => {
       const tasks = listTasks(owner);
       const data = { tasks: tasks.map(taskView) };
@@ -382,15 +184,9 @@ export function registerControlTools(server: McpServer, deps: ControlToolDeps): 
 
   server.registerTool(
     "wemind_task_status",
-    {
-      title: "Get one WeMind task",
-      description:
-        "Read one task by id. Returns its goal summary, status, agent, turns, working directory, and recent output. Use it to check whether a task is still running, waiting for a reply, or interrupted. CLI equivalent: wemind task-show <id> --json.",
-      inputSchema: z.object({
-        task_id: z.number().int().positive().describe("Task id shown by wemind_task_list."),
-      }),
-    },
-    async ({ task_id }) => {
+    controlToolRegistration("wemind_task_status"),
+    async (input) => {
+      const { task_id } = input as { task_id: number };
       const task = findRecipientTask(owner, task_id);
       if (!task) {
         const message = taskNotFoundMessage(owner, task_id);
@@ -408,39 +204,14 @@ export function registerControlTools(server: McpServer, deps: ControlToolDeps): 
   if (!isWorker) {
     server.registerTool(
       "wemind_task_dispatch",
-      {
-        title: "Dispatch a WeMind background task",
-        description:
-          'Start a WeMind background task with the worker agent. Write a self-contained instruction: the worker does not see the current chat; pass context for the part it needs. This task survives the current turn, appears in wemind_task_list as #N, and has a 10-second reject window. It is different from a temporary subtask you may run inside the current turn (if your agent supports one): that temporary subtask does not create a WeMind #N task. In a brain turn, copy the block under the MUST_SEND_VERBATIM marker into your final reply; the daemon does not send a separate dispatch notification. CLI equivalent: wemind task "…" --json.',
-        inputSchema: z.object({
-          instruction: z
-            .string()
-            .trim()
-            .min(1)
-            .describe(
-              "Self-contained task instruction for the worker agent (max 4000 characters).",
-            ),
-          context: z
-            .string()
-            .trim()
-            .max(INSTRUCTION_MAX)
-            .optional()
-            .describe("Optional background the worker needs from this chat; keep it short."),
-          agent: z
-            .string()
-            .trim()
-            .min(1)
-            .optional()
-            .describe("Optional worker agent name; defaults to the configured worker."),
-          cwd: z
-            .string()
-            .trim()
-            .min(1)
-            .optional()
-            .describe("Optional absolute working directory. Must already exist."),
-        }),
-      },
-      async ({ instruction, context, agent, cwd }) => {
+      controlToolRegistration("wemind_task_dispatch"),
+      async (input) => {
+        const { instruction, context, agent, cwd } = input as {
+          instruction: string;
+          context?: string;
+          agent?: string;
+          cwd?: string;
+        };
         if (instruction.length > INSTRUCTION_MAX) {
           return errorResult(
             "invalid_argument",
@@ -509,26 +280,14 @@ export function registerControlTools(server: McpServer, deps: ControlToolDeps): 
 
   server.registerTool(
     "wemind_task_inject",
-    {
-      title: "Send a reply into a WeMind task",
-      description:
-        'Send text into an existing task. A task waiting for the user\'s reply gets it immediately; a task still running gets it steered into the current turn when the agent supports it, otherwise queues it in order for the next prompt; an interrupted task resumes from it. Use this to continue a task without waiting for the user to type in WeChat. This is the same action as CLI `wemind task-reply <id> "…" --from <your id> --json`.',
-      inputSchema: z.object({
-        task_id: z.number().int().positive().describe("Task id shown by wemind_task_list."),
-        text: z.string().trim().min(1).describe("Reply text for the task (max 16000 characters)."),
-        expects_reply: z
-          .boolean()
-          .optional()
-          .describe("Ask the target to reply explicitly with task-reply."),
-        from_task_id: z
-          .number()
-          .int()
-          .positive()
-          .optional()
-          .describe("Only for config-file workers that cannot receive WEMIND_TASK_ID."),
-      }),
-    },
-    async ({ task_id, text, expects_reply, from_task_id }) => {
+    controlToolRegistration("wemind_task_inject"),
+    async (input) => {
+      const { task_id, text, expects_reply, from_task_id } = input as {
+        task_id: number;
+        text: string;
+        expects_reply?: boolean;
+        from_task_id?: number;
+      };
       try {
         if (text.length > MESSAGE_MAX) {
           return errorResult(
@@ -609,31 +368,7 @@ export function registerControlTools(server: McpServer, deps: ControlToolDeps): 
 
   server.registerTool(
     "wemind_attach_file",
-    {
-      title: "Attach a file, image or video to the current reply",
-      annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true },
-      description:
-        'Stage a local file/image/video (absolute path, path relative to the current turn cwd, file://, or http(s) URL) to be sent with your final reply for this turn. This only stages: nothing is sent until the turn finishes, and staged attachments are discarded if the turn fails or is stopped (the reply notes how many were dropped). Images support up to 25 MB (local and remote); files/videos support up to 200 MB. Up to 20 attachments and 500 MB total per turn. Do NOT use Markdown links to send media. In a worker session that has no task id header, pass from_task_id (the "你的任务编号是 #N" line).',
-      inputSchema: z
-        .object({
-          source: z
-            .string()
-            .trim()
-            .min(1)
-            .describe("Local absolute/relative path, file:// URL, or http(s) URL."),
-          kind: z
-            .enum(["auto", "image", "file", "video"])
-            .optional()
-            .describe("auto (default) classifies by extension/content type."),
-          from_task_id: z
-            .number()
-            .int()
-            .positive()
-            .optional()
-            .describe("Only for config-file workers without a task id header."),
-        })
-        .strict(),
-    },
+    controlToolRegistration("wemind_attach_file", { strict: true }),
     async (input) => {
       if (!deps.attachFile) {
         return errorResult("NO_ACTIVE_TURN", "当前没有可接收附件的微信回合。");
@@ -658,32 +393,13 @@ export function registerControlTools(server: McpServer, deps: ControlToolDeps): 
   if (!isWorker) {
     server.registerTool(
       "wemind_task_restore",
-      {
-        title: "Restore an ended WeMind task",
-        description:
-          'Restore a previously ended task from chat history. Pass task_id to reconnect its original agent session directly: it appears again with status "等你回复" and does not run until you send it a message. Omit task_id or pass query to list matching ended tasks (candidates only, never auto-picks); then call again with the chosen task_id. Ended tasks are removed from wemind_task_list, so this is the way back. CLI equivalent: wemind task-restore <id|keyword>.',
-        inputSchema: z.object({
-          task_id: z
-            .number()
-            .int()
-            .positive()
-            .optional()
-            .describe("Ended task id to restore. Omit with query (or alone) to list candidates."),
-          query: z
-            .string()
-            .trim()
-            .min(1)
-            .optional()
-            .describe("Keyword to search ended tasks; only lists candidates, never restores."),
-          requestId: z
-            .string()
-            .trim()
-            .min(1)
-            .optional()
-            .describe("Idempotency key for retrying the same restore request."),
-        }),
-      },
-      async ({ task_id, query, requestId }) => {
+      controlToolRegistration("wemind_task_restore"),
+      async (input) => {
+        const { task_id, query, requestId } = input as {
+          task_id?: number;
+          query?: string;
+          requestId?: string;
+        };
         try {
           const response = await handleTaskApi(
             {
@@ -716,18 +432,9 @@ export function registerControlTools(server: McpServer, deps: ControlToolDeps): 
     );
     server.registerTool(
       "wemind_task_stop",
-      {
-        title: "Stop a WeMind task",
-        description:
-          'Stop one task, or all running tasks with task_id="all". A running task is killed; a task waiting for a reply is kept for reuse by the pool. Omit task_id to stop the only running task. CLI equivalent: wemind task-stop <id> --json.',
-        inputSchema: z.object({
-          task_id: z
-            .union([z.number().int().positive(), z.literal("all")])
-            .optional()
-            .describe('Task id, or the string "all".'),
-        }),
-      },
-      async ({ task_id }) => {
+      controlToolRegistration("wemind_task_stop"),
+      async (input) => {
+        const { task_id } = input as { task_id?: number | "all" };
         try {
           if (typeof task_id === "number" && deps.delegation?.cancelForTask(owner, task_id)) {
             const dropped = deps.onTaskStopped?.(task_id) ?? 0;
