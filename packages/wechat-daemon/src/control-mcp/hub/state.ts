@@ -92,7 +92,21 @@ export function ensureHubToken(root: string = WEMIND_ROOT): string {
         fs.linkSync(tmp, target);
         linked = true;
       } catch (e) {
-        if ((e as NodeJS.ErrnoException).code !== "EEXIST") throw e;
+        const code = (e as NodeJS.ErrnoException).code;
+        if (code !== "EEXIST") {
+          // exFAT/FAT32 及部分网络盘不支持硬链接：回退到独占创建（不覆盖已有文件，语义相同）。
+          try {
+            const fd = fs.openSync(target, "wx", 0o600);
+            try {
+              fs.writeFileSync(fd, `${token}\n`);
+            } finally {
+              fs.closeSync(fd);
+            }
+            linked = true;
+          } catch (fallbackError) {
+            if ((fallbackError as NodeJS.ErrnoException).code !== "EEXIST") throw fallbackError;
+          }
+        }
       }
     } finally {
       try {
@@ -175,7 +189,11 @@ export function removeHubRuntime(root: string = WEMIND_ROOT, pid?: number): void
 }
 
 export function explicitHubPortFromEnv(env: NodeJS.ProcessEnv = process.env): number | null {
-  const text = env.WEMIND_CONTROL_HUB_PORT?.trim();
+  // 默认读本进程环境；这里直接写 process.env.XXX，文档生成器才能识别并保留该变量条目。
+  const text =
+    env === process.env
+      ? process.env.WEMIND_CONTROL_HUB_PORT?.trim()
+      : env.WEMIND_CONTROL_HUB_PORT?.trim();
   if (!text) return null;
   const raw = Number(text);
   if (Number.isInteger(raw) && raw >= 1 && raw <= 65_535) return raw;

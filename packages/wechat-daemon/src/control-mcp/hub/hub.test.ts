@@ -9,7 +9,7 @@ import { McpServer, createMcpHandler } from "@modelcontextprotocol/server";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { startControlHubServer } from "./service.js";
-import { ensureHubToken, readHubToken } from "./state.js";
+import { ensureHubToken, explicitHubPortFromEnv, readHubToken } from "./state.js";
 import { callHubTool } from "./router.js";
 import { ensureControlHubAsync } from "./manager.js";
 import { killProcessTrees } from "../../shared/process/kill-tree.js";
@@ -287,6 +287,33 @@ describe("hub HTTP 服务", () => {
       expect(readHubToken(dir)).toBe("winner-token");
     } finally {
       spy.mockRestore();
+    }
+  });
+
+  it("文件系统不支持硬链接时回退到独占创建 token", () => {
+    const dir = path.join(root, "token-no-link");
+    fs.mkdirSync(dir, { recursive: true });
+    const spy = vi.spyOn(fs, "linkSync").mockImplementationOnce(() => {
+      throw Object.assign(new Error("EPERM"), { code: "EPERM" });
+    });
+    try {
+      const token = ensureHubToken(dir);
+      expect(token).toMatch(/^[0-9a-f]{64}$/);
+      expect(readHubToken(dir)).toBe(token);
+    } finally {
+      spy.mockRestore();
+    }
+  });
+
+  it("环境变量端口默认读取 process.env，也支持传入自定义环境", () => {
+    const old = process.env.WEMIND_CONTROL_HUB_PORT;
+    try {
+      process.env.WEMIND_CONTROL_HUB_PORT = "19009";
+      expect(explicitHubPortFromEnv()).toBe(19009);
+      expect(explicitHubPortFromEnv({ WEMIND_CONTROL_HUB_PORT: "19010" })).toBe(19010);
+    } finally {
+      if (old === undefined) delete process.env.WEMIND_CONTROL_HUB_PORT;
+      else process.env.WEMIND_CONTROL_HUB_PORT = old;
     }
   });
 });
