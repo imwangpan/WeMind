@@ -4,15 +4,20 @@
 
 > **版本边界**：下面每个 `## [x.y.z]` 段只记**该版本发布时**的行为。发布之后才改的行为进 `## [Unreleased]`，不要回改已发布版本的条目——用户装的 1.4.0 与条目描述必须对得上。各版本条目里的源码路径是**发布当时**的路径；2026-11-06 起 `src/` 已分层，旧路径不再存在，现行位置见 [`docs/ai/代码地图.md`](../ai/代码地图.md)。
 
-## [Unreleased]
+## [2.9.0] — 2026-12-29
+
+> 同批发布 `@wemind/wechat-mcp` **1.1.5**（内联 core 的默认账号解析与注销返回信息调整，兼容性修复，升 patch）。
 
 ### Added
 
 - **控制 MCP 多账号统一入口**：新增全局 hub（`<根>/control-hub.json`，默认 `127.0.0.1:8777`，持久 token），`wemind start` 自动拉起；`control-mcp print-config` 默认输出 hub HTTP 配置，无 key 的 stdio proxy 变为多账号 stdio hub；所有账号相关工具新增可选 `account` 参数与 `wemind_account_list`；`control-mcp install` 无 key 写 hub 配置，带 key 保留旧的钉死账号配置。账号目录 HTTP 端点与 brain/worker 钉死模式不变。
 - **默认账号流程**：首个登录账号自动成为默认账号；登录第二个起在交互终端询问是否切换默认，可用 `--default` / `--no-default` 显式指定；`set-default` 输出默认账号影响范围。
+- **任务在电脑与微信间接力（2026-12-29）**：新增任务状态 `on_computer`（待电脑继续），不占并发、不接微信消息、重启保留；控制 MCP 新增 `wemind_task_handoff`（本地 Agent 会话接回为「等你回复」任务，同会话活跃任务拒绝、待电脑继续任务复用编号）；微信新增 `电脑继续 <编号>`（及 `/computer-continue`、CLI `wemind task-computer-continue`）把任务交回电脑并给出本地恢复命令；CLI 新增 `wemind task-handoff`；Agent 定义新增可选 `resumeCommand`；UI/TUI 同步状态与计数。
 
 ### Fixed
 
+- **任务移交评审修复（2026-12-29）**：无会话 ID 时「电脑继续」拒绝且不改状态；运行中任务等本轮结算、worker 释放后才返回恢复命令；`session_id` 白名单校验并避免把特殊字符拼进恢复命令；结束全部任务在还有运行/待开始任务时也清掉待电脑继续记录；`handoffTask` 占用检查纳入待继续任务并复用其编号；`TaskView`/工具输出补上 `sessionId`/`session_id`；微信转电脑继续时清理收件人指针与暂存附件；任务收件箱等待异步结果并兜底写回执。
+- **Windows 自启计划任务在电池供电时被系统中止（2026-12-28）**：计划任务默认 `DisallowStartIfOnBatteries` / `StopIfGoingOnBatteries` 为真，笔记本唤醒或开机后用电池登录时，任务进程刚起来就被终止（退出码 0xC000013A），自启静默失败。安装时显式关闭两个电池开关，并加 3 次、每次间隔 1 分钟的重试。
 - **控制 MCP 多账号审查修复**：hub token 独立持久化，重启或升级后已安装配置仍有效；修正 `control-mcp status` 的“已安装/已过期”文案；hub 忽略外部客户端伪造的身份头；`install --dry-run` 不再拉起 hub；修正首个账号 `--no-default` 与删除默认账号的提示；hub 与 daemon 共用同一份工具目录与 schema；watchdog 退出时清理 hub 子进程，并发启动时等待已有 hub 就绪；修正 pid 复用误判、空账号选择与自定义根目录透传。
 
 ## [2.4.3] — 2026-12-19
@@ -49,17 +54,6 @@
 ### Fixed
 
 - **出站媒体边界修复**：经 #78 评审修复远程地址与重定向逐跳拒绝内网、敏感图片不经放行窗口/补发队列、单回合总大小上限、停止/失败丢弃暂存并提示、工具 annotations 与 strict schema。
-
-## [Unreleased]
-
-### Added
-
-- **任务在电脑与微信间接力（2026-12-29）**：新增任务状态 `on_computer`（待电脑继续），不占并发、不接微信消息、重启保留；控制 MCP 新增 `wemind_task_handoff`（本地 Agent 会话接回为「等你回复」任务，同会话活跃任务拒绝、待电脑继续任务复用编号）；微信新增 `电脑继续 <编号>`（及 `/computer-continue`、CLI `wemind task-computer-continue`）把任务交回电脑并给出本地恢复命令；CLI 新增 `wemind task-handoff`；Agent 定义新增可选 `resumeCommand`；UI/TUI 同步状态与计数。
-
-### Fixed
-
-- **任务移交评审修复（2026-12-29）**：无会话 ID 时「电脑继续」拒绝且不改状态；运行中任务等本轮结算、worker 释放后才返回恢复命令；`session_id` 白名单校验并避免把特殊字符拼进恢复命令；结束全部任务在还有运行/待开始任务时也清掉待电脑继续记录；`handoffTask` 占用检查纳入待继续任务并复用其编号；`TaskView`/工具输出补上 `sessionId`/`session_id`；微信转电脑继续时清理收件人指针与暂存附件；任务收件箱等待异步结果并兜底写回执。
-- **Windows 自启计划任务在电池供电时被系统中止（2026-12-28）**：计划任务默认 `DisallowStartIfOnBatteries` / `StopIfGoingOnBatteries` 为真，笔记本唤醒或开机后用电池登录时，任务进程刚起来就被终止（退出码 0xC000013A），自启静默失败。安装时显式关闭两个电池开关，并加 3 次、每次间隔 1 分钟的重试。
 
 ## [2.8.1] — 2026-12-22
 
