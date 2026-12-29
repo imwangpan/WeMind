@@ -39,7 +39,7 @@ export type RouteResult =
       raw: { contentType: string; body: string; filename?: string };
     };
 
-const TASK_STATUSES = new Set(["pending", "running", "waiting", "interrupted"]);
+const TASK_STATUSES = new Set(["pending", "running", "waiting", "interrupted", "on_computer"]);
 
 function parseId(raw: string | undefined): number {
   const id = Number(raw);
@@ -86,7 +86,7 @@ function parseStatus(raw: string | null): string | undefined {
     throw new UiApiError(
       400,
       "INVALID_STATUS",
-      "status 只能是 pending/running/waiting/interrupted。",
+      "status 只能是 pending/running/waiting/interrupted/on_computer。",
     );
   }
   return raw;

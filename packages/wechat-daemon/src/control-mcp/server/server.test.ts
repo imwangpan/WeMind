@@ -21,6 +21,7 @@ const TOOLS = [
   "wemind_task_dispatch",
   "wemind_task_inject",
   "wemind_task_restore",
+  "wemind_task_handoff",
   "wemind_task_stop",
   "wemind_whoami",
   "wemind_agent_guide",
@@ -389,7 +390,7 @@ describe("控制 MCP HTTP 端点", () => {
     }
   });
 
-  it("列出 20 个工具，并能读取 daemon/任务状态", async () => {
+  it("列出 21 个工具，并能读取 daemon/任务状态", async () => {
     const started = await start();
     const client = await connect(started);
     const tools = await client.listTools();
@@ -713,6 +714,37 @@ describe("brain 回合的派发", () => {
     });
     expect(result.isError).toBe(true);
     expect(textOf(result)).toContain("delegation: off");
+    await client.close();
+  });
+
+  it("wemind_task_list 输出待电脑继续状态和 session_id", async () => {
+    fs.writeFileSync(
+      path.join(dir, "tasks.json"),
+      JSON.stringify({
+        version: 1,
+        tasks: [
+          {
+            id: 3,
+            userId: "owner-1",
+            agent: "codex",
+            key: "task-3@owner-1",
+            status: "on_computer",
+            turns: 1,
+            startedAt: 1,
+            sessionId: "sess-tool-3",
+          },
+        ],
+        nextId: { "owner-1": 4 },
+      }),
+    );
+    resetTasksForTest(dir);
+    initTasks(dir);
+    const started = await start();
+    const client = await connect(started);
+    const list = await client.callTool({ name: "wemind_task_list", arguments: {} });
+    expect(list.isError).not.toBe(true);
+    expect(textOf(list)).toContain("待电脑继续");
+    expect(textOf(list)).toContain("sess-tool-3");
     await client.close();
   });
 });

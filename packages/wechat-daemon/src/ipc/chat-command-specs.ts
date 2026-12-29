@@ -108,7 +108,9 @@ export type TaskCommand =
   /** 把「待继续」的任务全部恢复运行。 */
   | { kind: "resumeAll" }
   /** 恢复已结束任务：带编号直接恢复，带关键词（或不带）只列候选。 */
-  | { kind: "restore"; id?: number; query?: string };
+  | { kind: "restore"; id?: number; query?: string }
+  /** 把任务交回电脑继续（必带编号）。 */
+  | { kind: "computerContinue"; id: number };
 
 /** owner-only 的指令：非登录者发送 → 短提示拒绝，**不**转发给大脑（避免大脑替用户执行越权动作）。 */
 export const OWNER_ONLY_KINDS: ReadonlySet<ChatCommand["kind"]> = new Set([
@@ -705,6 +707,27 @@ export const TASK_COMMAND_SPECS: CommandSpec<TaskCommand>[] = [
       const id = arg.match(/^#?\s*(\d+)$/);
       if (id) return { kind: "restore", id: Number(id[1]) };
       return { kind: "restore", query: arg };
+    },
+  },
+  {
+    id: "task.computerContinue",
+    section: "task",
+    zh: "电脑继续 <编号>",
+    slash: "/computer-continue <编号>",
+    cli: "wemind task-computer-continue <编号> [<key|label>]",
+    brief:
+      "把任务交回电脑上的 Agent 接着做：暂停当前这一轮并保留记录，回复在电脑上恢复该会话的命令；状态变为「待电脑继续」，微信不再自动恢复它，之后可用 wemind_task_handoff 交回来",
+    variants: [
+      "电脑继续 <编号>",
+      "电脑继续 #<编号>",
+      "电脑继续<编号>",
+      "/computer-continue <编号>",
+    ],
+    match: (t) => {
+      const m = foldWidth(t)
+        .trim()
+        .match(/^(?:电脑继续|\/computer-continue)\s*#?\s*(\d+)$/i);
+      return m ? { kind: "computerContinue", id: Number(m[1]) } : null;
     },
   },
   {

@@ -12,6 +12,7 @@ export type ControlAccountToolName =
   | "wemind_task_dispatch"
   | "wemind_task_inject"
   | "wemind_task_restore"
+  | "wemind_task_handoff"
   | "wemind_task_stop"
   | "wemind_attach_file"
   | "wemind_memory_search"
@@ -164,6 +165,34 @@ export const CONTROL_ACCOUNT_TOOLS: readonly ControlAccountToolDef[] = [
         .min(1)
         .optional()
         .describe("Idempotency key for retrying the same restore request."),
+    },
+  },
+  {
+    name: "wemind_task_handoff",
+    title: "Hand a local agent session to WeMind",
+    description:
+      'Hand a local agent session (by session_id) to WeMind as a task. Use this when unfinished work done by an agent on this computer should continue in WeChat. The caller must first stop writing to that session locally. The task is added as "等你回复" without auto-running; a running/waiting task on the same agent+session is rejected, and an existing on_computer task with the same session reuses its task id. CLI equivalent: wemind task-handoff <session-id> [--agent <name>] [--cwd <dir>] [--summary <text>].',
+    shape: {
+      session_id: z
+        .string()
+        .trim()
+        .min(1)
+        .max(512)
+        .describe("Agent session id to continue in WeMind."),
+      agent: z
+        .string()
+        .trim()
+        .min(1)
+        .optional()
+        .describe("Agent name that owns the session; defaults to the worker agent."),
+      cwd: z.string().trim().min(1).optional().describe("Working directory of the session."),
+      summary: z.string().trim().min(1).max(2000).optional().describe("Short task summary."),
+      requestId: z
+        .string()
+        .trim()
+        .min(1)
+        .optional()
+        .describe("Idempotency key for retrying the same handoff request."),
     },
   },
   {

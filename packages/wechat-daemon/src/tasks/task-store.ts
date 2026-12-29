@@ -18,7 +18,7 @@ import { type Usage, usageOf } from "../shared/usage.js";
 
 export const TASK_STORE_VERSION = 1;
 
-export type StoredTaskStatus = "pending" | "running" | "waiting" | "interrupted";
+export type StoredTaskStatus = "pending" | "running" | "waiting" | "interrupted" | "on_computer";
 
 /** 任务来源：brain 主动派发、用户微信指令、外部 MCP、本地 CLI；旧数据按 user 读。 */
 export type TaskOrigin = "brain" | "user" | "mcp" | "cli";
@@ -43,6 +43,8 @@ export type StoredTask = {
   restored?: boolean;
   /** 最近一次成功回合结束时 agent 自报的上下文用量（`usage_update`）；旧数据/agent 不报就没有。 */
   usage?: Usage;
+  /** 这条任务当前绑定的 agent 会话 ID；转回电脑继续时用来生成 resume 命令。 */
+  sessionId?: string;
 };
 
 export type TaskStore = {
@@ -77,7 +79,10 @@ export function loadTaskStore(dir: string = DATA_DIR): TaskStore {
       const userId = typeof e?.userId === "string" ? e.userId : "";
       if (!Number.isInteger(id) || id <= 0 || !userId) continue;
       const status: StoredTaskStatus =
-        e.status === "pending" || e.status === "running" || e.status === "waiting"
+        e.status === "pending" ||
+        e.status === "running" ||
+        e.status === "waiting" ||
+        e.status === "on_computer"
           ? e.status
           : "interrupted";
       const t: StoredTask = {
@@ -93,6 +98,7 @@ export function loadTaskStore(dir: string = DATA_DIR): TaskStore {
       if (e.restored === true) t.restored = true;
       if (typeof e.summary === "string" && e.summary.trim()) t.summary = e.summary;
       if (typeof e.cwd === "string" && e.cwd) t.cwd = e.cwd;
+      if (typeof e.sessionId === "string" && e.sessionId) t.sessionId = e.sessionId;
       if (e.origin === "brain" || e.origin === "user" || e.origin === "mcp" || e.origin === "cli")
         t.origin = e.origin;
       // 用量是可选派生字段：形状不对就当没存（列表显示「—」），不能让整张任务表因此丢行。

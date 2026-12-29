@@ -4,6 +4,7 @@ import { randomUUID } from "node:crypto";
 
 import type { LeveledLog } from "../../shared/io/leveled-log.js";
 import {
+  handoffTask,
   dispatchTask,
   findRecipientTask,
   injectTask,
@@ -25,6 +26,7 @@ import type {
   TaskApiListData,
   TaskApiShowData,
   TaskApiRestoreData,
+  TaskApiHandoffData,
 } from "../shared/task-api.js";
 import type { ControlSource } from "../shared/protocol.js";
 
@@ -66,6 +68,7 @@ export function taskView(t: Task, full = false): TaskView {
     startedAt: t.startedAt || null,
     cwd: t.cwd ?? null,
     origin: t.origin ?? null,
+    ...(t.sessionId ? { sessionId: t.sessionId } : {}),
     ...(t.lastOutput ? { lastOutput: full ? t.lastOutput : clip(t.lastOutput) } : {}),
     ...(t.summary ? { summary: t.summary } : {}),
     queuedMessages: t.pendingInjects?.length ?? 0,
@@ -183,10 +186,10 @@ export async function handleTaskApi(
   }
   const req = body as Record<string, unknown>;
   const action = typeof req.action === "string" ? req.action : "";
-  if (!["list", "show", "reply", "dispatch", "stop", "restore"].includes(action)) {
+  if (!["list", "show", "reply", "dispatch", "stop", "restore", "handoff"].includes(action)) {
     return failure(deps, "invalid_argument", `不认识的任务操作：${action || "（空）"}`);
   }
-  if (action === "dispatch" || action === "stop" || action === "restore") {
+  if (action === "dispatch" || action === "stop" || action === "restore" || action === "handoff") {
     if (deps.source === "worker") {
       return failure(
         deps,
@@ -197,7 +200,10 @@ export async function handleTaskApi(
   }
   if (action === "list") {
     const status = typeof req.status === "string" ? (req.status as TaskStatus) : undefined;
-    if (status && !["pending", "running", "waiting", "interrupted"].includes(status)) {
+    if (
+      status &&
+      !["pending", "running", "waiting", "interrupted", "on_computer"].includes(status)
+    ) {
       return failure(deps, "invalid_argument", `不认识的任务状态：${status}`);
     }
     const limit = Math.min(int(req.limit) ?? MAX_LIST, MAX_LIST);
@@ -401,6 +407,45 @@ export async function handleTaskApi(
     if (hit?.response) return hit.response;
     const text = await restoreTask(deps.owner, taskId, query || undefined);
     const response = success<TaskApiRestoreData>({ text }, requestId);
+    remember(key, fingerprint, response);
+    return response;
+  }
+
+  if (action === "handoff") {
+    const sessionId = typeof req.sessionId === "string" ? req.sessionId.trim() : "";
+    if (!sessionId) return failure(deps, "invalid_argument", "sessionId 不能为空。");
+    const requestId = typeof req.requestId === "string" ? req.requestId.trim() : undefined;
+    const fingerprint = canonical(req);
+    const key = idempotencyKey(deps, requestId);
+    const hit = replay(key, fingerprint);
+    if (hit?.conflict) {
+      return failure(
+        deps,
+        "request_conflict",
+        `requestId ${requestId} 已经用于另一条请求，内容不一致。`,
+        false,
+        { requestId },
+      );
+    }
+    if (hit?.response) return hit.response;
+    const cwd = typeof req.cwd === "string" && req.cwd.trim() ? req.cwd.trim() : undefined;
+    const badCwd = cwdProblem(cwd);
+    if (badCwd) return failure(deps, "invalid_argument", badCwd);
+    const summary = typeof req.summary === "string" ? req.summary.trim() : undefined;
+    if (summary && summary.length > 2000)
+      return failure(deps, "invalid_argument", "summary 超过 2000 字，精简到要点即可。");
+    const result = handoffTask(deps.owner, {
+      sessionId,
+      ...(typeof req.agent === "string" && req.agent.trim() ? { agent: req.agent.trim() } : {}),
+      ...(cwd ? { cwd } : {}),
+      ...(summary ? { summary } : {}),
+      origin: deps.source === "external" ? "cli" : "mcp",
+    });
+    if (!result.ok) return failure(deps, result.code, result.text);
+    const response = success<TaskApiHandoffData>(
+      { taskId: result.taskId, status: "waiting", text: result.text },
+      requestId,
+    );
     remember(key, fingerprint, response);
     return response;
   }

@@ -94,3 +94,9 @@ export const resumeAllInterrupted: typeof defaultRuntime.resumeAllInterrupted = 
   defaultRuntime.resumeAllInterrupted(...args);
 export const restoreTask: typeof defaultRuntime.restoreTask = (...args) =>
   defaultRuntime.restoreTask(...args);
+export const handoffTask: typeof defaultRuntime.handoffTask = (...args) =>
+  defaultRuntime.handoffTask(...args);
+export const handoffToComputer: typeof defaultRuntime.handoffToComputer = (...args) =>
+  defaultRuntime.handoffToComputer(...args);
+export const localResumeText: typeof defaultRuntime.localResumeText = (...args) =>
+  defaultRuntime.localResumeText(...args);

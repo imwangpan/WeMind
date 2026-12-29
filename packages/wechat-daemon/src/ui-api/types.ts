@@ -35,6 +35,7 @@ export type UiOverview = {
     running: number;
     waiting: number;
     interrupted: number;
+    on_computer: number;
   };
 };
 

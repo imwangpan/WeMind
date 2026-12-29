@@ -40,6 +40,7 @@ func testModel() Model {
 				Running     int `json:"running"`
 				Waiting     int `json:"waiting"`
 				Interrupted int `json:"interrupted"`
+				OnComputer  int `json:"on_computer"`
 			}{Total: 2, Running: 1}},
 		},
 		Tasks: map[string][]api.Task{

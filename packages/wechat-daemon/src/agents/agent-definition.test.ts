@@ -35,6 +35,7 @@ const EXPECTED_DATA_KEYS = [
   "env",
   "envDefaults",
   "restore",
+  "resumeCommand",
   "replayOnLoad",
   "firstFrameMs",
   "heartbeatMs",

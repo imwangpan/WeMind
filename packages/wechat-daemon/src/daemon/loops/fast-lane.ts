@@ -7,6 +7,7 @@ import {
 import {
   dispatchTask,
   findRecipientTask,
+  handoffToComputer,
   injectTask,
   liveTasks,
   listTasks,
@@ -478,6 +479,21 @@ export async function handleFastItem(deps: FastLaneDeps, item: QueuedMsg): Promi
       case "restore": {
         const r = await restoreTask(from, tcmd.id, tcmd.query);
         log.info(`task: restore(${tcmd.id ?? tcmd.query ?? "recent"}) ->`, r.replace(/\n/g, " | "));
+        await notice(r);
+        return;
+      }
+      case "computerContinue": {
+        const hadRecipient = mediaRoute.recipient(from)?.taskId;
+        let r = await handoffToComputer(from, tcmd.id);
+        if (listTasks(from).find((t) => t.id === tcmd.id)?.status === "on_computer") {
+          const dropped = purgeMediaRouteForStopped(ctx, from, tcmd.id);
+          if (dropped > 0) r += "\n（还有 " + dropped + " 个暂存的附件没有提交，已一并丢弃。）";
+          if (hadRecipient !== undefined && mediaRoute.recipient(from)?.taskId !== hadRecipient) {
+            const left = mediaRoute.stickyRecipient(from);
+            r += left ? `\n📭 收件人回退到常驻 #${left.taskId}。` : "\n📭 收件人已回到大脑。";
+          }
+        }
+        log.info(`task: computer-continue(#${tcmd.id}) ->`, r.replace(/\n/g, " | "));
         await notice(r);
         return;
       }

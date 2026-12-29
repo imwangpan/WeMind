@@ -22,6 +22,14 @@ export type TaskInboxOps = {
   resumeAll: (owner: string, ackId?: string) => string | Promise<string>;
   /** 恢复已结束任务：带编号直接恢复，带关键词只列候选。 */
   restore: (owner: string, id?: number, query?: string, ackId?: string) => string | Promise<string>;
+  /** 本地 Agent 把会话交给 WeMind。 */
+  handoff: (
+    owner: string,
+    input: { sessionId: string; agent?: string; cwd?: string; summary?: string },
+    ackId?: string,
+  ) => string | Promise<string>;
+  /** 把任务交回电脑继续。 */
+  computerContinue: (owner: string, id: number, ackId?: string) => string | Promise<string>;
   writeAck: (ackId: string | undefined, text: string) => void;
   log: LeveledLog;
 };
@@ -54,6 +62,8 @@ export async function scanTaskInbox(
       id?: number | string;
       ids?: unknown;
       query?: string;
+      sessionId?: string;
+      summary?: string;
       ack?: string;
       expiresAt?: number;
     };
@@ -135,6 +145,46 @@ export async function scanTaskInbox(
             ops.writeAck(ackId, `❌ 恢复请求执行出错：${String(e)}`);
           }
         })();
+      } else if (cmd.kind === "handoff") {
+        const ackId = cmd.ack === undefined ? undefined : String(cmd.ack);
+        const sessionId = typeof cmd.sessionId === "string" ? cmd.sessionId.trim() : "";
+        void (async () => {
+          try {
+            const r = await ops.handoff(
+              owner,
+              {
+                sessionId,
+                ...(cmd.agent ? { agent: String(cmd.agent) } : {}),
+                ...(cmd.cwd ? { cwd: String(cmd.cwd) } : {}),
+                ...(cmd.summary ? { summary: String(cmd.summary) } : {}),
+              },
+              ackId,
+            );
+            ops.log("info", "local task handoff:", String(r).slice(0, 80));
+          } catch (e) {
+            ops.log("error", "local task handoff error:", String(e));
+            ops.writeAck(ackId, `❌ 移交请求执行出错：${String(e)}`);
+          }
+        })();
+      } else if (cmd.kind === "computerContinue") {
+        const id = Number(cmd.id);
+        if (!Number.isInteger(id) || id <= 0) {
+          ops.writeAck(
+            cmd.ack === undefined ? undefined : String(cmd.ack),
+            "❌ 需要任务编号：wemind task-computer-continue <编号>",
+          );
+        } else {
+          const ackId = cmd.ack === undefined ? undefined : String(cmd.ack);
+          void (async () => {
+            try {
+              const r = await ops.computerContinue(owner, id, ackId);
+              ops.log("info", `local task computer-continue(#${id}):`, String(r).slice(0, 80));
+            } catch (e) {
+              ops.log("error", `local task computer-continue(#${id}) error:`, String(e));
+              ops.writeAck(ackId, `❌ 转电脑继续请求执行出错：${String(e)}`);
+            }
+          })();
+        }
       } else if (cmd.kind === "stop" || cmd.kind === "end") {
         const ids = Array.isArray(cmd.ids)
           ? cmd.ids.map(Number).filter((n) => Number.isInteger(n) && n > 0)

@@ -78,6 +78,9 @@ export const PARAM_NOTES = {
   "task-reply --expects-reply": "让对方在合适的时候显式回一条；只是提示，不保证对方一定回复。",
   "task-reply --request-id": "幂等键；同一个 requestId 重复调用不会重复入队（daemon 重启后失效）。",
   "task-whoami --task": "显式指定任务编号（不猜）；不加时按 WEMIND_TASK_ID 或父进程链推断。",
+  "task-handoff --agent": "这个本地会话属于哪个 agent；不写就用该任务/账号的默认 worker agent。",
+  "task-handoff --cwd": "本地会话原来的工作目录（绝对路径）；不写就用该账号 worker 默认工作区。",
+  "task-handoff --summary": "给这条任务的一句话摘要；不写就取会话 ID。",
 
   "chat --key": "查哪个账号（写 key 或 label）；不写就是默认账号（`accounts.json` 的 default）。",
   "chat --limit": "只显示最近 N 条，默认 list 20 / show 20 / search 10；翻更早的记录时调大。",

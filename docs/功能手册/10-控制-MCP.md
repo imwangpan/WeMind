@@ -2,7 +2,7 @@
 
 > 最后核对：2026-12-29
 
-**一句话**：让本机别的 AI（或大脑自己）通过 MCP 接口，管这台机器上正在跑的 WeMind 任务；还可以把要发到微信的文件/图片/视频暂存到当前回合。
+**一句话**：让本机别的 AI（或大脑自己）通过 MCP 接口，管这台机器上正在跑的 WeMind 任务；还可以把要发到微信的文件/图片/视频暂存到当前回合，或把电脑上的本地 Agent 会话交给 WeMind 接着做。
 
 **不是什么**：它不**直接收发**微信消息；那是 `@wemind/wechat-mcp` 的活。`wemind_attach_file` 只暂存媒体，由 daemon 随当前回合最终回复统一发出。两个包别装混。
 
@@ -85,19 +85,20 @@ wemind control-mcp remove --agent pi         # 卸载
 
 多账号入口（HTTP hub 或 stdio hub）下，所有**账号相关工具**额外带可选参数 `account`（账号 key 或唯一 label）；不传走默认账号，传了不存在的账号会报错并列出可用账号，不会回退到其它账号。账号无关工具（`wemind_help`、`wemind_agent_guide`、`wemind_agent_spec`、`wemind_agent_list`、`wemind_agent_check`）在 hub 进程本地执行，忽略 `account`。
 
-| 工具                   | 参数                                                                  | 干什么                                                      | worker 可用 |
-| ---------------------- | --------------------------------------------------------------------- | ----------------------------------------------------------- | ----------- |
-| `wemind_help`          | 无                                                                    | 打印使用说明（和 `wemind control-mcp instructions` 同一份） | 是          |
-| `wemind_account_list`  | 无                                                                    | 列出已登记账号：key、label、是否默认、daemon 是否在运行     | 是          |
-| `wemind_daemon_status` | 无                                                                    | 版本、pid、登录者、数据目录、各状态任务数                   | 是          |
-| `wemind_whoami`        | 无                                                                    | 当前会话身份：`from_task_id`、`can_dispatch`、owner、source | 是          |
-| `wemind_task_list`     | 无                                                                    | 列出任务（表格 + JSON）                                     | 是          |
-| `wemind_task_status`   | `task_id`                                                             | 看一条任务的详情                                            | 是          |
-| `wemind_task_dispatch` | `instruction`、`context?`、`agent?`、`cwd?`                           | 派一条后台任务，返回 `#N`                                   | 否（隐藏）  |
-| `wemind_task_inject`   | `task_id`、`text`（上限 16000 字）、`expects_reply?`、`from_task_id?` | 给任务补话：等你回复→立即交付；运行中→排队进下一轮          | 是          |
-| `wemind_task_stop`     | `task_id` 或 `"all"`                                                  | 停一条或全部                                                | 否（隐藏）  |
-| `wemind_task_restore`  | `task_id?`、`query?`                                                  | 恢复已结束任务；只给 `query` 或不给参数只列候选             | 否（隐藏）  |
-| `wemind_attach_file`   | `source`、`kind?`（`auto`/`image`/`file`/`video`）、`from_task_id?`   | 暂存图片/文件/视频，随当前回合最终回复统一发到微信          | 是          |
+| 工具                   | 参数                                                                  | 干什么                                                                   | worker 可用 |
+| ---------------------- | --------------------------------------------------------------------- | ------------------------------------------------------------------------ | ----------- |
+| `wemind_help`          | 无                                                                    | 打印使用说明（和 `wemind control-mcp instructions` 同一份）              | 是          |
+| `wemind_account_list`  | 无                                                                    | 列出已登记账号：key、label、是否默认、daemon 是否在运行                  | 是          |
+| `wemind_daemon_status` | 无                                                                    | 版本、pid、登录者、数据目录、各状态任务数                                | 是          |
+| `wemind_whoami`        | 无                                                                    | 当前会话身份：`from_task_id`、`can_dispatch`、owner、source              | 是          |
+| `wemind_task_list`     | 无                                                                    | 列出任务（表格 + JSON）                                                  | 是          |
+| `wemind_task_status`   | `task_id`                                                             | 看一条任务的详情                                                         | 是          |
+| `wemind_task_dispatch` | `instruction`、`context?`、`agent?`、`cwd?`                           | 派一条后台任务，返回 `#N`                                                | 否（隐藏）  |
+| `wemind_task_inject`   | `task_id`、`text`（上限 16000 字）、`expects_reply?`、`from_task_id?` | 给任务补话：等你回复→立即交付；运行中→排队进下一轮                       | 是          |
+| `wemind_task_stop`     | `task_id` 或 `"all"`                                                  | 停一条或全部                                                             | 否（隐藏）  |
+| `wemind_task_restore`  | `task_id?`、`query?`                                                  | 恢复已结束任务；只给 `query` 或不给参数只列候选                          | 否（隐藏）  |
+| `wemind_task_handoff`  | `session_id`、`agent?`、`cwd?`、`summary?`、`requestId?`              | 把电脑上的本地 Agent 会话交给 WeMind，接回为「等你回复」任务，不自动运行 | 否（隐藏）  |
+| `wemind_attach_file`   | `source`、`kind?`（`auto`/`image`/`file`/`video`）、`from_task_id?`   | 暂存图片/文件/视频，随当前回合最终回复统一发到微信                       | 是          |
 
 **边界**：
 
@@ -111,6 +112,7 @@ wemind control-mcp remove --agent pi         # 卸载
 - worker 调用 `wemind_task_inject` 时必须能证明自己是谁：ACP 会话由 WeMind 自动带当前任务编号；配置文件型 worker 复用 MCP 进程时，要显式传 `from_task_id`。配置文件型 worker 的 `wemind_whoami` 只读 MCP 进程 env，任务编号为 `null`；从首轮任务提示里的「你的任务编号是 #N」读编号，或跑 CLI `wemind task-whoami --json`（CLI 还会查父进程链）。worker 不能给自己发消息，也不能结束任务。
 - `expects_reply` 只是请对方在合适时用 `task-reply` 回一条，不是强制回执；发送方需要结果时，后续用 `wemind_task_status` 或 CLI `task-show` 查看。
 - `wemind_task_stop` 不传 `task_id` 时，只在“恰好一条在跑”时才停；多条会要求指明。
+- `wemind_task_handoff` 要求会话没有被同账号同 agent 的待开始/运行中/等你回复任务占用；已有「待电脑继续」任务时会复用原编号。同一个 `session_id` 同一时间只能有一个写者，交回前先停掉电脑端。
 
 任务工具除文本外还会返回 `structuredContent`：`{schemaVersion:1, ok, data|error}`，方便 Agent 直接读编号、投递状态和错误码。当前 MCP SDK 没有 `outputSchema`，所以以 `structuredContent` 为准。
 

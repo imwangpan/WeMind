@@ -171,6 +171,8 @@ export type ResolvedAgent = {
   /** adapter 的实际来源（内置模块名或绝对路径）；`agent show` 用它展示「会执行哪段代码」。 */
   adapterSource?: string;
   restore?: "load" | "resume";
+  /** 在本机终端续跑该 agent 某个会话的命令模板（`{sessionId}` 占位）。 */
+  resumeCommand?: string;
   /** session/load|resume 返回后还会异步回放历史帧：恢复后先等帧流安静，再开始本轮提问。 */
   replayOnLoad: boolean;
   firstFrameMs?: number;
@@ -490,6 +492,7 @@ function resolveAgentCore(
     hooks: preset.hooks,
     adapterSource: preset.adapterSource,
     restore: preset.restore,
+    resumeCommand: preset.resumeCommand,
     replayOnLoad: preset.replayOnLoad ?? false,
     firstFrameMs: preset.firstFrameMs,
     heartbeatMs: preset.heartbeatMs,

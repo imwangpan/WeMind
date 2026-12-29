@@ -26,6 +26,7 @@ function seedTasks(): void {
           status: "waiting",
           turns: 1,
           startedAt: 1,
+          sessionId: "sess-api-1",
         },
         {
           id: 2,
@@ -301,6 +302,19 @@ describe("任务 API", () => {
     if (!res.ok) return;
     expect(seen).toEqual([2]);
     expect(res.data).toMatchObject({ text: expect.stringContaining("清理 1 个") });
+  });
+
+  it("show/list 输出 sessionId，空会话不输出该字段", async () => {
+    const show = await call("external", undefined, { action: "show", taskId: 1 });
+    expect(show.ok).toBe(true);
+    if (!show.ok) return;
+    expect((show.data as { task: { sessionId?: string } }).task.sessionId).toBe("sess-api-1");
+    const list = await call("external", undefined, { action: "list" });
+    expect(list.ok).toBe(true);
+    if (!list.ok) return;
+    const tasks = (list.data as { tasks: Array<{ taskId: number; sessionId?: string }> }).tasks;
+    expect(tasks.find((t) => t.taskId === 1)?.sessionId).toBe("sess-api-1");
+    expect(tasks.find((t) => t.taskId === 2)?.sessionId).toBeUndefined();
   });
 
   it("show --full 返回完整 lastOutput", async () => {

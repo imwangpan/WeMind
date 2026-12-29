@@ -91,6 +91,7 @@ function taskView(t: Task) {
     started_at: t.startedAt || null,
     cwd: t.cwd ?? null,
     origin: t.origin ?? null,
+    ...(t.sessionId ? { session_id: t.sessionId } : {}),
     last_output: clip(t.lastOutput),
     ...(t.summary ? { summary: t.summary } : {}),
     queued_messages: t.pendingInjects?.length ?? 0,
@@ -152,6 +153,7 @@ export function registerControlTools(server: McpServer, deps: ControlToolDeps): 
         running: tasks.filter((t) => t.status === "running").length,
         waiting: tasks.filter((t) => t.status === "waiting").length,
         interrupted: tasks.filter((t) => t.status === "interrupted").length,
+        on_computer: tasks.filter((t) => t.status === "on_computer").length,
         total: tasks.length,
       };
       const status = {
@@ -427,6 +429,46 @@ export function registerControlTools(server: McpServer, deps: ControlToolDeps): 
         } catch (e) {
           deps.log("warn", "control-mcp: restore failed:", String(e));
           return errorResult("internal_error", `恢复任务失败：${String(e)}`);
+        }
+      },
+    );
+    server.registerTool(
+      "wemind_task_handoff",
+      controlToolRegistration("wemind_task_handoff"),
+      async (input) => {
+        const { session_id, agent, cwd, summary, requestId } = input as {
+          session_id: string;
+          agent?: string;
+          cwd?: string;
+          summary?: string;
+          requestId?: string;
+        };
+        try {
+          const response = await handleTaskApi(
+            {
+              owner,
+              source: deps.source,
+              ...(deps.fromTaskId !== undefined ? { fromTaskId: deps.fromTaskId } : {}),
+              log: deps.log,
+              ...(deps.onTaskStopped ? { onTaskStopped: deps.onTaskStopped } : {}),
+            },
+            {
+              action: "handoff",
+              sessionId: session_id,
+              ...(agent ? { agent } : {}),
+              ...(cwd ? { cwd } : {}),
+              ...(summary ? { summary } : {}),
+              ...(requestId ? { requestId } : {}),
+            },
+          );
+          if (!response.ok) {
+            return structuredResult(response.error.message, response.error, true);
+          }
+          const data = response.data as { text: string; taskId: number; status: string };
+          return structuredResult(data.text, data);
+        } catch (e) {
+          deps.log("warn", "control-mcp: handoff failed:", String(e));
+          return errorResult("internal_error", `移交任务失败：${String(e)}`);
         }
       },
     );

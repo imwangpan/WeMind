@@ -86,4 +86,7 @@ export const CLI_EXAMPLES = {
   "task-stop <编号|all> [<key|label>] [--json]": "wemind task-stop 3 --json",
   "task-end <编号|all> [<key|label>] [--json]": "wemind task-end 3 --json",
   "task-restore [编号|关键词] [<key|label>]": "wemind task-restore 3",
+  "task-handoff <会话 ID> [<key|label>] [--agent <名字>] [--cwd <目录>] [--summary <摘要>]":
+    "wemind task-handoff 3f2c9a10-... --agent claude-code --cwd D:\\work\\demo",
+  "task-computer-continue <编号> [<key|label>]": "wemind task-computer-continue 3",
 };

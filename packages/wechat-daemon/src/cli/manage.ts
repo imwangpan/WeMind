@@ -30,6 +30,8 @@ import { isApplyRunning } from "./apply-orchestrator.js";
 import { pickKey, resolveKey } from "./cli-context.js";
 import {
   cmdTask,
+  cmdTaskComputerContinue,
+  cmdTaskHandoff,
   cmdTaskList,
   cmdTaskReply,
   cmdTaskResumeAll,
@@ -38,6 +40,7 @@ import {
   cmdTaskEnd,
   cmdTaskStop,
   parseTaskReplyArgs,
+  resolveTaskCwd,
 } from "./subcommands/cli-task.js";
 import {
   cmdTaskDispatchJson,
@@ -343,6 +346,51 @@ export async function runManage(argv: string[]): Promise<void> {
       const idMatch = first?.match(/^[#＃]?(\d+)$/);
       if (idMatch) print(await cmdTaskRestore(Number(idMatch[1]), undefined, second));
       else print(await cmdTaskRestore(undefined, first || undefined, first ? second : undefined));
+      break;
+    }
+    case "task-handoff": {
+      let agent: string | undefined;
+      let cwdArg: string | undefined;
+      let summary: string | undefined;
+      const positional: string[] = [];
+      for (let i = 0; i < rest.length; i++) {
+        const a = rest[i];
+        if (a === "--agent" || a === "--cwd" || a === "--summary") {
+          const v = rest[i + 1];
+          if (v === undefined || v === "" || v.startsWith("--")) throw new Error(`${a} 缺少参数值`);
+          if (a === "--agent") agent = v;
+          else if (a === "--cwd") cwdArg = v;
+          else summary = v;
+          i++;
+        } else positional.push(a);
+      }
+      const [sessionId, sel] = positional;
+      if (!sessionId) {
+        print(
+          "用法: wemind task-handoff <session-id> [<key|label>] [--agent <名字>] [--cwd <目录>] [--summary <摘要>]",
+        );
+        break;
+      }
+      print(
+        await cmdTaskHandoff(
+          sessionId,
+          {
+            ...(agent ? { agent } : {}),
+            ...(cwdArg ? { cwd: resolveTaskCwd(cwdArg) } : {}),
+            ...(summary ? { summary } : {}),
+          },
+          sel,
+        ),
+      );
+      break;
+    }
+    case "task-computer-continue": {
+      const idMatch = rest[0]?.match(/^[#＃]?(\d+)$/);
+      if (!idMatch) {
+        print("用法: wemind task-computer-continue <编号> [<key|label>]");
+        break;
+      }
+      print(await cmdTaskComputerContinue(Number(idMatch[1]), rest[1]));
       break;
     }
     case "task-list": {
@@ -651,6 +699,10 @@ ${renderHelp("owner", "cli", { sections: ["brain", "session", "task", "misc"] })
                                  查看单条任务：状态、agent、摘要、轮次、工作目录、排队消息、最近结果
   task-whoami [<key|label>] [--task <编号>] [--json]
                                  查看当前进程所属的任务编号（WEMIND_TASK_ID 或父进程 worker 记录），找不到返回 null
+  task-handoff <会话 ID> [<key|label>] [--agent <名字>] [--cwd <目录>] [--summary <摘要>]
+                                 把电脑上的本地 Agent 会话交给 WeMind，接回为「等你回复」任务（不自动运行）
+  task-computer-continue <编号> [<key|label>]
+                                 把一条任务转回电脑继续（状态变为「待电脑继续」并给出本地恢复命令）
 
 说明：key = 由微信 botId 派生的唯一标识（目录名）；label = 人类可读别名。多数命令可用 key 或 label。
 省略账号的命令（start/stop/restart 不带参数 = **全部账号**）：每个号是独立进程，只动一个会让其余账号停在另一套代码上；只动一个要显式写 key/label。会话/任务类命令仍用**默认账号**：首个登记的账号自动成为默认，可用 set-default 改、list 里看 [默认]。

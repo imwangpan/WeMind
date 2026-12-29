@@ -740,7 +740,7 @@ export interface components {
       uptimeMs: number;
     };
     /** @enum {string} */
-    TaskStatus: "pending" | "running" | "waiting" | "interrupted";
+    TaskStatus: "pending" | "running" | "waiting" | "interrupted" | "on_computer";
     Task: {
       /** Format: int64 */
       id: number;
@@ -792,6 +792,7 @@ export interface components {
       running: number;
       waiting: number;
       interrupted: number;
+      on_computer: number;
     };
     Logs: {
       path: string;

@@ -16,6 +16,7 @@
   "settingsBase": "settings.json",
   "credentialFiles": [".env", "oauth_creds.json", "google_accounts.json"],
   "modelArg": "--model",
+  "resumeCommand": "gemini --resume {sessionId}",
   "replayOnLoad": true,
   "adapter": { "module": "builtin:gemini", "apiVersion": 1 },
   "notes": [

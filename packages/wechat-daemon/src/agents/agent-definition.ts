@@ -98,6 +98,8 @@ export type AgentDefinition = {
 
   // —— 会话与能力 ——
   restore?: AgentRestoreMode;
+  /** 在本机终端续跑该 agent 某个会话的命令模板；`{sessionId}` 会被替换成会话 ID。 */
+  resumeCommand?: string;
   replayOnLoad?: boolean;
   images?: boolean;
   sessionMode?: string;
@@ -173,6 +175,7 @@ const DEFINITION_DATA_KEYS: Record<
   mcpDelivery: true,
   // —— 会话与能力 ——
   restore: true,
+  resumeCommand: true,
   replayOnLoad: true,
   images: true,
   sessionMode: true,
@@ -326,6 +329,11 @@ export const AGENT_DEFINITION_FIELDS: readonly AgentDefinitionField[] = [
     key: "restore",
     kind: { kind: "enum", values: AGENT_RESTORE_MODES },
     desc: "恢复会话的方式：load / resume（两个都不支持时退化为新建会话）",
+  },
+  {
+    key: "resumeCommand",
+    kind: { kind: "string" },
+    desc: "在本机终端续跑该 agent 某个会话的命令模板（用 {sessionId} 占位）；没有时提示用户用 agent 自己的恢复命令",
   },
   {
     key: "replayOnLoad",
