@@ -189,7 +189,7 @@ export function removeHubRuntime(root: string = WEMIND_ROOT, pid?: number): void
 }
 
 export function explicitHubPortFromEnv(env: NodeJS.ProcessEnv = process.env): number | null {
-  // 默认读本进程环境；这里直接写 process.env.XXX，文档生成器才能识别并保留该变量条目。
+  // 默认读本进程环境；这里直接访问进程环境变量，文档生成器才能从代码里识别并保留该变量条目。
   const text =
     env === process.env
       ? process.env.WEMIND_CONTROL_HUB_PORT?.trim()
