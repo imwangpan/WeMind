@@ -84,6 +84,30 @@
 
 ## 实测验证
 
+### 真实 Agent 端到端实测（2026-12-29）
+
+在临时 `WEMIND_HOME`、临时账号数据（默认 `acct-a`，含 `acct-a`/`acct-b`）和端口 `18777` 下，通过临时目录或单次命令参数接入固定控制 MCP，让真实 Agent 调用 `wemind_account_list`；未改动真实 `~/.wemind` 和各 Agent 现有配置。
+
+| Agent              | 版本    | 接入方式                                                                     | 结果                                      |
+| ------------------ | ------- | ---------------------------------------------------------------------------- | ----------------------------------------- |
+| pi                 | 1.12.0  | HTTP 固定配置（`print-config --http`，`type:http`）写入临时 `mcp.json`       | 通过；返回默认账号和两个账号              |
+| OpenCode           | 2.6.7   | 原生 `mcp.wemind_control`（`type:remote`）                                   | 通过；返回同样账号列表（见下方格式差距）  |
+| Codex              | 0.180.0 | 固定 stdio `node <cli.js> control-mcp proxy`，命令参数注入临时 `WEMIND_HOME` | 通过；返回同样账号列表                    |
+| Gemini CLI         | 0.74.1  | 固定 HTTP 条目（`type:http`，`url`）写入临时 `settings.json`                 | 通过；返回同样账号列表                    |
+| Cline              | 3.0.77  | 原生配置 `type:streamableHttp`，`CLINE_MCP_SETTINGS_PATH` 指向临时配置       | 通过；`toolCallCount:1`，返回同样账号列表 |
+| GitHub Copilot CLI | 1.0.129 | `--additional-mcp-config` 加载固定 HTTP 配置                                 | 通过；返回同样账号列表                    |
+| Claude Code        | 2.1.358 | `claude -p` 多种临时配置/模型尝试                                            | 未完成；`-p` 全部超时无输出               |
+
+各 Agent 实测均使用本机现有模型/网关，部分需要临时覆盖默认模型（默认模型名已失效或不可用，与本改动无关）：OpenCode `tencent/hy4.1-flash`、Codex `auto/deepseek-v4.1-flash`、Gemini `auto/hy4.1-flash`、Cline `workbuddy-ai/deepseek-v4.1-flash`、Copilot `magpie/auto/deepseek-v4.1-flash`、pi 沿用现有默认模型。
+
+实测发现的安装格式差距（尚未修改，另案处理）：
+
+- Cline：`wemind control-mcp install --agent cline` 当前写出的条目是 `type:http` 的 `mcp.json`；真实 Cline CLI 只识别 `type:streamableHttp`，且默认读取 `data/settings/cline_mcp_settings.json`（仅在设置 `CLINE_MCP_SETTINGS_PATH` 时读指定文件）。直接用安装输出接入时工具列表里没有 `wemind_control`；把类型改为 `streamableHttp` 后同一路径配置可正常调用。
+- OpenCode：真实配置使用顶层 `mcp.<name>` + `type:remote`；WeMind 定义当前按 `mcp.servers.<name>` 写入，真实 CLI 不加载该形状。
+- Claude Code：本机 `claude -p` 简单提示也超时无输出，无法确认是配置问题还是本机 CLI/网关问题，因此没有完成真实调用数据。
+
+### CLI 与自动化测试
+
 2026-12-29 在临时 `WEMIND_HOME`、端口 `18777` 下用构建后的 `packages/wechat-daemon/dist/cli.js` 实测：
 
 - `wemind control-mcp print-config --stdio`：输出固定 `node <cli.js> control-mcp proxy`，无 `--key` / `--source`。
