@@ -9,7 +9,14 @@ import { agentRuntime } from "../agents/config/runtime.js";
 import { controlBrainConfigEntry } from "../agents/managed/mcp-brain.js";
 import { pickKey } from "../cli/cli-context.js";
 import { ensureControlHub } from "./hub/manager.js";
-import { ensureHubToken, hubPortFromEnv, readHubRuntime, readHubToken } from "./hub/state.js";
+import {
+  HUB_DEFAULT_PORT,
+  ensureHubToken,
+  explicitHubPortFromEnv,
+  readHubPort,
+  readHubRuntime,
+  readHubToken,
+} from "./hub/state.js";
 
 const log = createLogger("wechat-daemon/control-mcp");
 
@@ -119,9 +126,11 @@ export function hubEntryDefinition(root: string = WEMIND_ROOT): ControlConfigEnt
   // 这样 status/remove 不会因为 hub 暂时没跑就误判成“已过期”。
   const token = readHubToken(root);
   if (!token) return {};
+  // 优先显式环境变量；否则用上次实际监听并持久化的端口（自定义端口停 hub 后也能比对一致），最后才回退默认端口。
+  const port = explicitHubPortFromEnv() ?? readHubPort(root) ?? HUB_DEFAULT_PORT;
   return {
     type: "http",
-    url: `http://127.0.0.1:${hubPortFromEnv()}/mcp`,
+    url: `http://127.0.0.1:${port}/mcp`,
     headers: { Authorization: `Bearer ${token}` },
   };
 }

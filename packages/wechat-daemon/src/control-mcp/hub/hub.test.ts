@@ -6,9 +6,10 @@ import path from "node:path";
 import { Client, StreamableHTTPClientTransport } from "@modelcontextprotocol/client";
 import { toNodeHandler } from "@modelcontextprotocol/node";
 import { McpServer, createMcpHandler } from "@modelcontextprotocol/server";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { startControlHubServer } from "./service.js";
+import { ensureHubToken, readHubToken } from "./state.js";
 import { callHubTool } from "./router.js";
 import { ensureControlHubAsync } from "./manager.js";
 import { killProcessTrees } from "../../shared/process/kill-tree.js";
@@ -239,7 +240,7 @@ describe("hub HTTP 服务", () => {
     expect(second.runtime.token).toBe(token);
   });
 
-  it("忽略外部客户端伪造的 x-wemind 身份头", async () => {
+  it("忽略外部客户端伪造的身份头，但透传工作目录 x-wemind-cwd", async () => {
     writeRegistry(root, { aaaa1111aaaa1111: { label: "小明", addedAt: 1 } }, "aaaa1111aaaa1111");
     const captured: Array<Record<string, unknown>> = [];
     await startFakeDaemon(path.join(root, "aaaa1111aaaa1111"), "A", undefined, captured);
@@ -271,7 +272,22 @@ describe("hub HTTP 服务", () => {
     const forwarded = captured.at(-1) ?? {};
     expect(forwarded["x-wemind-source"]).toBeUndefined();
     expect(forwarded["x-wemind-task-id"]).toBeUndefined();
-    expect(forwarded["x-wemind-cwd"]).toBeUndefined();
+    expect(forwarded["x-wemind-cwd"]).toBe("C:/forged");
+  });
+
+  it("并发首次启动不会覆盖另一个进程已发布的 token", () => {
+    const dir = path.join(root, "token-race");
+    fs.mkdirSync(dir, { recursive: true });
+    const spy = vi.spyOn(fs, "linkSync").mockImplementationOnce((_tmp, target) => {
+      fs.writeFileSync(target, "winner-token\n");
+      throw Object.assign(new Error("EEXIST"), { code: "EEXIST" });
+    });
+    try {
+      expect(ensureHubToken(dir)).toBe("winner-token");
+      expect(readHubToken(dir)).toBe("winner-token");
+    } finally {
+      spy.mockRestore();
+    }
   });
 });
 

@@ -368,7 +368,7 @@ export function registerControlTools(server: McpServer, deps: ControlToolDeps): 
 
   server.registerTool(
     "wemind_attach_file",
-    controlToolRegistration("wemind_attach_file"),
+    controlToolRegistration("wemind_attach_file", { strict: true }),
     async (input) => {
       if (!deps.attachFile) {
         return errorResult("NO_ACTIVE_TURN", "当前没有可接收附件的微信回合。");

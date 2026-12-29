@@ -315,10 +315,14 @@ export function controlToolDef(name: ControlAccountToolName): ControlAccountTool
   return def;
 }
 
-/** 生成 MCP server 注册所需的元数据与严格 schema。 */
+/**
+ * 生成 MCP server 注册所需的元数据与输入 schema。
+ * 默认沿用 MCP SDK 的默认行为（忽略多余字段）；只有 wemind_attach_file 历史上就是 strict，
+ * 为避免旧客户端带多余参数从「被忽略」变成「报错」，不要把 strict 扩散到其它工具。
+ */
 export function controlToolRegistration(
   name: ControlAccountToolName,
-  opts: { worker?: boolean } = {},
+  opts: { worker?: boolean; strict?: boolean } = {},
 ): {
   title: string;
   description: string;
@@ -326,11 +330,12 @@ export function controlToolRegistration(
   inputSchema: z.ZodObject<z.ZodRawShape>;
 } {
   const def = controlToolDef(name);
+  const schema = z.object(def.shape);
   return {
     title: def.title,
     description: opts.worker ? (def.workerDescription ?? def.description) : def.description,
     ...(def.annotations ? { annotations: def.annotations } : {}),
-    inputSchema: z.object(def.shape).strict(),
+    inputSchema: opts.strict ? schema.strict() : schema,
   };
 }
 

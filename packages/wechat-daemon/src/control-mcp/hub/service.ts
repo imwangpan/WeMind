@@ -24,6 +24,7 @@ import {
   ensureHubToken,
   hubPortFromEnv,
   removeHubRuntime,
+  writeHubPort,
   writeHubRuntime,
   type ControlHubRuntime,
 } from "./state.js";
@@ -43,9 +44,18 @@ export type ControlHubHandle = {
   close: () => Promise<void>;
 };
 
-function contextFromHeaders(_req: http.IncomingMessage): ControlContext {
-  // hub 只对外部客户端开放：身份头一律忽略，不能让调用方伪装成 brain/worker 提权。
-  return { source: "external" };
+function headerValue(req: http.IncomingMessage, name: string): string | undefined {
+  const raw = req.headers[name];
+  const value = Array.isArray(raw) ? raw[0] : raw;
+  const trimmed = value?.trim();
+  return trimmed || undefined;
+}
+
+function contextFromHeaders(req: http.IncomingMessage): ControlContext {
+  // hub 只对外部客户端开放：source / task-id 身份头一律忽略，不能让调用方伪装成 brain/worker 提权；
+  // cwd 只是工作目录提示，外部客户端（如本地 Agent 的 MCP 配置）需要它来解析记忆项目作用域。
+  const cwd = headerValue(req, "x-wemind-cwd");
+  return { source: "external", ...(cwd ? { cwd } : {}) };
 }
 
 /**
@@ -128,6 +138,7 @@ export async function startControlHubServer(opts: ControlHubOptions): Promise<Co
     version: opts.version,
     startedAt: Date.now(),
   };
+  writeHubPort(actualPort, root);
   writeHubRuntime(runtime, root);
 
   let closed = false;

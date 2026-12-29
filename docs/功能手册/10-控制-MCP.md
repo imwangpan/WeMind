@@ -1,6 +1,6 @@
 # 10 控制 MCP
 
-> 最后核对：2026-12-28
+> 最后核对：2026-12-29
 
 **一句话**：让本机别的 AI（或大脑自己）通过 MCP 接口，管这台机器上正在跑的 WeMind 任务；还可以把要发到微信的文件/图片/视频暂存到当前回合。
 
@@ -31,7 +31,7 @@
 
 **一句话**：三种接法，按客户端能力选一种；多账号下所有客户端都连固定的全局入口，不再按账号各写一份。
 
-全局 hub 由 `wemind start` / `restart` 自动拉起（`wemind control-mcp hub status|start|stop|restart` 可手动管理），端口默认 `8777`，可用 `WEMIND_CONTROL_HUB_PORT` 改；状态文件是 `<WEMIND_ROOT>/control-hub.json`，日志在 `<WEMIND_ROOT>/logs/control-hub.log`。token 首次生成后持久保存，重启或升级不变。
+全局 hub 由 `wemind start` / `restart` 自动拉起（`wemind control-mcp hub status|start|stop|restart` 可手动管理），端口默认 `8777`，可用 `WEMIND_CONTROL_HUB_PORT` 改；状态文件是 `<WEMIND_ROOT>/control-hub.json`，日志在 `<WEMIND_ROOT>/logs/control-hub.log`。token 单独持久保存在 `<WEMIND_ROOT>/control-hub.token`（权限 0600，首次生成后重启或升级不变）；实际监听端口记在 `<WEMIND_ROOT>/control-hub.port`，hub 停止后 `status` 仍能按它比对已安装配置。
 
 ### 接法一：HTTP 直连 hub（适合支持 HTTP MCP 的客户端）
 
