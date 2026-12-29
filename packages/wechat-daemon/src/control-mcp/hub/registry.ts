@@ -4,6 +4,11 @@ import path from "node:path";
 import { WEMIND_ROOT } from "@wemind/wechat-ilink-core";
 import { readControlRuntimeFile } from "../shared/runtime.js";
 import { CONTROL_RUNTIME_FILE, type ControlRuntime } from "../shared/protocol.js";
+import {
+  CLI_PID_MARKERS,
+  commandLines,
+  identifyProcess,
+} from "../../shared/process/proc-identity.js";
 
 export type HubAccountTarget = {
   key: string;
@@ -76,12 +81,8 @@ export function hubDefaultKey(root: string = WEMIND_ROOT): string | undefined {
 
 export function runtimePidAlive(runtime: ControlRuntime): boolean {
   if (!Number.isInteger(runtime.pid) || runtime.pid <= 0) return false;
-  try {
-    process.kill(runtime.pid, 0);
-    return true;
-  } catch (e) {
-    return (e as NodeJS.ErrnoException).code === "EPERM";
-  }
+  // pid 会被复用：只探活会把别的进程误认成 daemon。确认是 other 才算退出；unknown（查不到命令行）不能当 other。
+  return identifyProcess(runtime.pid, CLI_PID_MARKERS, commandLines([runtime.pid])) !== "other";
 }
 
 export function resolveHubAccount(
@@ -92,7 +93,8 @@ export function resolveHubAccount(
   if (!accounts.length) {
     throw new Error("没有指定账号，且还没有登录任何账号。先运行 wemind login。");
   }
-  if (selector !== undefined && selector !== "") {
+  if (selector !== undefined) {
+    if (selector.trim() === "") throw new Error("账号选择不能为空。");
     const exact = accounts.find((a) => a.key === selector);
     if (exact) return { key: exact.key, label: exact.label, dataDir: exact.dataDir };
     const byLabel = accounts.filter((a) => a.label === selector);

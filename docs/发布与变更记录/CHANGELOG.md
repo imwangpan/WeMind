@@ -11,6 +11,10 @@
 - **控制 MCP 多账号统一入口**：新增全局 hub（`<根>/control-hub.json`，默认 `127.0.0.1:8777`，持久 token），`wemind start` 自动拉起；`control-mcp print-config` 默认输出 hub HTTP 配置，无 key 的 stdio proxy 变为多账号 stdio hub；所有账号相关工具新增可选 `account` 参数与 `wemind_account_list`；`control-mcp install` 无 key 写 hub 配置，带 key 保留旧的钉死账号配置。账号目录 HTTP 端点与 brain/worker 钉死模式不变。
 - **默认账号流程**：首个登录账号自动成为默认账号；登录第二个起在交互终端询问是否切换默认，可用 `--default` / `--no-default` 显式指定；`set-default` 输出默认账号影响范围。
 
+### Fixed
+
+- **控制 MCP 多账号审查修复**：hub token 独立持久化，重启或升级后已安装配置仍有效；修正 `control-mcp status` 的“已安装/已过期”文案；hub 忽略外部客户端伪造的身份头；`install --dry-run` 不再拉起 hub；修正首个账号 `--no-default` 与删除默认账号的提示；hub 与 daemon 共用同一份工具目录与 schema；watchdog 退出时清理 hub 子进程，并发启动时等待已有 hub 就绪；修正 pid 复用误判、空账号选择与自定义根目录透传。
+
 ## [2.4.3] — 2026-12-19
 
 ### Fixed

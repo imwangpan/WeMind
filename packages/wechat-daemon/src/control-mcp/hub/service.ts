@@ -1,6 +1,5 @@
 import http from "node:http";
 import { AsyncLocalStorage } from "node:async_hooks";
-import { randomBytes } from "node:crypto";
 import type { AddressInfo } from "node:net";
 
 import { WEMIND_ROOT } from "@wemind/wechat-ilink-core";
@@ -8,7 +7,7 @@ import { createMcpHandler } from "@modelcontextprotocol/server";
 import { toNodeHandler } from "@modelcontextprotocol/node";
 
 import type { LeveledLog } from "../../shared/io/leveled-log.js";
-import type { ControlContext, ControlSource } from "../shared/protocol.js";
+import type { ControlContext } from "../shared/protocol.js";
 import {
   allowedHost,
   allowedOrigin,
@@ -22,8 +21,8 @@ import {
   HUB_HEALTH_PATH,
   HUB_MCP_PATH,
   HUB_PROTOCOL,
+  ensureHubToken,
   hubPortFromEnv,
-  readHubRuntime,
   removeHubRuntime,
   writeHubRuntime,
   type ControlHubRuntime,
@@ -44,22 +43,9 @@ export type ControlHubHandle = {
   close: () => Promise<void>;
 };
 
-function headerValue(req: http.IncomingMessage, name: string): string | undefined {
-  const raw = req.headers[name];
-  return typeof raw === "string" && raw.trim() ? raw.trim() : undefined;
-}
-
-function contextFromHeaders(req: http.IncomingMessage): ControlContext {
-  const sourceHeader = headerValue(req, "x-wemind-source");
-  const source: ControlSource =
-    sourceHeader === "worker" ? "worker" : sourceHeader === "brain" ? "brain" : "external";
-  const rawTaskId = headerValue(req, "x-wemind-task-id");
-  const taskId =
-    rawTaskId && Number.isInteger(Number(rawTaskId)) && Number(rawTaskId) > 0
-      ? Number(rawTaskId)
-      : undefined;
-  const cwd = headerValue(req, "x-wemind-cwd");
-  return { source, ...(taskId ? { taskId } : {}), ...(cwd ? { cwd } : {}) };
+function contextFromHeaders(_req: http.IncomingMessage): ControlContext {
+  // hub 只对外部客户端开放：身份头一律忽略，不能让调用方伪装成 brain/worker 提权。
+  return { source: "external" };
 }
 
 /**
@@ -67,8 +53,7 @@ function contextFromHeaders(req: http.IncomingMessage): ControlContext {
  */
 export async function startControlHubServer(opts: ControlHubOptions): Promise<ControlHubHandle> {
   const root = opts.root ?? WEMIND_ROOT;
-  const existing = readHubRuntime(root);
-  const token = existing?.token || randomBytes(32).toString("hex");
+  const token = ensureHubToken(root);
   const port = opts.port ?? hubPortFromEnv();
   const contextStorage = new AsyncLocalStorage<ControlContext>();
 

@@ -2,7 +2,7 @@ import { spawn, type ChildProcess } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 
-import { WEMIND_ROOT, accountDir } from "@wemind/wechat-ilink-core";
+import { WEMIND_ROOT, accountDir, createLogger } from "@wemind/wechat-ilink-core";
 
 import { CLI_VERSION } from "../../shared/version.js";
 import { stripVscodeDebugEnv } from "../../shared/debug-env.js";
@@ -58,13 +58,15 @@ export function isControlHubRunning(root: string = WEMIND_ROOT): boolean {
   return identifyProcess(runtime.pid, HUB_PROCESS_MARKERS, commandLines([runtime.pid])) === "ours";
 }
 
-function cleanEnvForHub(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
+function cleanEnvForHub(env: NodeJS.ProcessEnv, root?: string): NodeJS.ProcessEnv {
   const next = stripVscodeDebugEnv({ ...env });
   delete next.WECHAT_DATA_DIR;
   delete next.WECHAT_ACCOUNT;
   delete next.WEMIND_CONTROL_RUNTIME;
   delete next.WEMIND_CONTROL_URL;
   delete next.WEMIND_CONTROL_TOKEN;
+  // 显式指定 root 时让子进程加载的 WEMIND_ROOT 与调用方一致（apply-orchestrator 等自定义根）。
+  if (root) next.WEMIND_HOME = root;
   return next;
 }
 
@@ -74,16 +76,12 @@ type LeveledLog = (level: "info" | "warn" | "error" | "debug", ...args: unknown[
  * hub 进程本体（`wemind control-mcp hub run`）：启动 HTTP 服务并等信号退出。
  */
 export async function runControlHub(): Promise<void> {
+  const logger = createLogger("control-hub");
   const log: LeveledLog = (level, ...args) => {
-    const line = `[wemind/control-hub][${level.toUpperCase()}] ${new Date().toISOString()} ${args
-      .map(String)
-      .join(" ")}`;
-    try {
-      fs.mkdirSync(path.join(WEMIND_ROOT, "logs"), { recursive: true });
-      fs.appendFileSync(hubLogPath(), line + "\n");
-    } catch {
-      /* ignore */
-    }
+    if (level === "debug") logger.debug(...args);
+    else if (level === "warn") logger.warn(...args);
+    else if (level === "error") logger.error(...args);
+    else logger.info(...args);
   };
   if (!controlMcpEnabled()) {
     log("info", "control hub disabled by WEMIND_CONTROL_MCP=0");
@@ -149,6 +147,8 @@ export async function runHubWatchdog(): Promise<void> {
           : "无法确认旧 hub wrapper 身份，本次退出",
       ),
     );
+    // 与端口冲突同一个退出码：调用方据此知道是并发竞争，继续等已有 hub 就绪。
+    process.exitCode = HUB_ALREADY_RUNNING_EXIT_CODE;
     return;
   }
   fs.writeFileSync(pidFile, String(process.pid), "ascii");
@@ -159,15 +159,25 @@ export async function runHubWatchdog(): Promise<void> {
       /* ignore */
     }
   };
+  let currentChild: ChildProcess | null = null;
+  let exiting = false;
+  const shutdown = (): void => {
+    if (exiting) return;
+    exiting = true;
+    const pid = currentChild?.pid;
+    if (pid) {
+      try {
+        killProcessTrees([pid]);
+      } catch {
+        /* best-effort */
+      }
+    }
+    cleanup();
+    process.exit(0);
+  };
   process.on("exit", cleanup);
-  process.on("SIGINT", () => {
-    cleanup();
-    process.exit(0);
-  });
-  process.on("SIGTERM", () => {
-    cleanup();
-    process.exit(0);
-  });
+  process.on("SIGINT", shutdown);
+  process.on("SIGTERM", shutdown);
 
   const rotator = new RotatingLog(hubLogPath(), logLimitsFromEnv());
   const nodePath = stableExecPath(process.execPath);
@@ -185,6 +195,7 @@ export async function runHubWatchdog(): Promise<void> {
       stdio: ["ignore", "pipe", "pipe"],
       windowsHide: true,
     });
+    currentChild = child;
     child.stdout?.on("data", (chunk: Buffer) => rotator.write(chunk));
     child.stderr?.on("data", (chunk: Buffer) => rotator.write(chunk));
     const code = await new Promise<number>((resolve) => {
@@ -195,6 +206,7 @@ export async function runHubWatchdog(): Promise<void> {
       child.on("close", () => resolve(exitCode));
       child.on("error", () => resolve(-1));
     });
+    currentChild = null;
     if (code === HUB_ALREADY_RUNNING_EXIT_CODE) {
       rotator.writeLine(
         hubWrapperLine("WARN", `hub 已在运行、端口冲突或被禁用（exit ${code}），wrapper 退出`),
@@ -224,23 +236,13 @@ export type EnsureControlHubResult = {
 /**
  * 确保全局 hub 在运行（幂等）。sync 供 CLI 与启动链路调用；失败只返回错误，不抛。
  */
-export function ensureControlHub(
-  opts: { cliPath?: string; timeoutMs?: number; wait?: (ms: number) => void } = {},
-): EnsureControlHubResult {
-  if (!controlMcpEnabled()) {
-    return {
-      ok: true,
-      disabled: true,
-      msg: "控制 MCP 已被 WEMIND_CONTROL_MCP=0 禁用，未启动 hub。",
-    };
-  }
-  if (isControlHubRunning()) {
-    return { ok: true, already: true, msg: "控制 MCP hub 已在运行。" };
-  }
-  const cliPath = opts.cliPath ?? process.argv[1] ?? "";
-  if (!fs.existsSync(cliPath)) {
-    return { ok: false, msg: `找不到 CLI 入口 ${cliPath}，无法启动控制 MCP hub。` };
-  }
+type HubSpawn = {
+  child: ChildProcess;
+  error: () => Error | undefined;
+  exitCode: () => number | null | undefined;
+};
+
+function spawnHubWrapper(cliPath: string, root: string): HubSpawn {
   const child = spawn(
     stableExecPath(process.execPath),
     [stableExecPath(cliPath), "_hub-watchdog"],
@@ -248,29 +250,111 @@ export function ensureControlHub(
       detached: true,
       stdio: "ignore",
       windowsHide: true,
-      env: cleanEnvForHub(process.env),
+      env: cleanEnvForHub(process.env, root),
     },
   );
   let spawnError: Error | undefined;
+  let exitCode: number | null | undefined;
   child.once("error", (e) => {
     spawnError = e;
   });
+  child.once("exit", (code) => {
+    exitCode = code;
+  });
   child.unref();
+  return { child, error: () => spawnError, exitCode: () => exitCode };
+}
+
+export function ensureControlHub(
+  opts: { cliPath?: string; timeoutMs?: number; wait?: (ms: number) => void; root?: string } = {},
+): EnsureControlHubResult {
+  const root = opts.root ?? WEMIND_ROOT;
+  if (!controlMcpEnabled()) {
+    return {
+      ok: true,
+      disabled: true,
+      msg: "控制 MCP 已被 WEMIND_CONTROL_MCP=0 禁用，未启动 hub。",
+    };
+  }
+  if (isControlHubRunning(root)) {
+    return { ok: true, already: true, msg: "控制 MCP hub 已在运行。" };
+  }
+  const cliPath = opts.cliPath ?? process.argv[1] ?? "";
+  if (!fs.existsSync(cliPath)) {
+    return { ok: false, msg: `找不到 CLI 入口 ${cliPath}，无法启动控制 MCP hub。` };
+  }
+  const { child, error, exitCode } = spawnHubWrapper(cliPath, root);
   const wait = opts.wait ?? waitSync;
   const timeoutMs = opts.timeoutMs ?? 10_000;
   const deadline = Date.now() + timeoutMs;
   for (;;) {
-    if (isAlive(child.pid) && isControlHubRunning()) {
+    if (isAlive(child.pid) && isControlHubRunning(root)) {
       return { ok: true, msg: "控制 MCP hub 已启动。" };
     }
-    if (spawnError || !child.pid || !isAlive(child.pid)) break;
+    if (error() || !child.pid) break;
+    const code = exitCode();
+    if (code !== undefined && code !== HUB_ALREADY_RUNNING_EXIT_CODE) break;
+    if (isControlHubRunning(root)) {
+      return { ok: true, already: true, msg: "控制 MCP hub 已在运行。" };
+    }
     if (Date.now() >= deadline) break;
     wait(100);
   }
+  // 并发启动时竞争失败方会立刻退出（exit 75）；只要此时已有别的 hub 在跑就算成功。
+  if (isControlHubRunning(root)) {
+    return { ok: true, already: true, msg: "控制 MCP hub 已在运行。" };
+  }
+  const spawnError = error();
   if (spawnError) return { ok: false, msg: `没能启动控制 MCP hub：${spawnError.message}` };
   return {
     ok: false,
-    msg: `已发出控制 MCP hub 启动命令，但 ${Math.ceil(timeoutMs / 1000)} 秒内未就绪；日志：${hubLogPath()}`,
+    msg: `已发出控制 MCP hub 启动命令，但 ${Math.ceil(timeoutMs / 1000)} 秒内未就绪；日志：${hubLogPath(root)}`,
+  };
+}
+
+/** 异步版：不阻塞 daemon 启动链路，供 boot 调用。 */
+export async function ensureControlHubAsync(
+  opts: { cliPath?: string; timeoutMs?: number; root?: string } = {},
+): Promise<EnsureControlHubResult> {
+  const root = opts.root ?? WEMIND_ROOT;
+  if (!controlMcpEnabled()) {
+    return {
+      ok: true,
+      disabled: true,
+      msg: "控制 MCP 已被 WEMIND_CONTROL_MCP=0 禁用，未启动 hub。",
+    };
+  }
+  if (isControlHubRunning(root)) {
+    return { ok: true, already: true, msg: "控制 MCP hub 已在运行。" };
+  }
+  const cliPath = opts.cliPath ?? process.argv[1] ?? "";
+  if (!fs.existsSync(cliPath)) {
+    return { ok: false, msg: `找不到 CLI 入口 ${cliPath}，无法启动控制 MCP hub。` };
+  }
+  const { child, error, exitCode } = spawnHubWrapper(cliPath, root);
+  const timeoutMs = opts.timeoutMs ?? 10_000;
+  const deadline = Date.now() + timeoutMs;
+  for (;;) {
+    if (isAlive(child.pid) && isControlHubRunning(root)) {
+      return { ok: true, msg: "控制 MCP hub 已启动。" };
+    }
+    if (error() || !child.pid) break;
+    const code = exitCode();
+    if (code !== undefined && code !== HUB_ALREADY_RUNNING_EXIT_CODE) break;
+    if (isControlHubRunning(root)) {
+      return { ok: true, already: true, msg: "控制 MCP hub 已在运行。" };
+    }
+    if (Date.now() >= deadline) break;
+    await new Promise((resolve) => setTimeout(resolve, 100));
+  }
+  if (isControlHubRunning(root)) {
+    return { ok: true, already: true, msg: "控制 MCP hub 已在运行。" };
+  }
+  const spawnError = error();
+  if (spawnError) return { ok: false, msg: `没能启动控制 MCP hub：${spawnError.message}` };
+  return {
+    ok: false,
+    msg: `已发出控制 MCP hub 启动命令，但 ${Math.ceil(timeoutMs / 1000)} 秒内未就绪；日志：${hubLogPath(root)}`,
   };
 }
 
@@ -298,8 +382,7 @@ export function controlHubStatus(root: string = WEMIND_ROOT): HubStatus {
   };
 }
 
-export function stopControlHub(): { ok: boolean; msg: string } {
-  const root = WEMIND_ROOT;
+export function stopControlHub(root: string = WEMIND_ROOT): { ok: boolean; msg: string } {
   const candidates: Array<{ pid: number | null; name: string; markers: string[][] }> = [
     { pid: readPidFile(wrapperPidPath(root)), name: "hub wrapper", markers: HUB_WRAPPER_MARKERS },
     { pid: readHubRuntime(root)?.pid ?? null, name: "hub", markers: HUB_PROCESS_MARKERS },
@@ -333,10 +416,10 @@ export function stopControlHub(): { ok: boolean; msg: string } {
   return { ok: true, msg: "控制 MCP hub 已停止。" };
 }
 
-export function restartControlHub(): string {
-  const stopped = stopControlHub();
+export function restartControlHub(root: string = WEMIND_ROOT): string {
+  const stopped = stopControlHub(root);
   if (!stopped.ok) return stopped.msg;
-  const r = ensureControlHub();
+  const r = ensureControlHub({ root });
   return `${stopped.msg}${r.msg}`;
 }
 

@@ -1,7 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
 
-import { createLogger } from "@wemind/wechat-ilink-core";
+import { WEMIND_ROOT, createLogger } from "@wemind/wechat-ilink-core";
 
 import { resolveAgentByName, type ResolvedAgent } from "../agents/brain-agents.js";
 import { mcpAdapterForFile, mcpConfigPath } from "../agents/managed/mcp-adapters.js";
@@ -9,7 +9,7 @@ import { agentRuntime } from "../agents/config/runtime.js";
 import { controlBrainConfigEntry } from "../agents/managed/mcp-brain.js";
 import { pickKey } from "../cli/cli-context.js";
 import { ensureControlHub } from "./hub/manager.js";
-import { readHubRuntime } from "./hub/state.js";
+import { ensureHubToken, hubPortFromEnv, readHubRuntime, readHubToken } from "./hub/state.js";
 
 const log = createLogger("wechat-daemon/control-mcp");
 
@@ -17,6 +17,7 @@ export type ControlConfigInstallOptions = {
   key?: string;
   cliEntry?: string;
   dryRun?: boolean;
+  root?: string;
 };
 
 export type ControlConfigInstallResult = {
@@ -105,18 +106,30 @@ function requireConfigAgent(
   };
 }
 
-function hubEntryDefinition(): ControlConfigEntry["definition"] {
-  const hub = readHubRuntime();
-  return hub
-    ? {
-        type: "http",
-        url: hub.url,
-        headers: { Authorization: `Bearer ${hub.token}` },
-      }
-    : {};
+export function hubEntryDefinition(root: string = WEMIND_ROOT): ControlConfigEntry["definition"] {
+  const hub = readHubRuntime(root);
+  if (hub) {
+    return {
+      type: "http",
+      url: hub.url,
+      headers: { Authorization: `Bearer ${hub.token}` },
+    };
+  }
+  // hub 停止时 runtime 文件被删，但 token 已独立持久化；按配置的固定端口还原同一条目，
+  // 这样 status/remove 不会因为 hub 暂时没跑就误判成“已过期”。
+  const token = readHubToken(root);
+  if (!token) return {};
+  return {
+    type: "http",
+    url: `http://127.0.0.1:${hubPortFromEnv()}/mcp`,
+    headers: { Authorization: `Bearer ${token}` },
+  };
 }
 
-function buildEntry(opts: ControlConfigInstallOptions): { key: string; entry: ControlConfigEntry } {
+export function buildEntry(
+  opts: ControlConfigInstallOptions,
+  root: string = opts.root ?? WEMIND_ROOT,
+): { key: string; entry: ControlConfigEntry } {
   if (opts.key) {
     const key = pickKey(opts.key);
     const entry = controlBrainConfigEntry(opts.cliEntry, process.env, key, true);
@@ -125,20 +138,18 @@ function buildEntry(opts: ControlConfigInstallOptions): { key: string; entry: Co
     }
     return { key, entry };
   }
-  const ensured = ensureControlHub({ cliPath: opts.cliEntry ?? process.argv[1] });
-  if (!ensured.ok) throw new Error(ensured.msg);
-  const hub = readHubRuntime();
-  if (!hub) throw new Error("控制 MCP hub 还没就绪，无法生成 HTTP 配置。");
+  if (opts.dryRun) {
+    // dry-run 不能拉起 hub；只确保 token 已持久化，用于生成与真实安装一致的预览。
+    ensureHubToken(root);
+  } else {
+    const ensured = ensureControlHub({ cliPath: opts.cliEntry ?? process.argv[1], root });
+    if (!ensured.ok) throw new Error(ensured.msg);
+  }
+  const definition = hubEntryDefinition(root);
+  if (!definition.url) throw new Error("控制 MCP hub 还没就绪，无法生成 HTTP 配置。");
   return {
     key: "default",
-    entry: {
-      name: "wemind_control",
-      definition: {
-        type: "http",
-        url: hub.url,
-        headers: { Authorization: `Bearer ${hub.token}` },
-      },
-    },
+    entry: { name: "wemind_control", definition },
   };
 }
 

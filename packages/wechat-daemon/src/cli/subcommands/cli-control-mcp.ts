@@ -107,6 +107,17 @@ export function controlDataDir(
   return key ? accountDir(key) : undefined;
 }
 
+export function renderControlStatus(result: ControlConfigInstallResult): string {
+  if (!result.installed) return `未安装：${result.file}`;
+  if (result.changed) {
+    return `已安装但已过期：${result.file}\n条目：${result.entry.name}\n提示：重新运行 wemind control-mcp install --agent <名字> 更新配置。`;
+  }
+  const target = result.entry.definition.url
+    ? `地址：${result.entry.definition.url}`
+    : `命令：${result.entry.definition.command} ${(result.entry.definition.args ?? []).join(" ")}`;
+  return `已安装：${result.file}\n条目：${result.entry.name}\n${target}`;
+}
+
 function renderInstallResult(result: ControlConfigInstallResult): string {
   const lines: string[] = [];
   const state = result.changed ? (result.dryRun ? "将写入" : "已写入") : "已是最新";
@@ -256,11 +267,7 @@ ${USAGE}`);
     if (!opts.agent) throw new Error(`缺少 --agent\n${USAGE}`);
     const result = controlConfigStatus(opts.agent, opts.key);
     if (opts.json) return JSON.stringify(result, null, 2);
-    return result.changed
-      ? `已安装：${result.file}\n条目：${result.entry.name}\n${result.entry.definition.url ? `地址：${result.entry.definition.url}` : `命令：${result.entry.definition.command} ${(result.entry.definition.args ?? []).join(" ")}`}`
-      : result.installed
-        ? `已安装但已过期：${result.file}\n条目：${result.entry.name}\n提示：重新运行 wemind control-mcp install --agent <名字> 更新配置。`
-        : `未安装：${result.file}`;
+    return renderControlStatus(result);
   }
   if (sub !== "print-config") throw new Error(`未知子命令：${sub}\n${USAGE}`);
 

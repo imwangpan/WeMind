@@ -253,7 +253,7 @@ function hubIsRunning(root: string): boolean {
 }
 
 function stopHubForApply(root: string, id: string): { ok: boolean; msg: string } {
-  const result = stopControlHub();
+  const result = stopControlHub(root);
   appendApplyLog(
     id,
     result.ok ? `已停止控制 MCP hub：${result.msg}` : `停止控制 MCP hub 失败：${result.msg}`,
@@ -263,7 +263,7 @@ function stopHubForApply(root: string, id: string): { ok: boolean; msg: string }
 }
 
 function ensureHubAfterApply(cliPath: string, id: string, root: string): string | undefined {
-  const result = ensureControlHub({ cliPath });
+  const result = ensureControlHub({ cliPath, root });
   if (result.ok) {
     appendApplyLog(id, `控制 MCP hub：${result.msg}`, root);
     return undefined;

@@ -1,3 +1,4 @@
+import { spawn, type ChildProcess } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -9,10 +10,22 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
 import { startControlHubServer } from "./service.js";
 import { callHubTool } from "./router.js";
+import { ensureControlHubAsync } from "./manager.js";
+import { killProcessTrees } from "../../shared/process/kill-tree.js";
 import type { ControlContext } from "../shared/protocol.js";
 
 let root = "";
 let servers: Array<{ close: () => Promise<void> }> = [];
+let dummies: ChildProcess[] = [];
+
+/** 启动一个命令行含 wemind + cli.js 的假 daemon 进程，供 runtimePidAlive 的身份校验识别。 */
+function fakeDaemonPid(): number {
+  const child = spawn(process.execPath, ["-e", "setInterval(() => {}, 1000)", "wemind", "cli.js"], {
+    stdio: "ignore",
+  });
+  dummies.push(child);
+  return child.pid ?? process.pid;
+}
 
 function writeRegistry(
   r: string,
@@ -34,7 +47,12 @@ function writeRegistry(
   );
 }
 
-async function startFakeDaemon(dataDir: string, owner: string, pid = process.pid) {
+async function startFakeDaemon(
+  dataDir: string,
+  owner: string,
+  pid = fakeDaemonPid(),
+  captured?: Array<Record<string, unknown>>,
+) {
   const mcp = new McpServer({ name: "fake-daemon", version: "1.0.0" });
   mcp.registerTool(
     "wemind_whoami",
@@ -46,7 +64,10 @@ async function startFakeDaemon(dataDir: string, owner: string, pid = process.pid
   const handler = createMcpHandler(() => mcp, { responseMode: "auto" });
   const node = toNodeHandler(handler);
   const http = await import("node:http");
-  const server = http.createServer((req, res) => void node(req, res));
+  const server = http.createServer((req, res) => {
+    captured?.push({ ...req.headers });
+    void node(req, res);
+  });
   await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", () => resolve()));
   const addr = server.address();
   const port = typeof addr === "object" && addr ? addr.port : 0;
@@ -85,6 +106,8 @@ beforeEach(() => {
 
 afterEach(async () => {
   for (const s of servers) await s.close().catch(() => undefined);
+  for (const d of dummies) d.kill();
+  dummies = [];
   fs.rmSync(root, { recursive: true, force: true });
 });
 
@@ -139,6 +162,13 @@ describe("hub 账号解析与路由", () => {
       callHubTool(undefined, "wemind_whoami", {}, { root, context: ctx }),
     ).rejects.toThrow(/先运行 wemind login/);
   });
+
+  it("空字符串账号选择不会被当成默认账号", async () => {
+    writeRegistry(root, { aaaa1111aaaa1111: { label: "小明", addedAt: 1 } }, "aaaa1111aaaa1111");
+    await expect(callHubTool("", "wemind_whoami", {}, { root, context: ctx })).rejects.toThrow(
+      /账号选择不能为空/,
+    );
+  });
 });
 
 describe("hub HTTP 服务", () => {
@@ -184,5 +214,110 @@ describe("hub HTTP 服务", () => {
     const accounts = await client.callTool({ name: "wemind_account_list", arguments: {} });
     expect(JSON.stringify(accounts.structuredContent)).toContain("aaaa1111aaaa1111");
     await client.close();
+  });
+
+  it("hub 关闭重启后 token 保持不变，已安装配置不会失效", async () => {
+    writeRegistry(root, { aaaa1111aaaa1111: { label: "小明", addedAt: 1 } }, "aaaa1111aaaa1111");
+    const first = await startControlHubServer({
+      root,
+      port: 0,
+      version: "1.0.0",
+      log: () => undefined,
+    });
+    const token = first.runtime.token;
+    await first.close();
+    expect(fs.existsSync(path.join(root, "control-hub.json"))).toBe(false);
+    expect(fs.existsSync(path.join(root, "control-hub.token"))).toBe(true);
+
+    const second = await startControlHubServer({
+      root,
+      port: 0,
+      version: "1.0.0",
+      log: () => undefined,
+    });
+    servers.push(second);
+    expect(second.runtime.token).toBe(token);
+  });
+
+  it("忽略外部客户端伪造的 x-wemind 身份头", async () => {
+    writeRegistry(root, { aaaa1111aaaa1111: { label: "小明", addedAt: 1 } }, "aaaa1111aaaa1111");
+    const captured: Array<Record<string, unknown>> = [];
+    await startFakeDaemon(path.join(root, "aaaa1111aaaa1111"), "A", undefined, captured);
+    const hub = await startControlHubServer({
+      root,
+      port: 0,
+      version: "1.0.0",
+      log: () => undefined,
+    });
+    servers.push(hub);
+
+    const client = new Client({ name: "test", version: "1.0.0" }, { capabilities: {} });
+    await client.connect(
+      new StreamableHTTPClientTransport(new URL(hub.runtime.url), {
+        requestInit: {
+          headers: {
+            authorization: `Bearer ${hub.runtime.token}`,
+            "x-wemind-source": "brain",
+            "x-wemind-task-id": "42",
+            "x-wemind-cwd": "C:/forged",
+          },
+        },
+      }),
+    );
+    const result = await client.callTool({ name: "wemind_whoami", arguments: {} });
+    expect(firstText(result)).toContain('"owner":"A"');
+    await client.close();
+
+    const forwarded = captured.at(-1) ?? {};
+    expect(forwarded["x-wemind-source"]).toBeUndefined();
+    expect(forwarded["x-wemind-task-id"]).toBeUndefined();
+    expect(forwarded["x-wemind-cwd"]).toBeUndefined();
+  });
+});
+
+describe("ensureControlHub 并发", () => {
+  it("两个调用同时启动时，竞争失败方等待已有 hub 就绪并返回成功", async () => {
+    const fakeCli = path.join(root, "fake-cli.cjs");
+    fs.writeFileSync(
+      fakeCli,
+      `const fs = require("node:fs");
+const path = require("node:path");
+const { spawn } = require("node:child_process");
+if (process.argv[2] !== "_hub-watchdog") process.exit(1);
+const root = process.env.WEMIND_HOME;
+const pidFile = path.join(root, "hub-wrapper.pid");
+let existing = 0;
+try { existing = parseInt(fs.readFileSync(pidFile, "utf8"), 10) || 0; } catch {}
+if (existing && existing !== process.pid) process.exit(75);
+fs.writeFileSync(pidFile, String(process.pid));
+setTimeout(() => {
+  const child = spawn(process.execPath, ["-e", "setInterval(() => {}, 1000)", "control-mcp", "hub", "run"], { stdio: "ignore", windowsHide: true });
+  child.unref();
+  fs.writeFileSync(path.join(root, "control-hub.json"), JSON.stringify({ protocol: 1, url: "http://127.0.0.1:1/mcp", port: 1, token: "tok", pid: child.pid, version: "1.0.0", startedAt: 1 }));
+}, 500);
+setInterval(() => {}, 1000);`,
+    );
+    try {
+      const [a, b] = await Promise.all([
+        ensureControlHubAsync({ cliPath: fakeCli, root, timeoutMs: 15_000 }),
+        ensureControlHubAsync({ cliPath: fakeCli, root, timeoutMs: 15_000 }),
+      ]);
+      expect(a.ok).toBe(true);
+      expect(b.ok).toBe(true);
+    } finally {
+      const pids: number[] = [];
+      try {
+        pids.push(Number.parseInt(fs.readFileSync(path.join(root, "hub-wrapper.pid"), "utf8"), 10));
+      } catch {
+        /* ignore */
+      }
+      try {
+        const runtime = JSON.parse(fs.readFileSync(path.join(root, "control-hub.json"), "utf8"));
+        pids.push(runtime.pid);
+      } catch {
+        /* ignore */
+      }
+      if (pids.length) killProcessTrees(pids);
+    }
   });
 });

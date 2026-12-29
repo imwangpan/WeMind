@@ -179,7 +179,11 @@ export async function handleDefaultAccountAfterLogin(
     return;
   }
   if (choice === "no") {
-    print(`默认账号保持为 ${current}。\n${DEFAULT_ACCOUNT_EFFECTS}`);
+    if (info.created && info.firstAccount && info.isDefault) {
+      print(`这是首个账号，已自动设为默认账号：${who}（不能留空）。\n${DEFAULT_ACCOUNT_EFFECTS}`);
+    } else {
+      print(`默认账号保持为 ${current}。\n${DEFAULT_ACCOUNT_EFFECTS}`);
+    }
     return;
   }
   if (info.isDefault) {

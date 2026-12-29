@@ -25,6 +25,8 @@ export type ControlAccountToolDef = {
   name: ControlAccountToolName;
   title: string;
   description: string;
+  /** worker 会话使用不同说明时填这里（目前只有 wemind_task_list）。 */
+  workerDescription?: string;
   shape: z.ZodRawShape;
   annotations?: { readOnlyHint?: boolean; destructiveHint?: boolean; idempotentHint?: boolean };
 };
@@ -59,7 +61,7 @@ export const CONTROL_ACCOUNT_TOOLS: readonly ControlAccountToolDef[] = [
     name: "wemind_whoami",
     title: "Know which WeMind task you are",
     description:
-      "Return which WeMind task this MCP session belongs to: from_task_id, can_dispatch, owner and source.",
+      "Return which WeMind task this MCP session belongs to: from_task_id (same as ControlToolDeps.fromTaskId), can_dispatch, owner and source. from_task_id is null when this MCP server has no task id (for example a config-file worker sharing one MCP process); in that case read your task id from the first task prompt (你的任务编号是 #N). Use it before replying to a collaboration message if you forgot your own id; CLI equivalent: wemind task-whoami --json (also checks the parent process chain).",
     shape: {},
   },
   {
@@ -73,14 +75,16 @@ export const CONTROL_ACCOUNT_TOOLS: readonly ControlAccountToolDef[] = [
     name: "wemind_task_list",
     title: "List WeMind tasks",
     description:
-      "List the tasks owned by this WeMind account. Shows task id, goal summary, agent, status, turns, working directory, and the most recent output.",
+      "List the tasks owned by this WeMind account. Shows task id, goal summary, agent, status, turns, working directory, and the most recent output. Use it before dispatching or stopping a task. CLI equivalent: wemind task-list --json.",
+    workerDescription:
+      "List the tasks owned by this WeMind account. Shows task id, goal summary, agent, status, turns, working directory, and the most recent output. Use it before sending a message to another task. CLI equivalent: wemind task-list --json.",
     shape: {},
   },
   {
     name: "wemind_task_status",
     title: "Get one WeMind task",
     description:
-      "Read one task by id. Returns its goal summary, status, agent, turns, working directory, and recent output.",
+      "Read one task by id. Returns its goal summary, status, agent, turns, working directory, and recent output. Use it to check whether a task is still running, waiting for a reply, or interrupted. CLI equivalent: wemind task-show <id> --json.",
     shape: {
       task_id: z.number().int().positive().describe("Task id shown by wemind_task_list."),
     },
@@ -89,7 +93,7 @@ export const CONTROL_ACCOUNT_TOOLS: readonly ControlAccountToolDef[] = [
     name: "wemind_task_dispatch",
     title: "Dispatch a WeMind background task",
     description:
-      "Start a WeMind background task with the worker agent. Write a self-contained instruction: the worker does not see the current chat.",
+      'Start a WeMind background task with the worker agent. Write a self-contained instruction: the worker does not see the current chat; pass context for the part it needs. This task survives the current turn, appears in wemind_task_list as #N, and has a 10-second reject window. It is different from a temporary subtask you may run inside the current turn (if your agent supports one): that temporary subtask does not create a WeMind #N task. In a brain turn, copy the block under the MUST_SEND_VERBATIM marker into your final reply; the daemon does not send a separate dispatch notification. CLI equivalent: wemind task "…" --json.',
     shape: {
       instruction: z
         .string()
@@ -120,7 +124,7 @@ export const CONTROL_ACCOUNT_TOOLS: readonly ControlAccountToolDef[] = [
     name: "wemind_task_inject",
     title: "Send a reply into a WeMind task",
     description:
-      "Send text into an existing task. Use this to continue a task without waiting for the user to type in WeChat.",
+      'Send text into an existing task. A task waiting for the user\'s reply gets it immediately; a task still running gets it steered into the current turn when the agent supports it, otherwise queues it in order for the next prompt; an interrupted task resumes from it. Use this to continue a task without waiting for the user to type in WeChat. This is the same action as CLI `wemind task-reply <id> "…" --from <your id> --json`.',
     shape: {
       task_id: z.number().int().positive().describe("Task id shown by wemind_task_list."),
       text: z.string().trim().min(1).describe("Reply text for the task (max 16000 characters)."),
@@ -140,7 +144,7 @@ export const CONTROL_ACCOUNT_TOOLS: readonly ControlAccountToolDef[] = [
     name: "wemind_task_restore",
     title: "Restore an ended WeMind task",
     description:
-      "Restore a previously ended task from chat history. Pass task_id to reconnect its original agent session directly.",
+      'Restore a previously ended task from chat history. Pass task_id to reconnect its original agent session directly: it appears again with status "等你回复" and does not run until you send it a message. Omit task_id or pass query to list matching ended tasks (candidates only, never auto-picks); then call again with the chosen task_id. Ended tasks are removed from wemind_task_list, so this is the way back. CLI equivalent: wemind task-restore <id|keyword>.',
     shape: {
       task_id: z
         .number()
@@ -166,7 +170,7 @@ export const CONTROL_ACCOUNT_TOOLS: readonly ControlAccountToolDef[] = [
     name: "wemind_task_stop",
     title: "Stop a WeMind task",
     description:
-      'Stop one task, or all running tasks with task_id="all". A running task is killed; a task waiting for a reply is kept for reuse by the pool.',
+      'Stop one task, or all running tasks with task_id="all". A running task is killed; a task waiting for a reply is kept for reuse by the pool. Omit task_id to stop the only running task. CLI equivalent: wemind task-stop <id> --json.',
     shape: {
       task_id: z
         .union([z.number().int().positive(), z.literal("all")])
@@ -178,7 +182,7 @@ export const CONTROL_ACCOUNT_TOOLS: readonly ControlAccountToolDef[] = [
     name: "wemind_attach_file",
     title: "Attach a file, image or video to the current reply",
     description:
-      "Stage a local file/image/video to be sent with your final reply for this turn. This only stages; nothing is sent until the turn finishes.",
+      'Stage a local file/image/video (absolute path, path relative to the current turn cwd, file://, or http(s) URL) to be sent with your final reply for this turn. This only stages: nothing is sent until the turn finishes, and staged attachments are discarded if the turn fails or is stopped (the reply notes how many were dropped). Images support up to 25 MB (local and remote); files/videos support up to 200 MB. Up to 20 attachments and 500 MB total per turn. Do NOT use Markdown links to send media. In a worker session that has no task id header, pass from_task_id (the "你的任务编号是 #N" line).',
     annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true },
     shape: {
       source: z
@@ -203,7 +207,7 @@ export const CONTROL_ACCOUNT_TOOLS: readonly ControlAccountToolDef[] = [
     title: "Search WeMind long-term memory",
     annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true },
     description:
-      'Search this account\'s long-term memory. Default scope="auto" = global + current project; use scope="all" to find experience from other projects.',
+      'Search this account\'s long-term memory. Default scope="auto" = global + current project; use scope="all" to find experience from other projects. Returns active memories by default. Pass cwd (workspace path) when known. CLI equivalent: `wemind memory search <query>`.',
     shape: {
       query: z.string().trim().min(1).describe("Keywords to search."),
       scope: MEMORY_SCOPE,
@@ -218,7 +222,7 @@ export const CONTROL_ACCOUNT_TOOLS: readonly ControlAccountToolDef[] = [
     title: "List WeMind long-term memories",
     annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true },
     description:
-      'List memories for "你还记得什么/查看记忆" requests. Defaults to active + candidate, limit 50 (max 200).',
+      'List memories for "你还记得什么/查看记忆" requests. Defaults to active + candidate, limit 50 (max 200). For a short WeChat reply show at most 20 / ~1500 chars and suggest export for the rest.',
     shape: {
       scope: MEMORY_SCOPE,
       kind: MEMORY_KIND,
@@ -239,7 +243,7 @@ export const CONTROL_ACCOUNT_TOOLS: readonly ControlAccountToolDef[] = [
     title: "Save or replace a WeMind long-term memory",
     annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false },
     description:
-      "Save one durable memory. Requires text + kind + why + quote (user's original words or chat excerpt).",
+      "Save one durable memory. Requires text + kind + why + quote (user's original words or chat excerpt). Use confirmed=true ONLY when the user explicitly said to remember / confirmed saving; otherwise omit it and the memory becomes a candidate pending weekly review. If a similar memory should be replaced, pass replaces=<id> after listing/searching. Duplicate text returns the existing id. Never record user_id.",
     shape: {
       text: z.string().trim().min(4).describe("One self-contained memory sentence."),
       kind: z.enum(["preference", "rule", "fact", "profile", "reference", "procedure", "episode"]),
@@ -270,7 +274,7 @@ export const CONTROL_ACCOUNT_TOOLS: readonly ControlAccountToolDef[] = [
     title: "Archive a WeMind long-term memory",
     annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true },
     description:
-      "Soft-delete: mark memory archived (kept in version history and reversible via CLI rollback).",
+      "Soft-delete: mark memory archived (kept in version history and reversible via CLI rollback). Use when the user says to forget it. Physical purge is CLI-only (`wemind memory purge <id> --yes`) and the Agent must not run purge.",
     shape: {
       id: z.string().trim().min(1),
       reason: z.string().trim().min(1).optional(),
@@ -281,7 +285,7 @@ export const CONTROL_ACCOUNT_TOOLS: readonly ControlAccountToolDef[] = [
     title: "Export WeMind memories to a file",
     annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true },
     description:
-      "Write a read-only export into the account memory/export directory (no arbitrary path allowed).",
+      'Write a read-only export into the account memory/export directory (no arbitrary path allowed). Returns path, bytes and count; then send it to the user with wemind_attach_file(source=path, kind="file"). Default markdown includes active + candidate, no full history; use include_history only for backups. Avoid sending more than one export file per user request.',
     shape: {
       format: z.enum(["md", "json", "jsonl"]).optional().describe("Default md."),
       scope: MEMORY_SCOPE,
@@ -299,6 +303,36 @@ export const CONTROL_ACCOUNT_TOOLS: readonly ControlAccountToolDef[] = [
 ];
 
 export const CONTROL_ACCOUNT_TOOL_NAMES = new Set<string>(CONTROL_ACCOUNT_TOOLS.map((t) => t.name));
+
+const CONTROL_ACCOUNT_TOOL_BY_NAME = new Map<ControlAccountToolName, ControlAccountToolDef>(
+  CONTROL_ACCOUNT_TOOLS.map((tool) => [tool.name, tool]),
+);
+
+/** 按名字取工具定义；daemon 的 MCP server 与 hub 路由共用这一份。 */
+export function controlToolDef(name: ControlAccountToolName): ControlAccountToolDef {
+  const def = CONTROL_ACCOUNT_TOOL_BY_NAME.get(name);
+  if (!def) throw new Error(`未知的控制 MCP 工具：${name}`);
+  return def;
+}
+
+/** 生成 MCP server 注册所需的元数据与严格 schema。 */
+export function controlToolRegistration(
+  name: ControlAccountToolName,
+  opts: { worker?: boolean } = {},
+): {
+  title: string;
+  description: string;
+  annotations?: ControlAccountToolDef["annotations"];
+  inputSchema: z.ZodObject<z.ZodRawShape>;
+} {
+  const def = controlToolDef(name);
+  return {
+    title: def.title,
+    description: opts.worker ? (def.workerDescription ?? def.description) : def.description,
+    ...(def.annotations ? { annotations: def.annotations } : {}),
+    inputSchema: z.object(def.shape).strict(),
+  };
+}
 
 export const ACCOUNT_ARG_SHAPE = {
   account: z.string().trim().min(1).optional().describe("账号 key 或 label；省略用默认账号。"),

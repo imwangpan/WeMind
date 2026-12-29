@@ -66,11 +66,6 @@ export async function callHubTool(
   if (!runtime) {
     throw new Error(`账号 ${target.key}（${target.label}）的 daemon 没在运行：${startHint}`);
   }
-  if (!runtimePidAlive(runtime)) {
-    throw new Error(
-      `账号 ${target.key}（${target.label}）的 daemon 已退出（control-mcp.json 还在），${startHint}`,
-    );
-  }
   const transport = new StreamableHTTPClientTransport(new URL(assertLocalUrl(runtime.url)), {
     requestInit: {
       headers: {
@@ -103,6 +98,12 @@ export async function callHubTool(
     };
   } catch (e) {
     const message = e instanceof Error ? e.message : String(e);
+    // 连接失败时才做进程身份校验（Windows 上查命令行较慢，成功调用不付这个成本）。
+    if (!runtimePidAlive(runtime)) {
+      throw new Error(
+        `账号 ${target.key}（${target.label}）的 daemon 已退出（control-mcp.json 还在），${startHint}`,
+      );
+    }
     throw new Error(
       `账号 ${target.key}（${target.label}）的控制 MCP 没有响应：${message}。${startHint}`,
     );
