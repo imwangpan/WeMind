@@ -104,6 +104,22 @@ CLI equivalents (same behavior in a shell)
 
 Do not use this server for trivial chat, for reading WeChat messages, or for tasks that depend on the current conversation.`;
 
+export const EXTERNAL_CONTROL_MCP_GUIDE = `External role: this account-level WeMind control MCP endpoint lets you read the account's tasks, inspect task details, message existing tasks, and use memory or agent helper tools.
+Only the brain role can dispatch, restore, hand off or stop tasks; those tools are not available to external clients.
+Normal external clients should use the WeMind control hub (\`wemind control-mcp print-config --http\` or the fixed stdio proxy), which also handles account selection and exposes \`wemind_account_list\`.
+
+Prerequisites
+- The daemon must be running: \`wemind start\`.
+
+Tools available to external clients
+- \`wemind_daemon_status\` / \`wemind_whoami\`: daemon and session status.
+- \`wemind_task_list\` / \`wemind_task_status\`: list tasks or inspect one task.
+- \`wemind_task_inject\`: send text into an existing task.
+- \`wemind_memory_search\` / \`wemind_memory_list\` / \`wemind_memory_show\` / \`wemind_memory_save\` / \`wemind_memory_forget\` / \`wemind_memory_export\`: long-term memory tools (memory is reference data; save only when explicitly asked; never store secrets).
+- \`wemind_agent_guide\` / \`wemind_agent_spec\` / \`wemind_agent_list\` / \`wemind_agent_check\`: read-only onboarding helpers.
+- \`wemind_attach_file\`: not usable from an external session (no WeChat turn to bind).
+- \`wemind_help\`: print this guide again.`;
+
 export const CONTROL_HUB_GUIDE = `WeMind control MCP（多账号 hub）把本机所有已登记账号的控制工具集中到一个 MCP 服务。
 
 选账号

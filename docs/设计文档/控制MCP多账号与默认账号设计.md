@@ -30,7 +30,7 @@
 - 所有控制 MCP 工具定义集中在 `packages/wechat-daemon/src/control-mcp/shared/tool-catalog.ts`（账号相关工具）与 `shared/account-free-tools.ts`（help/agent_* 账号无关工具）；daemon 的 `server/tools.ts` 与 hub 的 `hub/hub-tools.ts` 共用同一份定义与描述，避免漂移。
 - 账号相关工具包括 `wemind_whoami`、`wemind_daemon_status`、任务工具（list/status/dispatch/inject/restore/handoff/stop）、`wemind_attach_file`、记忆工具；共享工具面额外提供 `wemind_account_list`。
 - 角色权限：只有 `brain` 能用 `wemind_task_dispatch` / `restore` / `handoff` / `stop`；`worker` 与外部客户端（`role` 省略或 `external`）权限相同。`role=brain/worker` 必须同时传 `account`，缺 `account` 报错；`role=external` 或省略时 `account` 可选（默认账号）。共享 HTTP hub 的 `tools/list` 是全量列表，限制在 `tools/call` 生效；ACP/managed 固定 stdio 身份会按角色过滤列表且不暴露 `account`。
-- `shared/instructions.ts` 有 `CONTROL_HUB_GUIDE`（共享多账号工具面）、`CONTROL_MCP_GUIDE`（brain）、`WORKER_CONTROL_MCP_GUIDE`（worker），用于 MCP initialize 的 `instructions`、`wemind_help` 和 `wemind control-mcp instructions`。### 1.4 设计时的问题（均已解决）
+- `shared/instructions.ts` 有 `CONTROL_HUB_GUIDE`（共享多账号工具面）、`CONTROL_MCP_GUIDE`（brain）、`WORKER_CONTROL_MCP_GUIDE`（worker）、`EXTERNAL_CONTROL_MCP_GUIDE`（账号 daemon 直连 external），用于 MCP initialize 的 `instructions`、`wemind_help` 和 `wemind control-mcp instructions`。### 1.4 设计时的问题（均已解决）
 
 1. 外部 Agent 连不上某个具体账号之外的能力：配置写死 `--key` 就永远只连那一个账号，不能按调用选账号。
 2. 不写 key 的 stdio 代理和 `print-config` 依赖「恰好只有一个账号在运行」的自动发现；多账号都在运行时直接报错。

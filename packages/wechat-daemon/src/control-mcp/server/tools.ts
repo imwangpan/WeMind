@@ -19,7 +19,11 @@ import { getAgent } from "../../agents/agent-slot.js";
 import { formatUsage } from "../../shared/usage.js";
 import type { LeveledLog } from "../../shared/io/leveled-log.js";
 import type { TaskDelegation } from "../../daemon/task-delegation.js";
-import { CONTROL_MCP_GUIDE, WORKER_CONTROL_MCP_GUIDE } from "../shared/instructions.js";
+import {
+  CONTROL_MCP_GUIDE,
+  EXTERNAL_CONTROL_MCP_GUIDE,
+  WORKER_CONTROL_MCP_GUIDE,
+} from "../shared/instructions.js";
 import { registerAccountFreeTools } from "../shared/account-free-tools.js";
 import { controlToolRegistration } from "../shared/tool-catalog.js";
 import { randomUUID } from "node:crypto";
@@ -122,7 +126,11 @@ export function registerControlTools(server: McpServer, deps: ControlToolDeps): 
   const canDispatch = deps.source === "brain";
 
   registerAccountFreeTools(server, {
-    helpText: isWorker ? WORKER_CONTROL_MCP_GUIDE : CONTROL_MCP_GUIDE,
+    helpText: isWorker
+      ? WORKER_CONTROL_MCP_GUIDE
+      : canDispatch
+        ? CONTROL_MCP_GUIDE
+        : EXTERNAL_CONTROL_MCP_GUIDE,
   });
 
   server.registerTool("wemind_whoami", controlToolRegistration("wemind_whoami"), async () => {

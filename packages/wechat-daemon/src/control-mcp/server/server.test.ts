@@ -457,6 +457,9 @@ describe("控制 MCP HTTP 端点", () => {
       expect(names).not.toContain("wemind_task_restore");
       expect(names).not.toContain("wemind_task_handoff");
       expect(names).not.toContain("wemind_task_stop");
+      expect(client.getInstructions()).not.toContain("wemind_task_dispatch");
+      const help = await client.callTool({ name: "wemind_help", arguments: {} });
+      expect(textOf(help)).not.toContain("wemind_task_dispatch");
       const whoami = await client.callTool({ name: "wemind_whoami", arguments: {} });
       const data = (whoami as { structuredContent?: { data?: Record<string, unknown> } })
         .structuredContent?.data;
