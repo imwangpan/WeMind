@@ -87,7 +87,7 @@ Task = {
 ```mermaid
 stateDiagram-v2
     [*] --> pending: brain 派发（10 秒拒绝窗）
-    [*] --> running: 用户/外部 MCP 派发
+    [*] --> running: 用户/本地 CLI 派发
     pending --> running: 窗口结束
     pending --> idle: 用户回「拒绝」/结束任务
     pending --> idle: daemon 重启（从未启动，直接丢弃）
@@ -107,7 +107,7 @@ stateDiagram-v2
 - `interrupted`：**不在 liveTasks 里**——daemon 重启后的遗留任务，或一轮失败于模型/账号侧问题（`providerIssue()`：余额/额度、密钥鉴权、计费、模型不存在）。续跑要用户显式回 `#n 继续`（或「全部继续」；§7.4「重启后续跑」）。
 - `runTask` 是后台异步循环：`conn.ask()` → 推送 `🤖【任务】<输出>` → typing 保活（每 5s）→ 等用户回话 → 续跑。**绝不在消息循环里 await 它**，否则长任务会阻塞 poller 入队（含用户回话）。
 
-**brain 主动派活（2026-12-01）**：brain 的 ACP 会话自动挂 `wemind_control`（`WEMIND_CONTROL_BRAIN=0` 关闭），工具 `wemind_task_dispatch` 在 brain 回合内先建 10 秒 `pending`，返回 `MUST_SEND_VERBATIM` 标记下方那段；brain 把它作为最终回复发出后，daemon 才启动拒绝窗。用户回「拒绝」走快车道取消、不占收件人。同一回合派多条时每条各自保留窗口，`拒绝` 只取消最后一条；超时才启动 worker。`wechat-settings.json` 的 `delegation:"off"` 只关 brain 自动派发，外部 MCP 仍可直接派。**通知只发一条**：daemon 不在派发时直接发，brain 的最终回复是唯一出口；不要再加事后抑制。任务结果头部固定为 `🤖【任务 #N】` 并另起一行，避免 worker 正文的 Markdown `#` 被误读成任务编号；pi worker 的 `## Skills`/`## Extensions` 前缀由 `stripWorkerContextEcho()` 剥掉。
+**brain 主动派活（2026-12-01）**：brain 的 ACP 会话自动挂 `wemind_control`（`WEMIND_CONTROL_BRAIN=0` 关闭），工具 `wemind_task_dispatch` 在 brain 回合内先建 10 秒 `pending`，返回 `MUST_SEND_VERBATIM` 标记下方那段；brain 把它作为最终回复发出后，daemon 才启动拒绝窗。用户回「拒绝」走快车道取消、不占收件人。同一回合派多条时每条各自保留窗口，`拒绝` 只取消最后一条；超时才启动 worker。`wechat-settings.json` 的 `delegation:"off"` 只关 brain 自动派发；本地 CLI 派发不受影响；外部 MCP 客户端与 worker 目前不能派发。**通知只发一条**：daemon 不在派发时直接发，brain 的最终回复是唯一出口；不要再加事后抑制。任务结果头部固定为 `🤖【任务 #N】` 并另起一行，避免 worker 正文的 Markdown `#` 被误读成任务编号；pi worker 的 `## Skills`/`## Extensions` 前缀由 `stripWorkerContextEcho()` 剥掉。
 
 **无编号消息的归属（2026-11-02 改）**：**默认给对话大脑**。`waiting` 不再接管任意无前缀消息（真机踩过：任务出完结果还躺在 waiting，把用户找大脑的消息吞掉）。裸「继续 / 接着跑 / continue」这类短句**不再交给任务**（2026-12-09 收缩）：它只恢复连发上限暂停的进度，其余情况交给大脑；续跑用 `#<编号> 继续` 或「全部继续」。任务追问用 `#<编号> 正文`（收件人模式下的无前缀文字也行）；**`任务：` / `>` 自 2026-11-17 起一律新建任务、不再追加**，所以「接着某条说」只剩这两条显式通道。此前它兼任「有活跃任务就发给它」，而活跃与否是用户看不见的状态（`waiting` 也算活跃），同一句话时而新建时而被旧任务吞掉，改成一律新建；并行发生时回执里会带上「#N 还在跑，两条并行；要接着它说就发「#N 正文」」的教学句（`parallelTaskHint()`）。`injectTask` 不指定编号时的内部顺序仍是「唯一 waiting → 唯一 live → 0 活跃且 1 条 interrupted → 否则编号清单」，现在只服务于 `#<编号> 正文` 之外的内部调用与无前缀文字入口。**任务输入不再限于纯文本（2026-11-16 起）**：把任务设为**收件人**（`#2`、`发给任务 2`，或常驻的 `默认收件人 #2`；`任务：`/`#2 正文`/`继续` 都不会自动设置）后，不带前缀的文字、图片、文件、视频、无转写语音都交给它。附件分档：**临时档**（`#2`）的附件先入待投递队列，下一句文字或 `好了`/`就这样` 时一起提交（提交前等队列安静 700ms 并批，`WEMIND_MEDIA_FLUSH_DEBOUNCE_MS`，0 = 关闭，总上限 3s）；**常驻档**（`默认收件人 #2`）与大脑一致——收到附件直接随本条消息交给任务，不攒、不发「已收到附件」提示。临时档 3 分钟无活动（`WEMIND_MEDIA_RECIPIENT_TTL_MS`）滑动超时自动退出，`回到大脑` 主动退出，`问大脑：…` 只逃逸一句。收件人两档（2026-12-07）：`#2` 是临时档，`默认收件人 #2`（`/to 2`，不超时，`默认收件人 大脑` 收回）是常驻档；临时档到期/被 `默认收件人` 覆盖时按「临时 → 常驻 → 大脑」回落，任务消失时 `clearPointingTo()` 清对应档位并回执。附件投递成功与否看 `injectTask` 的 `onOutcome`（`task-manager.ts`）。返回值里既有错误也有「⏳ 正在按 #N 号任务续跑」这类人话回执，**不能拿「返回值非空」当失败**；续跑这种正常回执记 `media-route: deliver to #N note:` 并照常续期收件人 TTL，只有真的没交出去才记 `failed` 并清指针。没有收件人时，带附件（图片/语音/文件/视频）的消息仍一律交给对话大脑（`isFastLane(text, facts, attachmentCount)` 与 `shouldResumeInBrainQueue(text, mediaCount, …)` 都会拒绝）。
 
@@ -342,7 +342,7 @@ worker 之间不建立直连 socket，也不互相暴露 ACP stdin；**daemon �
 
 通道按延迟从低到高：
 
-1. **控制 MCP（首选）**：ACP 型 worker 在 `session/new|resume` 时拿到带 `--source worker` 的 `wemind_control`；配置文件型 worker 在 `managed` 副本里拿到同样的条目。worker 只看到 `wemind_help`、`wemind_daemon_status`、`wemind_whoami`、`wemind_task_list`、`wemind_task_status`、`wemind_task_inject`，看不到派发/结束工具。
+1. **控制 MCP（首选）**：ACP 型 worker 在 `session/new|resume` 时拿到固定命令 `wemind control-mcp proxy`，并注入 `WEMIND_CONTROL_ROLE=worker`、`WEMIND_CONTROL_ACCOUNT=<账号>`；配置文件型 worker 在 `managed` 副本里拿到同样的条目和环境变量。worker 只看到 `wemind_help`、`wemind_daemon_status`、`wemind_whoami`、`wemind_task_list`、`wemind_task_status`、`wemind_task_inject`、`wemind_attach_file`，看不到 `wemind_account_list` 和派发/恢复/移交/结束工具。
 2. **JSON CLI（无 MCP 兜底）**：`node <dist/cli.js> task-list --json`、`task-show <id> --json`、`task-reply <id> "..." --from <自己的任务编号> --json` 直接调用 daemon 本地 `POST /api/tasks`，不经过 `task-inbox/` 的 1 秒扫描；`task-whoami [--task <id>] --json` 只读对应账号的本地 `tasks.json`，不走 daemon。
 3. **`task-inbox/` 文件桥**：继续服务旧 CLI 和人类命令，但不再是 Agent 协作主路径。
 
@@ -359,7 +359,7 @@ worker 之间不建立直连 socket，也不互相暴露 ACP stdin；**daemon �
 - 协作消息头带发送方编号、摘要、agent、状态（如 `#7（修登录 bug · codex · 进行中）`），并单独给出可直接复制的回信命令 `task-reply <发送方编号> "…" --from <自己编号> --json`（`expectsReply` 注明「需要回复」）。
 - 失败提示可发现：目标编号不存在时列出本账号已有任务（最多 5 条，带摘要和剩余总数）；worker 缺身份提示末尾带 `CLI 用 --from <编号>（不知道编号跑 wemind task-whoami）`；超长正文（>16000 字）先给长度与上限，并提示拆条或写成文件只发路径（HTTP 与 MCP 同一文案）。
 - `task-end` 无论单条、数组、`all` 还是省略编号，都按实际结束的任务编号清理媒体指针与暂存；失败/未结束的编号不会被误清。`task-stop` 不清理（记录还留着）。
-- `WEMIND_CONTROL_ROLE=worker` 优先于存量配置里的 `--source brain`；`WEMIND_CONTROL_WORKER=0` 或 `WEMIND_CONTROL_MCP=0` 可关掉 worker 控制 MCP。关闭后仍可用 JSON CLI。
+- worker 控制 MCP 由 daemon 注入 `WEMIND_CONTROL_ROLE=worker` 和固定账号 `WEMIND_CONTROL_ACCOUNT`，不依赖旧 `--source` / `--key` 配置；`WEMIND_CONTROL_WORKER=0` 或 `WEMIND_CONTROL_MCP=0` 可关掉 worker 控制 MCP。关闭后仍可用 JSON CLI。
 
 回执语义：
 
@@ -398,28 +398,29 @@ worker 指向真实目录 + 默认免审批（内置预设各用自己 agent 的
 
 ## 7.8 配置项
 
-| 变量                           | 默认                      | 说明                                                                                                                                       |
-| ------------------------------ | ------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------ |
-| `WEMIND_WORKER_CWD`            | `<账号>/workspace/worker` | worker 默认工作目录的一次性覆盖；本地 `task --cwd` 仍优先                                                                                  |
-| `WEMIND_WORKER_BRAIN`          | —                         | **默认任务大脑**（agent 名）。优先级：`WEMIND_WORKER_BRAIN` → `WEMIND_BRAIN`（env 回落）→ `brain.json` 的 `worker.agent ?? agent` → `auto` |
-| `WEMIND_MAX_WORKERS`           | 3                         | 同时运行的**任务**数上限                                                                                                                   |
-| `WEMIND_IDLE_MAX`              | 2                         | 池中保留的**空闲** worker 进程数上限                                                                                                       |
-| `WEMIND_WORKER_REAP_MS`        | 1800000                   | 空闲 worker 进程回收时间（30 分钟；**不是**单轮空闲超时）                                                                                  |
-| `WEMIND_WORKER_LOAD_MS`        | 120000                    | 恢复会话（`session/load`）的超时；超时只说明慢，会换新进程重试一次                                                                         |
-| `WEMIND_PROMPT_GRACE_MS`       | 60000                     | 超空闲预算后先警告、再给这么多宽限才发 `session/cancel`                                                                                    |
-| `WEMIND_TOOL_IDLE_MS`          | 300000                    | 在途工具没声明 timeout 时的空闲预算                                                                                                        |
-| `WEMIND_WORKER_IDLE_MS`        | 180000                    | 单轮 prompt 空闲超时                                                                                                                       |
-| `WEMIND_WORKER_CAP_MS`         | 5400000                   | 单轮**报警**阈值（90min；不杀进程，只推送 + 任务列表亮 ⏰）；同一个数也是空闲预算天花板，每 5s 现读，改了不用重启                          |
-| `WEMIND_WORKER_FIRST_FRAME_MS` | 30000                     | 首帧超时                                                                                                                                   |
-| `WEMIND_WORKER_PROGRESS`       | `0`                       | 是否推全程文字进度                                                                                                                         |
-| `WEMIND_WORKER_HOME`           | `<数据目录>/worker-home`  | **仅 `managed` 模式**的 worker 副本目录；`direct` 直接用真实 home                                                                          |
-| `WEMIND_WORKER_MCP_EXCLUDE`    | `wechat`                  | 不继承的 MCP（`wechat` 强制排除）                                                                                                          |
-| `WEMIND_TASK_SCAN_MS`          | 1000                      | daemon 扫描 `task-inbox/` 与 `control-inbox/` 的间隔                                                                                       |
-| `WEMIND_CONTROL_TIMEOUT_MS`    | 30000                     | CLI 等 daemon 回话的上限（`brain switch` 自动放大）                                                                                        |
-| `WEMIND_CONTROL_WORKER`        | 开启                      | 设为 `0`/`false`/`off`/`no` 时关闭 worker 控制 MCP 注入                                                                                    |
-| `WEMIND_CONTROL_ROLE`          | —                         | 控制 MCP/CLI 的角色来源；worker 进程由 WeMind 注入 `worker`，优先于存量 `--source`                                                         |
-| `WEMIND_CLI`                   | —                         | worker prompt 里的 CLI 入口覆盖；未设置时用 daemon 的 `process.argv[1]`                                                                    |
-| `WEMIND_TASK_ID`               | —                         | 控制 MCP proxy 当前会话的任务编号；只放在单会话的 MCP env，不放 worker 主进程 env                                                          |
+| 变量                           | 默认                      | 说明                                                                                                                                           |
+| ------------------------------ | ------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------- |
+| `WEMIND_WORKER_CWD`            | `<账号>/workspace/worker` | worker 默认工作目录的一次性覆盖；本地 `task --cwd` 仍优先                                                                                      |
+| `WEMIND_WORKER_BRAIN`          | —                         | **默认任务大脑**（agent 名）。优先级：`WEMIND_WORKER_BRAIN` → `WEMIND_BRAIN`（env 回落）→ `brain.json` 的 `worker.agent ?? agent` → `auto`     |
+| `WEMIND_MAX_WORKERS`           | 3                         | 同时运行的**任务**数上限                                                                                                                       |
+| `WEMIND_IDLE_MAX`              | 2                         | 池中保留的**空闲** worker 进程数上限                                                                                                           |
+| `WEMIND_WORKER_REAP_MS`        | 1800000                   | 空闲 worker 进程回收时间（30 分钟；**不是**单轮空闲超时）                                                                                      |
+| `WEMIND_WORKER_LOAD_MS`        | 120000                    | 恢复会话（`session/load`）的超时；超时只说明慢，会换新进程重试一次                                                                             |
+| `WEMIND_PROMPT_GRACE_MS`       | 60000                     | 超空闲预算后先警告、再给这么多宽限才发 `session/cancel`                                                                                        |
+| `WEMIND_TOOL_IDLE_MS`          | 300000                    | 在途工具没声明 timeout 时的空闲预算                                                                                                            |
+| `WEMIND_WORKER_IDLE_MS`        | 180000                    | 单轮 prompt 空闲超时                                                                                                                           |
+| `WEMIND_WORKER_CAP_MS`         | 5400000                   | 单轮**报警**阈值（90min；不杀进程，只推送 + 任务列表亮 ⏰）；同一个数也是空闲预算天花板，每 5s 现读，改了不用重启                              |
+| `WEMIND_WORKER_FIRST_FRAME_MS` | 30000                     | 首帧超时                                                                                                                                       |
+| `WEMIND_WORKER_PROGRESS`       | `0`                       | 是否推全程文字进度                                                                                                                             |
+| `WEMIND_WORKER_HOME`           | `<数据目录>/worker-home`  | **仅 `managed` 模式**的 worker 副本目录；`direct` 直接用真实 home                                                                              |
+| `WEMIND_WORKER_MCP_EXCLUDE`    | `wechat`                  | 不继承的 MCP（`wechat` 强制排除）                                                                                                              |
+| `WEMIND_TASK_SCAN_MS`          | 1000                      | daemon 扫描 `task-inbox/` 与 `control-inbox/` 的间隔                                                                                           |
+| `WEMIND_CONTROL_TIMEOUT_MS`    | 30000                     | CLI 等 daemon 回话的上限（`brain switch` 自动放大）                                                                                            |
+| `WEMIND_CONTROL_WORKER`        | 开启                      | 设为 `0`/`false`/`off`/`no` 时关闭 worker 控制 MCP 注入                                                                                        |
+| `WEMIND_CONTROL_ROLE`          | —                         | 控制 MCP/CLI 的角色来源；ACP 会话或 managed 控制 MCP 条目由 WeMind 注入 `brain` 或 `worker`；配置型 direct 由首轮系统提示要求模型显式传 `role` |
+| `WEMIND_CONTROL_ACCOUNT`       | —                         | brain/worker 的控制 MCP 固定账号 key；ACP/managed 由 WeMind 注入，配置型 direct 由首轮提示随 `role` 显式传固定账号；不放进 worker 主进程 env   |
+| `WEMIND_CLI`                   | —                         | worker prompt 里的 CLI 入口覆盖；未设置时用 daemon 的 `process.argv[1]`                                                                        |
+| `WEMIND_TASK_ID`               | —                         | 控制 MCP proxy 当前会话的任务编号；只放在单会话的 MCP env，不放 worker 主进程 env                                                              |
 
 ## 7.9 测试覆盖
 
@@ -430,7 +431,7 @@ worker 指向真实目录 + 默认免审批（内置预设各用自己 agent 的
 - `cli/subcommands/task-whoami.test.ts`：`WEMIND_TASK_ID`、父进程链、`--task` 显式编号命中，以及找不到任务时的 `null` 与用法提示。
 - `pid-record.test.ts`：`brain.pid`/`workers.pid.json` 的整数/JSON/数组三种形态兼容读。
 - `control-mcp/server/task-api.test.ts` / `cli/subcommands/cli-task-api.test.ts`：worker 权限、自消息、`requestId` 幂等、JSON 信封与参数错误。
-- `agents/managed/mcp-brain-control.test.ts`：worker 角色注入、开关、managed 副本替换 brain 控制条目。
+- `agents/managed/mcp-brain-control.test.ts`：worker 角色注入、开关、managed 副本替换 brain 控制条目；`control-availability.test.ts` 覆盖配置型 direct 的首轮角色/账号提示，`cli-control-mcp.test.ts` 覆盖外部子进程不继承残留账号/任务环境。
 - `memory/memory.test.ts`：记忆库版本/回滚/导出默认状态、每日本地任务失败跳过与跨项目拒绝、周复盘、调度器锁冲突重试与记忆卡注入。
 
 **已实测（2026-10-29）**：同 agent 并发（opencode 两条）一轮样本未见互踩（长期风险仍在）；被强杀后 DSH（`resume`）/opencode（`load`）能接回原任务会话；qoder 任务续跑已实测（2026-10-27，1.1.78）。**仍未单独测**：`taskkill /T /F` 在 `session/load` 途中、以及杀池中某个特定 pid 的行为。结论与测量脚本见 [开发指南的端到端验收](11-开发指南.md)。

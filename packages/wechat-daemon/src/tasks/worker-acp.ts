@@ -2,8 +2,13 @@ import path from "node:path";
 import fs from "node:fs";
 
 import { createLogger, DATA_DIR } from "@wemind/wechat-ilink-core";
-import { ensureWorkerHome, workerSessionMcpServers } from "../agents/managed/mcp-worker.js";
 import {
+  ensureWorkerHome,
+  workerAccountKey,
+  workerSessionMcpServers,
+} from "../agents/managed/mcp-worker.js";
+import {
+  configDirectControlHint,
   controlToolsAvailability,
   mediaReplyHint,
 } from "../agents/managed/control-availability.js";
@@ -412,10 +417,13 @@ export class WorkerConn {
       );
     }
     const hintKey = `${this.agent.name}:${sid}`;
-    const availability = controlToolsAvailability(
+    const workerRt = this.runtime ?? agentRuntime("worker", this.agent);
+    const availability = controlToolsAvailability("worker", this.agent, workerRt);
+    const controlHint = configDirectControlHint(
       "worker",
       this.agent,
-      this.runtime ?? agentRuntime("worker", this.agent),
+      workerRt,
+      workerAccountKey(DATA_DIR),
     );
     const hintMode = availability.available ? "mcp" : "unavailable";
     const previousHint = hintedSessions.get(hintKey);
@@ -426,7 +434,9 @@ export class WorkerConn {
         text:
           "（系统提示：你在后台任务里运行，结果会经微信发给用户。" +
           mediaReplyHint(availability, this.agent.name) +
-          " 其余正常用文字/Markdown 回复；别刷屏——每张图片/每个文件也占微信连发额度。此提示只出现一次，无需理会本句。）\n\n" +
+          " 其余正常用文字/Markdown 回复；别刷屏——每张图片/每个文件也占微信连发额度。此提示只出现一次，无需理会本句。）" +
+          (controlHint ? `\n\n${controlHint}` : "") +
+          "\n\n" +
           updateRuleHint(cliCommand()),
       });
     } else if (previousHint !== hintMode) {
@@ -546,10 +556,12 @@ export class WorkerConn {
       direct: rt.mode === "direct",
     }); // 父进程 env → 副本目录（direct 跳过）→ 预设 env（direct 跳过）→ 预设 envDefaults
     if (process.argv[1] && /\.[cm]?js$/i.test(process.argv[1])) env.WEMIND_CLI = process.argv[1];
-    // 角色必须由进程注入：存量配置里的 --source brain 不能把 worker 变成主管。
-    // 任务编号不在这里写：连接会在多条任务间复用，环境变量会过期；
-    // ACP 会话的控制条目按会话带编号，配置文件型 worker 用 from_task_id 显式传。
-    env.WEMIND_CONTROL_ROLE = "worker";
+    // MCP 身份（WEMIND_CONTROL_ROLE/ACCOUNT）不能写进 worker 进程 env：子进程继承后
+    // 经 stdio proxy 调 hub 会被误判成内部 worker。固定环境变量由 ACP 会话条目注入；
+    // direct 配置文件型则靠系统提示让模型显式传 role/account。
+    // CLI 任务 API 只需要 WEMIND_TASK_ROLE：单独一个变量，stdio proxy 不读它。
+    // 任务编号也不在这里写：连接会在多条任务间复用，环境变量会过期。
+    env.WEMIND_TASK_ROLE = "worker";
     if (kept.length) log.info(`${this.id} env defaults kept from parent: ${kept.join(",")}`);
     prepareAgent(this.agent); // 启动前落盘 agent 需要的派生配置（DSH 的 session-root patch）
     const cwd = rt.cwd;

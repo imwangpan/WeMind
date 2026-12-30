@@ -28,7 +28,7 @@ const entry = {
   name: "wemind_control",
   definition: {
     command: "C:\\Program Files\\nodejs\\node.exe",
-    args: ["C:\\wemind\\dist\\cli.js", "control-mcp", "proxy", "--key", "acct-1"],
+    args: ["C:\\wemind\\dist\\cli.js", "control-mcp", "proxy"],
   },
 };
 
@@ -55,7 +55,7 @@ describe("config 型 Agent 的控制 MCP 安装", () => {
     });
     const ag = agent(file);
 
-    const result = installControlConfigAt(ag, file, "acct-1", entry);
+    const result = installControlConfigAt(ag, file, entry);
 
     expect(result.changed).toBe(true);
     expect(result.backup).toBeTruthy();
@@ -65,7 +65,7 @@ describe("config 型 Agent 的控制 MCP 安装", () => {
     expect(written.mcpServers.existing).toEqual({ command: "node", args: ["server.js"] });
     expect(written.mcpServers.wemind_control).toEqual(entry.definition);
 
-    const status = controlConfigStatusAt(ag, file, "acct-1", entry);
+    const status = controlConfigStatusAt(ag, file, entry);
     expect(status.installed).toBe(true);
     expect(status.matches).toBe(true);
     expect(status.changed).toBe(false);
@@ -76,15 +76,15 @@ describe("config 型 Agent 的控制 MCP 安装", () => {
     const file = makeFile({ mcpServers: {} });
     const ag = agent(file);
     const old = { ...entry, definition: { ...entry.definition } };
-    installControlConfigAt(ag, file, "acct-1", old);
+    installControlConfigAt(ag, file, old);
     const withEnv = {
       ...entry,
       definition: { ...entry.definition, env: { WECHAT_DATA_DIR: "C:/custom" } },
     };
-    const status = controlConfigStatusAt(ag, file, "acct-1", withEnv);
+    const status = controlConfigStatusAt(ag, file, withEnv);
     expect(status.installed).toBe(true);
     expect(status.matches).toBe(false);
-    const result = installControlConfigAt(ag, file, "acct-1", withEnv);
+    const result = installControlConfigAt(ag, file, withEnv);
     expect(result.changed).toBe(true);
     const written = JSON.parse(fs.readFileSync(file, "utf-8"));
     expect(written.mcpServers.wemind_control.env).toEqual({ WECHAT_DATA_DIR: "C:/custom" });
@@ -93,8 +93,8 @@ describe("config 型 Agent 的控制 MCP 安装", () => {
   it("重复安装同一份配置不产生新备份", () => {
     const file = makeFile({ mcpServers: {} });
     const ag = agent(file);
-    installControlConfigAt(ag, file, "acct-1", entry);
-    const again = installControlConfigAt(ag, file, "acct-1", entry);
+    installControlConfigAt(ag, file, entry);
+    const again = installControlConfigAt(ag, file, entry);
     expect(again.changed).toBe(false);
     expect(again.backup).toBeUndefined();
   });
@@ -102,7 +102,7 @@ describe("config 型 Agent 的控制 MCP 安装", () => {
   it("dry-run 只报告，不写文件、不备份", () => {
     const original = { mcpServers: { existing: { command: "node" } } };
     const file = makeFile(original);
-    const result = installControlConfigAt(agent(file), file, "acct-1", entry, { dryRun: true });
+    const result = installControlConfigAt(agent(file), file, entry, { dryRun: true });
 
     expect(result.changed).toBe(true);
     expect(result.dryRun).toBe(true);
@@ -115,13 +115,13 @@ describe("config 型 Agent 的控制 MCP 安装", () => {
       mcpServers: { existing: { command: "node" }, wemind_control: entry.definition },
     });
     const ag = agent(file);
-    const result = removeControlConfigAt(ag, file, "acct-1", entry);
+    const result = removeControlConfigAt(ag, file, entry);
 
     expect(result.changed).toBe(true);
     const written = JSON.parse(fs.readFileSync(file, "utf-8"));
     expect(written.mcpServers.existing).toEqual({ command: "node" });
     expect(written.mcpServers.wemind_control).toBeUndefined();
-    expect(controlConfigStatusAt(ag, file, "acct-1", entry).changed).toBe(false);
+    expect(controlConfigStatusAt(ag, file, entry).changed).toBe(false);
   });
 
   it("配置语法坏了直接报错，不覆盖原文件", () => {
@@ -129,9 +129,7 @@ describe("config 型 Agent 的控制 MCP 安装", () => {
     fs.writeFileSync(file, "{ broken json");
     const before = fs.readFileSync(file, "utf-8");
 
-    expect(() => installControlConfigAt(agent(file), file, "acct-1", entry)).toThrow(
-      /无法解析|不写入/,
-    );
+    expect(() => installControlConfigAt(agent(file), file, entry)).toThrow(/无法解析|不写入/);
     expect(fs.readFileSync(file, "utf-8")).toBe(before);
   });
 
@@ -155,7 +153,7 @@ describe("config 型 Agent 的控制 MCP 安装", () => {
       const def = hubEntryDefinition(root);
       expect(def.url).toBe("http://127.0.0.1:19001/mcp");
       const file = makeFile({ mcpServers: { wemind_control: def } });
-      const status = controlConfigStatusAt(agent(file), file, "default", {
+      const status = controlConfigStatusAt(agent(file), file, {
         name: "wemind_control",
         definition: def,
       });
@@ -167,12 +165,22 @@ describe("config 型 Agent 的控制 MCP 安装", () => {
     }
   });
 
+  it("hubEntryDefinition 按 Agent 类型生成 HTTP type（Cline / OpenCode）", () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "wemind-control-type-"));
+    dirs.push(dir);
+    const root = path.join(dir, "root");
+    writeHubToken("tok", root);
+    writeHubPort(8777, root);
+    expect(hubEntryDefinition(root, { mcpHttpType: "streamableHttp" }).type).toBe("streamableHttp");
+    expect(hubEntryDefinition(root, { mcpHttpType: "remote" }).type).toBe("remote");
+    expect(hubEntryDefinition(root)).toMatchObject({ type: "http" });
+  });
+
   it("dry-run 只读持久 token 生成预览，不拉起 hub", () => {
     const root = fs.mkdtempSync(path.join(os.tmpdir(), "wemind-hub-dry-"));
     dirs.push(root);
     const built = buildEntry({ dryRun: true, root, cliEntry: "C:/wemind/dist/cli.js" });
-    expect(built.key).toBe("default");
-    expect(built.entry.definition.url).toMatch(/^http:\/\/127\.0\.0\.1:\d+\/mcp$/);
+    expect(built.definition.url).toMatch(/^http:\/\/127\.0\.0\.1:\d+\/mcp$/);
     expect(fs.existsSync(path.join(root, "control-hub.json"))).toBe(false);
     expect(fs.existsSync(path.join(root, "hub-wrapper.pid"))).toBe(false);
   });

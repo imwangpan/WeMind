@@ -638,7 +638,7 @@ export function helpText(): string {
   config reply-style [concise|off] [--key <key|label>]
                                  微信侧回复风格（写 <账号>/wechat-settings.json；只影响措辞，不改 Agent 配置）
   config delegation [auto|off] [--key <key|label>]
-                                 brain 主动派活开关（默认 auto；off 只关自动派发，外部 MCP 不受影响）
+                                 brain 主动派活开关（默认 auto；off 只关自动派发，本地 CLI 派发不受影响）
   config agent show|get|set|unset|edit <agent> [<file#键路径>] [值] [--file <相对路径>]
                                  默认改**真实 Agent 配置**（JSON/JSONC；写前备份）
   config wechat show|edit <agent>
@@ -655,14 +655,14 @@ export function helpText(): string {
                                  按账号查看/检索/导出/管理记忆（版本可回滚；导出默认落到 <账号目录>/memory/export）
   mcp list|enable|disable|add|remove [--key <key|label>]
                                  管理 brain MCP 激活集 / overlay disable / extra
-  control-mcp print-config [--http|--stdio] [--key <key|label>]
-                                 打印控制 MCP 客户端配置：省略 --key 输出多账号 hub 固定入口；带 --key 输出该账号钉死配置
-  control-mcp proxy [--key <key|label>]
-                                 stdio 代理：省略 --key 时为多账号 stdio hub（每次调用按 account 连接对应账号 daemon）；带 --key 钉死该账号
+  control-mcp print-config [--http|--stdio] [--agent <name>]
+                                 打印固定控制 MCP 客户端配置：HTTP hub 入口（可带 --agent 按其 MCP 类型输出）或 stdio 代理命令
+  control-mcp proxy
+                                 固定 stdio 代理：外部客户端按工具参数 account 选账号；WeMind 内部 brain/worker 由环境变量固定账号与角色
   control-mcp hub start|stop|status|restart [--json]
                                  管理全局控制 MCP hub（默认固定入口 http://127.0.0.1:8777/mcp）
-  control-mcp install --agent <name> [--key <key|label>] [--dry-run] [--json]
-                                 把 wemind_control 写进 config 型 Agent 的真实配置（先备份）：省略 --key 写 hub HTTP 配置，带 --key 写钉死该账号的 stdio 配置
+  control-mcp install --agent <name> [--dry-run] [--json]
+                                 把 wemind_control 固定 HTTP 配置写进 config 型 Agent 的真实配置（先备份）
   control-mcp remove --agent <name> [--json]
                                  从 config 型 Agent 的真实配置移除 wemind_control
   control-mcp status --agent <name> [--json]

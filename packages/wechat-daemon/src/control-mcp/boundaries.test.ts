@@ -67,7 +67,7 @@ describe("control-mcp module boundaries", () => {
       path.join(DAEMON_SRC, "cli/subcommands/cli-control-mcp.ts"),
       "utf-8",
     );
-    expect(cli).toContain('await import("../../control-mcp/client/proxy.js")');
-    expect(cli).not.toContain('from "../../control-mcp/client/proxy.js"');
+    expect(cli).toContain('await import("../../control-mcp/client/hub-proxy.js")');
+    expect(cli).not.toContain('from "../../control-mcp/client/hub-proxy.js"');
   });
 });

@@ -10,7 +10,7 @@ daemon 是 WeMind 的「完全体」：一个不依赖任何客户端、自己�
 
 <!-- BEGIN:auto daemon-files -->
 
-`src/` 是 **13 个一级目录及其二级目录**下的 225 个非测试源文件（另有 169 个与源码同目录的测试）。
+`src/` 是 **13 个一级目录及其二级目录**下的 223 个非测试源文件（另有 168 个与源码同目录的测试）。
 <!-- END:auto daemon-files -->
 
 下表按目录给出每个文件的职责。分层设计与迁移记录见 [`docs/设计文档/源码目录分层设计.md`](../设计文档/源码目录分层设计.md)。
@@ -115,8 +115,9 @@ packages/wechat-daemon/src/
 │   └── chat-commands.ts      # 整串锚定匹配与帮助渲染（COMMAND_SPECS 在 specs）
 ├── control-mcp/              # 本机控制 MCP：daemon 自己在 127.0.0.1 开的端点（→ 10.8）
 │   ├── server/               # server.ts（HTTP/SSE、Host 与 Origin 校验）/ tools.ts（7 个工具）/ runtime.ts
-│   ├── client/               # proxy.ts、proxy-backend.ts：stdio 客户端把调用转给本地端点
-│   ├── shared/               # protocol.ts（control-mcp.json 契约）/ instructions.ts（工具说明）/ runtime.ts
+│   ├── client/               # hub-proxy.ts：固定 stdio 客户端把调用转给本地 hub/账号
+│   ├── hub/                  # 全局控制 MCP hub：state.ts（control-hub.json/.token/.port）、router.ts、hub-tools.ts
+│   ├── shared/               # protocol.ts（账号/hub 契约）/ instructions.ts（工具说明）/ runtime.ts
 │   └── config-install.ts     # control-mcp install/remove：给 config 型 Agent 写 MCP 副本
 └── shared/                   # 通用工具
     ├── debug-env.ts          # 摘除 VS Code 调试器注入的 NODE_OPTIONS
@@ -147,7 +148,7 @@ graph TD
     H --> I["clearTaskDirs + 启动 task-inbox 扫描定时器(1s)"]
     I --> J["clearControlDirs + markBridgeReady(自己的 pid)<br/>→ 清控制桥残留、写下「我认识桥」凭据<br/>+ 启动 control-inbox 扫描定时器(1s)"]
     J --> K["initTasks(DATA_DIR)：读回 tasks.json<br/>未完成的标「待继续」（**不**自动 spawn）"]
-    K --> K2["startControlMcpServer：在 127.0.0.1 开本地 HTTP 端点<br/>写 control-mcp.json（url/token/auth）供 CLI proxy 与外部客户端读<br/>启动失败只 WARN，不影响微信收发"]
+    K --> K2["startControlMcpServer：在 127.0.0.1 开本地 HTTP 端点<br/>写 control-mcp.json（url/token/auth）；全局 hub 另写 control-hub.json/.token/.port<br/>启动失败只 WARN，不影响微信收发"]
     K2 --> L["syncFromPointerMap：按当前会话表回填会话登记表<br/>（老账号首次迁移，幂等）"]
     L --> M["sweepWorkerPool 定时器(30s，unref)"]
     M --> N["pollerLoop（后台）"]

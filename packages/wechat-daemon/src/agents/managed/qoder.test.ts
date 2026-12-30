@@ -130,7 +130,9 @@ describe("worker 副本（Qoder）", () => {
 
     const cfg = readJson(path.join(workerCfg, "settings.json"));
     expect(Object.keys(cfg.mcpServers).sort()).toEqual(["demo", "wemind_control"]);
-    expect(cfg.mcpServers.wemind_control.args).toContain("worker");
+    expect(cfg.mcpServers.wemind_control.args.slice(-2)).toEqual(["control-mcp", "proxy"]);
+    expect(cfg.mcpServers.wemind_control.env.WEMIND_CONTROL_ROLE).toBe("worker");
+    expect(cfg.mcpServers.wemind_control.env.WEMIND_CONTROL_ACCOUNT).toBe("data");
     expect(cfg.providers).toEqual(realSettings.providers);
     expect(cfg.general.enableAutoUpdate).toBe(false);
     expect(fs.readFileSync(path.join(workerCfg, ".auth", "machine_id"), "utf-8")).toBe(

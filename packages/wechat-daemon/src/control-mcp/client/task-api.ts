@@ -37,7 +37,10 @@ type ClientOptions = {
 };
 
 function envSource(): ClientOptions["source"] {
-  const role = process.env.WEMIND_CONTROL_ROLE?.trim().toLowerCase();
+  // CLI 在 worker 进程里读 WEMIND_TASK_ROLE；WEMIND_CONTROL_ROLE 保留给旧环境兼容。
+  // 两者分开是为了不把 stdio proxy 的角色变量放进 worker 进程环境，避免子进程被误判成内部 worker。
+  const raw = process.env.WEMIND_TASK_ROLE?.trim() || process.env.WEMIND_CONTROL_ROLE?.trim();
+  const role = raw?.toLowerCase();
   return role === "brain" || role === "worker" || role === "external" ? role : undefined;
 }
 

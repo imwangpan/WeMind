@@ -93,6 +93,8 @@ export type AgentDefinition = {
   mcpFormat?: string;
   mcpConfigFile?: string;
   catalogFile?: string;
+  /** 固定 HTTP 条目的 type 字段；缺省 http，个别 Agent 用自己的叫法。 */
+  mcpHttpType?: string;
   acpMcpServers?: boolean;
   mcpDelivery?: AgentMcpDelivery;
 
@@ -171,6 +173,7 @@ const DEFINITION_DATA_KEYS: Record<
   mcpFormat: true,
   mcpConfigFile: true,
   catalogFile: true,
+  mcpHttpType: true,
   acpMcpServers: true,
   mcpDelivery: true,
   // —— 会话与能力 ——
@@ -313,6 +316,11 @@ export const AGENT_DEFINITION_FIELDS: readonly AgentDefinitionField[] = [
     key: "catalogFile",
     kind: { kind: "string", nonEmpty: true },
     desc: "MCP 目录来源文件相对 realHome 的路径（WeMind 只读）",
+  },
+  {
+    key: "mcpHttpType",
+    kind: { kind: "string", nonEmpty: true },
+    desc: "固定 HTTP MCP 配置里 type 字段的取值；缺省 http（如 cline 用 streamableHttp、opencode 用 remote）",
   },
   {
     key: "acpMcpServers",

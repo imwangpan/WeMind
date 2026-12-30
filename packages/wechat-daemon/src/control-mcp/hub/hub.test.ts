@@ -11,6 +11,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { startControlHubServer } from "./service.js";
 import { ensureHubToken, explicitHubPortFromEnv, readHubToken } from "./state.js";
 import { callHubTool } from "./router.js";
+import { createHubServer } from "./hub-tools.js";
 import { ensureControlHubAsync } from "./manager.js";
 import { killProcessTrees } from "../../shared/process/kill-tree.js";
 import type { ControlContext } from "../shared/protocol.js";
@@ -93,6 +94,26 @@ async function startFakeDaemon(
   });
 }
 
+async function startPinnedHub(context: ControlContext): Promise<string> {
+  const mcp = createHubServer({ version: "1.0.0", root, context });
+  const handler = createMcpHandler(() => mcp, { responseMode: "auto" });
+  const node = toNodeHandler(handler);
+  const http = await import("node:http");
+  const server = http.createServer((req, res) => {
+    void node(req, res);
+  });
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", () => resolve()));
+  const addr = server.address();
+  const port = typeof addr === "object" && addr ? addr.port : 0;
+  servers.push({
+    close: async () => {
+      await new Promise<void>((resolve) => server.close(() => resolve()));
+      server.closeAllConnections?.();
+    },
+  });
+  return `http://127.0.0.1:${port}/mcp`;
+}
+
 const ctx: ControlContext = { source: "external" };
 
 function firstText(result: { content?: unknown }): string {
@@ -170,6 +191,35 @@ describe("hub 账号解析与路由", () => {
       /账号选择不能为空/,
     );
   });
+
+  it("dataDir 只对内部角色生效：外部忽略，brain/worker 直连自定义目录", async () => {
+    writeRegistry(root, { aaaa1111aaaa1111: { label: "小明", addedAt: 1 } }, "aaaa1111aaaa1111");
+    await startFakeDaemon(path.join(root, "aaaa1111aaaa1111"), "A");
+    const customDir = path.join(root, "custom-data");
+    await startFakeDaemon(customDir, "C", undefined);
+
+    const external = await callHubTool(
+      undefined,
+      "wemind_whoami",
+      {},
+      {
+        root,
+        context: { source: "external", dataDir: customDir },
+      },
+    );
+    expect(firstText(external)).toContain('"owner":"A"');
+
+    const brain = await callHubTool(
+      "custom-data",
+      "wemind_whoami",
+      {},
+      {
+        root,
+        context: { source: "brain", account: "custom-data", dataDir: customDir },
+      },
+    );
+    expect(firstText(brain)).toContain('"owner":"C"');
+  });
 });
 
 describe("hub HTTP 服务", () => {
@@ -214,6 +264,145 @@ describe("hub HTTP 服务", () => {
     expect(firstText(result)).toContain('"owner":"A"');
     const accounts = await client.callTool({ name: "wemind_account_list", arguments: {} });
     expect(JSON.stringify(accounts.structuredContent)).toContain("aaaa1111aaaa1111");
+    await client.close();
+  });
+
+  it("固定账号的 brain/worker 不暴露 account 与账号列表，按注入身份路由", async () => {
+    writeRegistry(
+      root,
+      {
+        aaaa1111aaaa1111: { label: "小明", addedAt: 1 },
+        bbbb2222bbbb2222: { label: "小红", addedAt: 2 },
+      },
+      "aaaa1111aaaa1111",
+    );
+    await startFakeDaemon(path.join(root, "aaaa1111aaaa1111"), "A");
+    await startFakeDaemon(path.join(root, "bbbb2222bbbb2222"), "B");
+
+    const brainUrl = await startPinnedHub({
+      source: "brain",
+      account: "bbbb2222bbbb2222",
+    });
+    const brain = new Client({ name: "test", version: "1.0.0" }, { capabilities: {} });
+    await brain.connect(new StreamableHTTPClientTransport(new URL(brainUrl)));
+    const brainTools = await brain.listTools();
+    const brainNames = brainTools.tools.map((t) => t.name);
+    expect(brainNames).not.toContain("wemind_account_list");
+    expect(brainNames).toContain("wemind_task_dispatch");
+    expect(
+      brainTools.tools.find((t) => t.name === "wemind_whoami")?.inputSchema.properties,
+    ).not.toHaveProperty("account");
+    expect(firstText(await brain.callTool({ name: "wemind_whoami", arguments: {} }))).toContain(
+      '"owner":"B"',
+    );
+    await brain.close();
+
+    const workerUrl = await startPinnedHub({
+      source: "worker",
+      account: "bbbb2222bbbb2222",
+      taskId: 9,
+    });
+    const worker = new Client({ name: "test", version: "1.0.0" }, { capabilities: {} });
+    await worker.connect(new StreamableHTTPClientTransport(new URL(workerUrl)));
+    const workerTools = await worker.listTools();
+    const workerNames = workerTools.tools.map((t) => t.name);
+    expect(workerNames).not.toContain("wemind_account_list");
+    expect(workerNames).not.toContain("wemind_task_dispatch");
+    expect(workerNames).not.toContain("wemind_task_restore");
+    expect(workerNames).not.toContain("wemind_task_handoff");
+    expect(workerNames).not.toContain("wemind_task_stop");
+    expect(workerNames).toContain("wemind_task_inject");
+    expect(workerNames).toContain("wemind_attach_file");
+    expect(
+      workerTools.tools.find((t) => t.name === "wemind_whoami")?.inputSchema.properties,
+    ).not.toHaveProperty("account");
+    expect(workerTools.tools.find((t) => t.name === "wemind_task_list")?.description).toContain(
+      "before sending a message to another task",
+    );
+    expect(firstText(await worker.callTool({ name: "wemind_whoami", arguments: {} }))).toContain(
+      '"owner":"B"',
+    );
+    await worker.close();
+  });
+
+  it("配置型 direct 用 role+account 固定身份并按角色过滤工具", async () => {
+    writeRegistry(root, { aaaa1111aaaa1111: { label: "小明", addedAt: 1 } }, "aaaa1111aaaa1111");
+    await startFakeDaemon(path.join(root, "aaaa1111aaaa1111"), "A");
+    const hub = await startControlHubServer({
+      root,
+      port: 0,
+      version: "1.0.0",
+      log: () => undefined,
+    });
+    servers.push(hub);
+    const client = new Client({ name: "test", version: "1.0.0" }, { capabilities: {} });
+    await client.connect(
+      new StreamableHTTPClientTransport(new URL(hub.runtime.url), {
+        requestInit: { headers: { authorization: `Bearer ${hub.runtime.token}` } },
+      }),
+    );
+    const listed = await client.listTools();
+    const whoamiProps = listed.tools.find((t) => t.name === "wemind_whoami")?.inputSchema
+      .properties;
+    expect(whoamiProps).toHaveProperty("account");
+    expect(whoamiProps).toHaveProperty("role");
+    expect(
+      firstText(
+        await client.callTool({
+          name: "wemind_whoami",
+          arguments: { role: "worker", account: "aaaa1111aaaa1111" },
+        }),
+      ),
+    ).toContain('"owner":"A"');
+    expect(
+      firstText(
+        await client.callTool({
+          name: "wemind_task_stop",
+          arguments: { role: "worker", account: "aaaa1111aaaa1111", task_id: 1 },
+        }),
+      ),
+    ).toContain("仅 brain 角色可用");
+    // 外部客户端不传 role/account 时也按受限权限（同 worker）：派发/停止/恢复/移交不可用。
+    expect(
+      firstText(
+        await client.callTool({
+          name: "wemind_task_stop",
+          arguments: { task_id: 1 },
+        }),
+      ),
+    ).toContain("仅 brain 角色可用");
+    expect(
+      firstText(
+        await client.callTool({
+          name: "wemind_task_dispatch",
+          arguments: { instruction: "do it" },
+        }),
+      ),
+    ).toContain("仅 brain 角色可用");
+    expect(
+      firstText(
+        await client.callTool({
+          name: "wemind_whoami",
+          arguments: { role: "external" },
+        }),
+      ),
+    ).toContain('"owner":"A"');
+    expect(
+      firstText(
+        await client.callTool({
+          name: "wemind_whoami",
+          arguments: { role: "brain" },
+        }),
+      ),
+    ).toContain("必须同时传 account");
+    expect(
+      firstText(
+        await client.callTool({
+          name: "wemind_whoami",
+          arguments: { role: "worker" },
+        }),
+      ),
+    ).toContain("必须同时传 account");
     await client.close();
   });
 

@@ -123,7 +123,9 @@ describe("worker 副本（Cline）", () => {
 
     const cfg = readJson(path.join(workerCfg, "mcp.json"));
     expect(Object.keys(cfg.mcpServers).sort()).toEqual(["demo", "wemind_control"]);
-    expect(cfg.mcpServers.wemind_control.args).toContain("worker");
+    expect(cfg.mcpServers.wemind_control.args.slice(-2)).toEqual(["control-mcp", "proxy"]);
+    expect(cfg.mcpServers.wemind_control.env.WEMIND_CONTROL_ROLE).toBe("worker");
+    expect(cfg.mcpServers.wemind_control.env.WEMIND_CONTROL_ACCOUNT).toBe("data");
     expect(
       readJson(path.join(workerCfg, "data", "settings", "providers.json")).lastUsedProvider,
     ).toBe("openai-compatible");

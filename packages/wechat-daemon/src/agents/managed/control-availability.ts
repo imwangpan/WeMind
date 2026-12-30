@@ -78,6 +78,28 @@ export function controlToolsAvailability(
   return { role, available: false, via: "none", reason: "unknown-agent" };
 }
 
+/**
+ * 配置型 direct Agent 只能读真实配置文件（通常是固定 HTTP 配置），拿不到进程级角色/账号。
+ * 由 WeMind 在首轮系统提示里让它调用账号工具时显式带上 role 和 account；
+ * 固定 stdio/交付方式正常的会话不需要这段提示。
+ */
+export function configDirectControlHint(
+  role: "brain" | "worker",
+  ag: ResolvedAgent,
+  rt: AgentRuntime,
+  accountKey: string,
+): string | null {
+  const availability = controlToolsAvailability(role, ag, rt);
+  if (!availability.available) return null;
+  if (ag.mcpDelivery !== "config" || rt.mode !== "direct" || ag.acpMcpServers === true) return null;
+  return (
+    `（控制 MCP 提示：当前是 direct 配置型 ${role}，通过固定 HTTP 配置接入；` +
+    `调用 wemind_control 的账号相关工具时请显式传 role: "${role}"、account: "${accountKey}"` +
+    `（wemind_account_list 不需要）；不要传其它账号或角色。` +
+    `若工具明确报 role/account 是不被接受的参数（例如当前连接已由环境固定身份），只在该次调用去掉这两个参数重试；其它权限或业务错误不要去掉，也不要改传其它账号或角色。此提示只出现一次。）`
+  );
+}
+
 /** brain 与 worker 共用的媒体回复提示；工具不可达时不出现工具名。 */
 export function mediaReplyHint(availability: ControlToolsAvailability, agentName: string): string {
   if (availability.available) {

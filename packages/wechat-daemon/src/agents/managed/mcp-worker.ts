@@ -23,7 +23,7 @@ import { overlayDisableSet, overlayExtraServers, readOverlay } from "../config/o
 import { stableExecPath } from "../../shared/launcher-env.js";
 const log = createLogger("wechat-daemon/mcp");
 
-function accountKeyFor(dir: string): string {
+export function workerAccountKey(dir: string): string {
   return process.env.WECHAT_ACCOUNT?.trim() || path.basename(dir);
 }
 
@@ -71,17 +71,11 @@ function workerControlEntry(
   return {
     name: "wemind_control",
     command: stableExecPath(process.execPath),
-    args: [
-      path.resolve(cliEntry),
-      "control-mcp",
-      "proxy",
-      "--source",
-      "worker",
-      ...(accountKey ? ["--key", accountKey] : []),
-    ],
+    args: [path.resolve(cliEntry), "control-mcp", "proxy"],
     env: [
       ...controlEntryEnv(env),
       { name: "WEMIND_CONTROL_ROLE", value: "worker" },
+      ...(accountKey ? [{ name: "WEMIND_CONTROL_ACCOUNT", value: accountKey }] : []),
       ...(taskId ? [{ name: "WEMIND_TASK_ID", value: String(taskId) }] : []),
     ],
   };
@@ -147,11 +141,11 @@ function applyWorkerCopy(ag: ResolvedAgent, rt?: AgentRuntime, dir: string = DAT
       continue; // 跳过用户已禁用的
     servers[name] = def;
   }
-  // 副本里不能保留 brain 的 wemind_control：它带着 --source brain，worker 会继承派发权限。
+  // 副本里不能保留 brain 的 wemind_control：旧副本可能仍固定成 brain 角色，worker 会继承派发权限。
   for (const name of Object.keys(servers)) {
     if (normalizeMcpName(name) === "wemind_control") delete servers[name];
   }
-  const control = workerControlConfigEntry(undefined, process.env, accountKeyFor(dir));
+  const control = workerControlConfigEntry(undefined, process.env, workerAccountKey(dir));
   if (control) servers[control.name] = control.definition;
   const file = workerMcpJson(ag, rt);
   mcpAdapterForFile(ag, file).writeCatalog(file, servers);
@@ -196,7 +190,7 @@ export function workerSessionMcpServers(
   // 配置文件型 worker（managed + 非 acp）已经把控制条目写进副本；
   // 再从 ACP 追加一份会启动两个同名 MCP，工具列表也会重复。
   if (rt?.mode === "managed" && ag.mcpDelivery !== "acp") return base;
-  const control = workerControlServer(undefined, process.env, accountKeyFor(dir), taskId);
+  const control = workerControlServer(undefined, process.env, workerAccountKey(dir), taskId);
   if (!control) return base;
   // direct 的真实配置里可能有 brain 条目；从本次会话列表里剔掉，换成 worker 角色。
   return [...base.filter((s) => normalizeMcpName(s.name) !== "wemind_control"), control];

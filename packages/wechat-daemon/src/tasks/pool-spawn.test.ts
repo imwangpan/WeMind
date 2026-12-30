@@ -73,7 +73,7 @@ process.stdin.on("data", (d) => {
         // 首条 prompt 故意把启动摘要和正文塞进同一个 chunk（真 pi-acp 常见的形态）：
         // worker 必须只丢前缀，不能把整条回答吞掉。
         const prefix = ++prompts === 1 ? STARTUP : "";
-        out({ jsonrpc: "2.0", method: "session/update", params: { sessionId: f.params.sessionId, update: { sessionUpdate: "agent_message_chunk", content: { type: "text", text: prefix + "pid=" + process.pid + " 收到:" + texts.at(-1).text + " texts=" + texts.length + " rule=" + (texts.some((t) => t.text.includes("WeMind 更新规则")) ? "yes" : "no") } } } });
+        out({ jsonrpc: "2.0", method: "session/update", params: { sessionId: f.params.sessionId, update: { sessionUpdate: "agent_message_chunk", content: { type: "text", text: prefix + "pid=" + process.pid + " 收到:" + texts.at(-1).text + " texts=" + texts.length + " rule=" + (texts.some((t) => t.text.includes("WeMind 更新规则")) ? "yes" : "no") + " taskRole=" + (process.env.WEMIND_TASK_ROLE ?? "") } } } });
         out({ jsonrpc: "2.0", id: f.id, result: { stopReason: "end_turn" } });
       }
     } else if (f.method === "_session/steering") {
@@ -171,7 +171,9 @@ describe("worker 进程池（真进程）", () => {
     expect(g.ok).toBe(true);
     if (!g.ok) throw new Error(g.problem);
     try {
-      expect(await g.conn.ask("噪音测试", "task-99@u1")).toContain("收到:噪音测试");
+      const answer = await g.conn.ask("噪音测试", "task-99@u1");
+      expect(answer).toContain("收到:噪音测试");
+      expect(answer).toContain("taskRole=worker");
     } finally {
       release(g.conn);
     }

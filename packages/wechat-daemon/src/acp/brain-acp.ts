@@ -3,12 +3,14 @@ import path from "node:path";
 import { createLogger, DATA_DIR } from "@wemind/wechat-ilink-core";
 import {
   activeMcpServers,
+  brainAccountKey,
   ensureBrainHome,
   nativeMcpServers,
   warnForbiddenNativeMcp,
 } from "../agents/managed/mcp-brain.js";
 import { agentRuntime } from "../agents/config/runtime.js";
 import {
+  configDirectControlHint,
   controlToolsAvailability,
   mediaReplyHint,
 } from "../agents/managed/control-availability.js";
@@ -592,14 +594,18 @@ async function runTurn(
   const t0 = Date.now();
   const prompt: unknown[] = [];
   applyMediaToPrompt(prompt, images, ag.images);
-  const availability = controlToolsAvailability("brain", ag, agentRuntime("brain", ag));
+  const brainRt = agentRuntime("brain", ag);
+  const availability = controlToolsAvailability("brain", ag, brainRt);
+  const controlHint = configDirectControlHint("brain", ag, brainRt, brainAccountKey(DATA_DIR));
   const hintMode = availability.available ? "mcp" : "unavailable";
   const previousHint = hintedSessions.get(sid);
   if (previousHint === undefined) {
     hintedSessions.set(sid, hintMode);
     prompt.push({
       type: "text",
-      text: brainSystemHint(cliCommand(), mediaReplyHint(availability, ag.name)),
+      text:
+        brainSystemHint(cliCommand(), mediaReplyHint(availability, ag.name)) +
+        (controlHint ? `\n\n${controlHint}` : ""),
     });
   } else if (previousHint !== hintMode) {
     hintedSessions.set(sid, hintMode);

@@ -24,10 +24,14 @@ export type ControlSource = "brain" | "worker" | "external";
 
 export type ControlContext = {
   source: ControlSource;
+  /** WeMind 注入的固定账号（brain/worker）；外部客户端不带，按工具参数或默认账号选。 */
+  account?: string;
   /** 控制 MCP 来自哪条 worker 任务；brain/external 通常没有。 */
   taskId?: number;
   /** 发起 MCP 请求的客户端工作目录（proxy 透传）；用于记忆作用域解析。 */
   cwd?: string;
+  /** 内部 brain/worker 前台直跑时的自定义数据目录，用于直连该账号 runtime；外部调用不使用。 */
+  dataDir?: string;
 };
 
 /** wemind_attach_file 的返回值；成功只代表已暂存，不代表已发送。 */

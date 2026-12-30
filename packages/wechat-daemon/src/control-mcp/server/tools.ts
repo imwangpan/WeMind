@@ -19,7 +19,11 @@ import { getAgent } from "../../agents/agent-slot.js";
 import { formatUsage } from "../../shared/usage.js";
 import type { LeveledLog } from "../../shared/io/leveled-log.js";
 import type { TaskDelegation } from "../../daemon/task-delegation.js";
-import { CONTROL_MCP_GUIDE, WORKER_CONTROL_MCP_GUIDE } from "../shared/instructions.js";
+import {
+  CONTROL_MCP_GUIDE,
+  EXTERNAL_CONTROL_MCP_GUIDE,
+  WORKER_CONTROL_MCP_GUIDE,
+} from "../shared/instructions.js";
 import { registerAccountFreeTools } from "../shared/account-free-tools.js";
 import { controlToolRegistration } from "../shared/tool-catalog.js";
 import { randomUUID } from "node:crypto";
@@ -119,22 +123,29 @@ function cwdProblem(cwd: string | undefined): string | null {
 export function registerControlTools(server: McpServer, deps: ControlToolDeps): void {
   const { owner } = deps;
   const isWorker = deps.source === "worker";
+  const canDispatch = deps.source === "brain";
 
   registerAccountFreeTools(server, {
-    helpText: isWorker ? WORKER_CONTROL_MCP_GUIDE : CONTROL_MCP_GUIDE,
+    helpText: isWorker
+      ? WORKER_CONTROL_MCP_GUIDE
+      : canDispatch
+        ? CONTROL_MCP_GUIDE
+        : EXTERNAL_CONTROL_MCP_GUIDE,
   });
 
   server.registerTool("wemind_whoami", controlToolRegistration("wemind_whoami"), async () => {
     const taskId = deps.fromTaskId ?? null;
     const data = {
       from_task_id: taskId,
-      can_dispatch: !isWorker,
+      can_dispatch: canDispatch,
       owner,
       source: deps.source,
     };
     const role = isWorker
       ? "Worker role: this MCP lets you read and message existing background tasks; you cannot dispatch or stop tasks."
-      : "You can read, dispatch, message and stop background tasks.";
+      : canDispatch
+        ? "You can read, dispatch, message and stop background tasks."
+        : "External role: you can read and message existing background tasks; dispatch/restore/handoff/stop are available only to the WeMind brain role.";
     const text =
       taskId === null
         ? `你在 WeMind 里没有任务编号（source: ${deps.source}）。${role}${isWorker ? "\n配置型 worker 的 MCP 进程没有任务编号：从首轮任务提示里的「你的任务编号是 #N」读编号，或跑 CLI wemind task-whoami --json。" : ""}\n${jsonText(data)}`
@@ -203,7 +214,7 @@ export function registerControlTools(server: McpServer, deps: ControlToolDeps): 
     },
   );
 
-  if (!isWorker) {
+  if (canDispatch) {
     server.registerTool(
       "wemind_task_dispatch",
       controlToolRegistration("wemind_task_dispatch"),
@@ -392,7 +403,7 @@ export function registerControlTools(server: McpServer, deps: ControlToolDeps): 
     },
   );
 
-  if (!isWorker) {
+  if (canDispatch) {
     server.registerTool(
       "wemind_task_restore",
       controlToolRegistration("wemind_task_restore"),

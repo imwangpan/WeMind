@@ -4,6 +4,14 @@
 
 > **版本边界**：下面每个 `## [x.y.z]` 段只记**该版本发布时**的行为。发布之后才改的行为进 `## [Unreleased]`，不要回改已发布版本的条目——用户装的 1.4.0 与条目描述必须对得上。各版本条目里的源码路径是**发布当时**的路径；2026-11-06 起 `src/` 已分层，旧路径不再存在，现行位置见 [`docs/ai/代码地图.md`](../ai/代码地图.md)。
 
+## [Unreleased]
+
+### Changed
+
+- **控制 MCP 共享配置与账号路由**：所有客户端共用固定入口——HTTP 连全局 hub（`http://127.0.0.1:8777/mcp` + 持久 token），stdio 用固定命令 `wemind control-mcp proxy`；外部客户端通过工具参数 `account` 选账号（省略走默认账号）；brain/worker 由 WeMind 注入 `WEMIND_CONTROL_ROLE` 和 `WEMIND_CONTROL_ACCOUNT` 固定角色与账号，ACP/managed 的固定 stdio 身份隐藏 `account` 参数、账号列表（worker 还隐藏派发/恢复/移交/结束）；共享 HTTP hub 的 `tools/list` 仍是全量工具，限制在调用时生效。
+- **控制 MCP 角色权限调整**：只有 `brain` 角色能调用 `wemind_task_dispatch`/`restore`/`handoff`/`stop`；`worker` 与外部客户端（`role` 省略或传 `external`）权限相同，都不能调用这 4 个工具。`role=brain`/`worker` 必须同时传 `account`，缺 `account` 报错；`role=external` 或省略时 `account` 可选，省略走默认账号。
+- **移除旧钉死配置**：`control-mcp print-config` / `proxy` / `install` 不再接受 `--key`、`--source`，删除旧 stdio 直连代理与账号自动发现实现；旧配置启动时明确报错并提示重新 `wemind control-mcp install --agent <名字>`；`control-mcp install` 只写固定 HTTP 配置。
+
 ## [2.9.0] — 2026-12-29
 
 > 同批发布 `@wemind/wechat-mcp` **1.1.5**（内联 core 的默认账号解析与注销返回信息调整，兼容性修复，升 patch）。

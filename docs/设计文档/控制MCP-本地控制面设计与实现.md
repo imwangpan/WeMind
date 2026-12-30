@@ -1,10 +1,10 @@
 # 控制 MCP（本地控制面）设计与实现
 
-> **状态**：已实施（2026-12-01；实验功能，未随版本发布） ｜ **最后核对**：2026-12-03
+> **状态**：已实施（2026-12-01） ｜ **最后核对**：2026-12-30
 >
-> 多账号统一入口、全局 hub 与默认账号规则已有更新，见 [`控制MCP多账号与默认账号设计.md`](控制MCP多账号与默认账号设计.md)。
+> 多账号 hub 与默认账号见 [`控制MCP多账号与默认账号设计.md`](控制MCP多账号与默认账号设计.md)；固定共享配置、角色权限与账号路由的现行行为见 [`控制MCP共享配置与账号路由设计.md`](控制MCP共享配置与账号路由设计.md)。
 >
-> **一句话**：在 `wemind` daemon 里托管一个只绑本机的 Streamable HTTP MCP 端点，让本机 Agent 能查询任务、派发任务、给任务回话；只支持 stdio 的客户端通过 `wemind control-mcp proxy` 接进来；配置型 Agent 用 `install` 写一次。
+> **一句话**：每个账号的 daemon 托管一个只绑本机的 Streamable HTTP MCP 端点，全局 hub 与固定 stdio 代理把本机客户端按账号/角色路由到它；配置型 Agent 用 `install` 写固定 HTTP 配置。
 >
 > **本文写什么**：目标与边界、总体架构、进程与传输、工具面、认证与运行时文件、CLI、目录边界、构建与测试、已知限制与后续演进。**不写**逐行实现；单文件职责见 [`docs/ai/代码地图.md`](../ai/代码地图.md)，日常使用见 [`docs/接入方案/接入-控制-MCP.md`](../接入方案/接入-控制-MCP.md)。
 
@@ -17,7 +17,7 @@ WeMind 的两种已有形态是：
 - `@wemind/wechat-mcp`：MCP Server **自己**长轮询微信，适合 Claude Desktop / Cursor 这类外部客户端；同一 bot token 不能和 daemon 同时收消息。
 - `@wemind/cli` 的 daemon：自己长轮询微信、管任务表与 worker 池，`brain` 负责聊天，worker 负责执行任务。
 
-这两种形态之外，还缺一个「本机 Agent 已经有一个正在运行的 WeMind daemon，怎么让它查任务、派任务」的入口。控制 MCP 就是补这个缺口：
+这两种形态之外，还缺一个「本机 Agent 已经有一个正在运行的 WeMind daemon，怎么让它查任务、看详情、补话；brain 还能派发和结束任务」的入口。控制 MCP 就是补这个缺口：
 
 | 目标     | 说明                                                                         |
 | -------- | ---------------------------------------------------------------------------- |
@@ -39,36 +39,27 @@ WeMind 的两种已有形态是：
 ## 2. 总体架构
 
 ```text
-┌──────────────────────────────────────────────────────────────┐
-│ wemind daemon（唯一持有微信连接、任务表、worker 池）          │
-│                                                              │
-│  brain（ACP agent）                                           │
-│    │  ACP session/new.mcpServers                              │
-│    ▼                                                          │
-│  wemind control-mcp proxy（stdio，可选）                       │
-│    │  Streamable HTTP + Bearer                                │
-│    ▼                                                          │
-│  http://127.0.0.1:<port>/mcp                                  │
-│    ├─ wemind_daemon_status                                    │
-│    ├─ wemind_task_list / status / dispatch / inject / stop    │
-│    └─ wemind_help                                             │
-│                                                              │
-│  runtime: <账号>/control-mcp.json（POSIX 0600）                │
-└──────────────────────────────────────────────────────────────┘
-        ▲
-        │ 可选：HTTP 客户端直连
-        │
-  本机其它 Agent（Claude Desktop / Cursor / …）
+Claude Desktop / Cursor / 配置型 Agent / 外部脚本
+        │  HTTP（固定 hub 127.0.0.1:8777/mcp）
+        │  或固定 stdio（wemind control-mcp proxy）
+        ▼
+全局控制 MCP hub / 共享路由（账号解析、默认账号、角色权限）
+        │  按账号读 <账号>/control-mcp.json
+        ▼
+每个账号 daemon 内的 Streamable HTTP MCP 端点（127.0.0.1:<随机端口>/mcp）
+        ├─ wemind_daemon_status / wemind_whoami / 任务工具
+        ├─ wemind_attach_file / 记忆工具
+        └─ 任务表、worker 进程池、微信发送通道
 ```
 
-三种客户端接法：
+客户端接法：
 
-| 客户端能力            | 接法                                                                             |
-| --------------------- | -------------------------------------------------------------------------------- |
-| 支持 Streamable HTTP  | 直接读 `wemind control-mcp print-config --http`，填 URL + token                  |
-| 只支持 stdio          | `wemind control-mcp proxy`（推荐）；或 `npx -y @wemind/cli control-mcp proxy`    |
-| 配置型 Agent（pi 等） | managed 自动写副本；direct 用 `wemind control-mcp install --agent <name>` 写一次 |
-| 就是 daemon 的 brain  | ACP 型自动注入；config 型按上一行走（`WEMIND_CONTROL_BRAIN=0` 关闭）             |
+| 客户端能力                    | 接法                                                                                                                                                      |
+| ----------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 支持 Streamable HTTP          | 固定 hub 地址 + 持久 token（`print-config --http`）                                                                                                       |
+| 只支持 stdio                  | 固定命令 `wemind control-mcp proxy`（`print-config --stdio`）；外部按工具参数 `account` 选账号，内部 brain/worker 由环境身份或首轮提示传 `role`/`account` |
+| 配置型 Agent（pi/Copilot 等） | managed 自动写副本；direct 用 `wemind control-mcp install --agent <name>` 写固定 HTTP 配置                                                                |
+| daemon 自己的 brain / worker  | ACP 型自动注入固定 stdio 条目；managed 配置型写副本；direct 配置型按共享 HTTP 配置 + 首轮提示                                                             |
 
 ### 2.1 为什么不是第三个包
 
@@ -82,14 +73,15 @@ WeMind 的两种已有形态是：
 
 ```text
 packages/wechat-daemon/src/control-mcp/
-  server/      # 跑在 daemon 进程：HTTP 端点、认证、工具、runtime 写/删
-  client/      # 跑在 proxy 子进程：stdio MCP server + HTTP MCP client
-  shared/      # 两边唯一共享的合同：协议版本、runtime 类型、说明书
+  server/      # 账号 daemon 的 HTTP 端点、认证、工具、runtime、任务 API
+  hub/         # 全局 hub 服务、账号解析/路由、共享工具面、状态与启停
+  client/      # stdio 代理（hub-proxy.ts）与 CLI 任务 API 客户端（task-api.ts）
+  shared/      # 协议、runtime 读取、工具目录、说明书、账号无关工具
   config-install.ts # direct 下把 wemind_control 写进 config 型 Agent 的配置
   boundaries.test.ts
 ```
 
-`server` 不能 import `client`，`client` 不能 import `server`/`tasks`/`agents`/`acp`/`daemon`，`shared` 不能 import 任何一侧。`cli-control-mcp.ts` 通过动态 `import()` 加载 client proxy，避免 `wemind daemon` 启动时把 MCP client SDK 也加载进来。
+`server` 不能 import `client`；`client` 不能 import `server`/`tasks`/`agents`/`acp`/`daemon`；`shared` 不依赖 server/client 实现；`hub` 复用 `server` 的 HTTP 校验和 `shared` 的定义。`cli-control-mcp.ts` 通过动态 `import()` 加载 `client/hub-proxy.js`，避免 `wemind daemon` 启动时把 MCP client SDK 也加载进来。
 
 ---
 
@@ -114,54 +106,36 @@ packages/wechat-daemon/src/control-mcp/
 
 ### 3.2 客户端侧：stdio proxy
 
-`wemind control-mcp proxy` 做三件事：
+`wemind control-mcp proxy` 不接收 `--key` / `--source`，所有客户端共用一条命令；它在本进程挂 stdio MCP server，由 `control-mcp/hub/hub-tools.ts` + `hub/router.ts` 处理工具面与转发（与 HTTP hub 共用同一套代码）。
 
-1. 读 `control-mcp.json`（或 `WEMIND_CONTROL_URL` + `WEMIND_CONTROL_TOKEN`）找到 daemon。
-2. 用 `@modelcontextprotocol/client` 的 `StreamableHTTPClientTransport` 连 `/mcp`。
-3. 在本进程 stdio 上挂一个低层 MCP `Server`，把 `tools/list` / `tools/call` 原样转发给 daemon。
-
-细节：
-
-- 启动时先试连一次；连不上直接提示“WeMind daemon 没有在运行”并退出，不假装握手成功。
-- `tools/list` 失败时重读 runtime 并重连一次；`tools/call` 失败只重置连接，不自动重试，避免重复派发/重复注入。
-- daemon 重启后 token 会变：下一次 `tools/list` 会重读 `control-mcp.json`，不需要重启客户端。
+- 身份来自受信任进程环境：只有 `WEMIND_CONTROL_ROLE=brain|worker` 时才读 `WEMIND_CONTROL_ACCOUNT`（缺少账号直接报错），只有 `worker` 才读 `WEMIND_TASK_ID`；外部客户端不设这些变量。`WEMIND_CONTROL_ROLE` 只由 WeMind 生成的 ACP/managed stdio 条目注入。
+- 固定真实账号的内部身份下，`tools/list` 按角色过滤，不暴露 `account` 参数和 `wemind_account_list`；未固定身份的共享工具面保留全量工具列表，`account`/`role` 在每次 `tools/call` 时判定（只有 `brain` 能派发/恢复/移交/结束；`role=brain/worker` 必须带 `account`）。
+- 启动时不连 daemon，也不要求 hub 进程在运行；每次调用重新读目标账号的 `control-mcp.json`，用 Streamable HTTP + Bearer 只转发一次，不跨账号重试；daemon 重启后下一次调用自动用新地址/新 token。
+- `WECHAT_DATA_DIR` 只对内部 brain/worker 生效，用于前台直跑的自定义数据目录；外部 stdio 忽略它，按账号注册表/默认账号路由。
 - stdout 只走 MCP 帧；日志全部走 stderr（`createLogger("control-mcp")`）。
 
-### 3.3 为什么默认用 proxy 而不是 HTTP 直连
+### 3.3 为什么同时保留 HTTP hub 与 stdio proxy
 
-- 很多 MCP 客户端只支持 stdio；proxy 是兼容性最好的入口。
-- token 每次 daemon 启动都会轮换；proxy 自动重读，HTTP 直连需要用户手改配置。
-- brain 通过 ACP `mcpServers` 注入 stdio 条目最稳；HTTP 条目是否被 Agent 接受取决于 Agent 实现。
-
-HTTP 直连仍然保留，适合明确支持 Streamable HTTP、且能接受 token 轮换后手动更新的客户端。
+- 只支持 stdio 的客户端用固定命令 `wemind control-mcp proxy`；支持 Streamable HTTP 的客户端用固定 hub 地址。两边的账号解析、工具面、错误文案都来自同一套代码。
+- 两者都是固定配置：hub 用持久 token（`control-hub.token`），stdio proxy 不写 token，由 router 每次读账号 runtime；daemon 重启、账号增删、升级都不需要重新生成客户端配置。
+- brain/worker 在 ACP/managed 下通过 ACP `mcpServers` 注入固定 stdio 条目最稳；配置型 Agent 的 direct 入口用 `install` 写固定 hub HTTP 配置。
 
 ---
 
 ## 4. 工具面
 
-所有工具都在 `packages/wechat-daemon/src/control-mcp/server/tools.ts` 注册，共 14 个角色可见工具（brain/external 13 个，worker 隐藏 `wemind_task_dispatch` / `wemind_task_stop`）、另有 4 个只读的 `wemind_agent_guide/spec/list/check`（后者见[Agent-自助接入-guide与verify设计](Agent-自助接入-guide与verify设计.md)）：
+工具定义集中在 `control-mcp/shared/tool-catalog.ts`，daemon 控制 MCP 与 hub 共用同一份名称、描述和 schema；账号无关工具（`wemind_help`、`wemind_agent_guide/spec/list/check`）在 `shared/account-free-tools.ts`，共享工具面另有 `wemind_account_list`。完整工具表与参数见[功能手册 10](../功能手册/10-控制-MCP.md) 和[接入-控制MCP](../接入方案/接入-控制-MCP.md)。
 
-| 工具                   | 参数                                                 | 行为                                                                                 |
-| ---------------------- | ---------------------------------------------------- | ------------------------------------------------------------------------------------ |
-| `wemind_help`          | 无                                                   | 返回控制 MCP 的使用说明（与 MCP `instructions` 同源）                                |
-| `wemind_daemon_status` | 无                                                   | 返回版本、pid、owner、数据目录、任务数量                                             |
-| `wemind_task_list`     | 无                                                   | 返回当前账号的任务列表（文本 + JSON）                                                |
-| `wemind_task_status`   | `task_id`                                            | 返回单条任务的状态、轮次、cwd、最近结果                                              |
-| `wemind_task_dispatch` | `instruction`、`agent?`、`cwd?`                      | 新建一条 worker 任务；立即返回 `#N` 回执                                             |
-| `wemind_task_inject`   | `task_id`、`text`、`expects_reply?`、`from_task_id?` | 给已有任务补充要求 / 回执（worker 必须带任务身份）                                   |
-| `wemind_task_stop`     | `task_id?`（数字或 `all`）                           | 结束任务；不传表示唯一那条                                                           |
-| `wemind_whoami`        | 无                                                   | 返回当前控制 MCP 会话的任务身份、角色、owner                                         |
-| `wemind_attach_file`   | `source`、`kind?`、`from_task_id?`                   | 把本地/相对路径/`file://`/http(s) 文件、图片或视频暂存到当前回合，随最终回复统一发出 |
+角色权限和约束：
 
-约束：
-
-- `instruction` 上限 4000 字，`text` 上限 16000 字。
-- `cwd` 必须是存在的绝对目录；拒绝 UNC / 网络路径；realpath 后再校验。
-- `wemind_attach_file` 只暂存，不立即发送；成功回执明确写“已接收，将随本回合最终回复发出”，回合停止/异常/取消时丢弃暂存。单回合上限 20 个，同回合按来源与类型去重。外部会话（external）没有可绑定的微信回合，返回 `EXTERNAL_SESSION_UNSUPPORTED`；brain 按 owner 绑定，worker 按会话任务号或 `from_task_id` 绑定，必须属于当前 owner 且有活跃回合。
+- 只有 `brain` 能调用 `wemind_task_dispatch`、`wemind_task_restore`、`wemind_task_handoff`、`wemind_task_stop`；`worker` 与外部客户端（`role` 省略或 `external`）权限相同，都不能调用这 4 个工具。ACP/managed 固定 stdio 身份下 worker 的列表直接不注册这些工具；共享 HTTP hub 的 `tools/list` 拿不到角色，限制在 `tools/call` 判定。
+- `role=brain` / `role=worker` 必须同时传 `account`，缺 `account` 报错；`role=external` 或省略时 `account` 可选，省略走默认账号。ACP/managed 固定身份没有 `account` 参数，也不暴露 `wemind_account_list`。
+- `wemind_task_dispatch` 在 brain 回合内先进入 10 秒 `pending` / 拒绝窗，返回 `MUST_SEND_VERBATIM`；外部客户端与 worker 不能派发。
+- `instruction` 上限 4000 字，`text` 上限 16000 字；`cwd` 必须是存在的绝对目录，拒绝 UNC/网络路径，realpath 后再校验。
+- `wemind_attach_file` 只暂存，不立即发送；成功回执明确写“已接收，将随本回合最终回复发出”，回合停止/异常/取消时丢弃暂存。单回合上限 20 个，同回合按来源与类型去重。外部会话没有可绑定的微信回合，返回 `EXTERNAL_SESSION_UNSUPPORTED`；brain 按 owner 绑定，worker 按会话任务号或 `from_task_id` 绑定，必须属于当前 owner 且有活跃回合。
 - 最终回复文本里的 Markdown 图片 / 附件链接不再解析为媒体，只作为普通文本发出；出站媒体唯一入口是 `wemind_attach_file`。
-- 返回值是 `content: [{ type: "text", text }]`；以 `❌` 开头视为失败，工具结果带 `isError: true`。
-- 工具 description 用英文（给模型看），返回文案用中文（给用户看）。
-- `wemind_task_dispatch` 直接派发，不经过确认；v1 的控制面是“用户显式让 Agent 派”的入口。brain 主动派活默认也走直接派发 + 10 秒拒绝窗，见 [`brain 主动派活设计`](brain-控制MCP-主动派活设计与实现.md)。
+- 返回值是 `content: [{ type: "text", text }]`；以 `❌` 开头视为失败，工具结果带 `isError: true`。工具 description 用英文（给模型看），返回文案用中文（给用户看）。
+- brain 主动派活默认走直接派发 + 10 秒拒绝窗，见 [`brain 主动派活设计`](brain-控制MCP-主动派活设计与实现.md)。
 
 ---
 
@@ -200,91 +174,76 @@ HTTP 直连仍然保留，适合明确支持 Streamable HTTP、且能接受 toke
 - `protocol` 用于 proxy 与 daemon 的兼容检查；当前为 `1`。
 - `auth: false` 时 proxy 仍可发送 token，服务端忽略；`print-config` 不再输出 Authorization。
 - 文件加入附件敏感名单，避免 Agent 通过 `wemind_attach_file` 把 token 发出去。
-- `WEMIND_CONTROL_RUNTIME` 可覆盖路径；主要给测试和多账号排查用。
+- hub 的运行态另存放在 `<WEMIND_ROOT>/control-hub.json`；持久 token 在 `<WEMIND_ROOT>/control-hub.token`（Hub 停止时不删除，重启/升级复用），上次实际端口在 `control-hub.port`。
 
-### 5.4 账号发现
+### 5.4 账号解析与发现
 
-不设 `WECHAT_DATA_DIR` / `WECHAT_ACCOUNT` 时，proxy 在 `WEMIND_HOME`（默认 `~/.wemind`）下按以下顺序找 runtime：
-
-1. `WECHAT_DATA_DIR`
-2. `WECHAT_ACCOUNT`
-3. 扫描 `WEMIND_ROOT` 下所有 `control-mcp.json`，用文件里的 pid 筛掉已退出的进程；只有一个活着就用它，多个活着报错要求 `--key`
-4. 最后回落 `accounts.json` 的 default key / `DATA_DIR`，只用于给出可读错误
-
-多个账号同时跑且都有 runtime 时，不猜，报错并提示用 `--key` / 环境变量指定；多个 runtime 文件但进程都不在时也给出明确错误，不会拿默认账号覆盖真正运行的账号。
+- 外部客户端不传 `account` 时使用 `<WEMIND_ROOT>/accounts.json` 的默认账号；传 `account` 时先按 key 精确匹配，再按唯一 label 匹配，找不到或重名报错并列出可用账号，不跨账号回退。
+- HTTP hub 只按注册表读取 `<WEMIND_ROOT>/<key>/control-mcp.json`，不接受请求里的 dataDir；共享 HTTP 配置要求账号已登记且数据目录在 `<root>/<key>`。
+- 内部 brain/worker 由环境身份固定账号；前台直跑且数据目录不在默认根下时，`WECHAT_DATA_DIR` 只对内部 brain/worker 的 stdio 代理保留并按该目录找 runtime；外部 stdio 忽略它。config-direct 走 HTTP hub 时需用已登记账号，或改用 managed/ACP。
 
 ---
 
 ## 6. CLI
 
 ```bash
-wemind control-mcp print-config [--http|--stdio] [--key <key|label>]
-wemind control-mcp proxy [--key <key|label>]
+wemind control-mcp print-config [--http|--stdio] [--agent <name>]
+wemind control-mcp proxy
 wemind control-mcp instructions
-wemind control-mcp install --agent <name> [--key <key|label>] [--dry-run] [--json]
+wemind control-mcp install --agent <name> [--dry-run] [--json]
 wemind control-mcp remove --agent <name> [--json]
 wemind control-mcp status --agent <name> [--json]
+wemind control-mcp hub start|stop|status|restart [--json]
 ```
 
 ### `print-config`
 
-- 默认 `--http`：打印 `mcpServers.wemind_control` 的 URL + Authorization。
-- `--stdio`：打印 `command: process.execPath`、`args: [<cli.js>, "control-mcp", "proxy", ...]`；指定账号时把 `--key <key>` 一并写进 args，`WEMIND_HOME` / `WECHAT_DATA_DIR` / `WEMIND_CONTROL_RUNTIME` 写进 `env`；开发态入口不是 `.js` 时回退到 `wemind control-mcp proxy`。
-- `--key` 指定账号；`--label` 会被 `runManage` 的全局参数解析吃掉，所以统一用 `--key`。
-- HTTP 模式会探活 `/health` 并核对 pid；daemon 没跑或 runtime 文件过期时直接报错，不打印过期 token。
+- 默认 `--http`：先确保 hub 运行，再输出固定 hub 的 `mcpServers.wemind_control`（URL + Authorization）；可带 `--agent <name>` 按该 Agent 的 `mcpHttpType` 输出 `type`（Cline/OpenCode）。
+- `--stdio`：输出固定 `wemind control-mcp proxy` 命令（`node <cli.js> control-mcp proxy`，开发态入口不是 .js 时回退到 `wemind`）；不写账号、角色、token 或 env。
+- 旧参数 `--key` / `--source` 直接报错并提示重新 `install` 或按固定命令更新。
 
 ### `proxy`
 
-- 长驻 stdio 转发进程；由 MCP 客户端拉起，不需要用户手动开终端。
-- `--key` 可指定账号；不指定时按 §5.4 发现。
-- 不启动 daemon，也不在启动时连接 daemon：首次 `tools/list` / `tools/call` 才连接；daemon 没跑时由该次调用返回可操作错误。
+- 长驻 stdio 转发进程；由 MCP 客户端拉起，不需要用户手动开终端；不接受参数。
+- 不启动 daemon，也不要求 hub 进程运行：启动时不连 daemon，`tools/list` 在本地生成；首次调用工具时按目标账号读取 runtime 并连接。
+- 身份由进程环境（`WEMIND_CONTROL_ROLE` + `WEMIND_CONTROL_ACCOUNT`，仅 WeMind 生成的条目注入）或共享工具面的 `role` 参数决定；详见共享配置设计。
 
 ### `instructions`
 
-- 打印同一份 `CONTROL_MCP_GUIDE`；适合用户手动粘给 Agent，或排查“Agent 到底看到了什么”。
+- 打印 `CONTROL_HUB_GUIDE`（共享多账号工具面的说明）；固定 stdio 会话用各自角色的 guide。
 
 ### 配置型 Agent（`mcpDelivery: "config"`）
 
 `pi`、Copilot 这类 Agent 不读 ACP `session/new.mcpServers`，只在启动时读自己的 MCP 配置文件。
 
-- **managed**：`ensureBrainHome()` 会调 `applyBrainCopy()`，在写副本配置时追加 `wemind_control`；关闭 `WEMIND_CONTROL_BRAIN=0` / `WEMIND_CONTROL_MCP=0` 时删除旧条目，避免留下指向已关端点的死条目。
-- **direct**：WeMind 仍不自动写真实配置。用户执行一次：
-
-  ```bash
-  wemind control-mcp install --agent pi
-  ```
-
+- **managed**：`ensureBrainHome()` 会调 `applyBrainCopy()`，在写副本配置时追加 `wemind_control` 固定 stdio 条目（带角色/账号环境变量）；关闭 `WEMIND_CONTROL_BRAIN=0` / `WEMIND_CONTROL_MCP=0` 时删除旧条目。
+- **direct**：WeMind 不自动写真实配置。用户执行一次 `wemind control-mcp install --agent <name>`：
   写入前按时间戳备份；由 `McpAdapter` 严格读取 + 原子写，保留其它 MCP 和配置键；文件语法坏了直接报错，不覆盖。
-
-- `remove` / `status` 用于卸载和检查；`--dry-run` 只报告，不写文件。
-- 条目形状是 `{ command: <node>, args: [<dist/cli.js>, "control-mcp", "proxy", "--key", <key>] }`；不写 token，proxy 读 runtime 自动重连。
-- 多个账号共用同一个 Agent 真实 home 时，`--key` 决定这个条目连哪个 daemon；默认账号可省略。
+- `remove` / `status` 用于卸载和检查；`--dry-run` 只报告，不写配置文件（仍会读取/初始化持久 token）。
+- 写出的条目是固定 hub HTTP 配置 `{ type: "http", url: "http://127.0.0.1:8777/mcp", headers: { Authorization: "Bearer <token>" } }`（Cline 用 `streamableHttp`，OpenCode 用 `remote`；`install` 会按 Agent 类型的 `mcpHttpType` 生成）。不再写 `--key`。
 - 配置型 Agent 只在启动/新会话时读配置；写完要重启该 Agent（或发「新会话」）。
 
-**为什么不做 `mcpSessionArgs`**：给每个 Agent 维护一套“本次会话额外加载 MCP”的参数（Copilot `--additional-mcp-config`、Claude `--mcp-config`、Codex `-c`）能少写一次文件，但会引入第二条注入路径、参数转义/Windows 引号/版本差异和逐 Agent 测试；v1 的通用方案是“同一个 proxy + 一个 install 命令”，会话参数等出现稳定事实标准后再考虑。
-
+**为什么不做 `mcpSessionArgs`**：给每个 Agent 维护一套“本次会话额外加载 MCP”的参数（Copilot `--additional-mcp-config`、Claude `--mcp-config`、Codex `-c`）能少写一次文件，但会引入第二条注入路径、参数转义/Windows 引号/版本差异和逐 Agent 测试；通用方案是“固定 proxy/hub + install 命令”。
 ---
 
 ## 7. 目录边界与构建
 
 ```text
 server/
-  server.ts      # HTTP 端点、认证、runtime 生命周期
-  tools.ts       # 11 个工具
-  runtime.ts     # runtime 文件读写、端口/auth/env
+  server.ts / tools.ts / task-api.ts / memory-tools.ts / runtime.ts
+hub/
+  service.ts / manager.ts / router.ts / hub-tools.ts / registry.ts / state.ts
 client/
-  proxy.ts       # stdio MCP server + HTTP MCP client
-  proxy-backend.ts # 账号发现、runtime 读取、URL 校验
+  hub-proxy.ts / task-api.ts
 shared/
-  protocol.ts    # ControlRuntime 类型、CONTROL_RUNTIME_FILE、CONTROL_PROTOCOL
-  instructions.ts # CONTROL_MCP_GUIDE
-  runtime.ts     # runtime 文件路径与只读解析（server/client/CLI 共用）
+  protocol.ts / tool-catalog.ts / account-free-tools.ts / instructions.ts / runtime.ts / task-api.ts
+config-install.ts
 ```
 
-- `boundaries.test.ts` 静态检查 import 方向；新增文件不能破坏。
-- `cli-control-mcp.ts` 只静态 import `shared/*`；proxy 与 proxy-backend 用动态 import。
-- 构建：`tsdown` 只构建 `src/cli.ts`；proxy 被切成独立 chunk；daemon 的 control MCP 启动也改成动态 import，普通 `wemind` 命令不加载 MCP server SDK。
-- 包形态：仍然是三个包（core / wechat-mcp / cli）、两个正式发布包（wechat-mcp / cli）；控制 MCP 不单独发布。
+- `boundaries.test.ts` 静态检查 client/server/shared 的 import 方向；新增文件不能破坏。
+- `cli-control-mcp.ts` 只静态 import `shared/*`，`control-mcp proxy` 用动态 import 加载 `client/hub-proxy.js`。
+- 构建：`tsdown` 只构建 `src/cli.ts`；hub/proxy 被切成按需加载的 chunk；daemon 启动不加载 MCP server SDK。
+- 包形态：三个包（core / wechat-mcp / cli）、两个正式发布包（wechat-mcp / cli）；控制 MCP 不单独发布。
 
 ---
 
@@ -292,12 +251,12 @@ shared/
 
 单元/集成测试：
 
-- `server.test.ts`：runtime `0600`（Windows 跳过断言）、`/health`、无 token/错 token 401、非本机 Origin 403、`tools/list` 11 个工具、stop 后媒体清理回调、close 删除 runtime、`WEMIND_CONTROL_MCP=0` 返回 null、`WEMIND_CONTROL_AUTH=0` 可无 token 连接。
-- `cli-control-mcp.test.ts`：HTTP 带 token、auth=false 不带 headers、stdio 用 node + cli.js 且带 `--key`/`env`、`instructions`。
-- `proxy-backend.test.ts`：env 优先、只给一个 env 报错、读文件、缺文件提示、拒绝远程 URL、账号发现、/health 探活。
-- `proxy.test.ts`：启动不连 daemon、把 instructions 交给 MCP 客户端。
+- `server.test.ts`：runtime `0600`（Windows 跳过断言）、`/health`、无 token/错 token 401、非本机 Origin 403、工具列表与角色过滤、stop 后媒体清理回调、close 删除 runtime、`WEMIND_CONTROL_MCP=0`、`WEMIND_CONTROL_AUTH=0`。
+- `hub.test.ts`：账号解析、默认账号、label 重名、dataDir 仅内部生效、HTTP hub 鉴权与 headers 防伪、token 持久化、并发启动、`wemind_account_list`、角色/权限调用判定。
+- `cli-control-mcp.test.ts`：print-config HTTP/stdio、旧参数报错、stdio 代理环境身份（含 external 忽略 dataDir/账号残留）、status 文案。
+- `config-install.test.ts`：写入保留其它 MCP、备份、dry-run、移除、坏 JSON 不覆盖、Cline/OpenCode 的 HTTP type。
+- `client/task-api.test.ts`：CLI 任务 API 的 `WEMIND_TASK_ROLE` / `WEMIND_CONTROL_ROLE` 来源头。
 - `boundaries.test.ts`：目录 import 边界 + CLI 动态 import。
-- 手工 smoke：真实 daemon + 真实 stdio proxy，`tools/list` 与 `wemind_daemon_status` 正常。
 
 验收：
 
@@ -316,8 +275,9 @@ npm run verify
 3. **配置型 Agent 在 direct 下不是零操作**：需要显式 `install`；这是为了不自动改真实配置。managed 不受影响。
 4. **旧会话**：升级前已经存在的 ACP 会话，`session/load` 是否接受新的 `mcpServers` 取决于 Agent；看不到工具时发一次「新会话」。
 5. **没有远程访问**：只绑 loopback；跨机访问需要另加 gateway/TLS/认证，不在本设计范围。
-6. **没有 config/session 写工具**：当前只暴露任务工具；改配置、切会话仍走 `wemind` CLI 或微信指令。
+6. **没有 config/session 写工具**：当前只暴露任务、记忆、附件和 agent 排查工具；改配置、切会话仍走 `wemind` CLI 或微信指令。
 7. **auth 关闭后只靠 Host/Origin**：本机同用户进程可以直连；这是刻意的本地简化。
+8. **共享 HTTP 配置下工具列表不按角色隐藏**：`tools/list` 阶段拿不到角色，列表始终是全量工具；权限在 `tools/call` 判定。外部客户端与 worker 同为受限工具集，只有 `brain` 能派发/恢复/移交/结束。
 
 ---
 
@@ -327,7 +287,7 @@ npm run verify
 
 1. ~~brain 自动注入 + 直接派发 + 10 秒拒绝窗~~（2026-11-30 已完成，见 [`brain 主动派活设计`](brain-控制MCP-主动派活设计与实现.md)）。
 2. ~~`mcpDelivery: "config"` 支持~~（2026-12-01 已完成：managed 自动写副本，direct 用 `install/remove/status`）。
-3. **Agent 使用说明增强**：`instructions --for brain|external`，把“brain 用 propose、外部 Agent 用 dispatch”分开。
+3. **Agent 使用说明增强**：`instructions --for brain|worker|external`，把 brain 与受限的 worker/外部工具集分开。
 4. **`wemind control-mcp status` 扩展**：当前只查配置文件条目；以后可同时显示端点、pid、协议、auth、任务数。
 5. **config/session 工具**：复用 `daemon-control.ts` 的 `handleControlRequest()`，把 `config.reload`、`session.*` 暴露给本机 Agent。
 6. **远程访问**：gateway + TLS + 更强的认证；当前不承诺。
@@ -356,4 +316,4 @@ npm run verify
 - [repowiki 02-系统架构.md](../repowiki/02-系统架构.md)：三包协作与进程模型。
 - [repowiki 06-ACP-大脑与副本.md](../repowiki/06-ACP-大脑与副本.md)：ACP 会话、MCP 投递与 `direct`/`managed`。
 - [docs/ai/代码地图.md](../ai/代码地图.md)：单文件职责。
-- [AGENTS.md](../../AGENTS.md) §4.23：控制 MCP 的硬约束。
+- [AGENTS.md](../../AGENTS.md)：控制 MCP 与单实例收消息等硬约束。
