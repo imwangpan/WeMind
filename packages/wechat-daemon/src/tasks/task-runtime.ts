@@ -391,13 +391,23 @@ export function createTaskRuntime(deps: TaskRuntimeDeps) {
     storeDir = dir;
     store = loadTaskStore(dir);
     const hit = markInterrupted(store);
-    saveTaskStore(store, dir);
     tasks.clear();
-    for (const t of store.tasks) tasks.set(t.id, { ...t });
+    let migratedHandoff = 0;
+    for (const t of store.tasks) {
+      // 旧版本移交的任务没写 startedAt/lastOutput；启动时按同样口径补一次，避免列表一直空着。
+      if (t.status === "waiting" && !t.startedAt && t.sessionId && !t.lastOutput) {
+        t.startedAt = Date.now();
+        t.lastOutput = handoffNote(t.summary ?? `电脑端会话 ${t.sessionId.slice(0, 8)}`);
+        migratedHandoff += 1;
+      }
+      tasks.set(t.id, { ...t });
+    }
+    saveTaskStore(store, dir);
     if (hit.length)
       log.info(
         `重启：${hit.length} 条未完成的任务已转为「待继续」（编号 ${hit.map((t) => t.id).join("、")}；回「#<编号> 继续」可续跑）`,
       );
+    if (migratedHandoff) log.info(`启动：${migratedHandoff} 条旧移交任务已补上最近结果和开始时间`);
     emitState();
     return { interrupted: hit.map((t) => t.id) };
   }
@@ -1655,6 +1665,11 @@ export function createTaskRuntime(deps: TaskRuntimeDeps) {
     | { ok: true; taskId: number; reused: boolean; text: string }
     | { ok: false; code: "invalid_argument" | "task_busy"; text: string };
 
+  /** 移交任务还没在 WeMind 跑过回合：最近结果先放移交说明，第一轮微信回复后会被正常结果覆盖。 */
+  function handoffNote(text: string): string {
+    return `📥 已从电脑端交给 WeMind：${text}\n等待在微信里发消息继续。`;
+  }
+
   /** 电脑上的本地 Agent 把会话交给 WeMind：只接回会话、停在「等你回复」，不自动开跑。 */
   function handoffTask(to: string, input: HandoffTaskInput): HandoffTaskResult {
     const sid = String(input.sessionId ?? "").trim();
@@ -1715,6 +1730,9 @@ export function createTaskRuntime(deps: TaskRuntimeDeps) {
       if (cwd) parked.cwd = cwd;
       if (summary) parked.summary = summary;
       if (input.origin) parked.origin = input.origin;
+      // 交回的任务沿用原编号、轮次和首次开始时间；没有开始时间时以移交时刻兜底。
+      if (!parked.startedAt) parked.startedAt = Date.now();
+      parked.lastOutput = handoffNote(parked.summary ?? `电脑端会话 ${sid.slice(0, 8)}`);
       persist();
       emitState();
       log.info(
@@ -1727,6 +1745,7 @@ export function createTaskRuntime(deps: TaskRuntimeDeps) {
         text: `✅ 已把 #${parked.id} 号任务接回 WeMind（${ag.name}）。\n状态：等你回复。微信里直接发消息就会接着这个会话继续，不会自动开跑。\n电脑端这个会话请停掉（关闭或不要再发消息），不要两边同时写同一个会话。`,
       };
     }
+    const finalSummary = summary ?? taskSummary(`电脑端会话 ${sid.slice(0, 8)}`, 80);
     const task: Task = {
       id,
       userId: to,
@@ -1734,12 +1753,14 @@ export function createTaskRuntime(deps: TaskRuntimeDeps) {
       key,
       status: "waiting",
       turns: 0,
-      startedAt: 0,
+      // 以移交时刻作为任务在 WeMind 的开始时间；第一轮在微信继续时不再重置，列表时长不再为空。
+      startedAt: Date.now(),
+      lastOutput: handoffNote(finalSummary),
       ag,
       cwd,
       sessionId: sid,
       fromComputer: true,
-      summary: summary ?? taskSummary(`电脑端会话 ${sid.slice(0, 8)}`, 80),
+      summary: finalSummary,
       ...(input.origin ? { origin: input.origin } : {}),
     };
     tasks.set(task.id, task);

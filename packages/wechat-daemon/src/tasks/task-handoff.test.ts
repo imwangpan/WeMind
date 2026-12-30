@@ -146,7 +146,11 @@ describe("电脑 ↔ 微信任务移交", () => {
       sessionId: "sess-abc",
       fromComputer: true,
       cwd: tmpDir,
+      turns: 0,
     });
+    expect(task?.startedAt).toBeGreaterThan(0);
+    expect(task?.lastOutput).toContain("已从电脑端交给 WeMind");
+    expect(task?.lastOutput).toContain("做一半的活");
     const map = readSessionMap(workerSessionMapPath(tmpDir));
     expect(map[sessionKey("codex", `task-${r.taskId}@u1`)]).toBe("sess-abc");
     expect(getSessionCwd("codex", "sess-abc", tmpDir)).toBe(tmpDir);
@@ -174,12 +178,15 @@ describe("电脑 ↔ 微信任务移交", () => {
     expect(blocked).toContain("已转电脑继续");
     expect(listTasks("u1").find((t) => t.id === id)?.status).toBe("on_computer");
 
-    const back = handoffTask("u1", { sessionId: "sess-1" });
+    const back = handoffTask("u1", { sessionId: "sess-1", summary: "电脑端改好了" });
     expect(back.ok).toBe(true);
     if (!back.ok) return;
     expect(back.reused).toBe(true);
     expect(back.taskId).toBe(id);
-    expect(listTasks("u1").find((t) => t.id === id)?.status).toBe("waiting");
+    const returned = listTasks("u1").find((t) => t.id === id);
+    expect(returned?.status).toBe("waiting");
+    expect(returned?.lastOutput).toContain("电脑端改好了");
+    expect(returned?.startedAt).toBeGreaterThan(0);
   });
 
   it("结束全部任务也清掉待电脑继续记录", async () => {
@@ -352,6 +359,34 @@ describe("电脑 ↔ 微信任务移交", () => {
     expect(r.taskId).toBe(1);
     expect(listTasks("u1")).toHaveLength(1);
     expect(listTasks("u1")[0]?.status).toBe("waiting");
+  });
+
+  it("旧版本留下的等待中移交任务在启动时补上最近结果和开始时间", () => {
+    fs.writeFileSync(
+      path.join(tmpDir, "tasks.json"),
+      JSON.stringify({
+        version: 1,
+        nextId: { u1: 2 },
+        tasks: [
+          {
+            id: 1,
+            userId: "u1",
+            agent: "codex",
+            key: "task-1@u1",
+            status: "waiting",
+            turns: 0,
+            startedAt: 0,
+            sessionId: "sess-old",
+            summary: "电脑端做到一半",
+          },
+        ],
+      }),
+    );
+    initTasks(tmpDir);
+    const task = listTasks("u1").find((t) => t.id === 1);
+    expect(task?.startedAt).toBeGreaterThan(0);
+    expect(task?.lastOutput).toContain("已从电脑端交给 WeMind");
+    expect(task?.lastOutput).toContain("电脑端做到一半");
   });
 
   it("重启后 on_computer 任务保留状态和会话 ID", async () => {

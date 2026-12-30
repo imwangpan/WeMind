@@ -540,8 +540,8 @@ func (m Model) renderDetail(w, h int) []string {
 		fmt.Sprintf("%s  %s", t.fg(t.Muted).Render("账号:"), m.detailAccount.Label),
 		fmt.Sprintf("%s  %s", t.fg(t.Muted).Render("agent:"), d.Agent),
 		fmt.Sprintf("%s  %d", t.fg(t.Muted).Render("轮次:"), d.Turns),
-		fmt.Sprintf("%s  %s", t.fg(t.Muted).Render("开始:"), time.UnixMilli(d.StartedAt).Format("2006-01-02 15:04:05")),
-		fmt.Sprintf("%s  %s", t.fg(t.Muted).Render("耗时:"), shortDuration(time.Duration(d.DurationMS)*time.Millisecond)),
+		fmt.Sprintf("%s  %s", t.fg(t.Muted).Render("开始:"), formatStartedAt(d.StartedAt)),
+		fmt.Sprintf("%s  %s", t.fg(t.Muted).Render("耗时:"), formatDuration(d.StartedAt, d.DurationMS)),
 	}
 	if d.Cwd != nil && *d.Cwd != "" {
 		lines = append(lines, "目录: "+*d.Cwd)
@@ -935,6 +935,20 @@ func taskIcon(status string) string {
 	default:
 		return "·"
 	}
+}
+
+func formatStartedAt(ms int64) string {
+	if ms <= 0 {
+		return "未开始"
+	}
+	return time.UnixMilli(ms).Format("2006-01-02 15:04:05")
+}
+
+func formatDuration(startedAt, durationMs int64) string {
+	if startedAt <= 0 {
+		return "—"
+	}
+	return shortDuration(time.Duration(durationMs) * time.Millisecond)
 }
 
 func shortDuration(d time.Duration) string {
