@@ -191,6 +191,35 @@ describe("hub 账号解析与路由", () => {
       /账号选择不能为空/,
     );
   });
+
+  it("dataDir 只对内部角色生效：外部忽略，brain/worker 直连自定义目录", async () => {
+    writeRegistry(root, { aaaa1111aaaa1111: { label: "小明", addedAt: 1 } }, "aaaa1111aaaa1111");
+    await startFakeDaemon(path.join(root, "aaaa1111aaaa1111"), "A");
+    const customDir = path.join(root, "custom-data");
+    await startFakeDaemon(customDir, "C", undefined);
+
+    const external = await callHubTool(
+      undefined,
+      "wemind_whoami",
+      {},
+      {
+        root,
+        context: { source: "external", dataDir: customDir },
+      },
+    );
+    expect(firstText(external)).toContain('"owner":"A"');
+
+    const brain = await callHubTool(
+      "custom-data",
+      "wemind_whoami",
+      {},
+      {
+        root,
+        context: { source: "brain", account: "custom-data", dataDir: customDir },
+      },
+    );
+    expect(firstText(brain)).toContain('"owner":"C"');
+  });
 });
 
 describe("hub HTTP 服务", () => {
@@ -332,12 +361,45 @@ describe("hub HTTP 服务", () => {
           arguments: { role: "worker", account: "aaaa1111aaaa1111", task_id: 1 },
         }),
       ),
-    ).toContain("不适用于 worker");
+    ).toContain("仅 brain 角色可用");
+    // 外部客户端不传 role/account 时也按受限权限（同 worker）：派发/停止/恢复/移交不可用。
+    expect(
+      firstText(
+        await client.callTool({
+          name: "wemind_task_stop",
+          arguments: { task_id: 1 },
+        }),
+      ),
+    ).toContain("仅 brain 角色可用");
+    expect(
+      firstText(
+        await client.callTool({
+          name: "wemind_task_dispatch",
+          arguments: { instruction: "do it" },
+        }),
+      ),
+    ).toContain("仅 brain 角色可用");
+    expect(
+      firstText(
+        await client.callTool({
+          name: "wemind_whoami",
+          arguments: { role: "external" },
+        }),
+      ),
+    ).toContain('"owner":"A"');
     expect(
       firstText(
         await client.callTool({
           name: "wemind_whoami",
           arguments: { role: "brain" },
+        }),
+      ),
+    ).toContain("必须同时传 account");
+    expect(
+      firstText(
+        await client.callTool({
+          name: "wemind_whoami",
+          arguments: { role: "worker" },
         }),
       ),
     ).toContain("必须同时传 account");

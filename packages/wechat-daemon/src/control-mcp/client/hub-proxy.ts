@@ -36,7 +36,11 @@ export function hubProxyContext(env: NodeJS.ProcessEnv = process.env): ControlCo
     rawTaskId && Number.isInteger(Number(rawTaskId)) && Number(rawTaskId) > 0
       ? Number(rawTaskId)
       : undefined;
-  const dataDir = env.WECHAT_DATA_DIR?.trim() || undefined;
+  // dataDir 只给内部 brain/worker 用；外部客户端继承到 WECHAT_DATA_DIR 时仍按注册表/默认账号。
+  const dataDir =
+    source === "brain" || source === "worker"
+      ? env.WECHAT_DATA_DIR?.trim() || undefined
+      : undefined;
   return {
     source,
     ...(account ? { account } : {}),

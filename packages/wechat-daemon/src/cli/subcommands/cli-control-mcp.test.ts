@@ -171,7 +171,7 @@ describe("stdio proxy 身份来自环境变量", () => {
     });
   });
 
-  it("external 不继承残留的账号和任务变量，但保留显式数据目录", () => {
+  it("external 不继承残留的账号、任务变量和数据目录", () => {
     const ctx = hubProxyContext({
       WEMIND_CONTROL_ROLE: "external",
       WEMIND_CONTROL_ACCOUNT: "account-b",
@@ -181,7 +181,7 @@ describe("stdio proxy 身份来自环境变量", () => {
     expect(ctx.source).toBe("external");
     expect(ctx.account).toBeUndefined();
     expect(ctx.taskId).toBeUndefined();
-    expect(ctx.dataDir).toBe("C:/custom-data");
+    expect(ctx.dataDir).toBeUndefined();
   });
 
   it("worker 透传数据目录，brain 也保留数据目录", () => {
@@ -203,8 +203,13 @@ describe("stdio proxy 身份来自环境变量", () => {
         WEMIND_CONTROL_ROLE: "brain",
         WEMIND_CONTROL_ACCOUNT: "account-a",
         WEMIND_TASK_ID: "9",
+        WECHAT_DATA_DIR: "C:/custom-data",
       }),
-    ).toMatchObject({ source: "brain", account: "account-a" });
+    ).toMatchObject({
+      source: "brain",
+      account: "account-a",
+      dataDir: "C:/custom-data",
+    });
     expect(
       hubProxyContext({
         WEMIND_CONTROL_ROLE: "brain",

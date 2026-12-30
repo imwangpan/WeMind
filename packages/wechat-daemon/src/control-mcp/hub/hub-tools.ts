@@ -35,12 +35,14 @@ function jsonResult(text: string, data: unknown): HubCallResult {
 }
 
 // 配置型 direct Agent 通过固定 HTTP 配置连 hub，进程环境变量到不了工具侧；
-// 由调用方在工具参数里显式声明内部角色（仅 WeMind 自己的 prompt 会传）。
+// 由调用方在工具参数里显式声明角色：brain 才有派发/恢复/移交/结束，worker 与外部同样是受限权限。
 const ROLE_ARG_SHAPE = {
   role: z
-    .enum(["brain", "worker"])
+    .enum(["brain", "worker", "external"])
     .optional()
-    .describe("WeMind 内部角色（配置型 direct brain/worker 传入）；外部客户端不要传。"),
+    .describe(
+      "WeMind 角色：配置型 direct brain/worker 必须传 brain 或 worker 并同时传 account；外部客户端可省略或传 external（与 worker 同样受限）。",
+    ),
 } satisfies z.ZodRawShape;
 
 /**
@@ -88,7 +90,8 @@ export function createHubServer(opts: HubServerOptions): McpServer {
   }
 
   for (const def of CONTROL_ACCOUNT_TOOLS) {
-    if (!controlToolAllowedForSource(def.name, opts.context.source)) continue;
+    // 只有固定 stdio 身份在注册阶段就能确定角色；共享工具面要保留 brain 才能用的工具，到调用时再按 role 判权。
+    if (pinnedAccount && !controlToolAllowedForSource(def.name, opts.context.source)) continue;
     // 固定账号的内部会话不暴露 account 参数，避免模型试图切账号；外部配置才带可选 account。
     const shape: z.ZodRawShape = pinnedAccount
       ? { ...def.shape }
@@ -111,22 +114,33 @@ export function createHubServer(opts: HubServerOptions): McpServer {
         try {
           const { account, role: rawRole, ...rest } = args;
           const requestedRole =
-            !pinnedAccount && (rawRole === "brain" || rawRole === "worker") ? rawRole : undefined;
+            !pinnedAccount &&
+            (rawRole === "brain" || rawRole === "worker" || rawRole === "external")
+              ? rawRole
+              : undefined;
           if (!pinnedAccount && rawRole !== undefined && !requestedRole) {
-            return errorResult(`无效的 role：${String(rawRole)}（只接受 brain / worker）`) as never;
+            return errorResult(
+              `无效的 role：${String(rawRole)}（只接受 brain / worker / external）`,
+            ) as never;
           }
           const effectiveRole = pinnedAccount
             ? opts.context.source
             : (requestedRole ?? opts.context.source);
           if (!controlToolAllowedForSource(def.name, effectiveRole)) {
-            return errorResult(`工具 ${def.name} 不适用于 ${effectiveRole} 角色。`) as never;
+            return errorResult(
+              `工具 ${def.name} 仅 brain 角色可用：外部客户端与 worker 不能调用；配置型 direct brain 需同时传 role: "brain" 和固定 account。`,
+            ) as never;
           }
           const selector =
             pinnedAccount ??
             (typeof account === "string" && account.trim() ? account.trim() : undefined);
-          if (!pinnedAccount && requestedRole && !selector) {
+          if (
+            !pinnedAccount &&
+            (requestedRole === "brain" || requestedRole === "worker") &&
+            !selector
+          ) {
             return errorResult(
-              `配置型 ${effectiveRole} 调用 ${def.name} 时必须同时传 account。`,
+              `内部角色 ${effectiveRole} 调用 ${def.name} 时必须同时传 account。`,
             ) as never;
           }
           const context: ControlContext = { ...opts.context, source: effectiveRole };

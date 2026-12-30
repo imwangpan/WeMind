@@ -556,10 +556,12 @@ export class WorkerConn {
       direct: rt.mode === "direct",
     }); // 父进程 env → 副本目录（direct 跳过）→ 预设 env（direct 跳过）→ 预设 envDefaults
     if (process.argv[1] && /\.[cm]?js$/i.test(process.argv[1])) env.WEMIND_CLI = process.argv[1];
-    // 角色和账号不能无条件写进 worker 进程 env：worker 启动的外部子进程会继承，
-    // 经 stdio proxy 调 hub 时会被误判成 worker。固定环境变量由 ACP 会话条目注入；
+    // MCP 身份（WEMIND_CONTROL_ROLE/ACCOUNT）不能写进 worker 进程 env：子进程继承后
+    // 经 stdio proxy 调 hub 会被误判成内部 worker。固定环境变量由 ACP 会话条目注入；
     // direct 配置文件型则靠系统提示让模型显式传 role/account。
+    // CLI 任务 API 只需要 WEMIND_TASK_ROLE：单独一个变量，stdio proxy 不读它。
     // 任务编号也不在这里写：连接会在多条任务间复用，环境变量会过期。
+    env.WEMIND_TASK_ROLE = "worker";
     if (kept.length) log.info(`${this.id} env defaults kept from parent: ${kept.join(",")}`);
     prepareAgent(this.agent); // 启动前落盘 agent 需要的派生配置（DSH 的 session-root patch）
     const cwd = rt.cwd;

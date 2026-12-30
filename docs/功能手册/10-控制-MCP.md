@@ -1,6 +1,6 @@
 # 10 控制 MCP
 
-> 最后核对：2026-12-29
+> 最后核对：2026-12-30
 
 **一句话**：让本机别的 AI（或大脑自己）通过 MCP 接口，管这台机器上正在跑的 WeMind 任务；还可以把要发到微信的文件/图片/视频暂存到当前回合，或把电脑上的本地 Agent 会话交给 WeMind 接着做。
 
@@ -26,6 +26,7 @@
 - 账号相关工具需要该账号 daemon 在跑；全局 hub 进程本身不连 daemon，daemon 没跑时调用会报可操作的错误。
 - 本机服务，只听 `127.0.0.1`；多账号共用一个固定 hub 入口（默认 `http://127.0.0.1:8777/mcp`）。
 - 接入方式：所有客户端共用固定配置——支持 HTTP 的连全局 **hub**（`http://127.0.0.1:8777/mcp`），只支持命令行的用固定 stdio 命令 `wemind control-mcp proxy`。外部客户端在工具参数里用 `account` 选账号；brain / worker 由 WeMind 注入固定角色和账号，不能切换。旧版带 `--key` / `--source` 的配置不再兼容。
+- 权限：只有 `brain` 能调用派发/恢复/移交/结束任务；`worker` 和外部客户端（`role` 省略或传 `external`）权限相同，只能用查询、补话等受限工具。
 
 ## 10.2 怎么让本机 Agent 连上
 
@@ -58,7 +59,7 @@ wemind control-mcp print-config --http
 wemind control-mcp print-config --stdio     # 直接打印这段配置
 ```
 
-`proxy` 没有参数，所有客户端共用这一条命令：工具列表包含 `account` 可选参数和 `wemind_account_list`，每次调用按 `account` 连接目标账号 daemon（省略走默认账号），不需要 hub 进程在运行，也不写死 token。WeMind 内部的 brain / worker 在 ACP 会话或 managed 配置副本里也走这条命令，由 daemon 注入 `WEMIND_CONTROL_ROLE` 和 `WEMIND_CONTROL_ACCOUNT`，只看到当前角色可用工具、只路由到固定账号，不暴露 `account` 参数。默认 `direct` 模式下，使用共享 HTTP 配置的 brain / worker 由 WeMind 在首轮系统提示里要求模型显式传固定 `role` 和 `account`，hub 同样按角色过滤工具、隐藏 `account` 与账号列表。旧配置里的 `--key` / `--source` 会直接报错并提示重新 `wemind control-mcp install --agent <名字>`。
+`proxy` 没有参数，所有客户端共用这一条命令：工具列表包含 `account` 可选参数和 `wemind_account_list`，每次调用按 `account` 连接目标账号 daemon（省略走默认账号），不需要 hub 进程在运行，也不写死 token。WeMind 内部的 brain / worker 在 ACP 会话或 managed 配置副本里也走这条命令，由 daemon 注入 `WEMIND_CONTROL_ROLE` 和 `WEMIND_CONTROL_ACCOUNT`，只看到当前角色可用工具、只路由到固定账号，不暴露 `account` 参数。默认 `direct` 模式下，使用共享 HTTP 配置的 brain / worker 由 WeMind 在首轮系统提示里要求模型每次调用显式传固定 `role` 和 `account`；HTTP hub 在 `tools/list` 阶段拿不到角色，列表仍是全量工具（含 `account`/`role` 与 `wemind_account_list`），权限在调用时判定：`role=brain/worker` 必须同时传 `account`（缺则报错），只有 `brain` 能调用派发/恢复/移交/结束；不传 `role` 或传 `external` 时 `account` 可选（默认账号），权限与 worker 相同。旧配置里的 `--key` / `--source` 会直接报错并提示重新 `wemind control-mcp install --agent <名字>`。
 
 ### 接法三：写进 Agent 自己的配置文件
 
@@ -78,26 +79,26 @@ wemind control-mcp remove --agent pi         # 卸载
 
 **依据**：`packages/wechat-daemon/src/cli/subcommands/cli-control-mcp.ts:USAGE`、`packages/wechat-daemon/src/control-mcp/config-install.ts`、`packages/wechat-daemon/src/control-mcp/hub/manager.ts`。
 
-**worker 的自动注入**：daemon 给 ACP worker 建会话时会下发固定命令 `wemind control-mcp proxy`，并注入 `WEMIND_CONTROL_ROLE=worker`、`WEMIND_CONTROL_ACCOUNT=<当前账号>`；配置文件型 worker 在 `managed` 副本里也会拿到同样的固定条目和环境变量。direct 下的配置型 worker 读共享 HTTP 配置时，WeMind 在首轮系统提示里要求每次显式传 `role=worker` 和固定 `account`（报参数错误则去掉后重试）；hub 按角色过滤，worker 只看得到 `wemind_help`、`wemind_daemon_status`、`wemind_whoami`、`wemind_task_list`、`wemind_task_status`、`wemind_task_inject`、`wemind_attach_file`，派发/恢复/移交/结束工具不会出现在工具列表里。`WEMIND_CONTROL_WORKER=0` 或 `WEMIND_CONTROL_MCP=0` 可以关掉这条注入，关闭后 worker 仍可用 JSON CLI 给已有任务发消息（但无法回传媒体）。
+**worker 的自动注入**：daemon 给 ACP worker 建会话时会下发固定命令 `wemind control-mcp proxy`，并注入 `WEMIND_CONTROL_ROLE=worker`、`WEMIND_CONTROL_ACCOUNT=<当前账号>`；配置文件型 worker 在 `managed` 副本里也会拿到同样的固定条目和环境变量。direct 下的配置型 worker 读共享 HTTP 配置时，WeMind 在首轮系统提示里要求每次显式传 `role=worker` 和固定 `account`（报参数错误则去掉后重试）；`tools/list` 仍是全量列表，但调用 dispatch/restore/handoff/stop 会被 hub 拒绝。ACP / managed 的固定 stdio 条目按角色过滤工具列表，worker 只看得到 `wemind_help`、`wemind_daemon_status`、`wemind_whoami`、`wemind_task_list`、`wemind_task_status`、`wemind_task_inject`、`wemind_attach_file`，派发/恢复/移交/结束工具不会出现在工具列表里。`WEMIND_CONTROL_WORKER=0` 或 `WEMIND_CONTROL_MCP=0` 可以关掉这条注入，关闭后 worker 仍可用 JSON CLI 给已有任务发消息（但无法回传媒体）。
 
 ## 10.3 工具（按角色）
 
-外部客户端（HTTP hub 或固定 stdio proxy）下，所有**账号相关工具**额外带可选参数 `account`（账号 key 或唯一 label）；不传走默认账号，传了不存在的账号会报错并列出可用账号，不会回退到其它账号。WeMind 内部的 brain / worker 由环境变量（ACP / managed）或首轮提示要求显式传固定 `role` 与 `account`（配置型 direct）固定身份；固定身份下工具参数里没有 `account`，也不会暴露 `wemind_account_list` 或该角色不可用的工具（如 worker 的派活、恢复、移交、结束）。账号无关工具（`wemind_help`、`wemind_agent_guide`、`wemind_agent_spec`、`wemind_agent_list`、`wemind_agent_check`）在 hub 进程本地执行，忽略 `account`。
+外部客户端（HTTP hub 或固定 stdio proxy）下，所有**账号相关工具**额外带可选参数 `account`（账号 key 或唯一 label）；不传走默认账号，传了不存在的账号会报错并列出可用账号，不会回退到其它账号；外部客户端还可以传 `role`（省略或 `external` 均按外部处理），权限与 worker 相同。WeMind 内部的 brain / worker 由环境变量（ACP / managed）或首轮提示要求显式传固定 `role` 与 `account`（配置型 direct）固定身份；`role=brain/worker` 缺 `account` 会报错。ACP / managed 的固定 stdio 身份下工具参数里没有 `account`，也不会暴露 `wemind_account_list` 或该角色不可用的工具（如 worker 的派活、恢复、移交、结束）。配置型 direct 走共享 HTTP hub 时 `tools/list` 始终是全量工具列表（含 `account`/`role` 与 `wemind_account_list`），权限在调用时判定：只有 `brain` 能调用派发/恢复/移交/结束，`worker` 与外部客户端都会被拒。账号无关工具（`wemind_help`、`wemind_agent_guide`、`wemind_agent_spec`、`wemind_agent_list`、`wemind_agent_check`）在 hub 进程本地执行，忽略 `account`。
 
-| 工具                   | 参数                                                                  | 干什么                                                                                               | worker 可用 |
-| ---------------------- | --------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------- | ----------- |
-| `wemind_help`          | 无                                                                    | 打印使用说明（和 `wemind control-mcp instructions` 同一份）                                          | 是          |
-| `wemind_account_list`  | 无                                                                    | 列出已登记账号：key、label、是否默认、daemon 是否在运行（仅外部客户端；brain/worker 固定账号看不到） | 否（隐藏）  |
-| `wemind_daemon_status` | 无                                                                    | 版本、pid、登录者、数据目录、各状态任务数                                                            | 是          |
-| `wemind_whoami`        | 无                                                                    | 当前会话身份：`from_task_id`、`can_dispatch`、owner、source                                          | 是          |
-| `wemind_task_list`     | 无                                                                    | 列出任务（表格 + JSON）                                                                              | 是          |
-| `wemind_task_status`   | `task_id`                                                             | 看一条任务的详情                                                                                     | 是          |
-| `wemind_task_dispatch` | `instruction`、`context?`、`agent?`、`cwd?`                           | 派一条后台任务，返回 `#N`                                                                            | 否（隐藏）  |
-| `wemind_task_inject`   | `task_id`、`text`（上限 16000 字）、`expects_reply?`、`from_task_id?` | 给任务补话：等你回复→立即交付；运行中→排队进下一轮                                                   | 是          |
-| `wemind_task_stop`     | `task_id` 或 `"all"`                                                  | 停一条或全部                                                                                         | 否（隐藏）  |
-| `wemind_task_restore`  | `task_id?`、`query?`                                                  | 恢复已结束任务；只给 `query` 或不给参数只列候选                                                      | 否（隐藏）  |
-| `wemind_task_handoff`  | `session_id`、`agent?`、`cwd?`、`summary?`、`requestId?`              | 把电脑上的本地 Agent 会话交给 WeMind，接回为「等你回复」任务，不自动运行                             | 否（隐藏）  |
-| `wemind_attach_file`   | `source`、`kind?`（`auto`/`image`/`file`/`video`）、`from_task_id?`   | 暂存图片/文件/视频，随当前回合最终回复统一发到微信                                                   | 是          |
+| 工具                   | 参数                                                                  | 干什么                                                                                                         | worker 可用                                     |
+| ---------------------- | --------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------- | ----------------------------------------------- |
+| `wemind_help`          | 无                                                                    | 打印使用说明（和 `wemind control-mcp instructions` 同一份）                                                    | 是                                              |
+| `wemind_account_list`  | 无                                                                    | 列出已登记账号：key、label、是否默认、daemon 是否在运行（ACP/managed 固定身份不暴露；HTTP hub 共享配置下可见） | 否（ACP/managed 隐藏；HTTP hub 可见）           |
+| `wemind_daemon_status` | 无                                                                    | 版本、pid、登录者、数据目录、各状态任务数                                                                      | 是                                              |
+| `wemind_whoami`        | 无                                                                    | 当前会话身份：`from_task_id`、`can_dispatch`、owner、source                                                    | 是                                              |
+| `wemind_task_list`     | 无                                                                    | 列出任务（表格 + JSON）                                                                                        | 是                                              |
+| `wemind_task_status`   | `task_id`                                                             | 看一条任务的详情                                                                                               | 是                                              |
+| `wemind_task_dispatch` | `instruction`、`context?`、`agent?`、`cwd?`                           | 派一条后台任务，返回 `#N`（仅 brain 可用）                                                                     | 否（ACP/managed 隐藏；HTTP hub/外部调用时拒绝） |
+| `wemind_task_inject`   | `task_id`、`text`（上限 16000 字）、`expects_reply?`、`from_task_id?` | 给任务补话：等你回复→立即交付；运行中→排队进下一轮                                                             | 是                                              |
+| `wemind_task_stop`     | `task_id` 或 `"all"`                                                  | 停一条或全部（仅 brain 可用）                                                                                  | 否（ACP/managed 隐藏；HTTP hub/外部调用时拒绝） |
+| `wemind_task_restore`  | `task_id?`、`query?`                                                  | 恢复已结束任务；只给 `query` 或不给参数只列候选（仅 brain 可用）                                               | 否（ACP/managed 隐藏；HTTP hub/外部调用时拒绝） |
+| `wemind_task_handoff`  | `session_id`、`agent?`、`cwd?`、`summary?`、`requestId?`              | 把电脑上的本地 Agent 会话交给 WeMind，接回为「等你回复」任务，不自动运行（仅 brain 可用）                      | 否（ACP/managed 隐藏；HTTP hub/外部调用时拒绝） |
+| `wemind_attach_file`   | `source`、`kind?`（`auto`/`image`/`file`/`video`）、`from_task_id?`   | 暂存图片/文件/视频，随当前回合最终回复统一发到微信                                                             | 是                                              |
 
 **边界**：
 
@@ -117,16 +118,18 @@ wemind control-mcp remove --agent pi         # 卸载
 
 **依据**：`packages/wechat-daemon/src/control-mcp/server/tools.ts`、`packages/wechat-daemon/src/control-mcp/hub/hub-tools.ts`、`packages/wechat-daemon/src/control-mcp/server/task-api.ts`。
 
-## 10.4 派活流程：大脑回合 vs 外部 Agent
+## 10.4 派活流程：大脑回合 vs 本地 CLI 派发
 
-**一句话**：大脑派活有 10 秒反悔窗口，还要把一段话原样发给用户；外部 Agent 派活直接开始。
+**一句话**：大脑通过 MCP 派活有 10 秒反悔窗口；本地 CLI `wemind task` 派活直接开始。外部 MCP 客户端与 worker 目前只保留查询、补话等受限工具，不能派发/恢复/移交/结束。
 
-|                  | 大脑回合里                                                    | 外部 Agent（Claude Desktop 等） |
-| ---------------- | ------------------------------------------------------------- | ------------------------------- |
-| 任务什么时候开始 | 先 `pending`，10 秒后开始                                     | 立即开始                        |
-| 用户通知         | 工具结果里有 `MUST_SEND_VERBATIM:` 块，大脑要原样放进最终回复 | daemon 自己发通知               |
-| 用户能反悔吗     | 能，回 `拒绝`                                                 | 不能                            |
-| 关掉自动派活后   | 明确拒绝，让大脑在当前对话做                                  | 不受影响                        |
+|                  | 大脑回合里                                                    | 本地 CLI / 任务 API（`wemind task` 等） |
+| ---------------- | ------------------------------------------------------------- | --------------------------------------- |
+| 任务什么时候开始 | 先 `pending`，10 秒后开始                                     | 立即开始                                |
+| 用户通知         | 工具结果里有 `MUST_SEND_VERBATIM:` 块，大脑要原样放进最终回复 | daemon 自己发通知                       |
+| 用户能反悔吗     | 能，回 `拒绝`                                                 | 不能                                    |
+| 关掉自动派活后   | 明确拒绝，让大脑在当前对话做                                  | 不受影响                                |
+
+**外部 MCP 客户端**调用 `wemind_task_dispatch/restore/handoff/stop` 会被 hub 拒绝；需要派活或结束任务时由用户在大脑回合或本地 CLI 操作。
 
 **为什么有 `MUST_SEND_VERBATIM`**：派活通知要由大脑的**最终回复**发出去，daemon 不再单独发一条；工具说明里要求“把标记下面那段原样放进回复”，就是为了保证 `#N` 和 10 秒规则一定被用户看到。
 
@@ -154,6 +157,7 @@ wemind_task_restore "登录"     → 按关键词搜已结束任务，只列候�
 
 **边界**：
 
+- 外部 MCP 客户端和 worker 只能 listing/view/inject，不能用 `wemind_task_stop` / `restore` / `handoff` / `dispatch`；这些需要 brain 或本地 CLI。
 - `stop` 一个正在跑的任务会**杀进程**；一个“等你回复”的任务只是保留下来，供进程池复用。
 - 停任务时如果还有暂存的附件没提交，会一并丢弃，并在结果里告诉你丢了几个。
 - 这些操作和微信里发 `任务列表`/`结束任务`/`恢复任务` 是同一套底层逻辑，效果一致。

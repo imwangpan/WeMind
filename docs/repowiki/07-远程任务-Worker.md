@@ -87,7 +87,7 @@ Task = {
 ```mermaid
 stateDiagram-v2
     [*] --> pending: brain 派发（10 秒拒绝窗）
-    [*] --> running: 用户/外部 MCP 派发
+    [*] --> running: 用户/本地 CLI 派发
     pending --> running: 窗口结束
     pending --> idle: 用户回「拒绝」/结束任务
     pending --> idle: daemon 重启（从未启动，直接丢弃）
@@ -107,7 +107,7 @@ stateDiagram-v2
 - `interrupted`：**不在 liveTasks 里**——daemon 重启后的遗留任务，或一轮失败于模型/账号侧问题（`providerIssue()`：余额/额度、密钥鉴权、计费、模型不存在）。续跑要用户显式回 `#n 继续`（或「全部继续」；§7.4「重启后续跑」）。
 - `runTask` 是后台异步循环：`conn.ask()` → 推送 `🤖【任务】<输出>` → typing 保活（每 5s）→ 等用户回话 → 续跑。**绝不在消息循环里 await 它**，否则长任务会阻塞 poller 入队（含用户回话）。
 
-**brain 主动派活（2026-12-01）**：brain 的 ACP 会话自动挂 `wemind_control`（`WEMIND_CONTROL_BRAIN=0` 关闭），工具 `wemind_task_dispatch` 在 brain 回合内先建 10 秒 `pending`，返回 `MUST_SEND_VERBATIM` 标记下方那段；brain 把它作为最终回复发出后，daemon 才启动拒绝窗。用户回「拒绝」走快车道取消、不占收件人。同一回合派多条时每条各自保留窗口，`拒绝` 只取消最后一条；超时才启动 worker。`wechat-settings.json` 的 `delegation:"off"` 只关 brain 自动派发，外部 MCP 仍可直接派。**通知只发一条**：daemon 不在派发时直接发，brain 的最终回复是唯一出口；不要再加事后抑制。任务结果头部固定为 `🤖【任务 #N】` 并另起一行，避免 worker 正文的 Markdown `#` 被误读成任务编号；pi worker 的 `## Skills`/`## Extensions` 前缀由 `stripWorkerContextEcho()` 剥掉。
+**brain 主动派活（2026-12-01）**：brain 的 ACP 会话自动挂 `wemind_control`（`WEMIND_CONTROL_BRAIN=0` 关闭），工具 `wemind_task_dispatch` 在 brain 回合内先建 10 秒 `pending`，返回 `MUST_SEND_VERBATIM` 标记下方那段；brain 把它作为最终回复发出后，daemon 才启动拒绝窗。用户回「拒绝」走快车道取消、不占收件人。同一回合派多条时每条各自保留窗口，`拒绝` 只取消最后一条；超时才启动 worker。`wechat-settings.json` 的 `delegation:"off"` 只关 brain 自动派发；本地 CLI 派发不受影响；外部 MCP 客户端与 worker 目前不能派发。**通知只发一条**：daemon 不在派发时直接发，brain 的最终回复是唯一出口；不要再加事后抑制。任务结果头部固定为 `🤖【任务 #N】` 并另起一行，避免 worker 正文的 Markdown `#` 被误读成任务编号；pi worker 的 `## Skills`/`## Extensions` 前缀由 `stripWorkerContextEcho()` 剥掉。
 
 **无编号消息的归属（2026-11-02 改）**：**默认给对话大脑**。`waiting` 不再接管任意无前缀消息（真机踩过：任务出完结果还躺在 waiting，把用户找大脑的消息吞掉）。裸「继续 / 接着跑 / continue」这类短句**不再交给任务**（2026-12-09 收缩）：它只恢复连发上限暂停的进度，其余情况交给大脑；续跑用 `#<编号> 继续` 或「全部继续」。任务追问用 `#<编号> 正文`（收件人模式下的无前缀文字也行）；**`任务：` / `>` 自 2026-11-17 起一律新建任务、不再追加**，所以「接着某条说」只剩这两条显式通道。此前它兼任「有活跃任务就发给它」，而活跃与否是用户看不见的状态（`waiting` 也算活跃），同一句话时而新建时而被旧任务吞掉，改成一律新建；并行发生时回执里会带上「#N 还在跑，两条并行；要接着它说就发「#N 正文」」的教学句（`parallelTaskHint()`）。`injectTask` 不指定编号时的内部顺序仍是「唯一 waiting → 唯一 live → 0 活跃且 1 条 interrupted → 否则编号清单」，现在只服务于 `#<编号> 正文` 之外的内部调用与无前缀文字入口。**任务输入不再限于纯文本（2026-11-16 起）**：把任务设为**收件人**（`#2`、`发给任务 2`，或常驻的 `默认收件人 #2`；`任务：`/`#2 正文`/`继续` 都不会自动设置）后，不带前缀的文字、图片、文件、视频、无转写语音都交给它。附件分档：**临时档**（`#2`）的附件先入待投递队列，下一句文字或 `好了`/`就这样` 时一起提交（提交前等队列安静 700ms 并批，`WEMIND_MEDIA_FLUSH_DEBOUNCE_MS`，0 = 关闭，总上限 3s）；**常驻档**（`默认收件人 #2`）与大脑一致——收到附件直接随本条消息交给任务，不攒、不发「已收到附件」提示。临时档 3 分钟无活动（`WEMIND_MEDIA_RECIPIENT_TTL_MS`）滑动超时自动退出，`回到大脑` 主动退出，`问大脑：…` 只逃逸一句。收件人两档（2026-12-07）：`#2` 是临时档，`默认收件人 #2`（`/to 2`，不超时，`默认收件人 大脑` 收回）是常驻档；临时档到期/被 `默认收件人` 覆盖时按「临时 → 常驻 → 大脑」回落，任务消失时 `clearPointingTo()` 清对应档位并回执。附件投递成功与否看 `injectTask` 的 `onOutcome`（`task-manager.ts`）。返回值里既有错误也有「⏳ 正在按 #N 号任务续跑」这类人话回执，**不能拿「返回值非空」当失败**；续跑这种正常回执记 `media-route: deliver to #N note:` 并照常续期收件人 TTL，只有真的没交出去才记 `failed` 并清指针。没有收件人时，带附件（图片/语音/文件/视频）的消息仍一律交给对话大脑（`isFastLane(text, facts, attachmentCount)` 与 `shouldResumeInBrainQueue(text, mediaCount, …)` 都会拒绝）。
 

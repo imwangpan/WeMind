@@ -12,7 +12,7 @@ Prerequisites
 - stdio clients: the fixed command \`wemind control-mcp proxy\` (the CLI must be installed).
 - HTTP clients: the fixed hub entry \`wemind control-mcp print-config\` prints the URL and headers.
 - If the daemon is not running, this server cannot work; do not try to start a second WeChat bot.
-- Account identity: WeMind's own brain/worker processes are pinned by \`WEMIND_CONTROL_ROLE\` and \`WEMIND_CONTROL_ACCOUNT\` and cannot switch accounts. External clients share one config; pass optional \`account\` (key or label) on a tool call to choose an account, or omit it to use the default account. There is no session-level account selection state. When a direct-mode brain/worker reads a fixed HTTP config instead of injected process env, it passes \`role\` plus its fixed \`account\` on each account-tool call; those calls stay pinned and are filtered the same way.
+- Account identity: WeMind's own brain/worker processes are pinned by \`WEMIND_CONTROL_ROLE\` and \`WEMIND_CONTROL_ACCOUNT\` and cannot switch accounts. External clients share one config; pass optional \`account\` (key or label) on a tool call to choose an account, or omit it to use the default account. There is no session-level account selection state. When a direct-mode brain/worker reads a fixed HTTP config instead of injected process env, brain passes \`role: "brain"\` plus its fixed \`account\`; worker passes \`role: "worker"\` plus its fixed \`account\`; a \`brain\`/\`worker\` role without \`account\` is an error. Dispatch/restore/handoff/stop are brain-only: workers and external clients (role omitted or \`external\`) share the restricted tool set.
 
 Tools
 - \`wemind_daemon_status\`: check whether the daemon is reachable and see task counts.
@@ -112,13 +112,17 @@ export const CONTROL_HUB_GUIDE = `WeMind control MCP（多账号 hub）把本机
 - \`wemind_whoami\` / \`wemind_daemon_status\` / 任务与记忆工具都会路由到所选账号的 daemon；目标账号没在运行时返回明确错误，先让用户执行 \`wemind start <key>\`。
 - 工具只转发一次，不会跨账号重试。
 
+账号与角色（无状态）
+- 每次调用按参数决定角色，没有会话级状态。可传 \`role\`：\`brain\`、\`worker\` 或 \`external\`。
+- 只有 \`brain\` 能用 \`wemind_task_dispatch\`、\`wemind_task_restore\`、\`wemind_task_handoff\`、\`wemind_task_stop\`。\`worker\` 与外部客户端（不传 \`role\` 或传 \`external\`）权限相同：不能用这 4 个工具，但可以查任务、看详情、补话（\`wemind_task_inject\`）、使用记忆与只读工具。
+- \`role=brain\` 或 \`role=worker\` 时必须同时传 \`account\`，缺 \`account\` 直接报错。不传 \`role\`（或 \`role=external\`）时 \`account\` 可选，省略走默认账号。
+- 外部客户端共用一份固定配置；\`tools/list\` 阶段拿不到角色，所以列表仍是全量工具（含 \`account\`/\`role\` 与 \`wemind_account_list\`），权限限制在调用时生效。
+- WeMind 自己启动的 brain/worker 在 ACP/managed 下由环境变量固定账号和角色（\`WEMIND_CONTROL_ACCOUNT\` / \`WEMIND_CONTROL_ROLE\`），工具面不暴露 \`account\` 参数，worker 的 4 个 brain-only 工具会从列表隐藏。
+- 配置型 direct brain/worker 读取的是真实 Agent 配置里的固定 HTTP 连接，拿不到进程环境变量，由 WeMind 在首轮系统提示里要求调用账号工具时显式传 \`role\`（brain 或 worker）和固定 \`account\`。
+
 账号无关工具
 - \`wemind_help\`、\`wemind_agent_guide\`、\`wemind_agent_spec\`、\`wemind_agent_list\`、\`wemind_agent_check\` 由 hub 本地执行，没有账号也能用。
 
-账号与角色
-- 外部客户端共用一份固定配置，工具调用时可选传 \`account\`（key 或 label）；省略走默认账号，不会回退到其它账号。没有会话级切换状态。
-- WeMind 自己启动的 brain/worker 由环境变量固定账号和角色（\`WEMIND_CONTROL_ACCOUNT\` / \`WEMIND_CONTROL_ROLE\`），工具面不暴露 \`account\` 参数，不能切换账号；worker 还过滤掉派发/恢复/移交/结束工具。
-- 配置型 direct brain/worker 读取的是真实 Agent 配置里的固定 HTTP 连接，拿不到进程环境变量，由 WeMind 在首轮系统提示里要求调用账号工具时显式传 \`role\` 和固定 \`account\`；hub 仍按固定身份处理，不能切账号，worker 工具仍按角色过滤。
 配置
 - 固定 HTTP 入口：\`http://127.0.0.1:8777/mcp\`，token 持久保存，重启/升级不变；\`wemind control-mcp print-config --http\` 打印。
 - 固定 stdio 命令：\`wemind control-mcp proxy\`；\`wemind control-mcp print-config --stdio\` 打印。所有客户端共用同一条命令，不再支持 \`--key\`/\`--source\`。

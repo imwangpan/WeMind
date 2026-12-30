@@ -1,6 +1,6 @@
 # 控制 MCP 共享配置与账号路由设计
 
-> 最后核对：2026-12-29
+> 最后核对：2026-12-30
 
 ## 背景与目标
 
@@ -41,29 +41,31 @@
   - 没有上述环境变量：外部客户端，角色为 `external`；工具面提供可选 `account` 参数，省略时走默认账号。
 - brain/worker 的条目由 WeMind 在启动或写托管副本时生成，args 始终是 `[cliEntry, "control-mcp", "proxy"]`；ACP 型在会话/进程环境里注入 `WEMIND_CONTROL_ROLE` 和 `WEMIND_CONTROL_ACCOUNT`。
 - 配置型 Agent 的 `wemind_control` 配置由 `wemind control-mcp install --agent <name>` 写入固定 HTTP 配置（也支持 `print-config --stdio` 手动配置固定 stdio 命令）。默认 `homeMode=direct` 不写 Agent 配置，brain/worker 使用共享 HTTP 配置时无法靠环境变量固定身份，因此由 WeMind 在首轮系统提示里要求模型显式传 `role`（`brain`/`worker`）和固定 `account`；提示同时提醒，若报角色/账号参数错误就去掉这两个参数重试，避免不支持的模型卡在旧配置上。
-- stdio 代理的账号目录：proxy 优先用 `WEMIND_CONTROL_ACCOUNT`，其次由 WeMind 条目传入的 `WECHAT_DATA_DIR` 定位；前台直跑且数据目录不在默认根下时仍能找到账号。hub 收到带 `dataDir` 且未选账号（或选中的就是该目录）的内部请求时，直接按该目录的 `control-mcp.json` 路由。
+- stdio 代理的账号目录：内部 brain/worker 优先用 `WEMIND_CONTROL_ACCOUNT`，并由 WeMind 条目传入的 `WECHAT_DATA_DIR` 定位；前台直跑且数据目录不在默认根下时仍能找到账号。外部 stdio 代理不读 `WECHAT_DATA_DIR`，统一走账号注册表/默认账号；只有内部 brain/worker 的请求允许按 `dataDir` 直接读该目录的 `control-mcp.json`。
 
 ### 账号与角色解析
 
-| 调用来源          | 角色       | 账号来源                                                                                                | 工具面                                                                  |
-| ----------------- | ---------- | ------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------- |
-| WeMind brain      | `brain`    | ACP：`WEMIND_CONTROL_ACCOUNT`（进程/会话注入）；配置型 direct：首轮提示 + 显式 `role=brain`、`account`  | 该账号工具，隐藏 `account` 参数                                         |
-| WeMind worker     | `worker`   | ACP：`WEMIND_CONTROL_ACCOUNT`（进程/会话注入）；配置型 direct：首轮提示 + 显式 `role=worker`、`account` | 该账号工具，隐藏 `account` 参数，并过滤掉 dispatch/restore/handoff/stop |
-| 外部 HTTP 客户端  | `external` | 工具参数 `account`（key 或 label），否则默认账号                                                        | 全部账号相关工具 + `wemind_account_list`                                |
-| 外部 stdio 客户端 | `external` | 同外部 HTTP                                                                                             | 同外部 HTTP                                                             |
+| 调用来源          | 角色       | 账号来源                                                                                                        | 工具面                                                                                                                                                                                  |
+| ----------------- | ---------- | --------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| WeMind brain      | `brain`    | ACP/managed：`WEMIND_CONTROL_ACCOUNT`（进程/会话注入）；配置型 direct：首轮提示 + 显式 `role=brain`、`account`  | ACP/managed 固定身份：该账号工具，隐藏 `account` 且不暴露 `wemind_account_list`；配置型 direct 走 HTTP hub：列表是全量工具，调用时按 `role=brain` + `account` 路由并允许 brain 专用工具 |
+| WeMind worker     | `worker`   | ACP/managed：`WEMIND_CONTROL_ACCOUNT`（进程/会话注入）；配置型 direct：首轮提示 + 显式 `role=worker`、`account` | ACP/managed 固定身份：该账号工具，隐藏 `account`，工具列表里不含 dispatch/restore/handoff/stop；配置型 direct 走 HTTP hub：列表是全量工具，这些工具在调用时被拒绝                       |
+| 外部 HTTP 客户端  | `external` | 工具参数 `account`（key 或 label），否则默认账号                                                                | 与 worker 同为受限工具集（不含 dispatch/restore/handoff/stop），带 `account`/`role` 参数 + `wemind_account_list`；`role` 可省略或传 `external`                                          |
+| 外部 stdio 客户端 | `external` | 同外部 HTTP                                                                                                     | 同外部 HTTP（未设置 `WEMIND_CONTROL_ROLE` 时）                                                                                                                                          |
 
-- `account` 参数只出现在未固定账号的 hub 工具面；`wemind_account_list` 也只在未固定账号时提供。
+- `account` 参数只出现在未固定账号的工具面；`wemind_account_list` 也只在未固定账号时提供。ACP/managed 的固定 stdio 身份没有 `account`、不暴露账号列表；HTTP hub 始终是共享工具面（含 `account`/`role` 参数与 `wemind_account_list`）。
 - 默认账号沿用现有账号体系：注册的第一个账号自动成为默认账号；`wemind set-default <key>` 可修改；登录第二个账号时提示当前默认账号并询问是否切换。
 - hub 把每次调用路由到目标账号 daemon 的 `/mcp`，只转发一次，不跨账号重试；目标账号 daemon 没运行时返回明确错误。
 - 请求上下文头只保留 `x-wemind-cwd`（项目作用域），忽略外部传入的 `x-wemind-source`/`x-wemind-task-id`，防止伪造角色或任务身份。
-- 配置型 direct 的 brain/worker 与外部客户端共用同一份 HTTP 配置，身份靠模型按首轮提示显式传参；hub 按 `role` 过滤工具面（worker 禁用 dispatch/restore/handoff/stop），`wemind_account_list` 和可切换 `account` 只对未固定角色/账号的外部客户端开放。它用于让配置型 Agent 遵循固定账号，不是安全边界。
+- 每次调用按 `role` 判权：只有 `brain` 能用 `wemind_task_dispatch`、`wemind_task_restore`、`wemind_task_handoff`、`wemind_task_stop`；`worker` 与外部客户端（`role` 省略或 `external`）权限相同，均不能调用这 4 个工具。`role=brain`/`worker` 必须同时传 `account`，缺 `account` 报错；`role=external` 或省略时 `account` 可选，省略走默认账号。
+- 配置型 direct 的 brain/worker 与外部客户端共用同一份 HTTP 配置，身份只能靠模型按首轮提示在每次工具调用里显式传 `role`/`account`。HTTP hub 在 `tools/list` 阶段拿不到角色，所以列表仍是全量工具；按 `role` 的判权只发生在 `tools/call`：非 `brain` 调用 dispatch/restore/handoff/stop 会返回「仅 brain 角色可用」。它用于让配置型 Agent 遵循固定账号，不是安全边界。
 - stdio proxy 只从受信任的进程环境读取身份：只有 `WEMIND_CONTROL_ROLE=brain|worker` 时才读 `WEMIND_CONTROL_ACCOUNT`，只有 `worker` 才读 `WEMIND_TASK_ID`；外部 Agent 启动的孙进程即使残留账号/任务环境变量也不会被当成内部 worker。
 
 ### 工具目录与角色过滤
 
 - daemon 控制 MCP 与 hub 共用 `control-mcp/shared/tool-catalog.ts` 的工具定义、描述和 schema。
 - 默认沿用 MCP SDK 的非 strict 行为（忽略多余字段），只有历史上就是 strict 的 `wemind_attach_file` 保持 strict。
-- worker 工具面与 daemon 的 worker 控制 MCP 一致：不提供 `wemind_task_dispatch`、`wemind_task_restore`、`wemind_task_handoff`、`wemind_task_stop`；`wemind_task_inject` 要求 `from_task_id` 校验。
+- ACP/managed 固定 stdio 身份的 worker 工具面与 daemon 的 worker 控制 MCP 一致：不提供 `wemind_task_dispatch`、`wemind_task_restore`、`wemind_task_handoff`、`wemind_task_stop`；`wemind_task_inject` 要求 `from_task_id` 校验。
+- HTTP hub 共享配置下 `tools/list` 始终返回全量工具列表（含 brain 专用的 dispatch/restore/handoff/stop 和 `wemind_account_list`）；只有 `role=brain` 能调用那 4 个工具，`worker`、`external` 和未传 `role` 的调用由 hub 在 `tools/call` 拒绝。
 
 ### 配置安装与状态
 
@@ -75,7 +77,7 @@
 
 ## 兼容性与升级
 
-- `WECHAT_DATA_DIR` 未放弃兼容：brain/worker 的托管 stdio 条目把它传给 proxy；代理与控制 hub 的请求上下文都支持带 `dataDir`，前台直跑且数据目录不在默认根下时仍能按目录找账号。
+- `WECHAT_DATA_DIR` 仍支持前台直跑：brain/worker 的托管 stdio 条目把它传给 proxy，且代理和 hub 路由器只对内部 brain/worker 角色保留 `dataDir` 直连该目录的 runtime；外部 stdio 与 HTTP hub 忽略它，统一按账号注册表（HTTP 共享配置要求账号登记在 `<WEMIND_ROOT>/accounts.json` 且数据目录是 `<root>/<key>`）。前台直跑的未登记目录可用 CLI 与 ACP/managed 内部 stdio；config-direct HTTP 需用已登记账号或改 managed。
 - 旧 `--key`/`--source` 配置不兼容：升级后旧 stdio 条目会启动失败并提示重新安装；不自动改写用户配置。
 - 旧 HTTP 配置里的 token 继续有效：hub 首次启动时会把旧 `control-hub.json` 里的 token 迁移到 `control-hub.token`（如果独立 token 文件还不存在），避免所有旧 HTTP 配置升级后 401。
 - WeMind 托管的 brain/worker 条目在启动或写副本时自动换成固定命令 + 环境变量，不需要用户手动改。
@@ -84,7 +86,7 @@
 
 - HTTP hub 仍只监听本机回环地址，Bearer token 校验；token 文件权限 0600。
 - 外部 HTTP 请求的 `x-wemind-*` 身份头不被信任；账号选择只来自工具参数并路由到对应账号的已登记 runtime。
-- 固定账号的内部 brain/worker 不能通过参数切换账号；worker 工具面过滤掉派发/结束类工具。
+- 固定账号的内部 brain/worker 不能通过参数切换账号；ACP/managed 固定身份下 worker 工具列表过滤掉派发/结束类工具；共享 HTTP 配置下只有 `brain` 能调用派发/恢复/移交/结束，`worker`、外部客户端和未传 `role` 的调用在调用时拒绝。
 
 ## 实测验证
 

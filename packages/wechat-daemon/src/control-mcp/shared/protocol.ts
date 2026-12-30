@@ -30,7 +30,7 @@ export type ControlContext = {
   taskId?: number;
   /** 发起 MCP 请求的客户端工作目录（proxy 透传）；用于记忆作用域解析。 */
   cwd?: string;
-  /** 调用方显式的数据目录（前台直跑/自定义 WECHAT_DATA_DIR 时用于直连该账号 runtime）。 */
+  /** 内部 brain/worker 前台直跑时的自定义数据目录，用于直连该账号 runtime；外部调用不使用。 */
   dataDir?: string;
 };
 

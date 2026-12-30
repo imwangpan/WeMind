@@ -3,6 +3,7 @@ import path from "node:path";
 import { createLogger, DATA_DIR } from "@wemind/wechat-ilink-core";
 import {
   activeMcpServers,
+  brainAccountKey,
   ensureBrainHome,
   nativeMcpServers,
   warnForbiddenNativeMcp,
@@ -595,7 +596,7 @@ async function runTurn(
   applyMediaToPrompt(prompt, images, ag.images);
   const brainRt = agentRuntime("brain", ag);
   const availability = controlToolsAvailability("brain", ag, brainRt);
-  const controlHint = configDirectControlHint("brain", ag, brainRt, path.basename(DATA_DIR));
+  const controlHint = configDirectControlHint("brain", ag, brainRt, brainAccountKey(DATA_DIR));
   const hintMode = availability.available ? "mcp" : "unavailable";
   const previousHint = hintedSessions.get(sid);
   if (previousHint === undefined) {

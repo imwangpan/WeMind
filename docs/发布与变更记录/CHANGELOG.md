@@ -8,7 +8,8 @@
 
 ### Changed
 
-- **控制 MCP 共享配置与账号路由**：所有客户端共用固定入口——HTTP 连全局 hub（`http://127.0.0.1:8777/mcp` + 持久 token），stdio 用固定命令 `wemind control-mcp proxy`；外部客户端通过工具参数 `account` 选账号（省略走默认账号）；brain/worker 由 WeMind 注入 `WEMIND_CONTROL_ROLE` 和 `WEMIND_CONTROL_ACCOUNT` 固定角色与账号，工具面隐藏 `account` 参数，worker 隐藏派发/恢复/移交/结束工具和账号列表。
+- **控制 MCP 共享配置与账号路由**：所有客户端共用固定入口——HTTP 连全局 hub（`http://127.0.0.1:8777/mcp` + 持久 token），stdio 用固定命令 `wemind control-mcp proxy`；外部客户端通过工具参数 `account` 选账号（省略走默认账号）；brain/worker 由 WeMind 注入 `WEMIND_CONTROL_ROLE` 和 `WEMIND_CONTROL_ACCOUNT` 固定角色与账号，ACP/managed 的固定 stdio 身份隐藏 `account` 参数、账号列表（worker 还隐藏派发/恢复/移交/结束）；共享 HTTP hub 的 `tools/list` 仍是全量工具，限制在调用时生效。
+- **控制 MCP 角色权限调整**：只有 `brain` 角色能调用 `wemind_task_dispatch`/`restore`/`handoff`/`stop`；`worker` 与外部客户端（`role` 省略或传 `external`）权限相同，都不能调用这 4 个工具。`role=brain`/`worker` 必须同时传 `account`，缺 `account` 报错；`role=external` 或省略时 `account` 可选，省略走默认账号。
 - **移除旧钉死配置**：`control-mcp print-config` / `proxy` / `install` 不再接受 `--key`、`--source`，删除旧 stdio 直连代理与账号自动发现实现；旧配置启动时明确报错并提示重新 `wemind control-mcp install --agent <名字>`；`control-mcp install` 只写固定 HTTP 配置。
 
 ## [2.9.0] — 2026-12-29

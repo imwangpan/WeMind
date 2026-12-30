@@ -436,7 +436,7 @@ describe("控制 MCP HTTP 端点", () => {
       .structuredContent?.data;
     expect(whoamiData).toMatchObject({
       from_task_id: null,
-      can_dispatch: true,
+      can_dispatch: false,
       owner: "owner-1",
       source: "external",
     });

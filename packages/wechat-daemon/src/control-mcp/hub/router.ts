@@ -65,12 +65,12 @@ export async function callHubTool(
   const dataDir = opts.context.dataDir?.trim();
   const customDir = dataDir ? path.resolve(dataDir) : undefined;
   const customKey = customDir ? path.basename(customDir) : undefined;
+  const internal = opts.context.source === "brain" || opts.context.source === "worker";
+  // 只有内部 brain/worker 能用自定义 dataDir；外部调用即使带了 dataDir 也按账号注册表路由。
   const useCustom =
     !!customDir &&
-    (!selector ||
-      selector === customKey ||
-      ((opts.context.source === "brain" || opts.context.source === "worker") &&
-        selector === opts.context.account));
+    internal &&
+    (!selector || selector === customKey || selector === opts.context.account);
   const target = useCustom
     ? { key: customKey!, label: customKey!, dataDir: customDir! }
     : resolveHubAccount(selector, root);

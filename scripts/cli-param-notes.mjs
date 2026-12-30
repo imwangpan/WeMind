@@ -48,10 +48,9 @@ export const PARAM_NOTES = {
   "config --file":
     "要改的文件，相对该 agent 的真实配置目录。默认取它的 settingsBase / mcpConfigFile / settings.json；只能指向这个目录里面，越界会被拒绝。",
 
-  "control-mcp --http":
-    "生成直连本地控制端点的配置（带 token）。不带 --key 时输出 hub 固定入口（需 hub 在运行）；带 --key 时要求该账号 daemon 正在运行。",
+  "control-mcp --http": "输出固定 hub HTTP 配置（地址 + 持久 token）；会先确保 hub 在运行。",
   "control-mcp --stdio":
-    "生成 stdio 代理配置：客户端启动 wemind control-mcp proxy。不带 --key 时是 stdio hub 多账号模式，不需要 hub 进程在跑；带 --key 时钉死该账号，生成时不需要 daemon 在跑。",
+    "输出固定 stdio 代理命令配置（wemind control-mcp proxy），不写账号/角色；代理按注入的环境身份或每次调用参数确定账号与角色。",
   "control-mcp --agent": "要对哪个 Agent 的真实配置动手：装、删、查都按这个名字找。",
   "tui --install": "打开面板前先全局安装最新 TUI；不写时如果还没装，会先告诉你装哪条命令。",
   "tui --from-file": "从本地元包 .tgz 安装；平台包仍从 registry 取（需已缓存或联网）。",

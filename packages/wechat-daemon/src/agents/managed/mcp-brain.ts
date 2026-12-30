@@ -39,7 +39,7 @@ import {
 } from "../config/overlay.js";
 const log = createLogger("wechat-daemon/mcp");
 
-function accountKeyFor(dir: string): string {
+export function brainAccountKey(dir: string): string {
   return process.env.WECHAT_ACCOUNT?.trim() || path.basename(dir);
 }
 
@@ -287,7 +287,7 @@ export function applyBrainCopy(ag: ResolvedAgent, rt?: AgentRuntime, dir: string
   );
   const servers: Record<string, unknown> = {};
   for (const n of active) servers[n] = cat[n];
-  const control = controlBrainConfigEntry(undefined, process.env, accountKeyFor(dir));
+  const control = controlBrainConfigEntry(undefined, process.env, brainAccountKey(dir));
   if (control) servers[control.name] = control.definition;
   else delete servers.wemind_control;
   const file = brainMcpJson(ag, rt);
@@ -437,7 +437,7 @@ export function activeMcpServers(
   rt?: AgentRuntime,
   dir: string = DATA_DIR,
 ) {
-  const accountKey = accountKeyFor(dir);
+  const accountKey = brainAccountKey(dir);
   if (rt?.mode === "direct")
     return withControlBrain(overlayExtraAcpServers(ag, dir), ag, accountKey);
   if (ag.mcpDelivery !== "acp") {
