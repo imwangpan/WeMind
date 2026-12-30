@@ -94,7 +94,7 @@ export type TaskApiRequest =
   | { action: "restore"; taskId?: number; query?: string; requestId?: string }
   | {
       action: "handoff";
-      sessionId: string;
+      sessionId?: string;
       agent?: string;
       cwd?: string;
       summary?: string;

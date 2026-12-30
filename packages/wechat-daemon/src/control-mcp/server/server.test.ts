@@ -445,7 +445,7 @@ describe("控制 MCP HTTP 端点", () => {
     await client.close();
   });
 
-  it("external 角色与 worker 一样看不到 brain-only 工具，whoami 标记不可派发", async () => {
+  it("external 角色看不到 brain-only 工具，但能调用移交，whoami 标记不可派发", async () => {
     const started = await start();
     const client = await connect(started, { "x-wemind-source": "external" });
     try {
@@ -455,9 +455,10 @@ describe("控制 MCP HTTP 端点", () => {
       expect(names).toContain("wemind_task_inject");
       expect(names).not.toContain("wemind_task_dispatch");
       expect(names).not.toContain("wemind_task_restore");
-      expect(names).not.toContain("wemind_task_handoff");
+      expect(names).toContain("wemind_task_handoff");
       expect(names).not.toContain("wemind_task_stop");
       expect(client.getInstructions()).not.toContain("wemind_task_dispatch");
+      expect(client.getInstructions()).toContain("wemind_task_handoff");
       const help = await client.callTool({ name: "wemind_help", arguments: {} });
       expect(textOf(help)).not.toContain("wemind_task_dispatch");
       const whoami = await client.callTool({ name: "wemind_whoami", arguments: {} });
@@ -471,6 +472,42 @@ describe("控制 MCP HTTP 端点", () => {
       });
     } finally {
       await client.close();
+    }
+  });
+
+  it("external 本地 Agent 可以移交会话，省略 session_id 时自动查找本地会话", async () => {
+    const started = await start();
+    const sessionRoot = path.join(dir, "pi-sessions");
+    const projectDir = path.join(dir, "demo-project");
+    fs.mkdirSync(projectDir, { recursive: true });
+    fs.mkdirSync(path.join(sessionRoot, "demo-project"), { recursive: true });
+    const sessionFile = path.join(
+      sessionRoot,
+      "demo-project",
+      "2026-12-30T10-00-00_sid-auto.jsonl",
+    );
+    fs.writeFileSync(
+      sessionFile,
+      `${JSON.stringify({ type: "session", id: "sid-auto", timestamp: "2026-12-30T10:00:00Z", cwd: projectDir })}\n`,
+    );
+    const oldSessionDir = process.env.PI_CODING_AGENT_SESSION_DIR;
+    process.env.PI_CODING_AGENT_SESSION_DIR = sessionRoot;
+    const client = await connect(started, { "x-wemind-source": "external" });
+    try {
+      const result = await client.callTool({
+        name: "wemind_task_handoff",
+        arguments: { agent: "pi", cwd: projectDir, summary: "转到手机继续" },
+      });
+      expect(result.isError).not.toBe(true);
+      expect(textOf(result)).toContain("已交给 WeMind");
+      expect(textOf(result)).toContain("#1");
+      const list = await client.callTool({ name: "wemind_task_list", arguments: {} });
+      expect(textOf(list)).toContain("sid-auto");
+      expect(textOf(list)).toContain("等你回复");
+    } finally {
+      await client.close();
+      if (oldSessionDir === undefined) delete process.env.PI_CODING_AGENT_SESSION_DIR;
+      else process.env.PI_CODING_AGENT_SESSION_DIR = oldSessionDir;
     }
   });
 
@@ -721,7 +758,7 @@ describe("brain 回合的派发", () => {
     const names = tools.tools.map((t) => t.name);
     expect(names).not.toContain("wemind_task_dispatch");
     expect(names).not.toContain("wemind_task_restore");
-    expect(names).not.toContain("wemind_task_handoff");
+    expect(names).toContain("wemind_task_handoff");
     expect(names).not.toContain("wemind_task_stop");
     expect(calls).toEqual([]);
     await client.close();

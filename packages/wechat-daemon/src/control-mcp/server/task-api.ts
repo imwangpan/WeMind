@@ -3,6 +3,7 @@ import path from "node:path";
 import { randomUUID } from "node:crypto";
 
 import type { LeveledLog } from "../../shared/io/leveled-log.js";
+import { findLatestLocalSession } from "../../sessions/local-session.js";
 import {
   handoffTask,
   dispatchTask,
@@ -189,7 +190,7 @@ export async function handleTaskApi(
   if (!["list", "show", "reply", "dispatch", "stop", "restore", "handoff"].includes(action)) {
     return failure(deps, "invalid_argument", `不认识的任务操作：${action || "（空）"}`);
   }
-  if (action === "dispatch" || action === "stop" || action === "restore" || action === "handoff") {
+  if (action === "dispatch" || action === "stop" || action === "restore") {
     if (deps.source === "worker") {
       return failure(
         deps,
@@ -197,6 +198,13 @@ export async function handleTaskApi(
         "worker 不能派发、恢复或结束任务；请把需求发给已有任务。",
       );
     }
+  }
+  if (action === "handoff" && deps.source === "worker") {
+    return failure(
+      deps,
+      "task_forbidden",
+      "worker 不能移交电脑端会话；请让用户在本地 Agent 里把任务转到微信。",
+    );
   }
   if (action === "list") {
     const status = typeof req.status === "string" ? (req.status as TaskStatus) : undefined;
@@ -412,8 +420,6 @@ export async function handleTaskApi(
   }
 
   if (action === "handoff") {
-    const sessionId = typeof req.sessionId === "string" ? req.sessionId.trim() : "";
-    if (!sessionId) return failure(deps, "invalid_argument", "sessionId 不能为空。");
     const requestId = typeof req.requestId === "string" ? req.requestId.trim() : undefined;
     const fingerprint = canonical(req);
     const key = idempotencyKey(deps, requestId);
@@ -434,9 +440,37 @@ export async function handleTaskApi(
     const summary = typeof req.summary === "string" ? req.summary.trim() : undefined;
     if (summary && summary.length > 2000)
       return failure(deps, "invalid_argument", "summary 超过 2000 字，精简到要点即可。");
+    const requestedAgent =
+      typeof req.agent === "string" && req.agent.trim() ? req.agent.trim() : undefined;
+    let sessionId = typeof req.sessionId === "string" ? req.sessionId.trim() : "";
+    if (!sessionId) {
+      if (!cwd) {
+        return failure(
+          deps,
+          "invalid_argument",
+          "省略 session_id 时需同时提供 cwd（本地会话的工作目录）。",
+        );
+      }
+      if (!requestedAgent) {
+        return failure(
+          deps,
+          "invalid_argument",
+          "省略 session_id 时需同时提供 agent（例如 pi、claude-code、codex、opencode）。",
+        );
+      }
+      const found = findLatestLocalSession(requestedAgent, cwd);
+      if (!found) {
+        return failure(
+          deps,
+          "invalid_argument",
+          `找不到 ${requestedAgent} 在 ${cwd} 最近使用的本地会话；请让 Agent 传 session_id，或确认 agent/cwd 是否正确。`,
+        );
+      }
+      sessionId = found.sessionId;
+    }
     const result = handoffTask(deps.owner, {
       sessionId,
-      ...(typeof req.agent === "string" && req.agent.trim() ? { agent: req.agent.trim() } : {}),
+      ...(requestedAgent ? { agent: requestedAgent } : {}),
       ...(cwd ? { cwd } : {}),
       ...(summary ? { summary } : {}),
       origin: deps.source === "external" ? "cli" : "mcp",

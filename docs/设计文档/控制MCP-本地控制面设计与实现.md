@@ -109,7 +109,7 @@ packages/wechat-daemon/src/control-mcp/
 `wemind control-mcp proxy` 不接收 `--key` / `--source`，所有客户端共用一条命令；它在本进程挂 stdio MCP server，由 `control-mcp/hub/hub-tools.ts` + `hub/router.ts` 处理工具面与转发（与 HTTP hub 共用同一套代码）。
 
 - 身份来自受信任进程环境：只有 `WEMIND_CONTROL_ROLE=brain|worker` 时才读 `WEMIND_CONTROL_ACCOUNT`（缺少账号直接报错），只有 `worker` 才读 `WEMIND_TASK_ID`；外部客户端不设这些变量。`WEMIND_CONTROL_ROLE` 只由 WeMind 生成的 ACP/managed stdio 条目注入。
-- 固定真实账号的内部身份下，`tools/list` 按角色过滤，不暴露 `account` 参数和 `wemind_account_list`；未固定身份的共享工具面保留全量工具列表，`account`/`role` 在每次 `tools/call` 时判定（只有 `brain` 能派发/恢复/移交/结束；`role=brain/worker` 必须带 `account`）。
+- 固定真实账号的内部身份下，`tools/list` 按角色过滤，不暴露 `account` 参数和 `wemind_account_list`；未固定身份的共享工具面保留全量工具列表，`account`/`role` 在每次 `tools/call` 时判定（只有 `brain` 能派发/恢复/结束，handoff 允许 `brain` 与外部本地 Agent，worker 不能用；`role=brain/worker` 必须带 `account`）。
 - 启动时不连 daemon，也不要求 hub 进程在运行；每次调用重新读目标账号的 `control-mcp.json`，用 Streamable HTTP + Bearer 只转发一次，不跨账号重试；daemon 重启后下一次调用自动用新地址/新 token。
 - `WECHAT_DATA_DIR` 只对内部 brain/worker 生效，用于前台直跑的自定义数据目录；外部 stdio 忽略它，按账号注册表/默认账号路由。
 - stdout 只走 MCP 帧；日志全部走 stderr（`createLogger("control-mcp")`）。
@@ -128,7 +128,7 @@ packages/wechat-daemon/src/control-mcp/
 
 角色权限和约束：
 
-- 只有 `brain` 能调用 `wemind_task_dispatch`、`wemind_task_restore`、`wemind_task_handoff`、`wemind_task_stop`；`worker` 与外部客户端（`role` 省略或 `external`）权限相同，都不能调用这 4 个工具。ACP/managed 固定 stdio 身份下 worker 的列表直接不注册这些工具；共享 HTTP hub 的 `tools/list` 拿不到角色，限制在 `tools/call` 判定。
+- 只有 `brain` 能调用 `wemind_task_dispatch`、`wemind_task_restore`、`wemind_task_stop`；`wemind_task_handoff` 允许 `brain` 和外部本地 Agent（`role` 省略或 `external`），`worker` 不能调用这 4 个工具。ACP/managed 固定 stdio 身份下 worker 的列表直接不注册这些工具；共享 HTTP hub 的 `tools/list` 拿不到角色，限制在 `tools/call` 判定。
 - `role=brain` / `role=worker` 必须同时传 `account`，缺 `account` 报错；`role=external` 或省略时 `account` 可选，省略走默认账号。ACP/managed 固定身份没有 `account` 参数，也不暴露 `wemind_account_list`。
 - `wemind_task_dispatch` 在 brain 回合内先进入 10 秒 `pending` / 拒绝窗，返回 `MUST_SEND_VERBATIM`；外部客户端与 worker 不能派发。
 - `instruction` 上限 4000 字，`text` 上限 16000 字；`cwd` 必须是存在的绝对目录，拒绝 UNC/网络路径，realpath 后再校验。
@@ -277,7 +277,7 @@ npm run verify
 5. **没有远程访问**：只绑 loopback；跨机访问需要另加 gateway/TLS/认证，不在本设计范围。
 6. **没有 config/session 写工具**：当前只暴露任务、记忆、附件和 agent 排查工具；改配置、切会话仍走 `wemind` CLI 或微信指令。
 7. **auth 关闭后只靠 Host/Origin**：本机同用户进程可以直连；这是刻意的本地简化。
-8. **共享 HTTP 配置下工具列表不按角色隐藏**：`tools/list` 阶段拿不到角色，列表始终是全量工具；权限在 `tools/call` 判定。外部客户端与 worker 同为受限工具集，只有 `brain` 能派发/恢复/移交/结束。
+8. **共享 HTTP 配置下工具列表不按角色隐藏**：`tools/list` 阶段拿不到角色，列表始终是全量工具；权限在 `tools/call` 判定。外部客户端不能派发/恢复/结束，但可调用 `wemind_task_handoff` 把本地 Agent 会话交给 WeMind；worker 这 4 个工具都不能用，只有 `brain` 能派发/恢复/结束。
 
 ---
 

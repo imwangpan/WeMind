@@ -63,6 +63,22 @@ async function startFakeDaemon(
       content: [{ type: "text" as const, text: JSON.stringify({ owner, got: "ok" }) }],
     }),
   );
+  mcp.registerTool(
+    "wemind_task_handoff",
+    { title: "handoff", description: "handoff", inputSchema: {} },
+    async (args) => ({
+      content: [
+        {
+          type: "text" as const,
+          text: JSON.stringify({
+            owner,
+            tool: "handoff",
+            sessionId: (args as { session_id?: string }).session_id ?? null,
+          }),
+        },
+      ],
+    }),
+  );
   const handler = createMcpHandler(() => mcp, { responseMode: "auto" });
   const node = toNodeHandler(handler);
   const http = await import("node:http");
@@ -362,7 +378,7 @@ describe("hub HTTP 服务", () => {
         }),
       ),
     ).toContain("仅 brain 角色可用");
-    // 外部客户端不传 role/account 时也按受限权限（同 worker）：派发/停止/恢复/移交不可用。
+    // 外部客户端不传 role/account 时：派发/停止/恢复不可用，但本地 Agent 可以移交会话。
     expect(
       firstText(
         await client.callTool({
@@ -379,6 +395,22 @@ describe("hub HTTP 服务", () => {
         }),
       ),
     ).toContain("仅 brain 角色可用");
+    expect(
+      firstText(
+        await client.callTool({
+          name: "wemind_task_handoff",
+          arguments: { session_id: "sid-1" },
+        }),
+      ),
+    ).toContain('"tool":"handoff"');
+    expect(
+      firstText(
+        await client.callTool({
+          name: "wemind_task_handoff",
+          arguments: { role: "worker", account: "aaaa1111aaaa1111", session_id: "sid-1" },
+        }),
+      ),
+    ).toContain("worker 不能移交会话");
     expect(
       firstText(
         await client.callTool({

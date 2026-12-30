@@ -4,7 +4,7 @@
 > 范围：控制 MCP 的多账号统一入口（全局 hub 服务 + stdio proxy）、默认账号规则与登录/删除流程、相关 CLI 与配置命令
 > 状态：已实施（2026-12-28）
 > 现行入口/角色/配置/兼容性以 [控制MCP共享配置与账号路由设计](控制MCP共享配置与账号路由设计.md) 为准（2026-12-30）；本文的 hub 架构、账号解析与默认账号规则仍然适用，旧的 `--key`/钉死配置段落已同步更新。
-> 结论：控制 MCP 的账号内 HTTP 服务保持不动，全局控制 MCP hub 作为固定入口；HTTP hub 与固定 stdio proxy 共用一套路由/工具面，调用时用 `account` 选账号、不传走默认账号；只有 `brain` 能派发/恢复/移交/结束，外部客户端与 worker 权限相同。默认账号规则：第一个登录账号自动默认；登录第二个及以后账号时询问是否切换；删除默认账号按加入时间接替。
+> 结论：控制 MCP 的账号内 HTTP 服务保持不动，全局控制 MCP hub 作为固定入口；HTTP hub 与固定 stdio proxy 共用一套路由/工具面，调用时用 `account` 选账号、不传走默认账号；只有 `brain` 能派发/恢复/结束；`wemind_task_handoff` 允许 `brain` 和外部本地 Agent（worker 不能）。默认账号规则：第一个登录账号自动默认；登录第二个及以后账号时询问是否切换；删除默认账号按加入时间接替。
 
 ## 1. 现在是怎么跑的
 
@@ -29,7 +29,7 @@
 
 - 所有控制 MCP 工具定义集中在 `packages/wechat-daemon/src/control-mcp/shared/tool-catalog.ts`（账号相关工具）与 `shared/account-free-tools.ts`（help/agent_* 账号无关工具）；daemon 的 `server/tools.ts` 与 hub 的 `hub/hub-tools.ts` 共用同一份定义与描述，避免漂移。
 - 账号相关工具包括 `wemind_whoami`、`wemind_daemon_status`、任务工具（list/status/dispatch/inject/restore/handoff/stop）、`wemind_attach_file`、记忆工具；共享工具面额外提供 `wemind_account_list`。
-- 角色权限：只有 `brain` 能用 `wemind_task_dispatch` / `restore` / `handoff` / `stop`；`worker` 与外部客户端（`role` 省略或 `external`）权限相同。`role=brain/worker` 必须同时传 `account`，缺 `account` 报错；`role=external` 或省略时 `account` 可选（默认账号）。共享 HTTP hub 的 `tools/list` 是全量列表，限制在 `tools/call` 生效；ACP/managed 固定 stdio 身份会按角色过滤列表且不暴露 `account`。
+- 角色权限：只有 `brain` 能用 `wemind_task_dispatch` / `restore` / `stop`；`wemind_task_handoff` 允许 `brain` 和外部本地 Agent（`role` 省略或 `external`），`worker` 不能用。`role=brain/worker` 必须同时传 `account`，缺 `account` 报错；`role=external` 或省略时 `account` 可选（默认账号）。共享 HTTP hub 的 `tools/list` 是全量列表，限制在 `tools/call` 生效；ACP/managed 固定 stdio 身份会按角色过滤列表且不暴露 `account`。
 - `shared/instructions.ts` 有 `CONTROL_HUB_GUIDE`（共享多账号工具面）、`CONTROL_MCP_GUIDE`（brain）、`WORKER_CONTROL_MCP_GUIDE`（worker）、`EXTERNAL_CONTROL_MCP_GUIDE`（账号 daemon 直连 external），用于 MCP initialize 的 `instructions`、`wemind_help` 和 `wemind control-mcp instructions`。### 1.4 设计时的问题（均已解决）
 
 1. 外部 Agent 连不上某个具体账号之外的能力：配置写死 `--key` 就永远只连那一个账号，不能按调用选账号。
@@ -109,11 +109,11 @@ brain / worker ──────▶ 同一固定 stdio 命令（ACP/managed 带
 目的：不让 daemon 与 hub 各维护一份工具名、描述和参数 schema。
 
 - `control-mcp/shared/tool-catalog.ts` 集中定义账号相关工具的元数据（name、description、参数 zod shape）；账号无关工具处理器在 `shared/account-free-tools.ts`。daemon 的 `server/tools.ts` 与 hub 的 `hub/hub-tools.ts` 从同一份定义构建。
-- **账号内 daemon**：`tools/list` 不出现 `account`/`role` 参数；按 `source`（brain/worker/external）过滤工具与语义（worker 与外部权限相同：不可用 dispatch/restore/handoff/stop；worker 额外要求任务身份）。
+- **账号内 daemon**：`tools/list` 不出现 `account`/`role` 参数；按 `source`（brain/worker/external）过滤工具与语义（worker 不可用 dispatch/restore/stop/handoff；外部不可用 dispatch/restore/stop、可用 handoff；worker 额外要求任务身份）。
 - **共享 hub 工具面**（HTTP hub 与未固定身份的 stdio proxy）：
   - 账号相关工具追加可选 `account: string` 和可选 `role: "brain"|"worker"|"external"`；`wemind_account_list` 本地执行，返回 `{ default, accounts: [{ key, label, default, running }] }`。
   - 账号无关工具本地执行，不需要 daemon 在运行；`wemind_help` 返回 hub 版说明。
-  - 每次调用按参数判权：只有 `role=brain` 能用 dispatch/restore/handoff/stop；`role=brain/worker` 必须同时传 `account`；`role=external` 或省略时 `account` 可选（默认账号），权限与 worker 相同。
+  - 每次调用按参数判权：只有 `role=brain` 能用 dispatch/restore/stop；handoff 允许 `role=brain` 与外部（`role` 省略或 `external`），`worker` 不能调用；`role=brain/worker` 必须同时传 `account`；`role=external` 或省略时 `account` 可选（默认账号）。
   - `tools/list` 阶段拿不到角色，列表始终是全量工具；限制在 `tools/call` 生效。
 - **调用转发**：hub 解析 `account` → 按注册表读取 `<账号目录>/control-mcp.json`（内部 brain/worker 在前台自定义数据目录时可用 `dataDir` 直连；外部忽略 dataDir）→ 去掉 `account`/`role` 字段后调用目标 daemon 的 `tools/call`。每次调用重新读 runtime，不缓存跨请求连接；只转发一次，不跨账号重试。连接失败时检查 daemon pid 身份，区分「未运行」与「不响应」。
 - 账号相关工具统一在 daemon 执行；hub 不直接读任务/记忆数据。### 4.3 全局控制 MCP hub 服务
@@ -225,7 +225,7 @@ brain / worker ──────▶ 同一固定 stdio 命令（ACP/managed 带
 
 1. 新增 `wemind control-mcp hub start|stop|status|restart` 和全局固定入口（默认 `http://127.0.0.1:8777/mcp`，持久 token）。
 2. 外部 MCP 固定配置指向 hub（HTTP）或固定 stdio 命令；`wemind control-mcp install --agent <名>` 只写固定 hub HTTP 配置，不再写 `--key`。
-3. 外部 stdio `wemind control-mcp proxy` 只保留固定命令，无 `--key`/`--source`；外部共享工具面带 `account`/`role` 参数和 `wemind_account_list`，权限与 worker 相同（不能派发/恢复/移交/结束）；不再自动挑唯一运行的账号，旧参数启动直接报错。
+3. 外部 stdio `wemind control-mcp proxy` 只保留固定命令，无 `--key`/`--source`；外部共享工具面带 `account`/`role` 参数和 `wemind_account_list`，不能派发/恢复/结束，但可调用 `wemind_task_handoff` 移交本地会话；不再自动挑唯一运行的账号，旧参数启动直接报错。
 4. `wemind control-mcp print-config` 只输出固定 hub HTTP 配置或固定 stdio 命令，不再依赖 daemon 运行和随机端口，也不再支持 `--key`。
 5. `wemind login` 新增 `--default` / `--no-default`；登录第二账号时交互询问默认账号；`wemind set-default <key|label>` 成为正式命令；删除默认账号按 `addedAt` 接替并提示。
 6. 新增环境变量 `WEMIND_CONTROL_HUB_PORT`；`WEMIND_CONTROL_MCP=0` 额外禁止 hub 自动启动。
@@ -237,7 +237,7 @@ brain / worker ──────▶ 同一固定 stdio 命令（ACP/managed 带
 - **CLI 账号流程**：登录第二账号交互 y/n（用可注入输入模拟）、`--default`、`--no-default`、两者同时报错、非交互输出；删除默认提示；`set-default` 接受 key/label、重名报错；`list` 的 `[默认]`。
 - **工具目录共用**：daemon 与 hub 的工具名/描述/schema 一致性；账号无关工具在 hub 与 daemon 输出一致；hub 工具不出现 `account` 给下游。
 - **hub 路由**：显式 key/label、label 重名、默认账号、无账号、默认 daemon 未运行、显式账号 daemon 未运行、daemon 重启后恢复、下游错误透传、不跨账号重试；`wemind_account_list` 字段与 running 状态。
-- **stdio 模式**：固定命令；内部 role+account 时列表按角色过滤且无 `account`/`wemind_account_list`；外部共享工具面列表全量、按 `account`/`role` 判权（仅 brain 可派发/恢复/移交/结束）；不要求 hub 进程运行。
+- **stdio 模式**：固定命令；内部 role+account 时列表按角色过滤且无 `account`/`wemind_account_list`；外部共享工具面列表全量、按 `account`/`role` 判权（仅 brain 可派发/恢复/结束，handoff 允许 brain 与外部本地 Agent）；不要求 hub 进程运行。
 - **hub HTTP 服务**：`/mcp` 无 token 401、错 token 401、`WEMIND_CONTROL_AUTH=0` 仍要求 token；Host/Origin 校验；`/health`；多账号调用；token 重启复用；持久端口；端口冲突报错；单实例；wrapper 崩溃重拉、连续崩溃停止、稳定期清零；`hub stop` 清理。
 - **配置**：`install` 写固定 hub HTTP 配置（无 `--key`）；`status` 对旧条目报过期不修改；`print-config` HTTP/stdio 两种形态；`managed` 自动写固定 stdio 条目（带角色/账号环境变量）；brain/worker 不依赖 `--key`。
 - **生命周期**：`start`/`daemon` 拉起 hub；hub 启动失败只告警；`rebuild`/`upgrade` 在 hub 运行时停启、未运行时 rebuild 拉起、`--no-restart` 不拉起；`restart --detach` 覆盖 hub；`WEMIND_CONTROL_MCP=0`。

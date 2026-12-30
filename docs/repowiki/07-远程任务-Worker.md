@@ -342,7 +342,7 @@ worker 之间不建立直连 socket，也不互相暴露 ACP stdin；**daemon �
 
 通道按延迟从低到高：
 
-1. **控制 MCP（首选）**：ACP 型 worker 在 `session/new|resume` 时拿到固定命令 `wemind control-mcp proxy`，并注入 `WEMIND_CONTROL_ROLE=worker`、`WEMIND_CONTROL_ACCOUNT=<账号>`；配置文件型 worker 在 `managed` 副本里拿到同样的条目和环境变量。worker 只看到 `wemind_help`、`wemind_daemon_status`、`wemind_whoami`、`wemind_task_list`、`wemind_task_status`、`wemind_task_inject`、`wemind_attach_file`，看不到 `wemind_account_list` 和派发/恢复/移交/结束工具。
+1. **控制 MCP（首选）**：ACP 型 worker 在 `session/new|resume` 时拿到固定命令 `wemind control-mcp proxy`，并注入 `WEMIND_CONTROL_ROLE=worker`、`WEMIND_CONTROL_ACCOUNT=<账号>`；配置文件型 worker 在 `managed` 副本里拿到同样的条目和环境变量。worker 只看到 `wemind_help`、`wemind_daemon_status`、`wemind_whoami`、`wemind_task_list`、`wemind_task_status`、`wemind_task_inject`、`wemind_attach_file`，看不到 `wemind_account_list` 和派发/恢复/结束/移交工具（`wemind_task_handoff` 也不提供）。
 2. **JSON CLI（无 MCP 兜底）**：`node <dist/cli.js> task-list --json`、`task-show <id> --json`、`task-reply <id> "..." --from <自己的任务编号> --json` 直接调用 daemon 本地 `POST /api/tasks`，不经过 `task-inbox/` 的 1 秒扫描；`task-whoami [--task <id>] --json` 只读对应账号的本地 `tasks.json`，不走 daemon。
 3. **`task-inbox/` 文件桥**：继续服务旧 CLI 和人类命令，但不再是 Agent 协作主路径。
 
@@ -439,7 +439,8 @@ worker 指向真实目录 + 默认免审批（内置预设各用自己 agent 的
 ## 7.10 任务移交（电脑 ↔ 微信）
 
 - 状态机新增 `on_computer`（待电脑继续）：任务记录、会话映射、cwd 保留，不占 worker 并发、不接微信消息、不参与自动恢复，daemon 重启保持该状态。
-- `tasks/task-runtime.ts` 的 `handoffTask()`：电脑端本地会话交进微信，写 `worker-sessions.json` 与 `session-cwd.json`，同 session 已有活跃任务拒绝（`task_busy`），已有 `on_computer` 任务复用编号回 `waiting`，否则新建 `waiting` 任务。控制 MCP 对外是 `wemind_task_handoff`，CLI 是 `wemind task-handoff`。
+- `tasks/task-runtime.ts` 的 `handoffTask()`：电脑端本地会话交进微信，写 `worker-sessions.json` 与 `session-cwd.json`，同 session 已有活跃任务拒绝（`task_busy`），已有 `on_computer` 任务复用编号回 `waiting`，否则新建 `waiting` 任务。控制 MCP 对外是 `wemind_task_handoff`（brain 与外部本地 Agent 可用，worker 不可用），CLI 是 `wemind task-handoff`。
+- 自然语言入口：本地 Agent 接好控制 MCP 后，用户说「转到手机继续」即可由 Agent 调用 `wemind_task_handoff`；省略 `session_id` 时 `sessions/local-session.ts:findLatestLocalSession` 按 `agent`+`cwd` 查最近本地会话（支持 `pi`、`claude-code`、`codex`、`opencode`），只读首行/数据库元数据；找不到则提示显式传 `session_id`。
 - `handoffToComputer()`：微信指令 `电脑继续 <编号>`（`/computer-continue`、CLI `wemind task-computer-continue`）把任务转 `on_computer`；running 时停本轮并释放/丢弃 worker，回复本地恢复命令（来自 agent 定义的 `resumeCommand`，未配则回退会话 ID/工作目录）。
 - 单写者：同一 `sessionId` 顺序恢复可行，并发恢复会互相覆盖会话文件，所以交接前必须停掉另一侧；详见 [`docs/设计文档/任务移交（电脑↔微信）设计与实现.md`](../设计文档/任务移交（电脑↔微信）设计与实现.md)。
 - 测试：`tasks/task-handoff.test.ts`；UI 契约/TUI 的任务状态计数与筛选同步包含 `on_computer`。

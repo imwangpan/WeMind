@@ -35,7 +35,7 @@ function jsonResult(text: string, data: unknown): HubCallResult {
 }
 
 // 配置型 direct Agent 通过固定 HTTP 配置连 hub，进程环境变量到不了工具侧；
-// 由调用方在工具参数里显式声明角色：brain 才有派发/恢复/移交/结束，worker 与外部同样是受限权限。
+// 由调用方在工具参数里显式声明角色：brain 才有派发/恢复/结束；handoff 对 brain 和外部本地 Agent 开放，worker 不能用。
 const ROLE_ARG_SHAPE = {
   role: z
     .enum(["brain", "worker", "external"])
@@ -127,9 +127,11 @@ export function createHubServer(opts: HubServerOptions): McpServer {
             ? opts.context.source
             : (requestedRole ?? opts.context.source);
           if (!controlToolAllowedForSource(def.name, effectiveRole)) {
-            return errorResult(
-              `工具 ${def.name} 仅 brain 角色可用：外部客户端与 worker 不能调用；配置型 direct brain 需同时传 role: "brain" 和固定 account。`,
-            ) as never;
+            const message =
+              def.name === "wemind_task_handoff"
+                ? "工具 wemind_task_handoff 仅 brain 角色和外部本地 Agent 可用：worker 不能移交会话。"
+                : `工具 ${def.name} 仅 brain 角色可用：外部客户端与 worker 不能调用；配置型 direct brain 需同时传 role: "brain" 和固定 account。`;
+            return errorResult(message) as never;
           }
           const selector =
             pinnedAccount ??

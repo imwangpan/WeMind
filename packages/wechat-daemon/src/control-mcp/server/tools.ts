@@ -145,7 +145,7 @@ export function registerControlTools(server: McpServer, deps: ControlToolDeps): 
       ? "Worker role: this MCP lets you read and message existing background tasks; you cannot dispatch or stop tasks."
       : canDispatch
         ? "You can read, dispatch, message and stop background tasks."
-        : "External role: you can read and message existing background tasks; dispatch/restore/handoff/stop are available only to the WeMind brain role.";
+        : "External role: you can read, message and hand off local agent sessions; dispatch/restore/stop are available only to the WeMind brain role.";
     const text =
       taskId === null
         ? `你在 WeMind 里没有任务编号（source: ${deps.source}）。${role}${isWorker ? "\n配置型 worker 的 MCP 进程没有任务编号：从首轮任务提示里的「你的任务编号是 #N」读编号，或跑 CLI wemind task-whoami --json。" : ""}\n${jsonText(data)}`
@@ -444,46 +444,6 @@ export function registerControlTools(server: McpServer, deps: ControlToolDeps): 
       },
     );
     server.registerTool(
-      "wemind_task_handoff",
-      controlToolRegistration("wemind_task_handoff"),
-      async (input) => {
-        const { session_id, agent, cwd, summary, requestId } = input as {
-          session_id: string;
-          agent?: string;
-          cwd?: string;
-          summary?: string;
-          requestId?: string;
-        };
-        try {
-          const response = await handleTaskApi(
-            {
-              owner,
-              source: deps.source,
-              ...(deps.fromTaskId !== undefined ? { fromTaskId: deps.fromTaskId } : {}),
-              log: deps.log,
-              ...(deps.onTaskStopped ? { onTaskStopped: deps.onTaskStopped } : {}),
-            },
-            {
-              action: "handoff",
-              sessionId: session_id,
-              ...(agent ? { agent } : {}),
-              ...(cwd ? { cwd } : {}),
-              ...(summary ? { summary } : {}),
-              ...(requestId ? { requestId } : {}),
-            },
-          );
-          if (!response.ok) {
-            return structuredResult(response.error.message, response.error, true);
-          }
-          const data = response.data as { text: string; taskId: number; status: string };
-          return structuredResult(data.text, data);
-        } catch (e) {
-          deps.log("warn", "control-mcp: handoff failed:", String(e));
-          return errorResult("internal_error", `移交任务失败：${String(e)}`);
-        }
-      },
-    );
-    server.registerTool(
       "wemind_task_stop",
       controlToolRegistration("wemind_task_stop"),
       async (input) => {
@@ -519,6 +479,49 @@ export function registerControlTools(server: McpServer, deps: ControlToolDeps): 
         } catch (e) {
           deps.log("warn", "control-mcp: stop failed:", String(e));
           return errorResult("internal_error", `结束任务失败：${String(e)}`);
+        }
+      },
+    );
+  }
+  // 外部本地 Agent 也能把电脑端会话交给 WeMind（用户说「转到手机」时由 Agent 自己调用）；worker 不注册。
+  if (deps.source === "brain" || deps.source === "external") {
+    server.registerTool(
+      "wemind_task_handoff",
+      controlToolRegistration("wemind_task_handoff"),
+      async (input) => {
+        const { session_id, agent, cwd, summary, requestId } = input as {
+          session_id?: string;
+          agent?: string;
+          cwd?: string;
+          summary?: string;
+          requestId?: string;
+        };
+        try {
+          const response = await handleTaskApi(
+            {
+              owner,
+              source: deps.source,
+              ...(deps.fromTaskId !== undefined ? { fromTaskId: deps.fromTaskId } : {}),
+              log: deps.log,
+              ...(deps.onTaskStopped ? { onTaskStopped: deps.onTaskStopped } : {}),
+            },
+            {
+              action: "handoff",
+              ...(session_id ? { sessionId: session_id } : {}),
+              ...(agent ? { agent } : {}),
+              ...(cwd ? { cwd } : {}),
+              ...(summary ? { summary } : {}),
+              ...(requestId ? { requestId } : {}),
+            },
+          );
+          if (!response.ok) {
+            return structuredResult(response.error.message, response.error, true);
+          }
+          const data = response.data as { text: string; taskId: number; status: string };
+          return structuredResult(data.text, data);
+        } catch (e) {
+          deps.log("warn", "control-mcp: handoff failed:", String(e));
+          return errorResult("internal_error", `移交任务失败：${String(e)}`);
         }
       },
     );

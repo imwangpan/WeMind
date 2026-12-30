@@ -48,16 +48,16 @@
 | 调用来源          | 角色       | 账号来源                                                                                                        | 工具面                                                                                                                                                                                  |
 | ----------------- | ---------- | --------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | WeMind brain      | `brain`    | ACP/managed：`WEMIND_CONTROL_ACCOUNT`（进程/会话注入）；配置型 direct：首轮提示 + 显式 `role=brain`、`account`  | ACP/managed 固定身份：该账号工具，隐藏 `account` 且不暴露 `wemind_account_list`；配置型 direct 走 HTTP hub：列表是全量工具，调用时按 `role=brain` + `account` 路由并允许 brain 专用工具 |
-| WeMind worker     | `worker`   | ACP/managed：`WEMIND_CONTROL_ACCOUNT`（进程/会话注入）；配置型 direct：首轮提示 + 显式 `role=worker`、`account` | ACP/managed 固定身份：该账号工具，隐藏 `account`，工具列表里不含 dispatch/restore/handoff/stop；配置型 direct 走 HTTP hub：列表是全量工具，这些工具在调用时被拒绝                       |
-| 外部 HTTP 客户端  | `external` | 工具参数 `account`（key 或 label），否则默认账号                                                                | 与 worker 同为受限工具集（不含 dispatch/restore/handoff/stop），带 `account`/`role` 参数 + `wemind_account_list`；`role` 可省略或传 `external`                                          |
+| WeMind worker     | `worker`   | ACP/managed：`WEMIND_CONTROL_ACCOUNT`（进程/会话注入）；配置型 direct：首轮提示 + 显式 `role=worker`、`account` | ACP/managed 固定身份：该账号工具，隐藏 `account`，工具列表里不含 dispatch/restore/stop/handoff；配置型 direct 走 HTTP hub：列表是全量工具，这些工具在调用时被拒绝                       |
+| 外部 HTTP 客户端  | `external` | 工具参数 `account`（key 或 label），否则默认账号                                                                | 受限工具集（不含 dispatch/restore/stop），但可用 `wemind_task_handoff` 移交本地 Agent 会话；带 `account`/`role` 参数 + `wemind_account_list`；`role` 可省略或传 `external`              |
 | 外部 stdio 客户端 | `external` | 同外部 HTTP                                                                                                     | 同外部 HTTP（未设置 `WEMIND_CONTROL_ROLE` 时）                                                                                                                                          |
 
 - `account` 参数只出现在未固定账号的工具面；`wemind_account_list` 也只在未固定账号时提供。ACP/managed 的固定 stdio 身份没有 `account`、不暴露账号列表；HTTP hub 始终是共享工具面（含 `account`/`role` 参数与 `wemind_account_list`）。
 - 默认账号沿用现有账号体系：注册的第一个账号自动成为默认账号；`wemind set-default <key>` 可修改；登录第二个账号时提示当前默认账号并询问是否切换。
 - hub 把每次调用路由到目标账号 daemon 的 `/mcp`，只转发一次，不跨账号重试；目标账号 daemon 没运行时返回明确错误。
 - 请求上下文头只保留 `x-wemind-cwd`（项目作用域），忽略外部传入的 `x-wemind-source`/`x-wemind-task-id`，防止伪造角色或任务身份。
-- 每次调用按 `role` 判权：只有 `brain` 能用 `wemind_task_dispatch`、`wemind_task_restore`、`wemind_task_handoff`、`wemind_task_stop`；`worker` 与外部客户端（`role` 省略或 `external`）权限相同，均不能调用这 4 个工具。`role=brain`/`worker` 必须同时传 `account`，缺 `account` 报错；`role=external` 或省略时 `account` 可选，省略走默认账号。
-- 配置型 direct 的 brain/worker 与外部客户端共用同一份 HTTP 配置，身份只能靠模型按首轮提示在每次工具调用里显式传 `role`/`account`。HTTP hub 在 `tools/list` 阶段拿不到角色，所以列表仍是全量工具；按 `role` 的判权只发生在 `tools/call`：非 `brain` 调用 dispatch/restore/handoff/stop 会返回「仅 brain 角色可用」。它用于让配置型 Agent 遵循固定账号；任何调用方（包括外部客户端）都可以自报 `role=brain`，所以它只是权限约定，不是安全边界。强隔离需要独立 OS 用户、容器或任务级 token。
+- 每次调用按 `role` 判权：只有 `brain` 能用 `wemind_task_dispatch`、`wemind_task_restore`、`wemind_task_stop`；`wemind_task_handoff` 允许 `brain` 与外部本地 Agent（`role` 省略或 `external`），`worker` 不能调用。`role=brain`/`worker` 必须同时传 `account`，缺 `account` 报错；`role=external` 或省略时 `account` 可选，省略走默认账号。
+- 配置型 direct 的 brain/worker 与外部客户端共用同一份 HTTP 配置，身份只能靠模型按首轮提示在每次工具调用里显式传 `role`/`account`。HTTP hub 在 `tools/list` 阶段拿不到角色，所以列表仍是全量工具；按 `role` 的判权只发生在 `tools/call`：非 `brain` 调用 dispatch/restore/stop 会返回「仅 brain 角色可用」，`worker` 调用 handoff 会被拒，外部调用 handoff 正常路由。它用于让配置型 Agent 遵循固定账号；任何调用方（包括外部客户端）都可以自报 `role=brain`，所以它只是权限约定，不是安全边界。强隔离需要独立 OS 用户、容器或任务级 token。
 - stdio proxy 只从受信任的进程环境读取身份：只有 `WEMIND_CONTROL_ROLE=brain|worker` 时才读 `WEMIND_CONTROL_ACCOUNT`，只有 `worker` 才读 `WEMIND_TASK_ID`；外部 Agent 启动的孙进程即使残留账号/任务环境变量也不会被当成内部 worker。
 
 ### 工具目录与角色过滤
@@ -65,7 +65,7 @@
 - daemon 控制 MCP 与 hub 共用 `control-mcp/shared/tool-catalog.ts` 的工具定义、描述和 schema。
 - 默认沿用 MCP SDK 的非 strict 行为（忽略多余字段），只有历史上就是 strict 的 `wemind_attach_file` 保持 strict。
 - ACP/managed 固定 stdio 身份的 worker 工具面与 daemon 的 worker 控制 MCP 一致：不提供 `wemind_task_dispatch`、`wemind_task_restore`、`wemind_task_handoff`、`wemind_task_stop`；`wemind_task_inject` 要求 `from_task_id` 校验。
-- HTTP hub 共享配置下 `tools/list` 始终返回全量工具列表（含 brain 专用的 dispatch/restore/handoff/stop 和 `wemind_account_list`）；只有 `role=brain` 能调用那 4 个工具，`worker`、`external` 和未传 `role` 的调用由 hub 在 `tools/call` 拒绝。
+- HTTP hub 共享配置下 `tools/list` 始终返回全量工具列表（含 brain 专用的 dispatch/restore/stop、外部可用的 handoff 和 `wemind_account_list`）；dispatch/restore/stop 只有 `role=brain` 能调用，handoff 允许 `role=brain`、`external` 和未传 `role` 的外部客户端，`worker` 调用时由 hub 在 `tools/call` 拒绝。
 
 ### 配置安装与状态
 
@@ -86,7 +86,7 @@
 
 - HTTP hub 仍只监听本机回环地址，Bearer token 校验；token 文件权限 0600。
 - 外部 HTTP 请求的 `x-wemind-*` 身份头不被信任；账号选择只来自工具参数并路由到对应账号的已登记 runtime。
-- 固定账号的内部 brain/worker 不能通过参数切换账号；ACP/managed 固定身份下 worker 工具列表过滤掉派发/结束类工具；共享 HTTP 配置下只有 `brain` 能调用派发/恢复/移交/结束，`worker`、外部客户端和未传 `role` 的调用在调用时拒绝。
+- 固定账号的内部 brain/worker 不能通过参数切换账号；ACP/managed 固定身份下 worker 工具列表过滤掉派发/恢复/结束/移交工具；共享 HTTP 配置下只有 `brain` 能调用派发/恢复/结束，handoff 还允许外部本地 Agent（`role` 省略或 `external`），worker 调用时拒绝。外部客户端仍可自报 `role=brain`，所以这是权限约定而非安全边界。
 
 ## 实测验证
 
@@ -126,9 +126,9 @@
 用构建后的 `@wemind/cli@3.0.0`（`packages/wechat-daemon/dist/cli.js`）在临时 `WEMIND_HOME`、随机端口、假 iLink 服务端下启动 3 个真实 daemon（2 个登记账号 + 1 个未登记的 `custom-data`），62 项断言全部通过：
 
 - **账号路由**：外部 HTTP 调 `wemind_account_list` / `wemind_whoami`；key、label、默认账号、`set-default` 切换、未知账号、未登记目录拒绝、目标 daemon 停止报错与重启恢复、hub 停止/重启 token 复用均符合预期。
-- **角色权限**：`external`、`worker` 调用 `wemind_task_dispatch/restore/handoff/stop` 均被拒；`role=brain/worker` 缺 `account` 报错；`role=brain` 通过角色门禁进入业务校验（非法 cwd / 不存在任务号）；`whoami` 将 `source=brain/worker` 传到账号 daemon。
-- **账号 daemon 直连 external**：看不到 4 个 brain-only 工具；`wemind_help` 是外部版而非 brain 版说明。
-- **stdio 身份与 dataDir**：外部 stdio 忽略残留 `WECHAT_DATA_DIR`/`WEMIND_CONTROL_ACCOUNT`；只带 `WEMIND_TASK_ROLE=worker` 仍按 external；固定 brain/worker 工具面隐藏 account/account_list，worker 隐藏 4 个 brain-only 工具，`from_task_id=7` 正确；内部 brain 可按 dataDir 直连未登记 custom-data；缺 `WEMIND_CONTROL_ACCOUNT` 启动报错。
+- **角色权限**：`external`、`worker` 调用 `wemind_task_dispatch/restore/stop` 均被拒；外部 client 调用 `wemind_task_handoff` 正常（`worker` 调用 handoff 被拒）；`role=brain/worker` 缺 `account` 报错；`role=brain` 通过角色门禁进入业务校验（非法 cwd / 不存在任务号）；`whoami` 将 `source=brain/worker` 传到账号 daemon。
+- **账号 daemon 直连 external**：看不到 3 个 brain-only 工具（dispatch/restore/stop），可以看到并调用 `wemind_task_handoff`；`wemind_help` 是外部版而非 brain 版说明。
+- **stdio 身份与 dataDir**：外部 stdio 忽略残留 `WECHAT_DATA_DIR`/`WEMIND_CONTROL_ACCOUNT`；只带 `WEMIND_TASK_ROLE=worker` 仍按 external；固定 brain/worker 工具面隐藏 account/account_list，worker 隐藏 4 个不可用工具（dispatch/restore/stop/handoff），`from_task_id=7` 正确；内部 brain 可按 dataDir 直连未登记 custom-data；缺 `WEMIND_CONTROL_ACCOUNT` 启动报错。
 - **配置与迁移**：`print-config --http --agent cline/opencode/pi` 分别输出 `streamableHttp` / `remote` / `http`；旧 `--key`/`--source` 参数报升级提示；临时 profile 下 `status` 识别旧条目过期、`install` 写入固定 HTTP、重复 `install` 为已是最新、hub 停止后 `status` 仍匹配、`remove` 正常；只有旧 `control-hub.json` 时 token 正确迁移到 `control-hub.token` 且旧 token 可访问新 hub；Cline/OpenCode 的 `install` 写入正确配置路径与容器类型（Cline `mcpServers` + `streamableHttp`、OpenCode `mcp.servers` + `remote`）。
 
 用 `ilink-sandbox` 演练台（临时 `USERPROFILE`/`PI_CODING_AGENT_DIR` + 临时 hub + 内联剧本，不碰真实账号与真实 Agent 配置）跑真实 pi：
