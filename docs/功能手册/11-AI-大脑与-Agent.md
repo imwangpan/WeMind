@@ -1,6 +1,6 @@
 # 11 AI 大脑与 Agent
 
-> 最后核对：2026-12-02
+> 最后核对：2026-12-30
 
 **一句话**：WeMind 自己不造 AI；它把本机装好的 AI Agent 接过来，当“大脑”用。
 
@@ -170,15 +170,15 @@ wemind brain check            # 真握手检查一次
 
 **一句话**：两种送法，随会话下发（`acp`），或写进 Agent 自己的配置文件（`config`）。
 
-| 送法     | 怎么工作                                     | 典型 Agent                          |
-| -------- | -------------------------------------------- | ----------------------------------- |
-| `acp`    | 开会话时把 MCP 列表放在 `session/new` 参数里 | claude-code、codex、cline、deepseek |
-| `config` | 把 MCP 写进 Agent 的配置文件                 | copilot、pi                         |
+| 送法     | 怎么工作                                     | 典型 Agent                                        |
+| -------- | -------------------------------------------- | ------------------------------------------------- |
+| `acp`    | 开会话时把 MCP 列表放在 `session/new` 参数里 | claude-code、codex、deepseek                      |
+| `config` | 把 MCP 写进 Agent 的配置文件                 | cline、copilot、gemini、kiro、opencode、pi、qoder |
 
 **边界**：
 
-- `config` 模式在 `direct` 下**不会**偷偷改你的真实配置：只告警；要装控制 MCP 得显式 `wemind control-mcp install --agent <名字>`。
-- `managed` 下写的是账号副本，不碰真实配置。
+- `config` 模式在 `direct` 下**不会**偷偷改你的真实配置：只告警；要装控制 MCP 得显式 `wemind control-mcp install --agent <名字>`。所有客户端共用固定 hub HTTP 配置（`http://127.0.0.1:8777/mcp`，带持久 token）；配置型 direct brain/worker 调账号相关工具时按首轮提示带 `role` 和固定 `account`（详见 [10 控制 MCP](10-控制-MCP.md)）。
+- `managed` 下写的是账号副本，不碰真实配置；控制 MCP 自动写成固定 stdio proxy 条目。
 - 托管的 MCP 集永远排除微信 MCP，避免两个程序抢消息；Agent 原生配置里有微信 MCP 只会告警。
 - 改完 MCP 需要重启大脑；微信里 `加载`/`卸载` 会自动处理，命令行里要 `wemind config reload`。
 

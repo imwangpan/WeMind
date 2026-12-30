@@ -752,6 +752,46 @@ describe("gen-docs-tables", () => {
     ]);
   });
 
+  it("微信指令收集支持跨行的 brief/zh/字段", () => {
+    const source = [
+      '    id: "task.stop",',
+      '    section: "task",',
+      "    zh:",
+      '      "停止任务",',
+      "    brief:",
+      '      "停止任务：只叫停这一轮",',
+      '    variants: ["停止任务", "停止任务 <编号>"],',
+      "    match: (t) => null,",
+    ].join("\n");
+    expect(collectWechatCommands(source)).toEqual([
+      {
+        id: "task.stop",
+        section: "task",
+        ownerOnly: false,
+        zh: "停止任务",
+        cli: undefined,
+        brief: "停止任务：只叫停这一轮",
+        variants: ["停止任务", "停止任务 <编号>"],
+      },
+    ]);
+  });
+
+  it("微信指令表转义写法与说明里的竖线，避免把表格拆列", () => {
+    const table = renderWechatTable([
+      {
+        id: "task.restore",
+        section: "task",
+        ownerOnly: false,
+        brief: "恢复任务（<编号|关键词>）",
+        variants: ["恢复任务 <编号|关键词>"],
+      },
+    ]);
+    expect(table).toContain("`恢复任务 <编号\\|关键词>`");
+    expect(table).toContain("恢复任务（<编号\\|关键词>）");
+    const row = table.split("\n").find((line) => line.startsWith("| `恢复任务"));
+    expect(row?.match(/(?<!\\)\|/g)).toHaveLength(4);
+  });
+
   it("微信指令表把每种写法都列出来，并标出权限", () => {
     const table = renderWechatTable([
       {

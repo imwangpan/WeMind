@@ -265,7 +265,7 @@ export function collectWechatCommands(source) {
     if (!id) continue;
     const pick = (name) => {
       const m = block.match(
-        new RegExp(String.raw`\n {4}${name}: ("(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*'),`),
+        new RegExp(String.raw`\n {4}${name}:\s*("(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*'),`, "s"),
       );
       return m ? m[1].slice(1, -1) : undefined;
     };
@@ -316,7 +316,7 @@ export function renderWechatTable(commands, options = {}) {
     if (!command.variants.length) {
       throw new Error(`微信指令「${command.id}」没有 variants：请在 chat-command-specs.ts 补上`);
     }
-    const forms = command.variants.map((v) => `\`${v}\``).join("、");
+    const forms = escapeCell(command.variants.map((v) => `\`${v}\``).join("、"));
     const params = [
       ...new Set(command.variants.flatMap((variant) => variant.match(/<[^>]+>/g) ?? [])),
     ];
@@ -335,9 +335,8 @@ export function renderWechatTable(commands, options = {}) {
     // 默认只有登录者一个人用；只有把别人加进白名单时才需要区分，所以不单列一列，
     // 只给少数账号级指令标一句，免得整列都是同一个值。
     const brief = command.ownerOnly ? `${command.brief}（仅登录者）` : command.brief;
-    groups
-      .get(section)
-      .push(`| ${forms} | ${notes.length ? notes.join("<br>") : "—"} | ${escapeCell(brief)} |`);
+    const notesCell = notes.length ? escapeCell(notes.join("<br>")) : "—";
+    groups.get(section).push(`| ${forms} | ${notesCell} | ${escapeCell(brief)} |`);
   }
   if (options.strict) assertWechatParamNotesCovered(used);
   return [...groups]

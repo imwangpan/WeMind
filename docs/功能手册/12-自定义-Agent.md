@@ -1,6 +1,6 @@
 # 12 自定义 Agent
 
-> 最后核对：2026-12-02
+> 最后核对：2026-12-30
 
 **一句话**：内置的 10 个不够用时，自己写一份定义文件，就能把别的 ACP Agent 接进来。
 
@@ -21,7 +21,7 @@
 **边界**：
 
 - 定义文件只描述“怎么启动、有什么能力”，不改 Agent 本身的行为。
-- 需要写代码才能补的差异（特殊文件格式、凭据派生）要用 `adapter`，见 12.8。
+- 需要写代码才能补的差异（特殊文件格式、凭据派生）要用 `adapter`，见 12.10。
 
 ## 12.2 从零接入：五步
 
@@ -191,7 +191,47 @@ wemind agent remove my-agent
 
 **依据**：`packages/wechat-daemon/src/agents/agent-definition.ts`、`packages/wechat-daemon/src/agents/agent-registry.ts`。
 
-## 12.8 最后手段：写 adapter
+## 12.8 `agent guide`：先拿本机接入步骤
+
+**一句话**：一条命令打印本机的接入流程、当前实际可用的命令写法，以及可粘贴给 Agent 的一句话模板。
+
+```bash
+wemind agent guide
+wemind agent guide --message   # 给出一段可以粘贴给 Agent 的话
+wemind agent guide --json      # 机器可读
+```
+
+**边界**：
+
+- 只读输出，不探测、不安装、不切换大脑。
+- 输出里的命令按当前调用方式回显（源码运行会写成 `node …/cli.js`，全局安装是 `wemind`）。
+- 控制 MCP 也提供同名只读工具 `wemind_agent_guide`，方便本机 Agent 先查再问。
+
+**依据**：`packages/wechat-daemon/src/agents/agent-guide.ts`、`packages/wechat-daemon/src/cli/subcommands/cli-agent.ts`。
+
+## 12.9 `agent verify`：一条命令验到底
+
+**一句话**：不走完“能握手”就切换，而是把定义、握手、真实任务和日志四步一次验完。
+
+```bash
+wemind agent verify 我的agent          # 定义 → 握手 → 真实任务首轮 → 日志四行；默认不切换大脑
+wemind agent verify 我的agent --switch # 全部通过后才切换
+wemind agent verify 我的agent --deep   # 顺带做一次真实对话检查
+wemind agent verify 我的agent --wait 60 --json
+```
+
+**你会看到**：`✅ agent verify：<名字>（共 4 步，4 步通过）`，下面分步列出四行；失败时标出第一个 ❌ 和没跑到的步骤。
+
+**边界**：
+
+- 会真的派一个「只回复 OK」的任务并在 `daemon.log` 里核对 `spawn → initialized → session/new ok → prompt ok` 四行；默认不切换大脑，`--switch` 存在且通过后才走第五步切换。
+- 默认只动目标账号；`--key <key|label>` 指定账号。
+- 不等同于真机微信对话验收：图片、媒体、真实模型质量仍要另外确认。
+- 相关参数见 `wemind agent verify --help`；`--wait` 是等任务首轮结果的秒数。
+
+**依据**：`packages/wechat-daemon/src/cli/subcommands/cli-agent-verify.ts`。
+
+## 12.10 最后手段：写 adapter
 
 **一句话**：有些差异不是“填个字段”能解决的，要用代码补。这是逃生舱，不是常规做法。
 
