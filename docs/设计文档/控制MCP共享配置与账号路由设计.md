@@ -121,6 +121,24 @@
 - 自动化测试：第一轮 `npx vitest run` 覆盖 `hub.test.ts`、`cli-control-mcp.test.ts`、`config-install.test.ts`、`mcp-brain-control.test.ts`、`pi.test.ts`、`boundaries.test.ts`，6 个文件 55 项全部通过；评审修复后定向跑 7 个测试文件 87 项全部通过（新增配置型 direct 固定角色/账号过滤、worker 工具描述、旧环境变量隔离、dataDir 路由、Cline/OpenCode 格式等用例）。
 - `npm run docs:tables` 通过；评审修复后 `npm run verify` 全部通过（197 个测试文件，2183 项通过 / 8 项跳过，含类型检查、lint、格式、文档守卫）。
 
+### 临时环境集成实测（2026-12-30）
+
+用构建后的 `@wemind/cli@3.0.0`（`packages/wechat-daemon/dist/cli.js`）在临时 `WEMIND_HOME`、随机端口、假 iLink 服务端下启动 3 个真实 daemon（2 个登记账号 + 1 个未登记的 `custom-data`），62 项断言全部通过：
+
+- **账号路由**：外部 HTTP 调 `wemind_account_list` / `wemind_whoami`；key、label、默认账号、`set-default` 切换、未知账号、未登记目录拒绝、目标 daemon 停止报错与重启恢复、hub 停止/重启 token 复用均符合预期。
+- **角色权限**：`external`、`worker` 调用 `wemind_task_dispatch/restore/handoff/stop` 均被拒；`role=brain/worker` 缺 `account` 报错；`role=brain` 通过角色门禁进入业务校验（非法 cwd / 不存在任务号）；`whoami` 将 `source=brain/worker` 传到账号 daemon。
+- **账号 daemon 直连 external**：看不到 4 个 brain-only 工具；`wemind_help` 是外部版而非 brain 版说明。
+- **stdio 身份与 dataDir**：外部 stdio 忽略残留 `WECHAT_DATA_DIR`/`WEMIND_CONTROL_ACCOUNT`；只带 `WEMIND_TASK_ROLE=worker` 仍按 external；固定 brain/worker 工具面隐藏 account/account_list，worker 隐藏 4 个 brain-only 工具，`from_task_id=7` 正确；内部 brain 可按 dataDir 直连未登记 custom-data；缺 `WEMIND_CONTROL_ACCOUNT` 启动报错。
+- **配置与迁移**：`print-config --http --agent cline/opencode/pi` 分别输出 `streamableHttp` / `remote` / `http`；旧 `--key`/`--source` 参数报升级提示；临时 profile 下 `status` 识别旧条目过期、`install` 写入固定 HTTP、重复 `install` 为已是最新、hub 停止后 `status` 仍匹配、`remove` 正常；只有旧 `control-hub.json` 时 token 正确迁移到 `control-hub.token` 且旧 token 可访问新 hub；Cline/OpenCode 的 `install` 写入正确配置路径与容器类型（Cline `mcpServers` + `streamableHttp`、OpenCode `mcp.servers` + `remote`）。
+
+用 `ilink-sandbox` 演练台（临时 `USERPROFILE`/`PI_CODING_AGENT_DIR` + 临时 hub + 内联剧本，不碰真实账号与真实 Agent 配置）跑真实 pi：
+
+- **配置型 direct brain**：用户消息不提示 role/account，brain 依据首轮系统提示调 `wemind_whoami`，返回 `source: brain`、`can_dispatch: true`、owner 为临时账号，说明提示生效。
+- **配置型 direct worker**：brain 通过 `wemind_task_dispatch` 派发任务 #1；worker 调 `wemind_whoami` 返回 `source: worker`、`can_dispatch: false`、`from_task_id: null`（配置型 worker 无进程级任务号，与说明一致），任务结果写入 `tasks.json` 并在新入站消息补发后出现在出站消息里。
+- 已有预置剧本（basic/multi-turn/media/faults 等）不覆盖控制 MCP 角色与账号，本次用 `--script` 内联 JSON + 临时环境完成，未新增预置剧本（沙箱默认不登记模拟账号且 Agent 配置可能指向真实 hub，直接加预置剧本会误连真实环境）。
+
+本轮未重跑：真实微信账号端到端收发、Cline/OpenCode 真实客户端连接（2026-12-29 已覆盖同字段）、模型在工具明确拒绝 role/account 参数后的降级分支、真实 worker 启动的子进程继承边界（用 stdio proxy 模拟 `WEMIND_TASK_ROLE` 环境覆盖）。
+
 ## 关键文件
 
 - `packages/wechat-daemon/src/control-mcp/hub/hub-tools.ts`、`router.ts`、`state.ts`、`service.ts`
