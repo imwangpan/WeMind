@@ -1689,20 +1689,21 @@ export function createTaskRuntime(deps: TaskRuntimeDeps) {
     const same = [...tasks.values()]
       .filter((t) => t.userId === to && t.agent === ag.name && sessionIdForTask(t) === sid)
       .sort((a, b) => a.id - b.id);
-    const busy = same.find(
-      (t) => t.status === "running" || t.status === "waiting" || t.status === "pending",
-    );
+    // 只有 WeMind 正在跑或马上要跑的会话不能接：等待回复的任务没有 worker 在写，可以原地覆盖复用。
+    const busy = same.find((t) => t.status === "running" || t.status === "pending");
     if (busy) {
       return {
         ok: false,
         code: "task_busy",
-        text: `这个会话已经在任务 #${busy.id} 里（${STATUS_LABEL[busy.status]}）。先在微信里结束/停掉它，再交回来。`,
+        text: `这个会话正在任务 #${busy.id} 里（${STATUS_LABEL[busy.status]}）。先在微信里停止/结束它，再交回来。`,
       };
     }
-    // 同一会话已有「待电脑继续」或「待继续」记录时复用原编号：否则两条任务会指向同一个会话，
+    // 同一会话已有「待电脑继续」「待继续」或「等你回复」记录时复用原编号：否则两条任务会指向同一个会话，
     // 之后「全部继续」/`#N 继续` 可能同时拉起两个 worker 写同一个会话文件。
     const parked =
-      same.find((t) => t.status === "on_computer") ?? same.find((t) => t.status === "interrupted");
+      same.find((t) => t.status === "on_computer") ??
+      same.find((t) => t.status === "interrupted") ??
+      same.find((t) => t.status === "waiting");
     const id = parked ? parked.id : takeNextId(store, to);
     const key = taskKeyOf(id, to);
     try {

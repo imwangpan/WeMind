@@ -155,9 +155,31 @@ describe("电脑 ↔ 微信任务移交", () => {
     expect(map[sessionKey("codex", `task-${r.taskId}@u1`)]).toBe("sess-abc");
     expect(getSessionCwd("codex", "sess-abc", tmpDir)).toBe(tmpDir);
 
-    const busy = handoffTask("u1", { sessionId: "sess-abc" });
+    // 同会话再次移交（仍是「等你回复」）原地复用并覆盖摘要/最近结果，不新建任务。
+    const again = handoffTask("u1", { sessionId: "sess-abc", summary: "电脑端又改了一点" });
+    expect(again.ok).toBe(true);
+    if (!again.ok) return;
+    expect(again.reused).toBe(true);
+    expect(again.taskId).toBe(r.taskId);
+    const updated = listTasks("u1").find((t) => t.id === r.taskId);
+    expect(updated?.summary).toBe("电脑端又改了一点");
+    expect(updated?.lastOutput).toContain("电脑端又改了一点");
+    expect(updated?.turns).toBe(0);
+    expect(updated?.usage).toBeUndefined();
+    expect(updated?.startedAt).toBe(task?.startedAt);
+  });
+
+  it("同会话正在运行或待开始时拒绝移交", async () => {
+    const { conn, turn } = startRunningTask("sess-running");
+    await vi.waitFor(() => expect(conn.ask).toHaveBeenCalled());
+    const busy = handoffTask("u1", { sessionId: "sess-running" });
     expect(busy.ok).toBe(false);
-    if (!busy.ok) expect(busy.code).toBe("task_busy");
+    if (!busy.ok) {
+      expect(busy.code).toBe("task_busy");
+      expect(busy.text).toContain("运行中");
+    }
+    turn.reject(new TurnStoppedError("（测试）"));
+    await new Promise((r) => setTimeout(r, 0));
   });
 
   it("电脑继续：转 on_computer、给出恢复命令、不再接微信消息、handoff 回来复用编号", async () => {

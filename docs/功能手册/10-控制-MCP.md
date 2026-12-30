@@ -112,7 +112,7 @@ wemind control-mcp remove --agent pi         # 卸载
 - worker 调用 `wemind_task_inject` 时必须能证明自己是谁：ACP 会话由 WeMind 自动带当前任务编号；配置文件型 worker 复用 MCP 进程时，要显式传 `from_task_id`。配置文件型 worker 的 `wemind_whoami` 只读 MCP 进程 env，任务编号为 `null`；从首轮任务提示里的「你的任务编号是 #N」读编号，或跑 CLI `wemind task-whoami --json`（CLI 还会查父进程链）。worker 不能给自己发消息，也不能结束任务。
 - `expects_reply` 只是请对方在合适时用 `task-reply` 回一条，不是强制回执；发送方需要结果时，后续用 `wemind_task_status` 或 CLI `task-show` 查看。
 - `wemind_task_stop` 不传 `task_id` 时，只在“恰好一条在跑”时才停；多条会要求指明。
-- `wemind_task_handoff` 要求会话没有被同账号同 agent 的待开始/运行中/等你回复任务占用；已有「待电脑继续」任务时会复用原编号。同一个 `session_id` 同一时间只能有一个写者，交回前先停掉电脑端。省略 `session_id` 时需同时传 `agent` 和 `cwd`，服务端会查该工作目录最近的本地会话（支持 `pi`、`claude-code`、`codex`、`opencode`）；找不到会提示显式传 `session_id`。
+- `wemind_task_handoff` 只拒绝同账号同 agent 正在运行或待开始的同一会话；已有「等你回复」「待电脑继续」或「待继续」任务时会复用原编号（「等你回复」原地更新摘要和最近结果）。同一个 `session_id` 同一时间只能有一个写者，交回前先停掉电脑端。省略 `session_id` 时需同时传 `agent` 和 `cwd`，服务端会查该工作目录最近的本地会话（支持 `pi`、`claude-code`、`codex`、`opencode`）；找不到会提示显式传 `session_id`。
 
 ### 从本地 Agent 一句话转到微信
 
