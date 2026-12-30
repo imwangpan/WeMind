@@ -187,7 +187,7 @@ packages/wechat-daemon/src/control-mcp/
 ## 6. CLI
 
 ```bash
-wemind control-mcp print-config [--http|--stdio]
+wemind control-mcp print-config [--http|--stdio] [--agent <name>]
 wemind control-mcp proxy
 wemind control-mcp instructions
 wemind control-mcp install --agent <name> [--dry-run] [--json]
@@ -198,7 +198,7 @@ wemind control-mcp hub start|stop|status|restart [--json]
 
 ### `print-config`
 
-- 默认 `--http`：先确保 hub 运行，再输出固定 hub 的 `mcpServers.wemind_control`（URL + Authorization）。
+- 默认 `--http`：先确保 hub 运行，再输出固定 hub 的 `mcpServers.wemind_control`（URL + Authorization）；可带 `--agent <name>` 按该 Agent 的 `mcpHttpType` 输出 `type`（Cline/OpenCode）。
 - `--stdio`：输出固定 `wemind control-mcp proxy` 命令（`node <cli.js> control-mcp proxy`，开发态入口不是 .js 时回退到 `wemind`）；不写账号、角色、token 或 env。
 - 旧参数 `--key` / `--source` 直接报错并提示重新 `install` 或按固定命令更新。
 

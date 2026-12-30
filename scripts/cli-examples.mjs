@@ -40,7 +40,8 @@ export const CLI_EXAMPLES = {
     "wemind config agent set codex model gpt-5",
   "config wechat show|edit <agent>": "wemind config wechat show codex",
   "mcp list|enable|disable|add|remove [--key <key|label>]": "wemind mcp list",
-  "control-mcp print-config [--http|--stdio]": "wemind control-mcp print-config --stdio",
+  "control-mcp print-config [--http|--stdio] [--agent <name>]":
+    "wemind control-mcp print-config --http --agent cline",
   "control-mcp proxy": "wemind control-mcp proxy",
   "control-mcp hub start|stop|status|restart [--json]": "wemind control-mcp hub status --json",
   "control-mcp install --agent <name> [--dry-run] [--json]":

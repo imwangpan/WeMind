@@ -70,7 +70,7 @@ wemind control-mcp status --agent pi     # 查看是否已安装；entry 不匹�
 wemind control-mcp remove --agent pi     # 卸载
 ```
 
-`print-config` 输出可以直接贴进支持 `mcpServers` 的客户端配置。HTTP 输出指向固定 hub；hub 未运行时会先启动它。`WEMIND_CONTROL_AUTH=0` 只影响账号 daemon，hub 始终要求 Bearer token。旧版 `--key` / `--source` 参数已删除，传入会直接报错并提示重新 `wemind control-mcp install --agent <名字>`。
+`print-config` 输出可以直接贴进支持 `mcpServers` 的客户端配置。HTTP 输出指向固定 hub；hub 未运行时会先启动它。Cline/OpenCode 的 HTTP 条目 `type` 不是 `http`，手动配置时用 `print-config --http --agent <名字>` 按该 Agent 的 `mcpHttpType` 生成。`WEMIND_CONTROL_AUTH=0` 只影响账号 daemon，hub 始终要求 Bearer token。旧版 `--key` / `--source` 参数已删除，传入会直接报错并提示重新 `wemind control-mcp install --agent <名字>`。
 
 ## 3. 接法一：固定 stdio（proxy）
 
@@ -91,7 +91,7 @@ wemind control-mcp remove --agent pi     # 卸载
 
 也可以直接写 `command: "wemind", args: ["control-mcp", "proxy"]`。Windows 上让客户端启动 `node.exe` + JS 文件，不要直接启动 `.cmd` / `.bat`；`print-config --stdio` 会优先打印 `process.execPath` + 当前 CLI 的 JS 入口。
 
-brain / worker 在 ACP 会话或 managed 配置副本里也走同一条固定命令，由 daemon 注入 `WEMIND_CONTROL_ROLE`（`brain` 或 `worker`）和 `WEMIND_CONTROL_ACCOUNT`（固定账号 key）；此时工具列表按角色过滤，不出现 `account` 参数，也不会暴露 `wemind_account_list`，缺少账号会直接报错。direct 配置型 brain/worker 使用共享 HTTP 配置时，由 WeMind 首轮系统提示要求每次显式传 `role` 和固定 `account`：`role=brain` 才能用派发/恢复/移交/结束，`role=worker` 与外部客户端同为受限权限；`role=brain/worker` 缺 `account` 会报错（`tools/list` 仍是全量列表，含 `account`/`role` 与 `wemind_account_list`）。报参数错误时提示去掉这两个参数重试。
+brain / worker 在 ACP 会话或 managed 配置副本里也走同一条固定命令，由 daemon 注入 `WEMIND_CONTROL_ROLE`（`brain` 或 `worker`）和 `WEMIND_CONTROL_ACCOUNT`（固定账号 key）；此时工具列表按角色过滤，不出现 `account` 参数，也不会暴露 `wemind_account_list`，缺少账号会直接报错。direct 配置型 brain/worker 使用共享 HTTP 配置时，由 WeMind 首轮系统提示要求每次显式传 `role` 和固定 `account`：`role=brain` 才能用派发/恢复/移交/结束，`role=worker` 与外部客户端同为受限权限；`role=brain/worker` 缺 `account` 会报错（`tools/list` 仍是全量列表，含 `account`/`role` 与 `wemind_account_list`）。只有错误明确表示 role/account 是不被接受的参数时，才在该次调用去掉它们重试；权限或业务错误不要去掉。
 
 proxy 启动时**不连接** daemon：MCP 客户端可以先起、daemon 后起；首次 `tools/list` / `tools/call` 才会连接并在失败时返回可操作错误。
 

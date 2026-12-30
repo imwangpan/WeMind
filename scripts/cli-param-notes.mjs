@@ -51,7 +51,8 @@ export const PARAM_NOTES = {
   "control-mcp --http": "输出固定 hub HTTP 配置（地址 + 持久 token）；会先确保 hub 在运行。",
   "control-mcp --stdio":
     "输出固定 stdio 代理命令配置（wemind control-mcp proxy），不写账号/角色；代理按注入的环境身份或每次调用参数确定账号与角色。",
-  "control-mcp --agent": "要对哪个 Agent 的真实配置动手：装、删、查都按这个名字找。",
+  "control-mcp --agent":
+    "指定 Agent 名称：install/remove/status 按它操作真实配置；print-config --http 按该 Agent 的 MCP 配置类型（如 Cline/OpenCode）输出 HTTP 条目。",
   "tui --install": "打开面板前先全局安装最新 TUI；不写时如果还没装，会先告诉你装哪条命令。",
   "tui --from-file": "从本地元包 .tgz 安装；平台包仍从 registry 取（需已缓存或联网）。",
   "upgrade --tag": "升级到哪个 npm dist-tag，默认 latest；测试版用 beta。",

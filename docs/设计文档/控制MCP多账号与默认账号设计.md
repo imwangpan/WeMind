@@ -159,7 +159,7 @@ brain / worker ──────▶ 同一固定 stdio 命令（ACP/managed 带
 
 - `control-mcp install --agent <名字>`：只写固定 hub HTTP 配置（无 `--key`）。如果 hub 还没运行，先确保 hub 启动生成 token/端口，失败则报错不写配置；按 Agent 的 `mcpHttpType` 生成 `http` / `streamableHttp` / `remote`，写固定 `url` + `Authorization: Bearer <token>`。`managed` 自动写副本；`mcpDelivery` 不是 `config` 的 Agent 明确报错。
 - `control-mcp status --agent <名字>`：比较当前条目与固定入口；hub 停止时按持久 token/端口还原同一条目，不误报过期。旧的带 `--key` 条目或旧随机端口 HTTP 配置会显示「已安装但已过期」，提示重新 `install`，不自动改用户配置。
-- `control-mcp print-config`：`--http`（默认）先确保 hub 运行再输出固定 hub 配置；`--stdio` 输出固定 `wemind control-mcp proxy` 命令（节点 + CLI 入口，无账号/角色/token）。
+- `control-mcp print-config`：`--http`（默认）先确保 hub 运行再输出固定 hub 配置，可带 `--agent <名字>` 按该 Agent 的 `mcpHttpType` 输出 `type`；`--stdio` 输出固定 `wemind control-mcp proxy` 命令（节点 + CLI 入口，无账号/角色/token）。
 - `install --dry-run` 不启动 hub（仍可读取/初始化持久 token 用于预览）；配置语法坏了报错不覆盖，写入前备份。### 4.6 brain / worker 固定身份
 
 - ACP 型 brain/worker：`activeMcpServers` / `workerSessionMcpServers` 在会话 `mcpServers` 注入固定 stdio 条目，env 带 `WEMIND_CONTROL_ROLE` 和 `WEMIND_CONTROL_ACCOUNT`（worker ACP 条目还带当前任务 `WEMIND_TASK_ID`）。

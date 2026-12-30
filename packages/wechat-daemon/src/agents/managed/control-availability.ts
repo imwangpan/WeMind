@@ -96,7 +96,7 @@ export function configDirectControlHint(
     `（控制 MCP 提示：当前是 direct 配置型 ${role}，通过固定 HTTP 配置接入；` +
     `调用 wemind_control 的账号相关工具时请显式传 role: "${role}"、account: "${accountKey}"` +
     `（wemind_account_list 不需要）；不要传其它账号或角色。` +
-    `若某工具报参数错误，说明当前连接已自动固定身份，去掉 role/account 重试。此提示只出现一次。）`
+    `若工具明确报 role/account 是不被接受的参数（例如当前连接已由环境固定身份），只在该次调用去掉这两个参数重试；其它权限或业务错误不要去掉，也不要改传其它账号或角色。此提示只出现一次。）`
   );
 }
 

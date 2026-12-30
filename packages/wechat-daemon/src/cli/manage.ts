@@ -655,8 +655,8 @@ export function helpText(): string {
                                  按账号查看/检索/导出/管理记忆（版本可回滚；导出默认落到 <账号目录>/memory/export）
   mcp list|enable|disable|add|remove [--key <key|label>]
                                  管理 brain MCP 激活集 / overlay disable / extra
-  control-mcp print-config [--http|--stdio]
-                                 打印固定控制 MCP 客户端配置：HTTP hub 入口或 stdio 代理命令
+  control-mcp print-config [--http|--stdio] [--agent <name>]
+                                 打印固定控制 MCP 客户端配置：HTTP hub 入口（可带 --agent 按其 MCP 类型输出）或 stdio 代理命令
   control-mcp proxy
                                  固定 stdio 代理：外部客户端按工具参数 account 选账号；WeMind 内部 brain/worker 由环境变量固定账号与角色
   control-mcp hub start|stop|status|restart [--json]

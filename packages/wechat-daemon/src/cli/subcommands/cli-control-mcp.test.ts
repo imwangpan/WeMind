@@ -28,6 +28,20 @@ describe("control-mcp print-config", () => {
     });
   });
 
+  it("HTTP 可按 Agent 的 mcpHttpType 输出 type", () => {
+    const cfg = JSON.parse(renderControlConfig(runtime, "http", { httpType: "remote" }));
+    expect(cfg.mcpServers.wemind_control.type).toBe("remote");
+  });
+
+  it("print-config --agent 只能和 --http 一起用，未知 Agent 报错", async () => {
+    await expect(cmdControlMcp(["print-config", "--stdio", "--agent", "cline"])).rejects.toThrow(
+      /只能和 --http 一起用/,
+    );
+    await expect(
+      cmdControlMcp(["print-config", "--http", "--agent", "definitely-not-an-agent"]),
+    ).rejects.toThrow(/未知 Agent/);
+  });
+
   it("关闭 Bearer 时不输出 Authorization", () => {
     const cfg = JSON.parse(renderControlConfig({ ...runtime, auth: false }, "http"));
     expect(cfg.mcpServers.wemind_control.headers).toBeUndefined();

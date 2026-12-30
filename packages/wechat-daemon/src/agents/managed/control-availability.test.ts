@@ -132,6 +132,8 @@ describe("configDirectControlHint", () => {
     expect(hint).toContain('role: "brain"');
     expect(hint).toContain('account: "acct-a"');
     expect(hint).toContain("wemind_account_list");
+    expect(hint).toContain("明确报 role/account 是不被接受的参数");
+    expect(hint).not.toContain("若某工具报参数错误，说明当前连接已自动固定身份");
   });
 
   it("managed、ACP 投递或配置缺失时不提示", () => {

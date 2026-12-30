@@ -16,13 +16,14 @@ import {
   stopControlHub,
 } from "../../control-mcp/hub/manager.js";
 import { readHubRuntime } from "../../control-mcp/hub/state.js";
+import { resolveAgentByName } from "../../agents/brain-agents.js";
 import { resolveCliEntryPath } from "../../shared/cli-entry.js";
 import { stableExecPath } from "../../shared/launcher-env.js";
 
 const USAGE = `用法: wemind control-mcp <print-config|proxy|instructions|install|remove|status|hub> [...]
 
-  print-config [--http|--stdio]
-      打印客户端配置：HTTP 固定入口（默认）或固定 stdio 代理命令
+  print-config [--http|--stdio] [--agent <name>]
+      打印客户端配置：HTTP 固定入口（默认；可带 --agent 按其 MCP 类型输出）或固定 stdio 代理命令
   proxy
       启动 stdio 代理；外部客户端用工具参数 account 选账号，WeMind 内部 brain/worker 由环境变量固定账号与角色
   instructions
@@ -44,6 +45,7 @@ export type ControlTransport = "http" | "stdio";
 export type ControlRenderOptions = {
   nodePath?: string;
   cliEntry?: string;
+  httpType?: string;
 };
 
 function rejectLegacyArg(arg: string): void {
@@ -89,7 +91,7 @@ export function renderControlConfig(
   }
   if (!runtime) throw new Error("HTTP 配置需要控制 MCP hub 正在运行；stdio 配置不需要。");
   const server: Record<string, unknown> = {
-    type: "http",
+    type: opts.httpType || "http",
     url: runtime.url,
   };
   if (runtime.auth) server.headers = { Authorization: `Bearer ${runtime.token}` };
@@ -227,18 +229,30 @@ export async function cmdControlMcp(rest: string[]): Promise<string> {
   if (sub !== "print-config") throw new Error(`未知子命令：${sub}\n${USAGE}`);
 
   let transport: ControlTransport = "http";
+  let agentName: string | undefined;
   while (rest.length) {
     const arg = rest.shift()!;
     rejectLegacyArg(arg);
     if (arg === "--http") transport = "http";
     else if (arg === "--stdio") transport = "stdio";
-    else throw new Error(`未知参数：${arg}\n${USAGE}`);
+    else if (arg === "--agent") {
+      const value = rest.shift();
+      if (!value || value.startsWith("--")) throw new Error(`--agent 缺少参数值\n${USAGE}`);
+      agentName = value;
+    } else throw new Error(`未知参数：${arg}\n${USAGE}`);
   }
 
   if (transport === "stdio") {
+    if (agentName) throw new Error(`--agent 只能和 --http 一起用\n${USAGE}`);
     return renderControlConfig(null, transport);
   }
 
+  let httpType: string | undefined;
+  if (agentName) {
+    const ag = resolveAgentByName(agentName);
+    if (ag.known === false) throw new Error(`未知 Agent：${agentName}`);
+    httpType = ag.mcpHttpType;
+  }
   const ensured = ensureControlHub();
   if (!ensured.ok) throw new Error(ensured.msg);
   const hub = readHubRuntime();
@@ -252,5 +266,5 @@ export async function cmdControlMcp(rest: string[]): Promise<string> {
     version: hub.version,
     startedAt: hub.startedAt,
   };
-  return renderControlConfig(runtime, transport);
+  return renderControlConfig(runtime, transport, { httpType });
 }

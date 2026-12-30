@@ -40,7 +40,7 @@
   - `WEMIND_CONTROL_ROLE=brain|worker`：WeMind 自己启动的 brain/worker，角色固定；同时必须带 `WEMIND_CONTROL_ACCOUNT=<账号 key>`，账号固定，工具面不暴露 `account` 参数，也不允许切换账号。
   - 没有上述环境变量：外部客户端，角色为 `external`；工具面提供可选 `account` 参数，省略时走默认账号。
 - brain/worker 的条目由 WeMind 在启动或写托管副本时生成，args 始终是 `[cliEntry, "control-mcp", "proxy"]`；ACP 型在会话/进程环境里注入 `WEMIND_CONTROL_ROLE` 和 `WEMIND_CONTROL_ACCOUNT`。
-- 配置型 Agent 的 `wemind_control` 配置由 `wemind control-mcp install --agent <name>` 写入固定 HTTP 配置（也支持 `print-config --stdio` 手动配置固定 stdio 命令）。默认 `homeMode=direct` 不写 Agent 配置，brain/worker 使用共享 HTTP 配置时无法靠环境变量固定身份，因此由 WeMind 在首轮系统提示里要求模型显式传 `role`（`brain`/`worker`）和固定 `account`；提示同时提醒，若报角色/账号参数错误就去掉这两个参数重试，避免不支持的模型卡在旧配置上。
+- 配置型 Agent 的 `wemind_control` 配置由 `wemind control-mcp install --agent <name>` 写入固定 HTTP 配置（也支持 `print-config --stdio` 手动配置固定 stdio 命令）。默认 `homeMode=direct` 不写 Agent 配置，brain/worker 使用共享 HTTP 配置时无法靠环境变量固定身份，因此由 WeMind 在首轮系统提示里要求模型显式传 `role`（`brain`/`worker`）和固定 `account`；提示同时说明只有错误明确表示 role/account 是不被接受的参数（当前连接已固定身份）时，才在该次调用去掉这两个参数；权限或业务错误不要去掉。
 - stdio 代理的账号目录：内部 brain/worker 优先用 `WEMIND_CONTROL_ACCOUNT`，并由 WeMind 条目传入的 `WECHAT_DATA_DIR` 定位；前台直跑且数据目录不在默认根下时仍能找到账号。外部 stdio 代理不读 `WECHAT_DATA_DIR`，统一走账号注册表/默认账号；只有内部 brain/worker 的请求允许按 `dataDir` 直接读该目录的 `control-mcp.json`。
 
 ### 账号与角色解析
@@ -57,7 +57,7 @@
 - hub 把每次调用路由到目标账号 daemon 的 `/mcp`，只转发一次，不跨账号重试；目标账号 daemon 没运行时返回明确错误。
 - 请求上下文头只保留 `x-wemind-cwd`（项目作用域），忽略外部传入的 `x-wemind-source`/`x-wemind-task-id`，防止伪造角色或任务身份。
 - 每次调用按 `role` 判权：只有 `brain` 能用 `wemind_task_dispatch`、`wemind_task_restore`、`wemind_task_handoff`、`wemind_task_stop`；`worker` 与外部客户端（`role` 省略或 `external`）权限相同，均不能调用这 4 个工具。`role=brain`/`worker` 必须同时传 `account`，缺 `account` 报错；`role=external` 或省略时 `account` 可选，省略走默认账号。
-- 配置型 direct 的 brain/worker 与外部客户端共用同一份 HTTP 配置，身份只能靠模型按首轮提示在每次工具调用里显式传 `role`/`account`。HTTP hub 在 `tools/list` 阶段拿不到角色，所以列表仍是全量工具；按 `role` 的判权只发生在 `tools/call`：非 `brain` 调用 dispatch/restore/handoff/stop 会返回「仅 brain 角色可用」。它用于让配置型 Agent 遵循固定账号，不是安全边界。
+- 配置型 direct 的 brain/worker 与外部客户端共用同一份 HTTP 配置，身份只能靠模型按首轮提示在每次工具调用里显式传 `role`/`account`。HTTP hub 在 `tools/list` 阶段拿不到角色，所以列表仍是全量工具；按 `role` 的判权只发生在 `tools/call`：非 `brain` 调用 dispatch/restore/handoff/stop 会返回「仅 brain 角色可用」。它用于让配置型 Agent 遵循固定账号；任何调用方（包括外部客户端）都可以自报 `role=brain`，所以它只是权限约定，不是安全边界。强隔离需要独立 OS 用户、容器或任务级 token。
 - stdio proxy 只从受信任的进程环境读取身份：只有 `WEMIND_CONTROL_ROLE=brain|worker` 时才读 `WEMIND_CONTROL_ACCOUNT`，只有 `worker` 才读 `WEMIND_TASK_ID`；外部 Agent 启动的孙进程即使残留账号/任务环境变量也不会被当成内部 worker。
 
 ### 工具目录与角色过滤
@@ -69,7 +69,7 @@
 
 ### 配置安装与状态
 
-- `wemind control-mcp print-config [--http|--stdio]`：打印固定 HTTP 或固定 stdio 配置；不再支持 `--key`。
+- `wemind control-mcp print-config [--http|--stdio] [--agent <name>]`：打印固定 HTTP 或固定 stdio 配置；`--http --agent <name>` 按该 Agent 的 `mcpHttpType` 输出 `type`（Cline `streamableHttp`、OpenCode `remote`）；不再支持 `--key`。
 - `wemind control-mcp install --agent <name> [--dry-run] [--json]`：写入固定 HTTP 配置；`--dry-run` 不启动 hub。
 - `wemind control-mcp status --agent <name> [--json]`：比较当前条目与固定入口；hub 停止时用持久化的端口/token 还原同一条目，不误报过期。
 - `wemind control-mcp remove --agent <name> [--json]`：移除条目，不触碰其它 MCP。
