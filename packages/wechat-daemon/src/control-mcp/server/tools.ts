@@ -206,7 +206,7 @@ export function registerControlTools(server: McpServer, deps: ControlToolDeps): 
     },
   );
 
-  if (!isWorker) {
+  if (canDispatch) {
     server.registerTool(
       "wemind_task_dispatch",
       controlToolRegistration("wemind_task_dispatch"),
@@ -395,7 +395,7 @@ export function registerControlTools(server: McpServer, deps: ControlToolDeps): 
     },
   );
 
-  if (!isWorker) {
+  if (canDispatch) {
     server.registerTool(
       "wemind_task_restore",
       controlToolRegistration("wemind_task_restore"),

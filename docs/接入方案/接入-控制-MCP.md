@@ -131,7 +131,7 @@ wemind control-mcp remove --agent pi
 ```
 
 - 写入前生成 `<配置文件>.wemind-backup-<时间戳>`；由 `McpAdapter` 严格读取 + 原子写，保留其它 MCP 和配置键；文件语法坏了直接报错，不覆盖。
-- 条目形状固定为 `{ type: "http", url: "http://127.0.0.1:8777/mcp", headers: { Authorization: "Bearer <hub token>" } }`，安装前会确保 hub 在运行。
+- 条目形状为 `{ type: "<Agent 的 mcpHttpType，缺省 http>", url: "http://127.0.0.1:8777/mcp", headers: { Authorization: "Bearer <hub token>" } }`（Cline 用 `streamableHttp`、OpenCode 用 `remote`，`install --agent` / `print-config --http --agent` 会按 Agent 类型生成），安装前会确保 hub 在运行。
 - 外部客户端固定 HTTP 配置不依赖 `WECHAT_DATA_DIR` 等账号环境变量，token 已写进 headers；旧版带 `--key` / `--source` 的配置不再兼容，`status` 会标记「已安装但已过期」，跑一次 `install --agent <名>` 更新为固定 HTTP 配置。`WECHAT_DATA_DIR` 只对内部 brain/worker 的托管 stdio 条目生效（支持前台直跑和自定义数据目录）；外部 stdio 和 HTTP hub 都按账号注册表/默认账号路由，忽略它。
 - 配置型 Agent 只在启动/新会话时读配置；写完要重启该 Agent（或发「新会话」）。
 - 只支持 `mcpDelivery: "config"` 的 Agent；`acp` 型请直接用自动注入，`managed` 会自动写副本，不需要 install。

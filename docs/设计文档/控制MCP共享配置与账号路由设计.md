@@ -30,7 +30,7 @@
 
 - 全局 hub 监听固定地址 `http://127.0.0.1:8777/mcp`（可用 `WEMIND_CONTROL_HUB_PORT` 自定义端口）。
 - token 首次生成后持久保存在 `<WEMIND_ROOT>/control-hub.token`，hub 停止/重启、`wemind rebuild`/`upgrade` 都不会更换 token。
-- 所有 Agent 的 HTTP 配置相同：`{ type: "http", url: "http://127.0.0.1:8777/mcp", headers: { Authorization: "Bearer <token>" } }`。
+- 所有 Agent 的 HTTP 配置使用同一个 hub 地址和 token；`type` 缺省 `http`，按 Agent 的 `mcpHttpType` 可能是 `streamableHttp`（Cline）或 `remote`（OpenCode）：`{ type: "http|streamableHttp|remote", url: "http://127.0.0.1:8777/mcp", headers: { Authorization: "Bearer <token>" } }`。
 - hub 不保存会话级账号选择状态；请求按每次工具调用里的 `account` 参数路由到对应账号 daemon，没有该参数时路由到默认账号。
 
 ### 固定 stdio 命令

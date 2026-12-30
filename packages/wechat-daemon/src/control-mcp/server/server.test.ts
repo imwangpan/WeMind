@@ -200,7 +200,7 @@ describe("控制 MCP HTTP 端点", () => {
     );
     resetTasksForTest(dir);
     initTasks(dir);
-    const client = await connect(started);
+    const client = await connect(started, { "x-wemind-source": "brain" });
     try {
       const result = await client.callTool({
         name: "wemind_task_stop",
@@ -241,7 +241,7 @@ describe("控制 MCP HTTP 端点", () => {
     );
     resetTasksForTest(dir);
     initTasks(dir);
-    const client = await connect(started);
+    const client = await connect(started, { "x-wemind-source": "brain" });
     try {
       const result = await client.callTool({
         name: "wemind_task_stop",
@@ -283,7 +283,7 @@ describe("控制 MCP HTTP 端点", () => {
     );
     resetTasksForTest(dir);
     initTasks(dir);
-    const client = await connect(started);
+    const client = await connect(started, { "x-wemind-source": "brain" });
     try {
       const result = await client.callTool({ name: "wemind_task_stop", arguments: {} });
       expect(result.isError).not.toBe(true);
@@ -335,7 +335,9 @@ describe("控制 MCP HTTP 端点", () => {
   it("WEMIND_CONTROL_AUTH=0 时可以无 token 连接", async () => {
     process.env.WEMIND_CONTROL_AUTH = "0";
     const started = await start();
-    const transport = new StreamableHTTPClientTransport(new URL(started.url));
+    const transport = new StreamableHTTPClientTransport(new URL(started.url), {
+      requestInit: { headers: { "x-wemind-source": "brain" } },
+    });
     const client = new Client(
       { name: "control-mcp-no-auth", version: "0.0.0-test" },
       { capabilities: {} },
@@ -366,7 +368,7 @@ describe("控制 MCP HTTP 端点", () => {
 
   it("agent 工具只读：返回指南与规格，校验不存在的定义报错", async () => {
     const started = await start();
-    const client = await connect(started);
+    const client = await connect(started, { "x-wemind-source": "brain" });
     try {
       const guide = await client.callTool({ name: "wemind_agent_guide", arguments: {} });
       expect(guide.isError).not.toBe(true);
@@ -392,7 +394,7 @@ describe("控制 MCP HTTP 端点", () => {
 
   it("列出 21 个工具，并能读取 daemon/任务状态", async () => {
     const started = await start();
-    const client = await connect(started);
+    const client = await connect(started, { "x-wemind-source": "brain" });
     const tools = await client.listTools();
     expect(tools.tools.map((t) => t.name).sort()).toEqual([...TOOLS].sort());
     const attach = tools.tools.find((t) => t.name === "wemind_attach_file");
@@ -436,11 +438,37 @@ describe("控制 MCP HTTP 端点", () => {
       .structuredContent?.data;
     expect(whoamiData).toMatchObject({
       from_task_id: null,
-      can_dispatch: false,
+      can_dispatch: true,
       owner: "owner-1",
-      source: "external",
+      source: "brain",
     });
     await client.close();
+  });
+
+  it("external 角色与 worker 一样看不到 brain-only 工具，whoami 标记不可派发", async () => {
+    const started = await start();
+    const client = await connect(started, { "x-wemind-source": "external" });
+    try {
+      const tools = await client.listTools();
+      const names = tools.tools.map((t) => t.name);
+      expect(names).toContain("wemind_task_list");
+      expect(names).toContain("wemind_task_inject");
+      expect(names).not.toContain("wemind_task_dispatch");
+      expect(names).not.toContain("wemind_task_restore");
+      expect(names).not.toContain("wemind_task_handoff");
+      expect(names).not.toContain("wemind_task_stop");
+      const whoami = await client.callTool({ name: "wemind_whoami", arguments: {} });
+      const data = (whoami as { structuredContent?: { data?: Record<string, unknown> } })
+        .structuredContent?.data;
+      expect(data).toMatchObject({
+        from_task_id: null,
+        can_dispatch: false,
+        owner: "owner-1",
+        source: "external",
+      });
+    } finally {
+      await client.close();
+    }
   });
 
   it("worker 角色只保留只读与 inject，派发/结束工具不可见", async () => {
@@ -500,7 +528,7 @@ describe("控制 MCP HTTP 端点", () => {
 
   it("dispatch 拒绝相对路径，inject/status/stop 对不存在的任务给出可读错误", async () => {
     const started = await start();
-    const client = await connect(started);
+    const client = await connect(started, { "x-wemind-source": "brain" });
 
     const bad = await client.callTool({
       name: "wemind_task_dispatch",
@@ -647,7 +675,7 @@ describe("brain 回合的派发", () => {
       delegationEnabled: () => true,
     });
     handle = started;
-    const client = await connect(started!);
+    const client = await connect(started!, { "x-wemind-source": "brain" });
     const result = await client.callTool({
       name: "wemind_task_dispatch",
       arguments: { instruction: "写一份报告", context: "用户想明天看" },
@@ -668,7 +696,7 @@ describe("brain 回合的派发", () => {
     await client.close();
   });
 
-  it("外部 MCP 在 brain 回合中仍走直接派发，不进入 pending", async () => {
+  it("外部角色在 brain 回合中看不到派发工具，不会触发 delegation", async () => {
     const calls: unknown[] = [];
     const started = await startControlMcpServer({
       owner: "owner-1",
@@ -686,12 +714,12 @@ describe("brain 回合的派发", () => {
     });
     handle = started;
     const client = await connect(started!, { "x-wemind-source": "external" });
-    const result = await client.callTool({
-      name: "wemind_task_dispatch",
-      arguments: { instruction: "写一份报告", agent: "definitely-not-an-agent" },
-    });
-    expect(result.isError).toBe(true);
-    expect(textOf(result)).not.toContain("MUST_SEND_VERBATIM");
+    const tools = await client.listTools();
+    const names = tools.tools.map((t) => t.name);
+    expect(names).not.toContain("wemind_task_dispatch");
+    expect(names).not.toContain("wemind_task_restore");
+    expect(names).not.toContain("wemind_task_handoff");
+    expect(names).not.toContain("wemind_task_stop");
     expect(calls).toEqual([]);
     await client.close();
   });
@@ -707,7 +735,7 @@ describe("brain 回合的派发", () => {
       delegationEnabled: () => false,
     });
     handle = started;
-    const client = await connect(started!);
+    const client = await connect(started!, { "x-wemind-source": "brain" });
     const result = await client.callTool({
       name: "wemind_task_dispatch",
       arguments: { instruction: "写一份报告" },
@@ -740,7 +768,7 @@ describe("brain 回合的派发", () => {
     resetTasksForTest(dir);
     initTasks(dir);
     const started = await start();
-    const client = await connect(started);
+    const client = await connect(started, { "x-wemind-source": "brain" });
     const list = await client.callTool({ name: "wemind_task_list", arguments: {} });
     expect(list.isError).not.toBe(true);
     expect(textOf(list)).toContain("待电脑继续");
