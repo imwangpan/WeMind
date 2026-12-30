@@ -116,10 +116,11 @@ wemind control-mcp remove --agent pi         # 卸载
 
 ### 从本地 Agent 一句话转到微信
 
-用户不用记命令、查 session id 或复制恢复命令：在已经接好控制 MCP 的本地编码 Agent（`pi`、`claude-code`、`codex`、`opencode` 等）里说「转到手机继续」「我去微信接着做」，Agent 会自己调用 `wemind_task_handoff`，把当前工作目录的最近本地会话交给 WeMind。
+用户不用记命令、查 session id 或复制恢复命令：在已经接好控制 MCP 的本地编码 Agent（`pi`、`claude-code`、`codex`、`opencode` 等）里说「转到手机继续」「转为手机任务」「转为 WeMind 任务」「转为微信任务」「转到微信任务」「我去微信接着做」「手机上继续」等，Agent 会自己调用 `wemind_task_handoff`，把当前工作目录的最近本地会话交给 WeMind。
 
 - Agent 传 `cwd`（当前工作目录）、`agent`（自己的 Agent 名）和 `summary`（一句话摘要）；省略 `session_id` 时服务端自动查找最近本地会话（支持 `pi`、`claude-code`、`codex`、`opencode`；已知会话 ID 时直接传更稳，pi 可传 shell 的 `$PI_SESSION_ID`）。
-- 调用前 Agent 应先停止修改该会话；交回后的任务状态是「等你回复」，不会自动跑。
+- 调用前 Agent 应把当前工作停在安全点；交回后的任务状态是「等你回复」，不会自动跑。
+- 调用成功后 Agent 应立刻停手、不再修改文件或继续这个任务，并结束本轮回复，明确提醒用户关闭当前本地会话（或至少不要再在这个窗口发消息）。这个工具只移交会话记录，不会关闭本地 Agent 进程；不要尝试用命令杀掉自己，以免回复发不出去。
 - Agent 把返回的 `#N` 告诉用户；用户到微信发 `#N 接着做…` 就会接着这个会话继续。多账号时 Agent 传 `account`（或用户自己在微信发对应账号的消息），不传走默认账号。
 - 前置条件：WeMind daemon 在跑，本地 Agent 已接上控制 MCP（`wemind control-mcp install --agent <名字>` 或 managed 自动注入），且本地 Agent 能通过 `wemind_task_handoff` 工具调用；没接或没配的 Agent 只能让用户在终端跑 `wemind task-handoff <session-id>`。
 - 自动查找失败（例如其它本地 Agent 或自定义会话目录）时，让 Agent 传 `session_id`，或者用 CLI `wemind task-handoff <session-id> --agent <名字> --cwd <目录>`。

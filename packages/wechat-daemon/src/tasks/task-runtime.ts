@@ -1724,7 +1724,7 @@ export function createTaskRuntime(deps: TaskRuntimeDeps) {
         ok: true,
         taskId: parked.id,
         reused: true,
-        text: `✅ 已把 #${parked.id} 号任务接回 WeMind（${ag.name}）。\n状态：等你回复。微信里直接发消息就会接着这个会话继续，不会自动开跑。`,
+        text: `✅ 已把 #${parked.id} 号任务接回 WeMind（${ag.name}）。\n状态：等你回复。微信里直接发消息就会接着这个会话继续，不会自动开跑。\n电脑端这个会话请停掉（关闭或不要再发消息），不要两边同时写同一个会话。`,
       };
     }
     const task: Task = {
@@ -1750,7 +1750,7 @@ export function createTaskRuntime(deps: TaskRuntimeDeps) {
       ok: true,
       taskId: task.id,
       reused: false,
-      text: `✅ 已交给 WeMind：#${task.id} 号任务（${ag.name}）。\n状态：等你回复。微信里直接发消息就会接着这个会话继续，不会自动开跑。`,
+      text: `✅ 已交给 WeMind：#${task.id} 号任务（${ag.name}）。\n状态：等你回复。微信里直接发消息就会接着这个会话继续，不会自动开跑。\n电脑端这个会话请停掉（关闭或不要再发消息），不要两边同时写同一个会话。`,
     };
   }
 

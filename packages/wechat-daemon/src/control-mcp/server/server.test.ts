@@ -408,6 +408,11 @@ describe("控制 MCP HTTP 端点", () => {
     expect(JSON.stringify(statusTool?.inputSchema)).not.toContain('"additionalProperties":false');
     expect(attach?.description).toContain("25 MB");
     expect(attach?.description).toContain("200 MB");
+    const handoff = tools.tools.find((t) => t.name === "wemind_task_handoff");
+    expect(handoff?.description).toContain("转为手机任务");
+    expect(handoff?.description).toContain("转为 WeMind 任务");
+    expect(handoff?.description).toContain("转为微信任务");
+    expect(handoff?.description).toContain("cannot close your process");
     expect(client.getInstructions()).toContain("wemind_task_dispatch");
 
     const help = await client.callTool({ name: "wemind_help", arguments: {} });
@@ -501,6 +506,7 @@ describe("控制 MCP HTTP 端点", () => {
       expect(result.isError).not.toBe(true);
       expect(textOf(result)).toContain("已交给 WeMind");
       expect(textOf(result)).toContain("#1");
+      expect(textOf(result)).toContain("电脑端这个会话请停掉");
       const list = await client.callTool({ name: "wemind_task_list", arguments: {} });
       expect(textOf(list)).toContain("sid-auto");
       expect(textOf(list)).toContain("等你回复");

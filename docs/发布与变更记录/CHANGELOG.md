@@ -8,7 +8,7 @@
 
 ### Fixed
 
-- **控制 MCP 本地 Agent 一句话转到微信**：`wemind_task_handoff` 重新允许外部本地 Agent 调用（worker 仍不可用）；省略 `session_id` 时按 `agent`+`cwd` 自动查找最近本地会话（支持 `pi`、`claude-code`、`codex`、`opencode`，只读会话首行/数据库元数据）；MCP 说明补充用户说「转到手机继续」时由本地 Agent 直接调用并回告 `#N`，不用查会话 ID 或敲 CLI。
+- **控制 MCP 本地 Agent 一句话转到微信**：`wemind_task_handoff` 重新允许外部本地 Agent 调用（worker 仍不可用）；省略 `session_id` 时按 `agent`+`cwd` 自动查找最近本地会话（支持 `pi`、`claude-code`、`codex`、`opencode`，只读会话首行/数据库元数据）；MCP 说明扩大自然语言触发范围（转到手机继续、转为手机任务、转为 WeMind 任务、转为微信任务等）并明确成功后 Agent 应停手、提醒用户关闭当前本地会话，工具本身不关闭本地 Agent 进程；回告 `#N` 后到微信继续。
 
 ## [3.0.0] — 2026-12-30
 
