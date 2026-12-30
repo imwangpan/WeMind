@@ -137,7 +137,13 @@
 - **配置型 direct worker**：brain 通过 `wemind_task_dispatch` 派发任务 #1；worker 调 `wemind_whoami` 返回 `source: worker`、`can_dispatch: false`、`from_task_id: null`（配置型 worker 无进程级任务号，与说明一致），任务结果写入 `tasks.json` 并在新入站消息补发后出现在出站消息里。
 - 已有预置剧本（basic/multi-turn/media/faults 等）不覆盖控制 MCP 角色与账号，本次用 `--script` 内联 JSON + 临时环境完成，未新增预置剧本（沙箱默认不登记模拟账号且 Agent 配置可能指向真实 hub，直接加预置剧本会误连真实环境）。
 
-本轮未重跑：真实微信账号端到端收发、Cline/OpenCode 真实客户端连接（2026-12-29 已覆盖同字段）、模型在工具明确拒绝 role/account 参数后的降级分支、真实 worker 启动的子进程继承边界（用 stdio proxy 模拟 `WEMIND_TASK_ROLE` 环境覆盖）。
+### 真实微信与补充实测（2026-12-30）
+
+- **真实微信 brain**：给 wp 账号发消息调用 `wemind_whoami`，回复 `source: brain`、`can_dispatch: true`，owner 为真实用户；验证固定 HTTP 配置 + 首轮 direct 提示在真实微信链路生效。
+- **真实微信 worker**：发「任务：…」派发 #87，worker 调 `wemind_whoami` 返回 `source: worker`、`can_dispatch: false`、`from_task_id: null`，任务结果正常推送回微信；测试任务已结束清理。
+- **模型参数降级**：临时固定身份假 MCP 拒绝带 `role`/`account` 的 `wemind_whoami`（明确提示不接受参数）后，模型按提示仅去掉这两个参数重试并成功；全新会话里 `wemind_daemon_status` 返回业务错误时只带 `role`/`account` 调一次并原样报告，没有去掉参数重试。
+- **worker 子进程环境**：真实 worker 执行 shell 打印环境，`WEMIND_CONTROL_ROLE=null`、`WEMIND_CONTROL_ACCOUNT=null`、`WEMIND_TASK_ROLE=worker`、`WEMIND_TASK_ID=null`；内部身份不随进程环境传给子进程。
+- **Cline / OpenCode 真实客户端**：隔离 profile + 临时 hub 下，OpenCode ACP 日志出现 `mcp connected server=wemind_control tools=22`；Cline ACP 用配置中的 `streamableHttp` 条目成功调用 `wemind_help` 并返回 hub 说明文本。
 
 ## 关键文件
 
