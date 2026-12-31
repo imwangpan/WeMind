@@ -678,6 +678,8 @@ export class WorkerConn {
         } catch (e) {
           failures.push(String(e));
           log.warn(`${this.id} session/${method} failed (${String(e)})`);
+          // 超时说明同一进程上的旧请求可能还挂着；不再试第二个方法，避免把连接再卡一轮超时。
+          if (isRestoreTimeout(e)) break;
         }
       }
       if (strictResume) {

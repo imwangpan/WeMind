@@ -9,6 +9,7 @@
 ### Fixed
 
 - **控制 MCP 本地 Agent 一句话转到微信**：`wemind_task_handoff` 重新允许外部本地 Agent 调用（worker 仍不可用）；省略 `session_id` 时按 `agent`+`cwd` 自动查找最近本地会话（支持 `pi`、`claude-code`、`codex`、`opencode`，只读会话首行/数据库元数据）；MCP 说明扩大自然语言触发范围（转到手机继续、转为手机任务、转为 WeMind 任务、转为微信任务等）并明确成功后 Agent 应停手、提醒用户关闭当前本地会话，工具本身不关闭本地 Agent 进程；回告 `#N` 后到微信继续。
+- **修复 pi 移交任务首次继续恢复超时**：`wemind_task_handoff` 处理 pi 会话时提前把会话文件登记到 `~/.pi/pi-acp/session-map.json`，避免 pi-acp 首次 `session/load` 同步扫描整个 pi 会话库（本机 188 个/266MB，冷盘时曾阻塞 165 秒超过 120 秒恢复上限）；`ensureSession` 遇到恢复超时不再在同一卡住的进程上继续试 `session/resume`。
 - **同会话重复移交改为原地复用**：同一账号/agent/session 仅在 `running`/`pending` 时返回 `task_busy`；已有 `waiting` 任务再次移交会复用原编号并原地更新摘要/最近结果，保留轮次、用量和首次开始时间（`on_computer`/`interrupted` 复用行为不变）。
 - **移交任务列表信息补齐**：移交时写入 `📥 已从电脑端交给 WeMind：<摘要>…` 作为最近结果（第一轮微信继续后被真实输出覆盖），`startedAt` 取移交时刻使时长有值；`turns` 仍从 0 起、`usage` 等第一轮 worker 上报；旧版本留下的等待中移交任务在启动时补一次同样字段；TUI 详情对未开始任务不再显示 1970 年。
 

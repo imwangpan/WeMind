@@ -3,6 +3,8 @@ import os from "node:os";
 import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
 
+import { writeJsonAtomic } from "../shared/io/atomic-json.js";
+
 /**
  * 本地 Agent 会话定位：`wemind_task_handoff` 省略 session_id 时，按 agent + cwd 找到最近写入的会话。
  * 只读各 Agent 自己的会话首行/数据库元数据，不读取消息内容；找不到就返回 null，由调用方提示显式传 session_id。
@@ -17,6 +19,8 @@ export type LocalSessionMatch = {
 export type LocalSessionLookupOptions = {
   home?: string;
   env?: NodeJS.ProcessEnv;
+  /** pi 会话头没有 cwd 时的兜底（一般用不到）。 */
+  cwd?: string;
 };
 
 /** 与 task-runtime 的 SAFE_SESSION_ID 保持一致：会话 ID 会被拼进本地恢复命令。 */
@@ -229,14 +233,102 @@ function findInOpencode(
   return null;
 }
 
+function resolveHome(options: LocalSessionLookupOptions, env: NodeJS.ProcessEnv): string {
+  if (options.home) return options.home;
+  if (process.platform === "win32" && env.USERPROFILE?.trim()) return env.USERPROFILE.trim();
+  if (env.HOME?.trim()) return env.HOME.trim();
+  return os.homedir();
+}
+
+function piSessionsRoot(home: string, env: NodeJS.ProcessEnv): string {
+  return (
+    env.PI_CODING_AGENT_SESSION_DIR?.trim() ||
+    path.join(env.PI_CODING_AGENT_DIR?.trim() || path.join(home, ".pi", "agent"), "sessions")
+  );
+}
+
+/** 按 sessionId 找 pi 本地会话文件（只按文件名筛，再核对首行，避免读消息内容）。 */
+export function findPiSessionFile(
+  sessionId: string,
+  options: LocalSessionLookupOptions = {},
+): { file: string; cwd?: string } | null {
+  if (!SAFE_SESSION_ID.test(sessionId)) return null;
+  const env = options.env ?? process.env;
+  const home = resolveHome(options, env);
+  for (const file of listJsonlFiles(piSessionsRoot(home, env), 2000)) {
+    if (!path.basename(file).includes(sessionId)) continue;
+    const head = parseJsonLine(readFirstLine(file));
+    if (!head || head.type !== "session" || head.id !== sessionId) continue;
+    return {
+      file,
+      ...(typeof head.cwd === "string" && head.cwd ? { cwd: head.cwd } : {}),
+    };
+  }
+  return null;
+}
+
+export type PiAcpRegistration = {
+  sessionId: string;
+  sessionFile: string;
+  cwd: string;
+  mapFile: string;
+};
+
+/**
+ * 把本地 pi 会话提前登记到 pi-acp 的 session-map。
+ * 为什么需要：pi-acp 遇到没登记过的 sessionId 会同步扫描全部 pi 会话文件（本机 188 个/266MB）来找文件，
+ * 扫描期间它的 ACP 请求循环被阻塞；机器冷启动或杀软扫描时可能超过 WeMind 的恢复超时（120s）。
+ * 只写 pi-acp 的会话映射缓存，不改 pi 本体配置；找不到文件或写入失败时返回 null，仍走 pi-acp 自己的扫描兜底。
+ */
+export function registerPiAcpSessionMap(
+  sessionId: string,
+  options: LocalSessionLookupOptions = {},
+): PiAcpRegistration | null {
+  const found = findPiSessionFile(sessionId, options);
+  if (!found) return null;
+  const home = resolveHome(options, options.env ?? process.env);
+  const mapFile = path.join(home, ".pi", "pi-acp", "session-map.json");
+  let db: { version: 1; sessions: Record<string, unknown> } = { version: 1, sessions: {} };
+  try {
+    const raw = JSON.parse(fs.readFileSync(mapFile, "utf-8")) as {
+      version?: unknown;
+      sessions?: unknown;
+    };
+    if (
+      raw?.version === 1 &&
+      raw.sessions &&
+      typeof raw.sessions === "object" &&
+      !Array.isArray(raw.sessions)
+    ) {
+      db = { version: 1, sessions: raw.sessions as Record<string, unknown> };
+    }
+  } catch {
+    // 文件不存在/损坏时按空表重建；pi-acp 自己读坏文件也会当成空表。
+  }
+  const cwd = found.cwd ?? options.cwd ?? path.dirname(found.file);
+  const entry = {
+    sessionId,
+    cwd,
+    sessionFile: found.file,
+    updatedAt: new Date().toISOString(),
+  };
+  try {
+    db.sessions[sessionId] = entry;
+    writeJsonAtomic(mapFile, db);
+  } catch {
+    return null;
+  }
+  return { sessionId, sessionFile: found.file, cwd, mapFile };
+}
+
 /** 按 agent 查找该工作目录最近的本地会话；不支持的 agent 返回 null。 */
 export function findLatestLocalSession(
   agent: string,
   cwd: string,
   options: LocalSessionLookupOptions = {},
 ): LocalSessionMatch | null {
-  const home = options.home ?? os.homedir();
   const env = options.env ?? process.env;
+  const home = resolveHome(options, env);
   switch (agent.trim()) {
     case "pi":
       return findInPi(cwd, home, env);
