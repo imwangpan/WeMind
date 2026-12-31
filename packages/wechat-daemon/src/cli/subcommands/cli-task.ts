@@ -18,7 +18,7 @@ const TASK_ACK_TIMEOUT_MS = 5000;
 const TASK_DISPATCH_ACK_TIMEOUT_MS = 30_000;
 /** 恢复任务最多会依次试 session/load、session/resume 两次，按每次加载上限留足等待时间。 */
 function taskRestoreAckTimeoutMs(): number {
-  const loadMs = Number(process.env.WEMIND_WORKER_LOAD_MS) || 120_000;
+  const loadMs = Number(process.env.WEMIND_WORKER_LOAD_MS) || 600_000;
   return loadMs * 2 + 30_000;
 }
 

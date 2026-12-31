@@ -396,6 +396,36 @@ describe("requestAcp（写帧 / 超时）", () => {
     expect(pending.size).toBe(0);
   });
 
+  it("软超时只通知一次、不拒绝请求；硬超时仍拒绝", async () => {
+    vi.useFakeTimers();
+    const { host, pending } = fakeHost();
+    let slow = 0;
+    const p = requestAcp(host, "session/load", {}, 1000, undefined, {
+      timeoutMs: 200,
+      onSlow: () => {
+        slow += 1;
+      },
+    });
+    await vi.advanceTimersByTimeAsync(250);
+    expect(slow).toBe(1);
+    expect(pending.size).toBe(1);
+    handleAcpFrame({ id: 1, result: { ok: true } }, host);
+    await expect(p).resolves.toEqual({ ok: true });
+    expect(slow).toBe(1);
+
+    const p2 = requestAcp(host, "session/load", {}, 1000, undefined, {
+      timeoutMs: 200,
+      onSlow: () => {
+        slow += 1;
+      },
+    });
+    const assertion = expect(p2).rejects.toThrow("session/load timeout after 1000ms");
+    await vi.advanceTimersByTimeAsync(1100);
+    await assertion;
+    expect(slow).toBe(2);
+    expect(pending.size).toBe(0);
+  });
+
   it("没有进程时直接拒绝（不写帧）", async () => {
     const { host, written } = fakeHost({ hasProcess: () => false });
     await expect(requestAcp(host, "initialize", {}, 1000)).rejects.toThrow("no acp process");

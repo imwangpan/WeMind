@@ -97,11 +97,13 @@ const REQ_TIMEOUT = 30_000; // initialize / session/new
 /** 恢复会话（`session/load`）单独给上限：要读历史、回放事件，机器忙时能到几十秒。
  *  实测同一会话手工 load 1.2s，历史上成功也要 10–20s；30s 会在并行跑满时误判「接不上」。
  *  超时只说明慢，不代表 agent 不支持恢复——两者的报错文案要分开。 */
-const RESTORE_TIMEOUT = Number(process.env.WEMIND_WORKER_LOAD_MS) || 120_000;
+const RESTORE_TIMEOUT = Number(process.env.WEMIND_WORKER_LOAD_MS) || 600_000;
+const RESTORE_SOFT_TIMEOUT = Math.min(120_000, RESTORE_TIMEOUT);
 
 /** 恢复会话「超时」——区别于 agent 明确不支持（-32601）。超时说明慢，可以换条连接再试。 */
 export function isRestoreTimeout(error: unknown): boolean {
-  return /session\/(load|resume) timeout after /.test(String(error));
+  const text = String(error);
+  return /session\/(load|resume) timeout after /.test(text) || /恢复超时/.test(text);
 }
 const PROMPT_IDLE_MS = Number(process.env.WEMIND_WORKER_IDLE_MS) || 180_000; // 无任何帧多久算"卡死"（比 brain 宽松：3min）
 /** 单轮报警阈值 90min（**不再杀进程**，只发推送 + 任务列表亮 ⏰）。同一个数也当空闲预算天花板。
@@ -293,11 +295,30 @@ export class WorkerConn {
     this.sessions.delete(key);
   }
 
+  /** 恢复请求的软超时：到点只告警/提示，不中断请求；硬上限仍是 RESTORE_TIMEOUT。 */
+  private restoreSoft(onSlow?: () => void): { timeoutMs: number; onSlow: () => void } | undefined {
+    if (RESTORE_SOFT_TIMEOUT >= RESTORE_TIMEOUT) return undefined;
+    return {
+      timeoutMs: RESTORE_SOFT_TIMEOUT,
+      onSlow: () => {
+        log.warn(
+          `${this.id}(${this.agent.name}) 恢复会话仍在加载（已超过 ${Math.round(RESTORE_SOFT_TIMEOUT / 1000)}s，继续等到 ${Math.round(RESTORE_TIMEOUT / 1000)}s）`,
+        );
+        onSlow?.();
+      },
+    };
+  }
+
   /**
    * 按历史会话编号接回一条已结束任务的会话：只做 load/resume，**绝不新建空会话**。
    * 成功后才写回磁盘映射（旧任务结束前可能已把映射清掉，所以必须补写），失败直接抛原因。
    */
-  async restoreSession(key: string, sessionId: string, dir: string = DATA_DIR): Promise<string> {
+  async restoreSession(
+    key: string,
+    sessionId: string,
+    dir: string = DATA_DIR,
+    onSlow?: () => void,
+  ): Promise<string> {
     const existing = this.sessions.get(key);
     if (existing === sessionId) return existing;
     await this.ensureProcess();
@@ -317,6 +338,8 @@ export class WorkerConn {
           `session/${method}`,
           { sessionId, cwd, mcpServers },
           RESTORE_TIMEOUT,
+          undefined,
+          this.restoreSoft(onSlow),
         );
         establishMs = Date.now() - tEstablish;
         await drainAcpReplay(this.host, this.agent);
@@ -385,18 +408,18 @@ export class WorkerConn {
     instruction: string,
     key: string,
     onProgress?: (ev: WorkerProgressEvent) => void,
-    opts: { strictResume?: boolean; images?: PromptImage[] } = {},
+    opts: { strictResume?: boolean; images?: PromptImage[]; onRestoreSlow?: () => void } = {},
     retried = false,
   ): Promise<string> {
     let sid: string;
     try {
       await this.ensureProcess();
-      sid = await this.ensureSession(key, opts.strictResume === true);
+      sid = await this.ensureSession(key, opts.strictResume === true, opts.onRestoreSlow);
     } catch (e) {
       // 起进程/建会话失败也要把这一条连接清掉：否则下次 ask 会继续用半死的 child。
       this.kill();
       // 恢复会话超时：agent 可能还在慢慢处理那条 load，在同一条连接上接着等只会继续超时；
-      // 换一个干净的 pi 进程再恢复一次（只重试一次，避免把「真接不上」拖成两倍等待）。
+      // 换一个干净进程再恢复一次（只重试一次，避免把「真接不上」拖成两倍等待）。
       if (!retried && isRestoreTimeout(e)) {
         log.warn(`${this.id}(${this.agent.name}) 恢复会话超时，换新进程重试一次`);
         return await this.ask(instruction, key, onProgress, opts, true);
@@ -627,7 +650,11 @@ export class WorkerConn {
 
   /** 取会话：内存 → 磁盘（load/resume 恢复） → 新建。key 由调用方给（每任务一个）。
    *  `strictResume`：有旧会话但恢复失败 → 抛「接不上」，绝不静默新建空会话。 */
-  private async ensureSession(key: string, strictResume = false): Promise<string> {
+  private async ensureSession(
+    key: string,
+    strictResume = false,
+    onSlow?: () => void,
+  ): Promise<string> {
     const existing = this.sessions.get(key);
     if (existing) return existing;
     // direct：Agent 自己加载真实配置，只补 overlay.mcp.extra；
@@ -651,6 +678,8 @@ export class WorkerConn {
             `session/${method}`,
             { sessionId: saved, cwd, mcpServers },
             RESTORE_TIMEOUT,
+            undefined,
+            this.restoreSoft(onSlow),
           );
           establishMs = Date.now() - tEstablish;
           await drainAcpReplay(this.host, this.agent);

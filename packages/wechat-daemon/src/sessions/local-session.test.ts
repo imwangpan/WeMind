@@ -5,7 +5,7 @@ import { DatabaseSync } from "node:sqlite";
 
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
-import { findLatestLocalSession, registerPiAcpSessionMap } from "./local-session.js";
+import { findLatestLocalSession } from "./local-session.js";
 
 let tmp = "";
 
@@ -90,33 +90,6 @@ describe("findLatestLocalSession", () => {
     stmt.run("ses-other", path.join(tmp, "other"), 300);
     db.close();
     expect(findLatestLocalSession("opencode", cwd, { home, env: {} })?.sessionId).toBe("ses-new");
-  });
-
-  it("registerPiAcpSessionMap 预登记本地 pi 会话并保留已有映射", () => {
-    const home = path.join(tmp, "home");
-    const cwd = path.join(tmp, "project");
-    const sessions = path.join(home, ".pi", "agent", "sessions");
-    fs.mkdirSync(cwd, { recursive: true });
-    const file = writePiSession(sessions, cwd, "pi-local-1", 2000);
-    const mapFile = path.join(home, ".pi", "pi-acp", "session-map.json");
-    fs.mkdirSync(path.dirname(mapFile), { recursive: true });
-    fs.writeFileSync(
-      mapFile,
-      JSON.stringify({
-        version: 1,
-        sessions: { old: { sessionId: "old", cwd, sessionFile: "old.jsonl" } },
-      }),
-    );
-    const reg = registerPiAcpSessionMap("pi-local-1", { home, env: {} });
-    expect(reg).toMatchObject({ sessionId: "pi-local-1", sessionFile: file, cwd });
-    const saved = JSON.parse(fs.readFileSync(mapFile, "utf8")) as {
-      version: number;
-      sessions: Record<string, { sessionFile: string; cwd: string }>;
-    };
-    expect(saved.version).toBe(1);
-    expect(saved.sessions.old).toBeDefined();
-    expect(saved.sessions["pi-local-1"]).toMatchObject({ sessionFile: file, cwd });
-    expect(registerPiAcpSessionMap("missing", { home, env: {} })).toBeNull();
   });
 
   it("找不到或 agent 不支持时返回 null", () => {

@@ -19,7 +19,6 @@ import {
   workerSessionMapPath,
   writeSessionMap,
 } from "../sessions/session-map.js";
-import { registerPiAcpSessionMap } from "../sessions/local-session.js";
 import { openHistoryForRead } from "../history/query.js";
 import {
   findEndedTaskById,
@@ -1687,16 +1686,6 @@ export function createTaskRuntime(deps: TaskRuntimeDeps) {
     const ag = got.ag;
     const cwd = input.cwd?.trim() || undefined;
     const summary = input.summary?.trim() ? taskSummary(input.summary.trim(), 80) : undefined;
-    // pi-acp 第一次恢复本地 pi 会话会同步扫描全部会话文件找路径；提前登记映射，避免扫描阻塞到恢复超时。
-    if (ag.name === "pi") {
-      try {
-        const reg = registerPiAcpSessionMap(sid);
-        if (reg) log.info(`task handoff: pi-acp session map ready (${sid})`);
-        else log.warn(`task handoff: 未能预登记 pi-acp 会话映射（${sid}），首次恢复可能较慢`);
-      } catch (e) {
-        log.warn(`task handoff: 预登记 pi-acp 会话映射失败（${sid}）: ${String(e)}`);
-      }
-    }
     const same = [...tasks.values()]
       .filter((t) => t.userId === to && t.agent === ag.name && sessionIdForTask(t) === sid)
       .sort((a, b) => a.id - b.id);

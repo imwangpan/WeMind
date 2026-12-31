@@ -1195,7 +1195,7 @@ describe("任务表写入磁盘与重启续跑", () => {
     const conn7 = conns[1];
     await vi.waitFor(() => expect(conn7.ask).toHaveBeenCalledTimes(1));
     expect(conn7.ask.mock.calls[0][1]).toBe("task-7@u1"); // 沿用原会话键
-    expect(conn7.ask.mock.calls[0][3]).toEqual({ strictResume: true });
+    expect(conn7.ask.mock.calls[0][3]).toMatchObject({ strictResume: true });
     expect(conn7.ask.mock.calls[0][0]).toContain("中断");
     // 这条任务没有 lastOutput（上次没来得及推送），就不要凭空编一段
     expect(conn7.ask.mock.calls[0][0]).not.toContain("上一轮的最后输出");
@@ -1244,7 +1244,7 @@ describe("任务表写入磁盘与重启续跑", () => {
     await vi.waitFor(() => expect(conns.length).toBe(2));
     expect(r).toContain("已提交 2 条任务继续运行：#1、#2");
     expect(r).toContain("全部结束");
-    expect(conns[0].ask.mock.calls[0][3]).toEqual({ strictResume: true });
+    expect(conns[0].ask.mock.calls[0][3]).toMatchObject({ strictResume: true });
     expect(listTasks("u1").filter((t) => t.status === "interrupted").length).toBe(0);
   });
 
@@ -1323,7 +1323,7 @@ describe("任务表写入磁盘与重启续跑", () => {
     const prompt = String(conns[0].ask.mock.calls[0][0]);
     expect(prompt).toContain("daemon 重启过");
     expect(prompt).not.toContain("核对上一步");
-    expect(conns[0].ask.mock.calls[0][3]).toEqual({ strictResume: true });
+    expect(conns[0].ask.mock.calls[0][3]).toMatchObject({ strictResume: true });
   });
 
   it("任务列表：一条任务一行，列序为编号 / 状态 / 最近结果 / 用量 / agent / 轮次 / 时长", async () => {
@@ -1400,7 +1400,7 @@ describe("任务表写入磁盘与重启续跑", () => {
     expect(await injectTask("u1", "继续")).toContain("正在按 #1 号任务续跑"); // 续跑提示即答复（两个入口共用）
     await vi.waitFor(() => expect(conns.length).toBe(1));
     expect(conns[0].ask.mock.calls[0][1]).toBe("task-1@u1"); // 沿用原会话键
-    expect(conns[0].ask.mock.calls[0][3]).toEqual({ strictResume: true });
+    expect(conns[0].ask.mock.calls[0][3]).toMatchObject({ strictResume: true });
     resumed.resolve("done");
     await vi.waitFor(() => expect(has(pushed, "done")).toBe(true));
   });

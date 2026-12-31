@@ -405,7 +405,7 @@ worker 指向真实目录 + 默认免审批（内置预设各用自己 agent 的
 | `WEMIND_MAX_WORKERS`           | 3                         | 同时运行的**任务**数上限                                                                                                                       |
 | `WEMIND_IDLE_MAX`              | 2                         | 池中保留的**空闲** worker 进程数上限                                                                                                           |
 | `WEMIND_WORKER_REAP_MS`        | 1800000                   | 空闲 worker 进程回收时间（30 分钟；**不是**单轮空闲超时）                                                                                      |
-| `WEMIND_WORKER_LOAD_MS`        | 120000                    | 恢复会话（`session/load`）的超时；超时只说明慢，会换新进程重试一次                                                                             |
+| `WEMIND_WORKER_LOAD_MS`        | 600000                    | 恢复会话（`session/load`）硬上限；120 秒软超时只告警/提示继续等；超时只说明慢，会换新进程重试一次                                              |
 | `WEMIND_PROMPT_GRACE_MS`       | 60000                     | 超空闲预算后先警告、再给这么多宽限才发 `session/cancel`                                                                                        |
 | `WEMIND_TOOL_IDLE_MS`          | 300000                    | 在途工具没声明 timeout 时的空闲预算                                                                                                            |
 | `WEMIND_WORKER_IDLE_MS`        | 180000                    | 单轮 prompt 空闲超时                                                                                                                           |
@@ -439,7 +439,7 @@ worker 指向真实目录 + 默认免审批（内置预设各用自己 agent 的
 ## 7.10 任务移交（电脑 ↔ 微信）
 
 - 状态机新增 `on_computer`（待电脑继续）：任务记录、会话映射、cwd 保留，不占 worker 并发、不接微信消息、不参与自动恢复，daemon 重启保持该状态。
-- `tasks/task-runtime.ts` 的 `handoffTask()`：电脑端本地会话交进微信，写 `worker-sessions.json` 与 `session-cwd.json`，同 session 正在 `running`/`pending` 时拒绝（`task_busy`）；已有 `on_computer`、`interrupted` 或 `waiting` 任务复用原编号（`waiting` 原地更新摘要/最近结果，保留轮次/用量/首次开始时间），否则新建 `waiting` 任务。控制 MCP 对外是 `wemind_task_handoff`（brain 与外部本地 Agent 可用，worker 不可用），CLI 是 `wemind task-handoff`。pi 移交时会预登记 `~/.pi/pi-acp/session-map.json`，避免 pi-acp 首次恢复同步扫描整个 pi 会话库（冷盘时可超过 120s 恢复超时）。
+- `tasks/task-runtime.ts` 的 `handoffTask()`：电脑端本地会话交进微信，写 `worker-sessions.json` 与 `session-cwd.json`，同 session 正在 `running`/`pending` 时拒绝（`task_busy`）；已有 `on_computer`、`interrupted` 或 `waiting` 任务复用原编号（`waiting` 原地更新摘要/最近结果，保留轮次/用量/首次开始时间），否则新建 `waiting` 任务。控制 MCP 对外是 `wemind_task_handoff`（brain 与外部本地 Agent 可用，worker 不可用），CLI 是 `wemind task-handoff`。恢复会话统一走 ACP `session/load` 的通用超时策略（120s 软提示、600s 硬上限、超时换新进程重试），不按 Agent 名做特判。
 - 自然语言入口：本地 Agent 接好控制 MCP 后，用户说「转到手机继续 / 转为手机任务 / 转为 WeMind 任务 / 转为微信任务」等即可由 Agent 调用 `wemind_task_handoff`（工具只写会话记录，不关闭本地 Agent 进程；成功后 Agent 应停手并提示用户关闭当前本地会话）；省略 `session_id` 时 `sessions/local-session.ts:findLatestLocalSession` 按 `agent`+`cwd` 查最近本地会话（支持 `pi`、`claude-code`、`codex`、`opencode`），只读首行/数据库元数据；找不到则提示显式传 `session_id`。
 - `handoffToComputer()`：微信指令 `电脑继续 <编号>`（`/computer-continue`、CLI `wemind task-computer-continue`）把任务转 `on_computer`；running 时停本轮并释放/丢弃 worker，回复本地恢复命令（来自 agent 定义的 `resumeCommand`，未配则回退会话 ID/工作目录）。
 - 单写者：同一 `sessionId` 顺序恢复可行，并发恢复会互相覆盖会话文件，所以交接前必须停掉另一侧；详见 [`docs/设计文档/任务移交（电脑↔微信）设计与实现.md`](../设计文档/任务移交（电脑↔微信）设计与实现.md)。

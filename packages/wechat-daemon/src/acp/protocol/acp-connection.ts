@@ -543,6 +543,7 @@ export function requestAcp(
   params: unknown,
   timeoutMs: number,
   timeoutText?: (method: string, timeoutMs: number) => string,
+  soft?: { timeoutMs: number; onSlow: () => void },
 ): Promise<any> {
   return new Promise((resolve, reject) => {
     if (!host.hasProcess()) {
@@ -551,7 +552,13 @@ export function requestAcp(
     }
     const id = host.nextId();
     host.log(`→ ${method}#${id}`);
+    let softTimer: NodeJS.Timeout | undefined;
+    const clearTimers = () => {
+      clearTimeout(t);
+      if (softTimer) clearTimeout(softTimer);
+    };
     const t = setTimeout(() => {
+      clearTimers();
       host.pending.delete(id);
       reject(
         new Error(
@@ -559,10 +566,19 @@ export function requestAcp(
         ),
       );
     }, timeoutMs);
+    if (soft && soft.timeoutMs > 0 && soft.timeoutMs < timeoutMs) {
+      softTimer = setTimeout(() => {
+        try {
+          soft.onSlow();
+        } catch {
+          /* 软超时回调不能影响请求本身 */
+        }
+      }, soft.timeoutMs);
+    }
     host.pending.set(id, {
       resolve,
       reject,
-      clear: () => clearTimeout(t),
+      clear: clearTimers,
       method,
     });
     host.write({ jsonrpc: "2.0", id, method, params });

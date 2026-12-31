@@ -59,6 +59,12 @@ export class TaskTurnAdapter implements TurnAdapter {
   }
 
   async ask(input: Parameters<TurnAdapter["ask"]>[0]): Promise<TurnAdapterResult> {
+    let restoreNoticeSent = false;
+    const onRestoreSlow = () => {
+      if (restoreNoticeSent) return;
+      restoreNoticeSent = true;
+      this.context?.progress?.text("⏳ 正在接回电脑端会话，首次加载可能较慢，请稍候…");
+    };
     try {
       const out = await this.o.conn.ask(
         input.prompt.promptText,
@@ -69,7 +75,7 @@ export class TaskTurnAdapter implements TurnAdapter {
             this.context?.progress?.text(`🔧 任务 #${this.o.taskId} 正在调用工具…`);
           }
         },
-        { strictResume: this.o.wasResume, images: this.o.images },
+        { strictResume: this.o.wasResume, images: this.o.images, onRestoreSlow },
       );
       const usage = this.o.conn.usageOf(this.o.sessionKey);
       this.lastRawText = out ?? "";

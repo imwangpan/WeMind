@@ -496,13 +496,7 @@ describe("控制 MCP HTTP 端点", () => {
       `${JSON.stringify({ type: "session", id: "sid-auto", timestamp: "2026-12-30T10:00:00Z", cwd: projectDir })}\n`,
     );
     const oldSessionDir = process.env.PI_CODING_AGENT_SESSION_DIR;
-    const oldUserProfile = process.env.USERPROFILE;
-    const oldHome = process.env.HOME;
-    const fakeHome = path.join(dir, "home");
-    fs.mkdirSync(fakeHome, { recursive: true });
     process.env.PI_CODING_AGENT_SESSION_DIR = sessionRoot;
-    process.env.USERPROFILE = fakeHome;
-    process.env.HOME = fakeHome;
     const client = await connect(started, { "x-wemind-source": "external" });
     try {
       const result = await client.callTool({
@@ -516,18 +510,10 @@ describe("控制 MCP HTTP 端点", () => {
       const list = await client.callTool({ name: "wemind_task_list", arguments: {} });
       expect(textOf(list)).toContain("sid-auto");
       expect(textOf(list)).toContain("等你回复");
-      const map = JSON.parse(
-        fs.readFileSync(path.join(fakeHome, ".pi", "pi-acp", "session-map.json"), "utf-8"),
-      ) as { sessions: Record<string, { sessionFile: string }> };
-      expect(map.sessions["sid-auto"]?.sessionFile).toBe(sessionFile);
     } finally {
       await client.close();
       if (oldSessionDir === undefined) delete process.env.PI_CODING_AGENT_SESSION_DIR;
       else process.env.PI_CODING_AGENT_SESSION_DIR = oldSessionDir;
-      if (oldUserProfile === undefined) delete process.env.USERPROFILE;
-      else process.env.USERPROFILE = oldUserProfile;
-      if (oldHome === undefined) delete process.env.HOME;
-      else process.env.HOME = oldHome;
     }
   });
 
